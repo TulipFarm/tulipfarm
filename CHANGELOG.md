@@ -31,6 +31,13 @@ One version identifies all apps and images of a release.
 
 ### Changed
 
+- In Auto mode, the agent, workflow, trigger and skill screens apply a saved
+  change to something already running with one press, without a review dialog
+  or a separate activation. The separate step stays when an
+  earlier saved change is not live yet. Social posts are scheduled at once with
+  no recorded approver, unless a channel needs a person's own choices; workspace
+  migration 0186 allows this. The public MCP server no longer tells clients to
+  ask for confirmation. Ask mode is unchanged.
 - Runtime model lookups, bundle IDs, pricing revisions, token-plan fallbacks
   and probes, preloader model matching, evals defaults, and browser model
   labels now resolve from the active deployment model catalog and workspace
@@ -165,7 +172,7 @@ One version identifies all apps and images of a release.
   that chat. Both are still refused when you lose access to the file or folder,
   or when it is moved to the trash or deleted, before the change is published.
   When a skill made the file, a table is also refused if you lose access to
-  what the skill used before the table is applied. Workspace migration 0185
+  what the skill used before the table is applied. Workspace migration 0186
   updates the check.
 - Tables made in a chat that used a project, a Google file or an MCP server's
   tool list are now applied. They were approved and then failed.

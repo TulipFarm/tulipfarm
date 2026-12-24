@@ -656,8 +656,8 @@ test(
   },
 );
 
-test('file sources keep working while a workspace is still on schema 184', { timeout: 120000 }, async t => {
-  const f = await conversationFixture(async stream => stream.slice(0, 184));
+test('file sources keep working while a workspace is still on schema 185', { timeout: 120000 }, async t => {
+  const f = await conversationFixture(async stream => stream.slice(0, 185));
   t.after(() => f.close());
   const w = f.workspace,
     s = `"${w.names.schema}"`,
@@ -702,7 +702,7 @@ test('file sources keep working while a workspace is still on schema 184', { tim
   const attached = { ...listed, kind: 'tulipfarm-file', conversationId: chat, read };
   const allowed = source =>
     f.runtime.transaction(w.id, { minimum: 0, maximum: 1000 }, async tx => {
-      assert.equal(tx.commonVersion, 184);
+      assert.equal(tx.commonVersion, 185);
       try {
         await requireTableSources(bindTableSourceAuthorization(tx, actor), actor, [source]);
         return true;

@@ -525,6 +525,79 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await log.getByText('Activate the revision with this webhook to send a test event.').waitFor();
       assert.equal(await log.getByRole('button', { name: 'Send test event' }).isDisabled(), true);
 
+      await page.route('**/settings/action-review', route =>
+        route.fulfill({
+          json: { mode: 'auto', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
+        }),
+      );
+      const active = async () => (await service.list(w.id, w.userId)).find(item => item.id === id);
+      const triggers = page.getByRole('region', { name: 'Triggers', exact: true });
+      const dialogs = page.getByRole('alertdialog').or(page.getByRole('dialog'));
+      const shots = process.env.WORKFLOW_AUTO_SCREENSHOTS;
+      const shot = name => shots && page.screenshot({ path: `${shots}/workflow-${name}.png`, fullPage: true });
+      await shot('ask-disabled');
+      await page.reload();
+      await showWorkflowSettings(page);
+      await page.getByRole('button', { name: 'Activate workflow' }).waitFor();
+      await shot('auto-disabled');
+      await page.getByRole('button', { name: 'Activate workflow' }).click();
+      await page.getByRole('button', { name: 'Disable workflow' }).waitFor();
+      assert.equal(await dialogs.count(), 0);
+      assert.equal((await active()).enabled, true);
+
+      const current = await active();
+      const saved = await saveWorkflow(
+        service,
+        w,
+        { ...current.definition, triggers: [...current.definition.triggers, { id: 'returns', kind: 'webhook' }] },
+        current,
+      );
+      await page.reload();
+      await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
+      await triggers
+        .getByRole('button', { name: /^Remove / })
+        .last()
+        .click();
+      await page.getByRole('button', { name: 'Remove trigger', exact: true }).click();
+      await triggers.getByRole('button', { name: 'Save and activate', exact: true }).waitFor();
+      assert.equal(await triggers.getByRole('button', { name: 'Save only', exact: true }).count(), 1);
+      await triggers.getByRole('button', { name: 'Discard', exact: false }).click();
+      await showWorkflowSettings(page);
+      await page.getByRole('button', { name: 'Activate saved revision' }).click();
+      await page.getByRole('button', { name: 'Disable workflow' }).waitFor();
+      assert.equal(await dialogs.count(), 0);
+      assert.equal((await active()).activeRevision, saved.revision);
+
+      const scheduled = page.getByRole('region', { name: 'Scheduled runs', exact: true });
+      assert.doesNotMatch(await scheduled.textContent(), /pauses the workflow/);
+      await scheduled.getByRole('button', { name: 'Save scheduled runs', exact: true }).click();
+      await page.getByRole('status').getByText('Scheduled runs saved.', { exact: true }).waitFor();
+      assert.equal((await active()).enabled, true);
+      assert.equal((await active()).activeRevision, saved.revision);
+
+      await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
+      await triggers
+        .getByRole('button', { name: /^Remove / })
+        .last()
+        .click();
+      await page
+        .getByRole('alertdialog')
+        .getByText('It stops starting runs once you save.', { exact: false })
+        .waitFor();
+      await page.getByRole('button', { name: 'Remove trigger', exact: true }).click();
+      const saveTriggers = triggers.getByRole('button', { name: 'Save', exact: true });
+      await saveTriggers.waitFor();
+      assert.equal(await triggers.getByRole('button', { name: /^Save (only|and activate)$/ }).count(), 0);
+      await shot('auto-triggers');
+      await saveTriggers.click();
+      await page.getByText(/ is active with 1 trigger\.$/).waitFor();
+      const applied = await active();
+      assert.equal(applied.activeRevision, applied.revision);
+      assert.deepEqual(
+        applied.activeTriggers.map(trigger => trigger.id),
+        ['orders'],
+      );
+
       await page.setViewportSize({ width: 390, height: 844 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.deepEqual(errors, []);

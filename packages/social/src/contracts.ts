@@ -679,7 +679,7 @@ export const decisionSchema = z.strictObject({
   batchDigest: sha256,
   decision: z.enum(['approve', 'reject']),
   reviewChoices: z.array(decisionReviewChoiceSchema).max(10).optional(),
-  deciderMembershipId: z.uuid(),
+  deciderMembershipId: z.uuid().nullable(),
   decidedAt: isoDateTime,
 });
 export type Decision = z.infer<typeof decisionSchema>;

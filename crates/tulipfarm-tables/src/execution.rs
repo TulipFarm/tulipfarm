@@ -1413,7 +1413,7 @@ async fn admit(
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok());
     require_table_sources(tx, schema, workspace_id, &requester, &eff_sources).await?;
-    if common_version >= 185 {
+    if common_version >= 186 {
         let behind = skill_file_sources(tx, schema, &requester, &eff_sources).await?;
         require_skill_file_sources(tx, schema, workspace_id, &requester, &behind).await?;
     }

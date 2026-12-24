@@ -108,7 +108,7 @@ function fileAuthorization(
   const requireRequester = (actor: HumanActor) => {
     if (actor.membershipId !== requester.membershipId || actor.userId !== requester.userId) throw new AccessDenied();
   };
-  if ('commonVersion' in tx && Number(tx.commonVersion) < 185)
+  if ('commonVersion' in tx && Number(tx.commonVersion) < 186)
     return {
       async requireTulipFarmFile(actor, reference) {
         requireRequester(actor);

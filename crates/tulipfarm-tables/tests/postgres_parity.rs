@@ -650,7 +650,7 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             names.uuid,
             &member,
             &outsider,
-            185,
+            186,
         )
         .await?;
         for case in skill_file_cases() {
@@ -938,7 +938,7 @@ async fn library_file_edges(
     other: &HumanActor,
     common_version: i32,
 ) -> TestResult {
-    let current = common_version >= 185;
+    let current = common_version >= 186;
     let files = qualified(schema, "tf_files");
     let grants = qualified(schema, "tf_file_grants");
     let shared = Uuid::new_v4();
@@ -1758,7 +1758,7 @@ async fn source_kind_edges(
 ) -> TestResult {
     let kinds = seed_source_kinds(platform, schema, member, [workspace_id, team_id]).await?;
     let mut mismatches = Vec::new();
-    let current = common_version >= 185;
+    let current = common_version >= 186;
     for item in &kinds {
         let kind = item.source["kind"].as_str();
         let needs_rule = matches!(kind, Some("project" | "google-file" | "mcp-integration"));
@@ -1951,7 +1951,7 @@ async fn previous_schema_edges(
         &passwords,
         &member.user_id,
         member.membership_id,
-        &embedded_common_migrations()[..184],
+        &embedded_common_migrations()[..185],
         &NoopProvisionHooks,
     )
     .await?;
@@ -1978,7 +1978,7 @@ async fn previous_schema_edges(
         )
         .await?
         .get(0);
-    assert_eq!(applied, 184);
+    assert_eq!(applied, 185);
     platform
         .execute(
             &format!(
@@ -2014,7 +2014,7 @@ async fn previous_schema_edges(
         names.uuid,
         member,
         other,
-        184,
+        185,
     )
     .await?;
     let (_, endpoint) = platform_url.split_once('@').ok_or("Invalid URL")?;
@@ -2069,7 +2069,7 @@ async fn previous_schema_edges(
         &migration_url,
         [names.uuid, team_id],
         member,
-        184,
+        185,
     )
     .await
 }

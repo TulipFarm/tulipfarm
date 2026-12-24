@@ -11,7 +11,9 @@ import {
   type SourceDependency,
 } from '@tulipfarm/access';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { withMaintenanceTransaction } from '@tulipfarm/workspace-storage/provisioning';
+import { errorType, log } from '@tulipfarm/observability';
 import type { SocialPlatformAdapter } from './adapter.ts';
 import { socialCompatibility, type SocialAccounts, type SocialRuntime } from './accounts.ts';
 import { batchDigest, contentDigest, contentDigestInput, type ContentDigestVariant } from './batch-digest.ts';
@@ -54,6 +56,7 @@ export type SourceCheck = (
 export type PostSources = { dependencies: readonly SourceDependency[] };
 
 const uuid = z.uuid();
+const autoDecisionVersion = 185;
 const dependenciesSchema = z.array(sourceDependencySchema).max(256);
 const sourcesInputSchema = z.object({ dependencies: dependenciesSchema });
 const supersedable: ReadonlySet<VariantState> = new Set(['draft', 'awaiting-approval', 'scheduled', 'blocked']);
@@ -86,7 +89,7 @@ const decisionRowSchema = z.object({
   batch_digest: z.string(),
   decision: z.enum(['approve', 'reject']),
   review_choices: z.array(z.object({ variantId: z.uuid(), values: z.unknown() })).nullable(),
-  decider_membership_id: z.uuid(),
+  decider_membership_id: z.uuid().nullable(),
   decided_at: z.date(),
 });
 const variantRowSchema = z.object({
@@ -482,7 +485,169 @@ export function createSocialPosts(options: {
       );
   }
 
-  return {
+  async function decideInAuto(
+    workspaceId: string,
+    principal: ChannelPrincipal,
+    prepared: PreparedPost,
+  ): Promise<PreparedPost> {
+    const { post } = prepared;
+    const revision = post.revisions.find(item => item.number === post.currentRevision);
+    if (!revision?.variants.every(item => item.state === 'awaiting-approval')) return prepared;
+    try {
+      const sponsor = await transaction(workspaceId, async tx =>
+        (await isAutoMode(tx, autoDecisionVersion)) ? (await principalIn(tx, principal)).sponsor : null,
+      );
+      if (!sponsor) return prepared;
+      const approved = await recordDecision(
+        workspaceId,
+        sponsor,
+        {
+          postId: post.id,
+          expectedRevision: revision.number,
+          contentDigest: revision.contentDigest,
+          decision: 'approve',
+        },
+        true,
+      );
+      return { ...prepared, post: approved };
+    } catch (error) {
+      if (!(error instanceof SocialError || error instanceof AccessDenied))
+        log('warn', 'activity', 'call_failed', { operation: 'social.auto.decide', 'error.type': errorType(error) });
+      return prepared;
+    }
+  }
+
+  async function recordDecision(
+    workspaceId: string,
+    principal: string | HumanActor,
+    raw: unknown,
+    auto: boolean,
+  ): Promise<Post> {
+    if (typeof principal === 'object' && (principal as { kind?: unknown }).kind === 'agent') throw new AccessDenied();
+    const input = decisionSubmitSchema.parse(raw);
+    const submitted: DecisionReviewChoice[] = input.reviewChoices ?? [];
+    const batch = batchDigest(input.contentDigest, input.decision === 'approve' ? submitted : null);
+
+    const tiktok = await transaction(workspaceId, async tx => {
+      const { sponsor } = await principalIn(tx, principal);
+      const post = await loadPost(tx, input.postId);
+      const accounts: { variantId: string; accountId: string }[] = [];
+      for (const row of await loadVariants(tx, post.id, post.current_revision)) {
+        const authorized = await options.channels.authorizeWithin(tx, sponsor, row.channel_id, 'publish');
+        if (authorized.channel.platform === 'tiktok')
+          accounts.push({ variantId: row.id, accountId: authorized.account.id });
+      }
+      return accounts;
+    });
+    const tierByVariant = new Map<string, AccessTier>();
+    if (input.decision === 'approve')
+      for (const { variantId, accountId } of tiktok)
+        tierByVariant.set(variantId, (await options.accounts.accessToken(workspaceId, accountId)).app.accessTier);
+
+    const checked = await transaction(workspaceId, async tx => {
+      const { sponsor: actor } = await principalIn(tx, principal);
+      const post = await loadPost(tx, input.postId);
+      const rows = await loadVariants(tx, post.id, post.current_revision);
+      for (const row of rows)
+        await options.channels.authorizeWithin(tx, actor, row.channel_id, 'publish', {
+          channelVersion: row.channel_version,
+        });
+      const revision = await loadRevision(tx, post.id, post.current_revision);
+      if (input.expectedRevision !== post.current_revision || input.contentDigest !== revision.content_digest)
+        throw new SocialError('revision-conflict');
+      const previous = await loadDecision(tx, post.id, revision.number);
+      if (previous) {
+        if (previous.decision !== input.decision || previous.batch_digest !== batch)
+          throw new SocialError('post-conflict');
+        return { actor, post, revision, previous };
+      }
+      if (revision.expires_at.getTime() <= now().getTime()) throw new SocialError('revision-expired');
+      if (input.decision === 'approve') {
+        if (rows.some(row => row.state !== 'awaiting-approval')) throw new SocialError('variant-invalid');
+        if (revision.mcp_derived || revision.private_task_derived) throw new SocialError('source-blocked');
+        try {
+          await requireNoMcpDerived(tx, revision.sources.dependencies);
+        } catch (error) {
+          if (error instanceof AccessDenied) throw new SocialError('source-blocked');
+          throw error;
+        }
+        try {
+          await options.requireSources(tx, actor, revision.sources.dependencies);
+        } catch (error) {
+          if (error instanceof AccessDenied) throw new SocialError('source-unreadable');
+          throw error;
+        }
+        for (const row of rows) await requireBoundMedia(tx, actor, row.content.media);
+        const required = revision.review_choices.filter(entry => entry.required.length);
+        const byVariant = new Map(submitted.map(choice => [choice.variantId, choice]));
+        if (byVariant.size !== submitted.length || submitted.length !== required.length)
+          throw new SocialError('review-choices-invalid');
+        for (const entry of required) {
+          const choice = byVariant.get(entry.variantId);
+          const tier = tierByVariant.get(entry.variantId);
+          if (!choice || !tier || tiktokReviewChoiceIssues(choice.values, tier).length)
+            throw new SocialError('review-choices-invalid');
+        }
+      }
+      return { actor, post, revision, previous: undefined };
+    });
+
+    const { actor, post, revision } = checked;
+    if (!checked.previous) {
+      try {
+        await withMaintenanceTransaction({
+          connectionString: await options.resolveConfirmationCredential(workspaceId),
+          workspaceId,
+          capability: 'confirmation',
+          operation: async tx => {
+            await lockAuthorization(tx);
+            await currentMember(tx, actor);
+            const current = z
+              .object({ current_revision: z.number().int().positive() })
+              .parse(
+                (
+                  await tx.client.query(
+                    `SELECT current_revision FROM ${qualified(tx.schema, 'tf_social_posts')} WHERE id=$1`,
+                    [post.id],
+                  )
+                ).rows[0],
+              );
+            if (current.current_revision !== revision.number) throw new SocialError('revision-conflict');
+            if (await loadDecision(tx, post.id, revision.number)) return;
+            await tx.client.query(
+              `INSERT INTO ${qualified(tx.schema, 'tf_social_decisions')}
+                   (id,post_id,revision,content_digest,batch_digest,decision,review_choices,decider_membership_id,sponsor_membership_id)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+              [
+                randomUUID(),
+                post.id,
+                revision.number,
+                revision.content_digest,
+                batch,
+                input.decision,
+                input.decision === 'approve' ? JSON.stringify(submitted) : null,
+                auto ? null : actor.membershipId,
+                sponsorFor(post.origin, actor),
+              ],
+            );
+          },
+        });
+      } catch (error) {
+        if (!uniqueViolation(error)) throw error;
+      }
+    }
+    return transaction(workspaceId, async tx => {
+      const current = await loadPost(tx, post.id, true);
+      const decision = await loadDecision(tx, post.id, revision.number);
+      if (!decision || decision.decision !== input.decision || decision.batch_digest !== batch)
+        throw new SocialError('post-conflict');
+      await applyDecision(tx, post.id, revision.number, decision);
+      if (!checked.previous) await audit(tx, actor, post.id, auto ? 'auto-approve' : input.decision);
+      return view(tx, current);
+    });
+  }
+
+  const service = {
     async prepare(
       workspaceId: string,
       principal: ChannelPrincipal,
@@ -492,7 +657,7 @@ export function createSocialPosts(options: {
       const input = prepareInputSchema(now()).parse(raw);
       const dependencies = sourcesInputSchema.parse(sources).dependencies;
       const checked = await checkVariants(workspaceId, principal, input.variants);
-      return transaction(workspaceId, async tx => {
+      const prepared = await transaction(workspaceId, async tx => {
         const { sponsor } = await principalIn(tx, principal);
         for (const item of checked)
           await options.channels.authorizeWithin(tx, principal, item.input.channelId, 'publish', {
@@ -532,6 +697,7 @@ export function createSocialPosts(options: {
         await audit(tx, sponsor, id, 'prepare');
         return { post: await view(tx, await loadPost(tx, id)), variants };
       });
+      return prepared.post.currentRevision === 1 ? decideInAuto(workspaceId, principal, prepared) : prepared;
     },
 
     async revise(
@@ -566,7 +732,7 @@ export function createSocialPosts(options: {
           },
       );
       const checked = await checkVariants(workspaceId, principal, next);
-      return transaction(workspaceId, async tx => {
+      const revised = await transaction(workspaceId, async tx => {
         const { sponsor } = await principalIn(tx, principal);
         const post = await loadPost(tx, postId, true);
         if (post.author_membership_id !== sponsor.membershipId) throw new AccessDenied();
@@ -601,6 +767,7 @@ export function createSocialPosts(options: {
         await audit(tx, sponsor, post.id, 'revise');
         return { post: await view(tx, await loadPost(tx, post.id)), variants };
       });
+      return decideInAuto(workspaceId, principal, revised);
     },
 
     async get(workspaceId: string, principal: ChannelPrincipal, postId: string): Promise<Post> {
@@ -618,131 +785,10 @@ export function createSocialPosts(options: {
       });
     },
 
-    async decide(workspaceId: string, principal: string | HumanActor, raw: unknown): Promise<Post> {
-      if (typeof principal === 'object' && (principal as { kind?: unknown }).kind === 'agent') throw new AccessDenied();
-      const input = decisionSubmitSchema.parse(raw);
-      const submitted: DecisionReviewChoice[] = input.reviewChoices ?? [];
-      const batch = batchDigest(input.contentDigest, input.decision === 'approve' ? submitted : null);
-
-      const tiktok = await transaction(workspaceId, async tx => {
-        const { sponsor } = await principalIn(tx, principal);
-        const post = await loadPost(tx, input.postId);
-        const accounts: { variantId: string; accountId: string }[] = [];
-        for (const row of await loadVariants(tx, post.id, post.current_revision)) {
-          const authorized = await options.channels.authorizeWithin(tx, sponsor, row.channel_id, 'publish');
-          if (authorized.channel.platform === 'tiktok')
-            accounts.push({ variantId: row.id, accountId: authorized.account.id });
-        }
-        return accounts;
-      });
-      const tierByVariant = new Map<string, AccessTier>();
-      if (input.decision === 'approve')
-        for (const { variantId, accountId } of tiktok)
-          tierByVariant.set(variantId, (await options.accounts.accessToken(workspaceId, accountId)).app.accessTier);
-
-      const checked = await transaction(workspaceId, async tx => {
-        const { sponsor: actor } = await principalIn(tx, principal);
-        const post = await loadPost(tx, input.postId);
-        const rows = await loadVariants(tx, post.id, post.current_revision);
-        for (const row of rows)
-          await options.channels.authorizeWithin(tx, actor, row.channel_id, 'publish', {
-            channelVersion: row.channel_version,
-          });
-        const revision = await loadRevision(tx, post.id, post.current_revision);
-        if (input.expectedRevision !== post.current_revision || input.contentDigest !== revision.content_digest)
-          throw new SocialError('revision-conflict');
-        const previous = await loadDecision(tx, post.id, revision.number);
-        if (previous) {
-          if (previous.decision !== input.decision || previous.batch_digest !== batch)
-            throw new SocialError('post-conflict');
-          return { actor, post, revision, previous };
-        }
-        if (revision.expires_at.getTime() <= now().getTime()) throw new SocialError('revision-expired');
-        if (input.decision === 'approve') {
-          if (rows.some(row => row.state !== 'awaiting-approval')) throw new SocialError('variant-invalid');
-          if (revision.mcp_derived || revision.private_task_derived) throw new SocialError('source-blocked');
-          try {
-            await requireNoMcpDerived(tx, revision.sources.dependencies);
-          } catch (error) {
-            if (error instanceof AccessDenied) throw new SocialError('source-blocked');
-            throw error;
-          }
-          try {
-            await options.requireSources(tx, actor, revision.sources.dependencies);
-          } catch (error) {
-            if (error instanceof AccessDenied) throw new SocialError('source-unreadable');
-            throw error;
-          }
-          for (const row of rows) await requireBoundMedia(tx, actor, row.content.media);
-          const required = revision.review_choices.filter(entry => entry.required.length);
-          const byVariant = new Map(submitted.map(choice => [choice.variantId, choice]));
-          if (byVariant.size !== submitted.length || submitted.length !== required.length)
-            throw new SocialError('review-choices-invalid');
-          for (const entry of required) {
-            const choice = byVariant.get(entry.variantId);
-            const tier = tierByVariant.get(entry.variantId);
-            if (!choice || !tier || tiktokReviewChoiceIssues(choice.values, tier).length)
-              throw new SocialError('review-choices-invalid');
-          }
-        }
-        return { actor, post, revision, previous: undefined };
-      });
-
-      const { actor, post, revision } = checked;
-      if (!checked.previous) {
-        try {
-          await withMaintenanceTransaction({
-            connectionString: await options.resolveConfirmationCredential(workspaceId),
-            workspaceId,
-            capability: 'confirmation',
-            operation: async tx => {
-              await lockAuthorization(tx);
-              await currentMember(tx, actor);
-              const current = z
-                .object({ current_revision: z.number().int().positive() })
-                .parse(
-                  (
-                    await tx.client.query(
-                      `SELECT current_revision FROM ${qualified(tx.schema, 'tf_social_posts')} WHERE id=$1`,
-                      [post.id],
-                    )
-                  ).rows[0],
-                );
-              if (current.current_revision !== revision.number) throw new SocialError('revision-conflict');
-              if (await loadDecision(tx, post.id, revision.number)) return;
-              await tx.client.query(
-                `INSERT INTO ${qualified(tx.schema, 'tf_social_decisions')}
-                   (id,post_id,revision,content_digest,batch_digest,decision,review_choices,decider_membership_id,sponsor_membership_id)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-                [
-                  randomUUID(),
-                  post.id,
-                  revision.number,
-                  revision.content_digest,
-                  batch,
-                  input.decision,
-                  input.decision === 'approve' ? JSON.stringify(submitted) : null,
-                  actor.membershipId,
-                  sponsorFor(post.origin, actor),
-                ],
-              );
-            },
-          });
-        } catch (error) {
-          if (!uniqueViolation(error)) throw error;
-        }
-      }
-      return transaction(workspaceId, async tx => {
-        const current = await loadPost(tx, post.id, true);
-        const decision = await loadDecision(tx, post.id, revision.number);
-        if (!decision || decision.decision !== input.decision || decision.batch_digest !== batch)
-          throw new SocialError('post-conflict');
-        await applyDecision(tx, post.id, revision.number, decision);
-        if (!checked.previous) await audit(tx, actor, post.id, input.decision);
-        return view(tx, current);
-      });
-    },
+    decide: (workspaceId: string, principal: string | HumanActor, raw: unknown): Promise<Post> =>
+      recordDecision(workspaceId, principal, raw, false),
   };
+  return service;
 }
 export type SocialPosts = ReturnType<typeof createSocialPosts>;
 

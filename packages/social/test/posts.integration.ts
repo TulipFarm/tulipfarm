@@ -101,6 +101,10 @@ let other;
 let teamId;
 
 const table = name => qualified(ws.names.schema, name);
+const askMode = `mode='ask',rule='Ask first',interpretation='Ask before creating rows',actions='{create-row}'`;
+const autoMode = `mode='auto',rule=NULL,interpretation=NULL,actions='{}'`;
+const setMode = (workspace, mode) =>
+  db.platform.query(`UPDATE ${qualified(workspace.names.schema, 'tf_action_review')} SET ${mode} WHERE id=1`);
 const admin = () => ({ userId: ws.userId, membershipId: ws.membershipId });
 
 async function requireSources(tx, actor, sources) {
@@ -108,7 +112,7 @@ async function requireSources(tx, actor, sources) {
   for (const source of await protectedSourceClosure(tx, sources)) await requireProtectedSource(tx, actor, source);
 }
 
-function service({ now, validate } = {}) {
+function service({ now, validate, resolveConfirmationCredential = async () => db.login(ws, 'confirmation') } = {}) {
   const platforms = Object.fromEntries(
     Object.entries(discovered).map(([platform, channels]) => [
       platform,
@@ -134,7 +138,7 @@ function service({ now, validate } = {}) {
     channels,
     adapters: platforms,
     requireSources,
-    resolveConfirmationCredential: async () => db.login(ws, 'confirmation'),
+    resolveConfirmationCredential,
     now,
   });
   const connectAccount = async (input, user) => {
@@ -302,6 +306,7 @@ before(async () => {
 
 beforeEach(async () => {
   ws = await db.create();
+  await setMode(ws, askMode);
   raw = await connect(db.login(ws));
   member = { userId: randomUUID(), membershipId: randomUUID() };
   other = { userId: randomUUID(), membershipId: randomUUID() };
@@ -439,6 +444,87 @@ test('PRODUCT 13: each variant is checked against its channel’s rules before i
     ),
     code('post-conflict'),
   );
+});
+
+test('Auto approves a prepared or edited post for its sponsor and leaves an agent unable to decide', async () => {
+  await setMode(ws, autoMode);
+  const { posts, personal } = service();
+  const profile = await personal('linkedin');
+  const conversationId = await chat();
+  const agent = { kind: 'agent', agentId: await savedAgent(admin()), sponsor: admin().userId };
+
+  const command = prepare(conversationId, [linkedin(profile)]);
+  const { post, variants } = await posts.prepare(ws.id, agent, command, sourcesOf(conversationId));
+  assert.deepEqual(variants[0].errors, []);
+  assert.equal(current(post).decision.decision, 'approve');
+  assert.equal(current(post).decision.deciderMembershipId, null);
+  assert.equal(variantFor(post, profile).state, 'scheduled');
+
+  const repeated = await posts.prepare(ws.id, agent, command, sourcesOf(conversationId));
+  assert.equal(repeated.post.id, post.id);
+  assert.equal(await count('decisions'), 1);
+  await assert.rejects(posts.decide(ws.id, agent, submit(post)), deniedAccess);
+
+  const edited = await posts.revise(ws.id, admin().userId, post.id, {
+    expectedRevision: 1,
+    variants: [linkedin(profile, 'Launching tomorrow')],
+  });
+  assert.equal(edited.post.currentRevision, 2);
+  assert.equal(current(edited.post).decision.decision, 'approve');
+  assert.equal(variantFor(edited.post, profile).state, 'scheduled');
+  assert.equal(await count('decisions'), 2);
+});
+
+test('Auto does not approve an edit when the first request is sent again', async () => {
+  const { posts, personal } = service();
+  const profile = await personal('linkedin');
+  const conversationId = await chat();
+  const command = prepare(conversationId, [linkedin(profile)]);
+  const { post } = await posts.prepare(ws.id, admin().userId, command, sourcesOf(conversationId));
+  await posts.revise(ws.id, admin().userId, post.id, {
+    expectedRevision: 1,
+    variants: [linkedin(profile, 'Launching tomorrow')],
+  });
+  await setMode(ws, autoMode);
+  const repeated = await posts.prepare(ws.id, admin().userId, command, sourcesOf(conversationId));
+  assert.equal(repeated.post.currentRevision, 2);
+  assert.equal(variantFor(repeated.post, profile).state, 'awaiting-approval');
+  assert.equal(await count('decisions'), 0);
+});
+
+test('Auto returns the saved post when its approval step fails', async () => {
+  await setMode(ws, autoMode);
+  const { personal } = service();
+  const { posts } = service({ resolveConfirmationCredential: async () => Promise.reject(new Error('unavailable')) });
+  const profile = await personal('linkedin');
+  const conversationId = await chat();
+  const { post } = await posts.prepare(
+    ws.id,
+    admin().userId,
+    prepare(conversationId, [linkedin(profile)]),
+    sourcesOf(conversationId),
+  );
+  assert.equal(variantFor(post, profile).state, 'awaiting-approval');
+  assert.equal(await count('decisions'), 0);
+});
+
+test('Auto keeps a post waiting when the channel needs a person’s own choices', async () => {
+  await setMode(ws, autoMode);
+  const { posts, personal } = service();
+  const channel = await personal('tiktok');
+  const conversationId = await chat();
+  const clip = await file(admin(), 'video/mp4');
+  const { post } = await posts.prepare(
+    ws.id,
+    admin().userId,
+    prepare(conversationId, [tiktok(channel, [clip])]),
+    sourcesOf(conversationId),
+  );
+  assert.equal(variantFor(post, channel).state, 'awaiting-approval');
+  const choices = [{ variantId: variantFor(post, channel).id, values: tiktokChoices() }];
+  assert.equal(await count('decisions'), 0);
+  const approved = await posts.decide(ws.id, admin().userId, submit(post, 'approve', choices));
+  assert.equal(variantFor(approved, channel).state, 'scheduled');
 });
 
 test('PRODUCT 14: publishing needs a person’s approval of the exact content, even when an agent wrote it', async () => {
