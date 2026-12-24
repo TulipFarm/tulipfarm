@@ -152,6 +152,7 @@ export function AgentEditor({
   suggestedModel?: { id: string; at: number } | null | undefined;
   section?: 'basics' | 'advanced' | 'all' | undefined;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const [draft, setDraft] = useState(() => savedDraft(detail));
   const browsing = draft.tools.includes('browser.act');
   const appliedSuggestion = useRef<number | null>(null);
@@ -357,7 +358,10 @@ export function AgentEditor({
   function submit(): 'invalid' | undefined {
     if (reviewSaved && detail) {
       const next = activationContext();
-      if (next) setReview({ kind: 'activate', input: { ...next, savedRevision: detail.savedRevision } });
+      if (!next) return;
+      const input = { ...next, savedRevision: detail.savedRevision };
+      if (auto) void activation.submit(input);
+      else setReview({ kind: 'activate', input });
       return;
     }
     if (locked) return;
@@ -474,7 +478,7 @@ export function AgentEditor({
     if (combined && detail) {
       const next = activationContext();
       if (!next) return;
-      if (notLive || needsActivationReview(detail.definition, parsed.data)) {
+      if (notLive || (!auto && needsActivationReview(detail.definition, parsed.data))) {
         setReview({ kind: 'save', input, activation: next });
         return;
       }
@@ -663,7 +667,9 @@ export function AgentEditor({
             ? 'This saves only the agent basics, model and instructions. Save changes in Model & tools separately.'
             : section === 'advanced'
               ? 'This saves only changes in Model & tools. Save the agent basics, model and instructions separately.'
-              : 'Saving keeps the agent off until a manager configures access and activates it.'
+              : auto
+                ? 'Saving keeps the agent off until a manager turns it on.'
+                : 'Saving keeps the agent off until a manager configures access and activates it.'
       }
       cancel={
         detail

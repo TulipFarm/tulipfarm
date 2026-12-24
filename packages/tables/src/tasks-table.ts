@@ -43,9 +43,12 @@ export const taskErrorCodeSchema = z.enum([
   'run-state-protected',
   'parent-cycle',
   'assignment-protected',
+  'task-not-shared',
   'tasks-unavailable',
 ]);
 export type TaskErrorCode = z.infer<typeof taskErrorCodeSchema>;
+export const taskNotSharedMessage =
+  'This task is private and the assignee cannot open it. The task owner must share it with them first.';
 export class TaskTableError extends Error {
   readonly code: TaskErrorCode;
   readonly status: 409 | 503;

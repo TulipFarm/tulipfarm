@@ -15,7 +15,7 @@ import {
   type SignedRequestHandle,
 } from '@tulipfarm/apps/store';
 import { TableValidationError } from '@tulipfarm/tables/definition';
-import { TaskTableError } from '@tulipfarm/tables/tasks-table';
+import { taskNotSharedMessage, TaskTableError } from '@tulipfarm/tables/tasks-table';
 import type { createTableService } from '@tulipfarm/tables/service';
 import { log, recordAppKeyCheck } from '@tulipfarm/observability';
 import { busy, createFairSlots } from './app-data-slots.ts';
@@ -193,7 +193,11 @@ export function registerAppData(
         if (live) appRefusals.spend(live.appId);
         return reply.code(403).send({ error: 'denied' });
       }
-      if (error instanceof TaskTableError) return reply.code(error.status).send({ error: error.code });
+      if (error instanceof TaskTableError)
+        return reply.code(error.status).send({
+          error: error.code,
+          ...(error.code === 'task-not-shared' && { message: taskNotSharedMessage }),
+        });
       if (error instanceof TableValidationError)
         return reply.code(422).send({ error: 'invalid-value', fieldId: error.fieldId ?? null, message: error.message });
       if (error instanceof z.ZodError || (typeof error === 'object' && error !== null && 'validation' in error))

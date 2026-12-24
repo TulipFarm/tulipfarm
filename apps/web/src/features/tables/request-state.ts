@@ -4,6 +4,9 @@ export type ReadState<T> =
   | { kind: 'error'; message: string; busy?: true; updating?: 'retrying' | 'stopped' }
   | { kind: 'unavailable'; status: number };
 
+export const taskNotSharedMessage =
+  'Not assigned. This task is private and that person can’t open it. Ask the task owner to share it with them first.';
+
 export class TableRequestError extends Error {
   readonly status: number;
   readonly code: string;

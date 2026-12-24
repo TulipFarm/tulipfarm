@@ -16,6 +16,7 @@ import { Field } from '@tulipfarm/sprout/field';
 import { FormSection } from '@tulipfarm/sprout/form';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Textarea } from '@tulipfarm/sprout/textarea';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { TableRequestError } from '@/features/tables/request-state';
 import {
   useAgentLessons,
@@ -72,6 +73,7 @@ export function AgentLessons({
     <div className="grid gap-6">
       <LessonList api={api} data={read.state.data} refresh={() => void read.refresh()} />
       <Suggestions
+        workspaceId={workspaceId}
         api={api}
         data={read.state.data}
         agentId={agentId}
@@ -234,18 +236,21 @@ function LessonList({ api, data, refresh }: { api: LessonsApi; data: AgentLesson
 }
 
 function Suggestions({
+  workspaceId,
   api,
   data,
   agentId,
   workspaceSlug,
   refresh,
 }: {
+  workspaceId: string;
   api: LessonsApi;
   data: AgentLessonsData;
   agentId: string;
   workspaceSlug: string;
   refresh: () => void;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   if (!data.suggestions.length) return null;
@@ -253,7 +258,7 @@ function Suggestions({
     <FormSection
       title="Suggested changes"
       label="Suggested changes"
-      description="Changes to this agent's instructions, Skills or tools, suggested by its earlier tasks. Nothing changes until you review a draft in chat and approve it."
+      description={`Changes to this agent's instructions, Skills or tools, suggested by its earlier tasks. Nothing changes until you ${auto ? 'open one in chat and send it' : 'review a draft in chat and approve it'}.`}
     >
       <ul aria-label="Suggested changes" className="divide-y divide-border rounded-xl border border-border bg-card">
         {data.suggestions.map(suggestion => (
@@ -277,7 +282,7 @@ function Suggestions({
                   />
                 }
               >
-                Review in chat
+                {auto ? 'Open in chat' : 'Review in chat'}
               </Button>
               <Button
                 variant="ghost"

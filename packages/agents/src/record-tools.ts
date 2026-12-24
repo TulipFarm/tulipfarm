@@ -207,7 +207,11 @@ export function batchRecordIds(callId: string, count: number) {
     return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
   });
 }
-export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: object) {
+export function createAgentRecordTools(
+  runtime: AgentStorage,
+  taskCapability?: object,
+  options: { shareExistingTasks?: boolean } = {},
+) {
   async function run<T>(
     workspaceId: string,
     principal: string | Actor,
@@ -248,6 +252,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
     createTableService(
       local(tx),
       {
+        ...options,
         readableFiles: readableRecordFiles,
         admitMutation: async (transaction, actor) => {
           switch (actor.kind) {
@@ -879,7 +884,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         await tx.client.query('SAVEPOINT tf_row_update_batch');
         try {
           const records = [];
-          const bound = createAgentRecordTools(local(tx));
+          const bound = createAgentRecordTools(local(tx), undefined, options);
           for (const row of batch.rows)
             records.push(
               await bound.updateRecord(

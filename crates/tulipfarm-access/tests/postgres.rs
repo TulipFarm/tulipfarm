@@ -6,7 +6,7 @@ use tokio_postgres::{NoTls, Transaction};
 use tulipfarm_access::{
     AccessError, AgentPermission, DomainError, EffectiveCapabilities, ErrorClass, HumanActor,
     TablePermission, can_access_table, effective_capabilities, require_agent_grant,
-    require_table_creation, require_table_permission,
+    require_table_creation, require_table_permission, table_access,
 };
 use tulipfarm_workspace_storage::{escape_identifier, qualified};
 use uuid::Uuid;
@@ -408,6 +408,18 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
     ] {
         let resolved = effective_capabilities(&tx, &schema, &actor(id)).await?;
         assert_eq!(resolved, expected, "actor {id}");
+        let tables = [20, 21, 22, 99].map(Uuid::from_u128);
+        let access = table_access(&tx, &schema, &actor(id), &tables).await?;
+        assert_eq!(access.len(), 3);
+        for table in &tables[..3] {
+            assert_eq!(
+                access[table].permissions,
+                expected.assets.get(table).cloned().unwrap_or_default(),
+                "actor {id} on {table}"
+            );
+            assert_eq!(access[table].target_revision, "initial");
+            assert_eq!(access[table].applied_revision, None);
+        }
         for (asset, permission, name) in [
             (20, RowRead, "table.row.read"),
             (20, RowCreate, "table.row.create"),
@@ -475,6 +487,10 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
             Err(AccessError::Denied)
         ));
         assert!(matches!(
+            table_access(&tx, &schema, &denied, &[Uuid::from_u128(20)]).await,
+            Err(AccessError::Denied)
+        ));
+        assert!(matches!(
             require_table_creation(&tx, &schema, &denied, Uuid::from_u128(16)).await,
             Err(AccessError::Denied)
         ));
@@ -514,6 +530,10 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
             can_access_table(&tx, &schema, &member, Uuid::from_u128(asset), permission).await?,
             expected
         );
+    }
+    let access = table_access(&tx, &schema, &member, &[20, 21].map(Uuid::from_u128)).await?;
+    for table in [20, 21].map(Uuid::from_u128) {
+        assert_eq!(access[&table].permissions, capabilities.assets[&table]);
     }
     tx.batch_execute(&format!("DROP TABLE {system}")).await?;
     tx.execute(

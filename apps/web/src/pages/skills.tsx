@@ -27,6 +27,7 @@ import type { ReadState } from '@/features/tables/request-state';
 import { skillApi, type SkillCommand, type SkillDetail, type SkillListView } from '@/features/skills/api';
 import { SkillLifecycle } from '@/features/skills/lifecycle';
 import { useCatalogNavigation } from '@/lib/use-catalog-navigation';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { SkillSharing } from '@/features/skills/sharing';
 import { ImportSkillForm } from '@/features/skills/import-flow';
 import { SkillPackageDetails } from '@/features/skills/package-details';
@@ -99,6 +100,7 @@ const skillStatus = {
 
 export function SkillsPage() {
   const { workspace, user } = workspaceRoute.useRouteContext();
+  const { auto } = useAutoReview(workspace.id);
   const navigate = useNavigate();
   const api = useSkillApi(workspace.id);
   const key = catalogKey(user.id, workspace.id);
@@ -216,7 +218,11 @@ export function SkillsPage() {
                       </DataListCell>
                       <DataListSecondary>{skill.source}</DataListSecondary>
                       <DataListCell>
-                        <Badge variant={skillStatus[skill.status].variant}>{skillStatus[skill.status].label}</Badge>
+                        <Badge variant={skillStatus[skill.status].variant}>
+                          {auto && skill.status === 'needs-review'
+                            ? 'Saved version not enabled'
+                            : skillStatus[skill.status].label}
+                        </Badge>
                       </DataListCell>
                     </DataListRow>
                   ))}
@@ -257,7 +263,7 @@ export function SkillsPage() {
                   heading="h3"
                   icon={BookOpenIcon}
                   title="No workspace skills yet"
-                  description="Import a skill, or ask chat to make one for a task you repeat. Review it once to save and enable it privately."
+                  description={`Import a skill, or ask chat to make one for a task you repeat.${auto ? '' : ' Review it once to save and enable it privately.'}`}
                   sample={<SkillsSample />}
                 />
               )}
@@ -354,17 +360,20 @@ function SkillContent({
   deleted: () => void;
 }) {
   const { workspaceSlug } = workspaceRoute.useParams();
+  const { workspace } = workspaceRoute.useRouteContext();
+  const { auto } = useAutoReview(workspace.id);
   const [message, setMessage] = useState('');
   const write = useTableWrite(
     (command: SkillCommand) => api.send(id, command),
     receipt => {
-      setMessage(receipt.enabled ? 'Reviewed skill enabled.' : 'Skill disabled.');
+      setMessage(receipt.enabled ? (auto ? 'Skill enabled.' : 'Reviewed skill enabled.') : 'Skill disabled.');
       void refresh();
     },
   );
   const busy = write.state.kind === 'sending' || write.state.kind === 'uncertain';
   const management = detail.management;
   const archived = detail.lifecycle === 'archived';
+  const savedIsActive = management?.savedRevision === management?.activeRevision;
   const banner = archived && (
     <Alert role="note">
       <AlertDescription>
@@ -455,7 +464,11 @@ function SkillContent({
           />
         </Disclosure>
       )}
-      {archived && <p className="text-sm text-muted-foreground">Restore this skill to edit or review it.</p>}
+      {archived && (
+        <p className="text-sm text-muted-foreground">
+          Restore this skill to edit {auto ? 'or enable' : 'or review'} it.
+        </p>
+      )}
       {message && <p role="status">{message}</p>}
       <WriteFeedback
         state={write.state}
@@ -463,26 +476,29 @@ function SkillContent({
         retry={command => void write.submit(command)}
       />
       {management && (
-        <section aria-label="Skill review" className="space-y-3 border-t pt-6">
-          <h2 className="text-lg font-medium">Review and availability</h2>
+        <section aria-label={auto ? 'Skill availability' : 'Skill review'} className="space-y-3 border-t pt-6">
+          <h2 className="text-lg font-medium">{auto ? 'Availability' : 'Review and availability'}</h2>
           <p>
             {management.enabled
-              ? management.savedRevision === management.activeRevision
-                ? 'The saved procedure is reviewed and enabled.'
-                : 'An earlier reviewed procedure is enabled. This draft is not active.'
+              ? savedIsActive
+                ? `The saved procedure is ${auto ? '' : 'reviewed and '}enabled.`
+                : auto
+                  ? 'An earlier version is enabled. The saved version is not in use.'
+                  : 'An earlier reviewed procedure is enabled. This draft is not active.'
               : 'This skill is not enabled.'}
           </p>
-          {management.savedRevision !== management.activeRevision && (
+          {!savedIsActive && (
             <section aria-label="Procedure comparison" className="grid min-w-0 gap-4 sm:grid-cols-2">
               <div className="min-w-0 space-y-2">
-                <h3 className="font-medium">Previously reviewed procedure</h3>
-                <p>{detail.reviewedDefinition?.name ?? 'No reviewed revision'}</p>
+                <h3 className="font-medium">{auto ? 'Earlier version' : 'Previously reviewed procedure'}</h3>
+                <p>{detail.reviewedDefinition?.name ?? (auto ? 'None' : 'No reviewed revision')}</p>
                 <p className="whitespace-pre-wrap break-words">
-                  {detail.reviewedDefinition?.instructions ?? 'This is the first review.'}
+                  {detail.reviewedDefinition?.instructions ??
+                    (auto ? 'No version has been enabled yet.' : 'This is the first review.')}
                 </p>
               </div>
               <div className="min-w-0 space-y-2">
-                <h3 className="font-medium">Saved procedure to review</h3>
+                <h3 className="font-medium">{auto ? 'Saved version' : 'Saved procedure to review'}</h3>
                 <p>{detail.definition.name}</p>
                 <p className="whitespace-pre-wrap break-words">{detail.definition.instructions}</p>
               </div>
@@ -491,37 +507,38 @@ function SkillContent({
           <Disclosure title="Version details">
             <dl className="space-y-3 text-sm">
               <div aria-label="Saved draft revision">
-                <dt className="font-medium">Saved draft fingerprint</dt>
+                <dt className="font-medium">{auto ? 'Saved version fingerprint' : 'Saved draft fingerprint'}</dt>
                 <dd className="break-all font-mono">{management.savedRevision}</dd>
               </div>
               <div aria-label="Reviewed revision">
-                <dt className="font-medium">Reviewed version fingerprint</dt>
-                <dd className="break-all font-mono">{management.activeRevision ?? 'Not reviewed'}</dd>
+                <dt className="font-medium">{auto ? 'Enabled version fingerprint' : 'Reviewed version fingerprint'}</dt>
+                <dd className="break-all font-mono">{management.activeRevision ?? (auto ? 'None' : 'Not reviewed')}</dd>
               </div>
             </dl>
           </Disclosure>
           <p className="max-w-prose text-sm text-muted-foreground">
-            Reviewing approves this saved version for people with use access. It doesn't activate an agent or share the
-            skill. Existing agents keep the version they use, and disabling blocks every version.
+            {auto ? 'Enabling makes this version available to' : 'Reviewing approves this saved version for'} people
+            with use access. It doesn't activate an agent or share the skill. Existing agents keep the version they use,
+            and disabling blocks every version.
           </p>
           {detail.canReview ? (
             <>
               <div className="flex flex-wrap gap-2">
-                <Button
-                  disabled={
-                    busy || archived || (management.enabled && management.savedRevision === management.activeRevision)
-                  }
-                  onClick={() =>
-                    void write.submit({
-                      kind: 'review',
-                      requestId: crypto.randomUUID(),
-                      expectedVersion: management.version,
-                      revision: management.savedRevision,
-                    })
-                  }
-                >
-                  Review and enable
-                </Button>
+                {!(auto && savedIsActive) && (
+                  <Button
+                    disabled={busy || archived || (management.enabled && savedIsActive)}
+                    onClick={() =>
+                      void write.submit({
+                        kind: 'review',
+                        requestId: crypto.randomUUID(),
+                        expectedVersion: management.version,
+                        revision: management.savedRevision,
+                      })
+                    }
+                  >
+                    {auto ? 'Enable saved version' : 'Review and enable'}
+                  </Button>
+                )}
                 {management.activeRevision && (
                   <Button
                     variant="outline"
@@ -535,13 +552,19 @@ function SkillContent({
                       })
                     }
                   >
-                    {management.enabled ? 'Disable skill' : 'Enable reviewed skill'}
+                    {management.enabled
+                      ? 'Disable skill'
+                      : !auto
+                        ? 'Enable reviewed skill'
+                        : savedIsActive
+                          ? 'Enable skill'
+                          : 'Enable earlier version'}
                   </Button>
                 )}
               </div>
             </>
           ) : (
-            <p>A skill manager must review and enable this draft.</p>
+            <p>A skill manager must {auto ? 'enable this version' : 'review and enable this draft'}.</p>
           )}
         </section>
       )}

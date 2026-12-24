@@ -1,14 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
-use tokio_postgres::Transaction;
+use tokio_postgres::{Transaction, types::Type};
 use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
 
-use crate::{
-    AccessError, HumanActor, LockMode, Member, current_member, lock_authorization,
-    relation_installed,
-};
+use crate::{AccessError, HumanActor, LockMode, Member, current_member, lock_authorization};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum TablePermission {
@@ -202,13 +199,22 @@ async fn member_grants_sql(tx: &Transaction<'_>, schema: &str) -> Result<String,
         qualified(schema, "tf_grants"),
         qualified(schema, "tf_member_teams"),
     );
-    if relation_installed(tx, schema, "tf_table_person_grants").await? {
+    let installed = tx
+        .query_typed_one(
+            "SELECT to_regclass($1) IS NOT NULL, to_regclass($2) IS NOT NULL",
+            &[
+                (&qualified(schema, "tf_table_person_grants"), Type::TEXT),
+                (&qualified(schema, "tf_system_tables"), Type::TEXT),
+            ],
+        )
+        .await?;
+    if installed.try_get(0)? {
         sql.push_str(&format!(
             " UNION ALL SELECT asset_id, permission FROM {} WHERE membership_id = $1",
             qualified(schema, "tf_table_person_grants"),
         ));
     }
-    if relation_installed(tx, schema, "tf_system_tables").await? {
+    if installed.try_get(1)? {
         sql.push_str(&format!(
             " UNION ALL SELECT s.table_id, p.permission FROM {} s \
              CROSS JOIN (VALUES ('table.row.read'), ('table.row.create'), \
@@ -218,6 +224,80 @@ async fn member_grants_sql(tx: &Transaction<'_>, schema: &str) -> Result<String,
         ));
     }
     Ok(sql)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableAccess {
+    pub applied_revision: Option<String>,
+    pub target_revision: String,
+    pub permissions: BTreeSet<TablePermission>,
+}
+
+pub async fn table_access(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    table_ids: &[Uuid],
+) -> Result<HashMap<Uuid, TableAccess>, AccessError> {
+    lock_authorization(tx, schema, LockMode::Read, true).await?;
+    let grants_sql = member_grants_sql(tx, schema).await?;
+    let rows = tx
+        .query_typed(
+            &format!(
+                "WITH grants AS MATERIALIZED ({grants_sql}) \
+                 SELECT m.id AS membership_id, m.user_id, m.role, c.id AS table_id, \
+                    c.owning_team_id, c.applied_revision, c.target_revision, \
+                    ARRAY(SELECT DISTINCT g.permission FROM grants g \
+                          WHERE g.asset_id IN (c.id, c.owning_team_id)) AS permissions \
+                 FROM {} m LEFT JOIN {} c ON c.id = ANY($3) \
+                 WHERE m.id = $1 AND m.user_id = $2 AND m.removed_at IS NULL",
+                qualified(schema, "tf_memberships"),
+                qualified(schema, "tf_table_catalog"),
+            ),
+            &[
+                (&actor.membership_id, Type::UUID),
+                (&actor.user_id, Type::TEXT),
+                (&table_ids, Type::UUID_ARRAY),
+            ],
+        )
+        .await?;
+    if rows.is_empty() {
+        return Err(AccessError::Denied);
+    }
+    let mut access = HashMap::new();
+    for row in rows {
+        let Some(id) = row.try_get::<_, Option<Uuid>>("table_id")? else {
+            continue;
+        };
+        let member = Member {
+            id: row.try_get("membership_id")?,
+            user_id: row.try_get("user_id")?,
+            role: row.try_get("role")?,
+        };
+        let table = TableAsset {
+            id,
+            owning_team_id: row.try_get("owning_team_id")?,
+        };
+        let grants: Vec<_> = row
+            .try_get::<_, Vec<&str>>("permissions")?
+            .into_iter()
+            .filter_map(TablePermission::parse)
+            .map(|permission| AssetGrant {
+                asset_id: id,
+                permission,
+            })
+            .collect();
+        let mut resolved = resolve_member_capabilities(&member, &[], &[table], &grants);
+        access.insert(
+            id,
+            TableAccess {
+                applied_revision: row.try_get("applied_revision")?,
+                target_revision: row.try_get("target_revision")?,
+                permissions: resolved.assets.remove(&id).unwrap_or_default(),
+            },
+        );
+    }
+    Ok(access)
 }
 
 pub(crate) async fn can_access_table_permission(

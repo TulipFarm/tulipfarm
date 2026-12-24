@@ -50,6 +50,9 @@ after(async () => {
 
 async function approvedPost(fake) {
   const ws = await db.create();
+  await db.platform.query(
+    `UPDATE ${qualified(ws.names.schema, 'tf_action_review')} SET mode='ask',rule='Ask first',interpretation='Ask before creating rows',actions='{create-row}' WHERE id=1`,
+  );
   const adapters = { linkedin: fake };
   const accounts = createSocialAccounts({
     runtime,

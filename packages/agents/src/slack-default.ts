@@ -946,7 +946,7 @@ export function createSlackDefault(
     value: z.infer<typeof slackRowDraftValueSchema>,
     decision: 'save' | 'dismiss',
     clicker: { appId: string; teamId: string; slackUserId: string },
-  ): Promise<'created' | 'updated' | 'deleted' | 'commented' | 'dismissed' | 'stale' | 'decided'> {
+  ): Promise<'created' | 'updated' | 'deleted' | 'commented' | 'dismissed' | 'stale' | 'decided' | 'not-shared'> {
     const userId = await transaction(value.workspaceId, 'write', async tx => {
       const owner = z
         .object({ user_id: z.string(), membership_id: z.uuid() })
@@ -982,6 +982,7 @@ export function createSlackDefault(
       if (!(error instanceof AgentError)) throw error;
       if (error.code === 'idempotency-conflict') return 'decided';
       if (error.code === 'draft-stale' || error.code === 'draft-conflict') return 'stale';
+      if (error.code === 'task-not-shared') return 'not-shared';
       throw error;
     }
   }
