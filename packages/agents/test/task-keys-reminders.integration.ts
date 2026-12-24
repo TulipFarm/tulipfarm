@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { addTasksField } from './tasks-field-fixture.ts';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { AccessDenied } from '@tulipfarm/access';
@@ -599,6 +600,22 @@ test('an agent run cannot share a private task by assigning it', { timeout: 9000
     assert.equal(status, 'failed');
     assert.equal(result.error, 'task-not-shared');
   });
+});
+
+test('an agent run records why a task with a reminder was not created', { timeout: 60000 }, async t => {
+  const h = await harness(t);
+  const { runner, callIn, start } = await agentRuns(h, ['tasks.create']);
+  const fieldId = await addTasksField(h.db.platform, h.workspace.names.schema, h.tableId, true);
+  const { status, result } = await callIn(await start(), 0, {
+    tool: 'tasks.create',
+    title: 'Pay the bill',
+    assignee: `member:${runner.membershipId}`,
+    reminder: { schedule: { kind: 'daily', time: '09:00' }, timeZone: 'UTC' },
+  });
+  assert.equal(status, 'completed');
+  assert.equal(result.error, 'invalid-values');
+  assert.equal(result.fieldId, fieldId);
+  assert.equal(result.reminder.error, 'reminder-not-set');
 });
 
 test('an agent run records what every tasks tool returns', { timeout: 90000 }, async t => {

@@ -2046,7 +2046,7 @@ export function createAgentExecutor(options: Options) {
                   const previous = frameworkCallSchema.parse(row.call);
                   sources.push(
                     ...sourceDependenciesSchema.parse(row.sources ?? []),
-                    ...(await resultSources(tx, previous, row.result)),
+                    ...(await resultSources(tx, previous, row.result, undefined, ids.runId)),
                   );
                 }
                 return sourceDependenciesSchema.parse(sources);
