@@ -27,6 +27,7 @@ import { requireHumanRun } from './internal-privacy.ts';
 import { requireExternalRun, type ExternalRunGuard } from './external-run.ts';
 import { resolveProcedures, resolveRunProcedures } from './workspace-skills.ts';
 import { requirePersonalDefinitionSources } from './personal-definition-sources.ts';
+import { ownerStartedRun, ownerStartedTask } from './owner-started.ts';
 import { isMcpCall } from './mcp-contracts.ts';
 import {
   requireAgentGrant,
@@ -250,7 +251,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
         ).rowCount
       )
         throw new AccessDenied();
-      await resolveDefinitionProcedures(transaction, value.agentId, value.revision);
+      await resolveDefinitionProcedures(transaction, value.agentId, value.revision, actor, { requireUse: false });
       await verifyTeamGitHubDefaults(transaction, actor, value.agentId, value.revision);
       await verifyGoogleDefaults(transaction, actor, value.agentId, value.revision);
       const id = value.requestId ?? randomUUID();
@@ -536,7 +537,9 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
       );
       const reactivated = !!active && canonicalJson(active.scope) !== canonicalJson(value.scope);
       if (active && reactivated) {
-        await resolveDefinitionProcedures(transaction, value.agentId, active.definition_revision);
+        await resolveDefinitionProcedures(transaction, value.agentId, active.definition_revision, actor, {
+          requireUse: false,
+        });
         const attributed = supportsActivationActor(transaction);
         await transaction.client.query(
           `INSERT INTO ${relation(transaction, 'tf_agent_activations')} (id, agent_id, definition_revision, scope${attributed ? ',activated_by_membership_id' : ''}) VALUES ($1, $2, $3, $4${attributed ? ',$5' : ''})`,
@@ -615,7 +618,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
     });
   }
 
-  async function liveActivation(transaction: AgentTransaction, id: string, actor?: HumanActor) {
+  async function liveActivation(transaction: AgentTransaction, id: string, actor: HumanActor, ownerStarted: boolean) {
     const rows = await transaction.client.query(
       `SELECT a.id, a.agent_id, a.definition_revision FROM ${relation(transaction, 'tf_agent_activations')} a JOIN ${relation(transaction, 'tf_agents')} g ON g.id = a.agent_id WHERE a.id = $1 AND a.revoked_at IS NULL AND g.enabled`,
       [id],
@@ -631,7 +634,9 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
       ).rowCount
     )
       throw new AccessDenied();
-    await resolveDefinitionProcedures(transaction, activation.agent_id, activation.definition_revision, actor);
+    await resolveDefinitionProcedures(transaction, activation.agent_id, activation.definition_revision, actor, {
+      ownerStarted,
+    });
     return activation;
   }
 
@@ -639,9 +644,14 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
     transaction: AgentTransaction,
     agentId: string,
     revision: string,
-    actor?: HumanActor,
+    actor: HumanActor,
+    { ownerStarted = true, requireUse = true }: { ownerStarted?: boolean; requireUse?: boolean } = {},
   ) {
-    await requirePersonalDefinitionSources(transaction, [{ kind: 'agent-definition', agentId, revision }]);
+    await requirePersonalDefinitionSources(
+      transaction,
+      [{ kind: 'agent-definition', agentId, revision }],
+      ownerStarted ? actor : undefined,
+    );
     const row = (
       await transaction.client.query(
         `SELECT definition FROM ${relation(transaction, 'tf_agent_definitions')} WHERE agent_id=$1 AND revision=$2`,
@@ -649,7 +659,10 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
       )
     ).rows[0];
     if (!row) throw new AccessDenied();
-    return resolveProcedures(transaction, agentDefinitionSchema.parse(row.definition).skills, actor);
+    return resolveProcedures(transaction, agentDefinitionSchema.parse(row.definition).skills, actor, {
+      ownMemory: ownerStarted,
+      requireUse,
+    });
   }
 
   async function startDelegatedRun(
@@ -666,6 +679,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
         transaction,
         task ? value.activationId : await resolveActivationId(transaction, value.activationId),
         actor,
+        task ? await ownerStartedTask(transaction, actor, task.id) : true,
       );
       if (task) await requireTaskInvocation(transaction, actor, activation.agent_id);
       else await requireAgentGrant(transaction, actor, activation.agent_id, 'invoke');
@@ -739,7 +753,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
       const run = await loadRun(transaction, value.runId);
       await requireAgentRunHistory(transaction, actor, run.id);
       if (run.task_id) await requireTaskInvocation(transaction, actor, run.agent_id);
-      await liveActivation(transaction, run.activation_id, actor);
+      await liveActivation(transaction, run.activation_id, actor, await ownerStartedRun(transaction, actor, run.id));
       const procedures = await resolveRunProcedures(transaction, run.id);
       const definition = agentDefinitionSchema.parse(
         (

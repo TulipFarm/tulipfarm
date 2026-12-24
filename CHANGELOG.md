@@ -167,6 +167,8 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Bud's reply after handing a task to an agent no longer shows as hidden. It is
+  hidden only when you can no longer use an app or source that the task used.
 - Local and self-hosted Postgres no longer restarts and drops every connection
   when Docker kills a slow health check. Both Compose files now run Postgres
   under an init process and with room for more locks, because creating one
@@ -176,6 +178,17 @@ One version identifies all apps and images of a release.
   an Inbox notice however the task is created: by Bud, as a subtask, in the
   table view or through the API. Before, only the New task form did this. Other
   people still can't see the task, and a private chat behind it stays private.
+- An agent or skill that Bud writes using your own memory or your own connected
+  GitHub account can now be approved, turned on and used by you. Before, saving
+  it worked but approval failed with "Resource not found". It runs only in chats
+  and tasks you start yourself, and stops if you lose access to the GitHub
+  content or delete the chat it was made in. Other members, Slack and automatic
+  runs still can't use it.
+- Handing a task to an agent from your own private chat no longer fails because the
+  agent can't open a table whose name the chat only listed. Reading a table's
+  rows, or a table Bud looked up in the chat, still needs the agent to have access.
+- Bud is less likely to look at your GitHub account when you only ask for an agent
+  or skill that will use GitHub later.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries

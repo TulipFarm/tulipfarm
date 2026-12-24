@@ -374,6 +374,7 @@ jobs:
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/compaction-model.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coding-credits.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/github-reads.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/own-source-agents.integration.ts
           ) & pids+=($!)
           (
             set -euo pipefail
