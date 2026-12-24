@@ -126,6 +126,8 @@ const runErrors: Record<string, string> = {
   'transform-input-invalid': 'The workflow couldn’t prepare the data. Check for missing or invalid input values.',
   'table-input-invalid':
     'A table step received missing or invalid input. Check the input fields and their types in Input JSON, then run the workflow again.',
+  'table-task-not-shared':
+    'Task not assigned: it is private and that person can’t open it. Ask the task owner to share it with them, then run the workflow again.',
   'missing-value':
     'A value needed by a step is missing. Fill in the run input, or correct the step mapping, then run the workflow again.',
   'wait-until-invalid':

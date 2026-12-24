@@ -893,7 +893,10 @@ export function createConversationExecutor(
           sources = [];
         }
         const used = replied ? source.invoked : null;
-        if (used && (chat.project_id || !(await skills?.resolve(tx, chat.requester, used)))) {
+        if (
+          used &&
+          (chat.project_id || !(await skills?.resolve(tx, chat.requester, used, !chat.slack && !chat.context)))
+        ) {
           await skillUnavailable(tx, fence);
           return 'stale';
         }
