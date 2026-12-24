@@ -1146,12 +1146,18 @@ function madeFiles(f: Awaited<ReturnType<typeof setup>>) {
     content: string,
     { parentId = null, mediaType = 'text/plain' }: { parentId?: string | null; mediaType?: string } = {},
   ) => f.files.createDerived(w.id, w.userId, id, { name, parentId, mediaType }, Buffer.from(content));
-  async function skill(chat: Chat, official: boolean) {
+  async function skill(chat: Chat, official: boolean, path?: string) {
     const callId = randomUUID();
     const id = skillFileId(callId, 'out/report.txt');
     await derived(id, 'report.txt', chat.id);
     if (!official) await f.insertUnlinked('tf_file_skill_sources', { file_id: id, invocation_id: callId, sources: [] });
-    await record(chat, 'skills.execute', {}, { status: 'completed', files: [{ id, name: 'report.txt' }] }, { callId });
+    await record(
+      chat,
+      'skills.execute',
+      {},
+      { status: 'completed', files: [{ id, name: 'report.txt', path }] },
+      { callId },
+    );
     return id;
   }
   const generation = (chatId: string, row: Record<string, unknown> = {}) =>
@@ -1254,7 +1260,16 @@ function madeFiles(f: Awaited<ReturnType<typeof setup>>) {
     'browser.signIn': chat => program(chat, 'browser.signIn', 'invoice.pdf'),
     'coding.run diff': diff,
     'workspace skill': chat => skill(chat, false),
-    'official skill': chat => skill(chat, true),
+    'official skill': chat => skill(chat, true, 'out/report.txt'),
+    'official skill checked again later': async chat => {
+      const invocationId = randomUUID();
+      const id = skillFileId(invocationId, 'out/report.txt');
+      await record(chat, 'skills.execute', {}, { status: 'pending', files: [] }, { callId: invocationId });
+      await derived(id, 'report.txt', chat.id);
+      const files = [{ id, name: 'report.txt', path: 'out/report.txt' }];
+      await record(chat, 'skills.execute', { invocationId }, { status: 'completed', files });
+      return id;
+    },
     'images.generate': chat => image(chat),
     'plan PDF': async chat => (await plan(chat)).fileId,
   };
@@ -1278,6 +1293,7 @@ function madeFiles(f: Awaited<ReturnType<typeof setup>>) {
     codingRun,
     derived,
     generation,
+    skill,
     image,
     plan,
     sweep,
@@ -1410,6 +1426,7 @@ test('a made file is kept when its folder, its plan or its origin leaves any dou
         return id;
       },
     ],
+    'an official skill output saved before its path was recorded': [true, chat => made.skill(chat, true)],
     'an image sent to Slack': [true, chat => made.image(chat, { slack_action_id: randomUUID() })],
     'an image no answer names': [
       true,
@@ -1544,11 +1561,43 @@ test('a file that a tool result only names is never erased with the chat', async
     const [file] = await f.query(`SELECT name,parent_id FROM ${f.table('tf_files')} WHERE id=$1`, [fileId]);
     const named = { id: fileId, name: file.name, parentId: file.parent_id, path: `outputs/${file.name}` };
     const call = { folderId: file.parent_id ?? undefined };
-    const at = new Date();
     for (const tool of ['files.create', 'execution.run', 'browser.act', 'skills.execute', 'images.generate'])
-      await made.record(chat, tool, call, { file: named, files: [named], images: [{ file: named }] }, { at });
+      await made.record(chat, tool, call, { file: named, files: [named], images: [{ file: named }] });
     await made.codingRun(chat, randomUUID(), named);
     cases.push({ name: `made in another chat by ${name}`, chat: chat.id, fileId });
+  }
+  const other = async (name: string) => {
+    const id = skillFileId(randomUUID(), `out/${name}`);
+    await made.derived(id, name, id);
+    return id;
+  };
+  const after: Record<string, (chat: Chat) => Promise<string>> = {
+    'an official skill result': async chat => {
+      const id = await other('report.txt');
+      await made.record(chat, 'skills.execute', {}, { files: [{ id, name: 'report.txt' }] });
+      return id;
+    },
+    'an official skill result with a path': async chat => {
+      const id = await other('report.txt');
+      await made.record(chat, 'skills.execute', {}, { files: [{ id, name: 'report.txt', path: 'out/report.txt' }] });
+      return id;
+    },
+    'a skill result fetched again from another chat': async chat => {
+      const invocationId = randomUUID();
+      const id = skillFileId(invocationId, 'out/report.txt');
+      await made.derived(id, 'report.txt', id);
+      await made.record(
+        chat,
+        'skills.execute',
+        { invocationId },
+        { files: [{ id, name: 'report.txt', path: 'out/report.txt' }] },
+      );
+      return id;
+    },
+  };
+  for (const [name, make] of Object.entries(after)) {
+    const chat = await made.start();
+    cases.push({ name: `made after the call and named by ${name}`, chat: chat.id, fileId: await make(chat) });
   }
   await made.sweep(cases.map(item => item.chat));
   const left = new Set((await f.query(`SELECT id FROM ${f.table('tf_files')}`)).map(row => row.id));

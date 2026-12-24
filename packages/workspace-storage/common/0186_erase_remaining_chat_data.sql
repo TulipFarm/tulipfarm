@@ -150,6 +150,12 @@ CREATE TRIGGER tf_slack_change_without_erased_text BEFORE INSERT ON {{schema}}.t
 FOR EACH ROW WHEN (NEW.message IS NOT NULL)
 EXECUTE FUNCTION {{schema}}.tf_slack_change_without_erased_text();
 
+CREATE FUNCTION {{schema}}.tf_uuid_or_null(value text) RETURNS uuid
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
+  SELECT CASE WHEN value ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN value::uuid END;
+$$;
+REVOKE ALL ON FUNCTION {{schema}}.tf_uuid_or_null(text) FROM PUBLIC;
+
 -- The server names a file it makes for a tool call with a hash of that call, so the ID proves which call made it.
 CREATE FUNCTION {{schema}}.tf_made_file_id(VARIADIC parts text[]) RETURNS uuid
 LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
@@ -173,8 +179,9 @@ REVOKE ALL ON FUNCTION {{schema}}.tf_in_shared_folder(uuid) FROM PUBLIC;
 CREATE FUNCTION {{schema}}.tf_conversation_made_files(target uuid) RETURNS SETOF uuid
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
   WITH made AS MATERIALIZED (
-    SELECT c.id AS call_id, c.turn_id, c.tool, c.created_at, s.call, file.value AS file, m.membership_id AS asker,
-      CASE WHEN file.value->>'id' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (file.value->>'id')::uuid END AS id
+    SELECT c.id AS call_id, c.turn_id, c.tool, s.call, file.value AS file, m.membership_id AS asker,
+      {{schema}}.tf_uuid_or_null(COALESCE(s.call->>'invocationId', c.id::text)) AS invocation_id,
+      {{schema}}.tf_uuid_or_null(file.value->>'id') AS id
     FROM {{schema}}.tf_conversation_tool_calls c
     JOIN {{schema}}.tf_conversation_execution_steps s ON s.call_id = c.id
     JOIN {{schema}}.tf_conversation_turns t ON t.id = c.turn_id
@@ -192,9 +199,13 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
       WHEN 'files.create' THEN f.id = {{schema}}.tf_made_file_id('files.create', made.turn_id::text, made.call->>'name',
         made.call->>'format', made.call->>'folderId', made.call->>'content')
       WHEN 'execution.run' THEN f.id = {{schema}}.tf_made_file_id('program-output-v1', made.call_id::text, made.file->>'path')
-      WHEN 'skills.execute' THEN f.creator_membership_id = made.asker AND CASE WHEN k.file_id IS NOT NULL
-        THEN k.invocation_id::text = COALESCE(made.call->>'invocationId', made.call_id::text)
-        ELSE f.id::text ~ '^.{14}8.{4}8' AND f.created_at >= made.created_at END
+      -- A call can fetch the result of an earlier one, which must also be a call of this chat.
+      WHEN 'skills.execute' THEN f.creator_membership_id = made.asker
+        AND EXISTS (SELECT 1 FROM {{schema}}.tf_conversation_tool_calls started WHERE started.id = made.invocation_id
+          AND started.conversation_id = target AND started.tool = 'skills.execute')
+        AND CASE WHEN k.file_id IS NOT NULL THEN k.invocation_id = made.invocation_id
+          ELSE f.id = overlay({{schema}}.tf_made_file_id('skill-output-v1', made.invocation_id::text,
+            made.file->>'path')::text PLACING '8' FROM 20 FOR 1)::uuid END
       WHEN 'images.generate' THEN EXISTS (SELECT 1 FROM {{schema}}.tf_image_generations g WHERE g.id = f.id
         AND g.origin_kind = 'turn' AND g.origin_id = made.turn_id AND g.conversation_id = target AND g.state = 'saved'
         AND g.creator_membership_id = f.creator_membership_id AND g.slack_action_id IS NULL)
@@ -204,8 +215,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
     END
   UNION
   SELECT f.id FROM {{schema}}.tf_coding_runs r JOIN {{schema}}.tf_files f
-    ON f.id = CASE WHEN r.result#>>'{diffFile,id}' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-      THEN (r.result#>>'{diffFile,id}')::uuid END
+    ON f.id = {{schema}}.tf_uuid_or_null(r.result#>>'{diffFile,id}')
   WHERE r.conversation_id = target AND f.creator_membership_id = r.membership_id AND f.created_at >= r.started_at
     AND f.parent_id IS NULL AND f.name = regexp_replace(r.repository, '/', '-') || '-diff-' || left(r.id::text, 8) || '.txt';
 $$;

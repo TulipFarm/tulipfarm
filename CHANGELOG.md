@@ -168,7 +168,8 @@ One version identifies all apps and images of a release.
 - Erasing a deleted chat now also removes from Files what Bud made in it
   (documents, program outputs, browser downloads, code diffs, skill outputs and
   images) and the PDFs of its plans, unless someone renamed, moved, edited,
-  shared or used them. Files of chats erased before this upgrade stay.
+  shared or used them. Files of chats erased before this upgrade stay, and so do
+  files that built-in skills made before it.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries
