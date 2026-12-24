@@ -99,7 +99,9 @@ export async function createSlackPromptComposition(
   };
   const channels =
     process.env.SLACK_CHANNEL_AGENTS_ENABLED === 'true' ? createSlackChannelAgents(channelOptions) : undefined;
-  const compactor = conversationCompactor(runtime, family => conversationModel(family));
+  const compactor = conversationCompactor(runtime, family => conversationModel(family), undefined, {
+    sharedPlansOnly: true,
+  });
   const pool = new Pool({
     connectionString: z.url().parse(process.env.WORKSPACE_AUTHORING_DATABASE_URL),
     max: databasePools.slackPrompts,

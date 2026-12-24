@@ -13,7 +13,7 @@ export type CompactionPolicyCommand = z.infer<typeof compactionPolicyCommandSche
 const messages: Record<string, string> = {
   'compaction-policy-revision-conflict':
     'Another admin changed compaction settings. Reload the latest settings, review your retained choices, then save again.',
-  'model-family-unavailable': 'A selected summary model is no longer available. Choose another approved summary model.',
+  'model-family-unavailable': 'A selected summary model is no longer available. Choose another summary model.',
   'workspace-disabled':
     'A selected summary model is turned off for this workspace. Turn it on above or choose another.',
   'idempotency-conflict': 'This save conflicts with an earlier save. Reload the latest settings before saving again.',

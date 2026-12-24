@@ -37,7 +37,7 @@ export function compactionUsage(part: Pick<CompactionPart, 'beforeTokens' | 'aft
 
 const failures: Record<string, string> = {
   'compaction-model-unavailable':
-    'No approved summary model is available. A workspace admin can choose one in Models settings.',
+    'No summary model is available for this chat. Your conversation is unchanged. A workspace admin can choose another in Models settings.',
   'compaction-model-failed': 'The summary model could not finish. Your conversation is unchanged.',
   'compaction-ineffective': 'Summarizing did not free enough context. Start a new chat for unrelated work.',
   'compaction-invalid-summary': 'The summary model returned an unusable summary. Your conversation is unchanged.',
