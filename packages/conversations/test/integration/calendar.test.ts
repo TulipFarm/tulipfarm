@@ -251,13 +251,14 @@ test('real Google reads persist without MCP, reload exact cards, and revoke card
       );
     }
     await f.service.disconnect(f.workspace.id, f.member.userId);
-    let consumed = false;
-    const next = createConversationExecutor(f.runtime, async () => {
-      consumed = true;
-      return 'leaked';
+    let context;
+    const next = createConversationExecutor(f.runtime, async input => {
+      context = JSON.stringify(input.messages);
+      return 'Google is disconnected.';
     });
-    await next.process(await f.send('What was that meeting?'));
-    assert.equal(consumed, false);
+    assert.equal(await next.process(await f.send('What was that meeting?')), 'completed');
+    assert.match(context, /What was that meeting\?/);
+    assert.doesNotMatch(context, /Private provider meeting|meet\.google\.com/);
     assert.equal(JSON.stringify(await f.history()).includes('Private provider meeting'), false);
   } finally {
     await f.close();

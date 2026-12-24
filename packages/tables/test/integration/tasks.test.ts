@@ -59,6 +59,15 @@ test('Tasks rows keep Run state, Reporter, Parent and assignment rules', { timeo
     'An unknown agent cannot be assigned',
   );
 
+  await runtime.transaction(workspace.id, commonCompatibility, tx =>
+    grantTaskMemberAccess(tx, {
+      tableId,
+      rowId: task.id,
+      actorMembershipId: workspace.membershipId,
+      targetMembershipId: teammate,
+      role: 'write',
+    }),
+  );
   const assigned = await update(task, {
     [taskFields.assignee]: { kind: 'actor', actor: { type: 'member', id: teammate } },
   });

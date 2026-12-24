@@ -91,7 +91,10 @@ test('a first reply is delivered before its title, which then saves once and nev
     for (let wait = 0; wait < 100 && !received.slice(before).some(item => item.conversationId === titled); wait++)
       await delay(20);
     assert.deepEqual(
-      received.slice(before).filter(item => item.conversationId === titled),
+      received
+        .slice(before)
+        .filter(item => item.conversationId === titled)
+        .map(({ streamId: _streamId, ...item }) => item),
       [{ kind: 'changed', workspaceId: w.id, conversationId: titled }],
     );
     assert.equal(await titles.request(titleWork), null);

@@ -354,7 +354,7 @@ test('new messages, Pause, and Stop wake a worker-waiting plan once', { timeout:
         (await createAgentPlans(f.runtime).read(w.id, w.userId, planId)).lifecycle,
         action === 'stop' ? 'stopped' : 'paused',
       );
-      assert.equal(await executor.process({ ...work, generation: 1 }), 'completed');
+      assert.equal(await executor.process({ ...work, generation: 1 }), next ? 'completed' : 'idle');
       if (next) assert.equal(await executor.process({ ...work, turnId: next.turnId }), 'completed');
     }
   } finally {

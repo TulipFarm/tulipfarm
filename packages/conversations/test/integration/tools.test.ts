@@ -206,14 +206,19 @@ test('chat executes authorized tools, persists safe receipts, and never replays 
         false,
         context => createChatTools(context.runtime).invoke(context, { tool: 'tables.definitions', limit: 25 }),
         [],
-        undefined,
+        { tool: 'tables.definitions', limit: 25 },
         '  Listing your\n business records  ',
       );
       assert.ok(Array.isArray(result.tables));
-      const skill = await executeTool('skills.read', false, context =>
-        createChatTools(context.runtime).invoke(context, { tool: 'skills.read', skillId: 'table-authoring' }),
+      const skill = await executeTool(
+        'skills.read',
+        false,
+        context =>
+          createChatTools(context.runtime).invoke(context, { tool: 'skills.read', skillId: 'table-authoring' }),
+        [],
+        { tool: 'skills.read', skillId: 'table-authoring' },
       );
-      assert.equal(skill.name, 'Propose business records for review');
+      assert.equal(skill.name, 'Create and update business tables');
       throw new Error('lost model answer');
     });
     assert.equal(await executor.process(work), 'retry');
@@ -252,10 +257,12 @@ test('chat executes authorized tools, persists safe receipts, and never replays 
     assert.equal(await resume.process({ ...work, generation: retried.generation }), 'completed');
     assert.equal(calls, 1);
     assert.equal(resumed.priorCalls, 2);
-    for (const tool of ['tables.definitions', 'skills.read'])
-      assert.ok(
-        resumed.messages.some(message => message.text.includes(`for ${tool} (completed). Do not repeat this call.`)),
-      );
+    assert.equal(
+      resumed.messages.filter(message =>
+        /^Previously recorded tool receipt \S+ \(completed\)\. Do not repeat this call\./.test(message.text),
+      ).length,
+      2,
+    );
     const continued = await f.store.history(w.id, w.userId, chatId);
     assert.equal(continued.messages[0].turn.status, 'completed');
     assert.equal(continued.messages[0].tools.length, 2);

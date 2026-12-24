@@ -103,6 +103,7 @@ export const notHeld = (tx: WorkflowTransaction, run: string) =>
   recoveryInstalled(tx) ? `${run}.recovery_state IS DISTINCT FROM 'held'` : 'true';
 
 export async function isSettling(tx: WorkflowTransaction, workflowId: string) {
+  if (!recoveryInstalled(tx)) return false;
   return (
     (await tx.client.query(`SELECT ${settling(tx, '$1::uuid')} AS settling`, [workflowId])).rows[0].settling === true
   );
