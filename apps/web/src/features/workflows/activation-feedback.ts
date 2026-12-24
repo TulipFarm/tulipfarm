@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import type { workflowSchema } from '@tulipfarm/workflows/contracts';
-import { WorkflowRequestError } from './api';
+import { workflowSchema } from '@tulipfarm/workflows/contracts';
+import { workflowRequest, WorkflowRequestError } from './api';
 
 type Workflow = z.infer<typeof workflowSchema>;
 
@@ -26,6 +26,22 @@ export function workflowLiveMessage(workflow: Workflow) {
       ? `${workflow.definition.name} is active with 1 trigger.`
       : `${workflow.definition.name} is active with ${count} triggers.`;
   return `${workflow.definition.name} is active.${workflow.capabilities.invoke ? ' You can start a run now.' : ''}`;
+}
+
+export async function activateSavedWorkflow(workspaceId: string, saved: Workflow) {
+  try {
+    const workflow = workflowSchema.parse(
+      await workflowRequest(`/workspaces/${workspaceId}/workflows/${saved.id}/activation`, 'POST', {
+        commandId: crypto.randomUUID(),
+        expectedGeneration: saved.generation,
+        revision: saved.revision,
+        enabled: true,
+      }),
+    );
+    return { workflow, notice: workflowLiveMessage(workflow) };
+  } catch (error) {
+    return { workflow: saved, notice: activationFailureMessage(error, saved, 'editor') };
+  }
 }
 
 export function activationFailureMessage(error: unknown, workflow: Workflow, surface: 'editor' | 'card') {

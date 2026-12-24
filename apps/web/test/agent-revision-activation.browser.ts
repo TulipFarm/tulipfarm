@@ -57,6 +57,7 @@ function fixture() {
     saveStatus: 'accepted',
     queued: false,
     loseActivation: false,
+    reviewMode: 'ask',
     activationError: null,
     newerBeforeActivation: false,
     accepted: false,
@@ -201,6 +202,15 @@ test('existing-agent instructions save and activation in the real app', { timeou
           json = { membershipId: membership.membershipId, people: [], teams: [] };
         else if (path.endsWith('/workspace-mcp/capabilities')) json = { enabled: false };
         else if (path.endsWith('/credits')) json = credits;
+        else if (path.endsWith('/settings/action-review'))
+          json = {
+            mode: state.reviewMode,
+            revision: 1,
+            rule: null,
+            interpretation: null,
+            actions: [],
+            canManage: true,
+          };
         else if (path.endsWith('/feature-flags')) json = {};
         else if (path.endsWith('/browser-logins')) json = { enabled: true, logins: state.logins ?? [] };
         else if (path.endsWith('/bud'))
@@ -323,6 +333,39 @@ test('existing-agent instructions save and activation in the real app', { timeou
         await page.getByRole('tab', { name: 'Model & tools', exact: true }).getAttribute('aria-selected'),
         'true',
       );
+    });
+
+    await t.test('Auto saves and activates new actions in one press, without a review', async () => {
+      const state = fixture();
+      state.reviewMode = 'auto';
+      const { page, errors } = await open(state);
+      await openAdvanced(page);
+      await page.getByRole('button', { name: 'Knowledge and web', exact: false }).click();
+      const knowledge = page.getByRole('region', { name: 'Knowledge and web actions' });
+      await knowledge.getByRole('button', { name: 'Customize actions' }).click();
+      await page.getByRole('checkbox', { name: 'Read a web page', exact: false }).check();
+      await saveAdvanced(page).click();
+      await live(page).waitFor();
+      assert.equal(await page.getByRole('alertdialog').count(), 0);
+      assert.deepEqual(
+        state.writes.map(write => write.kind),
+        ['save', 'activate'],
+      );
+      assert.deepEqual(state.writes[0].input.definition.tools, ['web.fetch']);
+      assert.deepEqual(state.writes[1].input.scope, scope);
+      assert.deepEqual(errors, []);
+    });
+
+    await t.test('Auto still reviews a save that would also publish earlier unpublished changes', async () => {
+      const state = fixture();
+      state.reviewMode = 'auto';
+      state.detail.definitionRevision = 'c'.repeat(64);
+      const { page } = await open(state);
+      await page.getByText('This saved version is not active yet.', { exact: false }).first().waitFor();
+      await instructions(page).fill('A small change on top of unpublished ones.');
+      await save(page).click();
+      await page.getByRole('alertdialog').waitFor();
+      assert.deepEqual(state.writes, []);
     });
 
     await t.test('the review lists where a browser agent can go and the logins it loads', async () => {

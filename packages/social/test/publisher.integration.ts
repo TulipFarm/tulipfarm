@@ -66,6 +66,9 @@ let member;
 let teamId;
 
 const table = name => qualified(ws.names.schema, name);
+const askMode = `mode='ask',rule='Ask first',interpretation='Ask before creating rows',actions='{create-row}'`;
+const setMode = (workspace, mode) =>
+  db.platform.query(`UPDATE ${qualified(workspace.names.schema, 'tf_action_review')} SET ${mode} WHERE id=1`);
 const admin = () => ({ userId: ws.userId, membershipId: ws.membershipId });
 
 async function requireSources(tx, actor, sources) {
@@ -255,6 +258,7 @@ before(async () => {
 
 beforeEach(async () => {
   ws = await db.create();
+  await setMode(ws, askMode);
   member = { userId: randomUUID(), membershipId: randomUUID() };
   teamId = randomUUID();
   await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [

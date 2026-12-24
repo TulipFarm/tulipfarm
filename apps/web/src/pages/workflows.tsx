@@ -62,6 +62,7 @@ import { AgentStepStatus } from '@/features/workflows/agent-step-status';
 import { runIsLive, runErrorNote, runNote, runOrderReference } from '@/features/workflows/run-notes';
 import { extractStepFailureMessage, workflowFailureGuidance } from '@/features/workflows/failure-guidance';
 import { webhookTriggers } from '@/features/workflows/webhook-status';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { TriggerList } from '@/features/workflows/trigger-list';
 import { CodingStepAccounts } from '@/features/workflows/coding-step-accounts';
 import {
@@ -148,6 +149,7 @@ function WorkflowPage({
   const [message, setMessage] = useState(''),
     [error, setError] = useState('');
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const { auto } = useAutoReview(workspaceId);
   const [preview, setPreview] = useState<Workflow | null>(null);
   const [focusTarget, setFocusTarget] = useState<
     'workflow-views' | 'workflow-run-diagram' | 'run-input' | 'coding-step-accounts' | `webhook-setup-${string}` | null
@@ -684,7 +686,9 @@ function WorkflowPage({
                   description={
                     shelf === 'archived'
                       ? 'Archived workflows keep their run history here.'
-                      : 'Describe the work in chat, review its diagram, then save and activate it.'
+                      : auto
+                        ? 'Describe the work in chat to create your first workflow.'
+                        : 'Describe the work in chat, review its diagram, then save and activate it.'
                   }
                   sample={shelf === 'current' ? <WorkflowsSample /> : undefined}
                 >
@@ -764,7 +768,8 @@ function WorkflowPage({
                             : { kind: 'ready' }
                         }
                         onClick={() => {
-                          if (!selected.enabled || pendingChanges(selected)) {
+                          const activating = !selected.enabled || pendingChanges(selected);
+                          if (activating && !auto) {
                             setPreview(selected);
                             return;
                           }
@@ -775,16 +780,14 @@ function WorkflowPage({
                               commandId: crypto.randomUUID(),
                               expectedGeneration: selected.generation,
                               revision: selected.revision,
-                              enabled: false,
+                              enabled: activating,
                             },
                           });
                         }}
                       >
                         {selected.enabled && selected.activeRevision === selected.revision
                           ? 'Disable workflow'
-                          : selected.enabled
-                            ? 'Review saved revision'
-                            : 'Review workflow'}
+                          : `${auto ? 'Activate' : 'Review'} ${selected.enabled ? 'saved revision' : 'workflow'}`}
                       </Button>
                     )}
                   </div>
@@ -1126,15 +1129,11 @@ function WorkflowPage({
                           workflow={selected}
                           blocked={blocked}
                           onDenied={deny}
-                          onSaved={workflow => {
+                          onSaved={(workflow, notice) => {
                             selection.observed(workflow);
                             void changes.saved(workflow.id);
                             setError('');
-                            setMessage(
-                              workflow.enabled
-                                ? 'Account choice saved. Activate the saved revision to use it.'
-                                : 'Account choice saved.',
-                            );
+                            setMessage(notice);
                           }}
                         />
                       </div>

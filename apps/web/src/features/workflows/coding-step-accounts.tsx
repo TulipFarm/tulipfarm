@@ -9,6 +9,8 @@ import { useSecrets } from '@/features/secrets/queries';
 import { accountLabel, useOwnPlans, type PlanProvider } from '@/features/models/plan-accounts';
 import { providerLabels } from '@/features/models/subscription-sharing';
 import { workflowRequest, WorkflowRequestError } from './api';
+import { useAutoReview } from '@/features/settings/use-auto-review';
+import { activateSavedWorkflow } from './activation-feedback';
 import { describeValue } from './definition-description';
 
 type Workflow = z.infer<typeof workflowSchema>;
@@ -34,9 +36,10 @@ export function CodingStepAccounts({
   workspaceId: string;
   workflow: Workflow;
   blocked: boolean;
-  onSaved: (workflow: Workflow) => void;
+  onSaved: (workflow: Workflow, notice: string) => void;
   onDenied: () => void;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const steps = workflow.definition.steps.filter((step): step is CodingStep => step.kind === 'coding');
   const editable = workflow.capabilities.manage && !workflow.archivedAt;
   const [busy, setBusy] = useState(false);
@@ -62,7 +65,15 @@ export function CodingStepAccounts({
           steps: workflow.definition.steps.map(item => (item.id === step.id ? next : item)),
         },
       });
-      onSaved(workflowSchema.parse(result));
+      const saved = workflowSchema.parse(result);
+      if (auto && saved.enabled && workflow.activeRevision === workflow.revision) {
+        const activated = await activateSavedWorkflow(workspaceId, saved);
+        return onSaved(activated.workflow, activated.notice);
+      }
+      onSaved(
+        saved,
+        saved.enabled ? 'Account choice saved. Activate the saved revision to use it.' : 'Account choice saved.',
+      );
     } catch (error) {
       if (error instanceof WorkflowRequestError && [401, 403, 404].includes(error.status)) return onDenied();
       setFailure(
