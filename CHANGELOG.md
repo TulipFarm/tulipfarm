@@ -36,7 +36,7 @@ One version identifies all apps and images of a release.
   or a separate activation. The separate step stays when an
   earlier saved change is not live yet. Social posts are scheduled at once with
   no recorded approver, unless a channel needs a person's own choices; workspace
-  migration 0186 allows this. The public MCP server no longer tells clients to
+  migration 0185 allows this. The public MCP server no longer tells clients to
   ask for confirmation. Ask mode is unchanged.
 - Runtime model lookups, bundle IDs, pricing revisions, token-plan fallbacks
   and probes, preloader model matching, evals defaults, and browser model
