@@ -7,7 +7,7 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { createTableService } from '@tulipfarm/tables/service';
 import { activeGeneration } from '@tulipfarm/tables/store';
 import { budAgentActor, budAgentId, taskFields } from '@tulipfarm/tables/tasks-table';
-import { markTaskPrivate } from '@tulipfarm/tables/task-privacy';
+import { markTaskPrivate, setTaskSharing } from '@tulipfarm/tables/task-privacy';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { createActorDirectory } from '../src/actors.ts';
 import { createRowAssignments } from '../src/row-assignments.ts';
@@ -223,6 +223,16 @@ test('private tasks are visible only to their creator across tables, task tools,
       [taskFields.title]: { kind: 'text', value: 'Shared team task' },
     },
   });
+  await runtime.transaction(workspace.id, commonCompatibility, tx =>
+    setTaskSharing(tx, {
+      tableId,
+      rowId: sharedId,
+      actorMembershipId: workspace.membershipId,
+      visibility: 'workspace',
+      workspaceRole: 'write',
+      grants: [],
+    }),
+  );
 
   const ownerPage = await tables.listPage(workspace.id, workspace.userId, {
     tableId,

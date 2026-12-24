@@ -10,6 +10,13 @@ import {
 import { errorAttributes, log } from '@tulipfarm/observability';
 import { codingPlanSecret, copilotPrefixCommand, copilotTokenPrefix, resolveCodingModel } from './coding-runs.ts';
 import type { CodingAgent } from './coding-run-contracts.ts';
+import {
+  codingCreditsExhaustedMessage,
+  codingUsageMarker,
+  meteredBackend,
+  piStreamMeter,
+  type CodingMeter,
+} from './coding-usage.ts';
 import { piModelArgument, piModelsCommand, type PiRoute } from './pi-route.ts';
 
 const appAuthoringSkillRoot = new URL('../skills/app-authoring/', import.meta.url);
@@ -96,7 +103,7 @@ export type AppHarnessTurnInput = {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
   readonly onActivity?: (event: AppActivityEvent) => void;
-  readonly usageSink?: (usage: AppHarnessUsage) => Promise<void> | void;
+  readonly meter: CodingMeter | null;
 };
 
 export type AppHarnessTurnResult = {
@@ -317,7 +324,7 @@ export function harnessInvocation(harness: AppHarnessKind, model?: string): stri
     case 'copilot':
       return `copilot${modelFlag} --prompt="$APP_PROMPT" --output-format json --silent --allow-all </dev/null`;
     case 'pi':
-      return `printf %s "$APP_PROMPT" | PI_OFFLINE=1 pi --mode json -p${modelFlag}`;
+      return `printf %s "$APP_PROMPT" | PI_OFFLINE=1 pi --mode json -p${modelFlag} | node -e ${shellQuote(piStreamMeter)}`;
   }
 }
 
@@ -415,12 +422,11 @@ function asNumber(value: unknown): number {
 
 export function parsePiUsageEvent(record: Record<string, unknown>): AppHarnessUsage | null {
   const type = record.type;
-  if (type !== 'message_end' && type !== 'turn_end') return null;
-  const message =
-    record.message && typeof record.message === 'object' ? (record.message as Record<string, unknown>) : null;
+  if (type !== 'message_end' && type !== 'compaction_end') return null;
+  const source = type === 'message_end' ? record.message : record.result;
+  const message = source && typeof source === 'object' ? (source as Record<string, unknown>) : null;
   const rawUsage =
-    (message?.usage && typeof message.usage === 'object' ? (message.usage as Record<string, unknown>) : null) ??
-    (record.usage && typeof record.usage === 'object' ? (record.usage as Record<string, unknown>) : null);
+    message?.usage && typeof message.usage === 'object' ? (message.usage as Record<string, unknown>) : null;
   if (!rawUsage) return null;
   const costObj =
     rawUsage.cost && typeof rawUsage.cost === 'object' ? (rawUsage.cost as Record<string, unknown>) : null;
@@ -453,7 +459,7 @@ export function piModelFailure(line: string): string | null | undefined {
 
 export function parseHarnessEventLine(harness: AppHarnessKind, line: string): AppActivityEvent | null {
   const trimmed = line.trim();
-  if (!trimmed || trimmed.startsWith(APP_HARNESS_RESULT_MARKER)) return null;
+  if (!trimmed || trimmed.startsWith(APP_HARNESS_RESULT_MARKER) || trimmed.startsWith(codingUsageMarker)) return null;
   if (!trimmed.startsWith('{')) {
     return { kind: 'text', text: trimmed };
   }
@@ -526,9 +532,10 @@ function hostOfUrl(url: string): string | null {
 }
 
 export async function runAppHarnessTurn(
-  backend: ExecutionBackend,
+  executionBackend: ExecutionBackend,
   input: AppHarnessTurnInput,
 ): Promise<AppHarnessTurnResult> {
+  const backend = meteredBackend(executionBackend, input.meter);
   const timeoutMs = input.timeoutMs ?? APP_TURN_TIMEOUT_MS;
   const starter = starterTemplateFiles({ appName: input.appName, visibility: input.visibility });
   const copilotPrefix = input.harness === 'copilot' && input.harnessToken ? copilotTokenPrefix(input.harnessToken) : '';
@@ -616,6 +623,18 @@ export async function runAppHarnessTurn(
     };
   }
 
+  if (input.meter && !(await input.meter.admit()))
+    return {
+      status: 'failed',
+      harness: input.harness,
+      summary: codingCreditsExhaustedMessage,
+      changedFiles: [],
+      commitSha: null,
+      buildPassed: false,
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      error: codingCreditsExhaustedMessage,
+    };
+
   let totalUsage: AppHarnessUsage = {
     inputTokens: 0,
     outputTokens: 0,
@@ -645,6 +664,7 @@ export async function runAppHarnessTurn(
       }
       return;
     }
+    if (line.startsWith(codingUsageMarker)) return;
     if (!line.trimStart().startsWith('{')) outputTail = `${outputTail}\n${line}`.slice(-ERROR_OUTPUT_CHARS * 2);
     if (input.harness === 'pi') {
       const failure = piModelFailure(line);
@@ -654,7 +674,6 @@ export async function runAppHarnessTurn(
     if (!event) return;
     if (event.kind === 'usage') {
       totalUsage = addUsage(totalUsage, event.usage);
-      await input.usageSink?.(event.usage);
     } else if (event.kind === 'text') {
       textFragments.push(event.text);
     }

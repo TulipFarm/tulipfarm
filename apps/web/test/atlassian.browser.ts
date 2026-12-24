@@ -80,6 +80,7 @@ let dropRead = false;
 let emptyRead = false;
 let grantsStatus = 200;
 let proposalStatus = 200;
+let reviewMode = 'legacy';
 let dropSource = false;
 let sourceResponseGate;
 let readDelay = 150;
@@ -132,7 +133,9 @@ try {
       json = admin
         ? { members: [{ id: memberId, name: 'user-ada' }], teams: [{ id: teamId, name: 'Engineering' }] }
         : { error: 'not-found' };
-    } else if (path.endsWith('/governance/directory'))
+    } else if (path.endsWith('/settings/action-review'))
+      json = { mode: reviewMode, revision: 0, rule: null, interpretation: null, actions: [], canManage: false };
+    else if (path.endsWith('/governance/directory'))
       json = { members: [{ id: memberId, name: 'Ada', email: 'ada@example.com', image: null }] };
     else if (path.endsWith('/integrations/creation-context')) json = { teams: [] };
     else if (path.endsWith('/integrations')) json = { integrations: [] };
@@ -266,7 +269,7 @@ try {
         }
       }
       if (path.endsWith('/execute')) {
-        assert.equal(proposal.decision, 'approve');
+        assert.equal(proposal.decision, reviewMode === 'auto' ? null : 'approve');
         assert.equal(body, undefined);
         proposal.receipt = {
           status: executionTimeout ? 'outcome-unknown' : 'succeeded',
@@ -721,6 +724,42 @@ try {
     await button('Prepare a new action').click();
   }
   assert.equal(new Set(requests.filter(item => item.body?.operation).map(item => item.body.operation.kind)).size, 15);
+  const reopen = async mode => {
+    reviewMode = mode;
+    await page.reload();
+    await button('Advanced setup').click();
+  };
+  const reviewWords = /approv|review|execut/i;
+  await reopen('auto');
+  for (const [kind, fields] of [
+    ['jira.create', { 'Project key': 'OPS', 'Issue type': 'Task', Summary: 'Runs on submit' }],
+    ['jira.delete', { 'Issue ID or key': 'OPS-1' }],
+  ]) {
+    await select('Operation source', sources[0].name);
+    await select('Operation', operationLabels[kind]);
+    for (const [label, value] of Object.entries(fields)) await field(label).fill(value);
+    const form = section.locator('form').filter({ has: page.locator('#operation-kind') });
+    assert.doesNotMatch(await form.innerText(), reviewWords);
+    const count = suffix => requests.filter(item => item.path.endsWith(suffix)).length;
+    const [decisions, runs] = [count('/decision'), count('/execute')];
+    if (screenshotDir) await form.screenshot({ path: `${screenshotDir}/auto-${kind}-form.png` });
+    dropProposal = kind === 'jira.create';
+    await button(operationLabels[kind]).dblclick();
+    if (kind === 'jira.create') {
+      await button('Try again').waitFor();
+      assert.equal(count('/execute'), runs);
+      await section.getByText(/It runs at most once\./).waitFor();
+      await button('Try again').click();
+    }
+    await section.getByText('The provider confirmed this action.').waitFor();
+    assert.equal(count('/decision'), decisions);
+    assert.equal(count('/execute'), runs + 1);
+    const saved = section.getByRole('region', { name: 'Saved action', exact: true });
+    assert.doesNotMatch(await saved.innerText(), reviewWords);
+    if (screenshotDir) await saved.screenshot({ path: `${screenshotDir}/auto-${kind}-receipt.png` });
+    await button('Prepare a new action').click();
+  }
+  await reopen('legacy');
   if (await button('Select another source').count()) await button('Select another source').click();
   await select('Source account', 'Personal Trello · 55555555');
   await field('Source name').fill('Recovered board');

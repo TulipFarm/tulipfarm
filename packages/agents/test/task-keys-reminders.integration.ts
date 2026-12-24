@@ -169,6 +169,7 @@ test('reminders repeat on their schedule, cap at five and check their target', {
     code: 'unknown-time-zone',
   });
   await assert.rejects(reminder(other, { kind: 'daily', time: '09:00' }, teammate), { code: 'reminder-target' });
+  await work.setSharing(ws.id, ws.userId, tableId, other.id, { visibility: 'workspace' });
   await work.comment(ws.id, ws.userId, tableId, other.id, { body: 'Can you check this?', mentions: [teammate] });
   await reminder(other, { kind: 'daily', time: '09:00' }, teammate);
   assert.deepEqual(
@@ -310,4 +311,57 @@ test('chat works with tasks through tasks.* tools and never as table rows', { ti
   assert.equal(refused.error, 'tasks-table');
   const listedTables = await call({ tool: 'tables.list', limit: 50 });
   assert.ok(!JSON.stringify(listedTables).includes(tableId), 'tables.list leaves out the Tasks table');
+});
+
+test('comments mention only people who can see the task and notify each person once', { timeout: 60000 }, async t => {
+  const { workspace: ws, s, query, tableId, teammate, create, work } = await harness(t);
+  const former = randomUUID();
+  await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role,removed_at) VALUES($1,$2,'member',clock_timestamp())`, [
+    former,
+    randomUUID(),
+  ]);
+  const inbox = async membershipId =>
+    (
+      await query(
+        `SELECT source_id,resolved_at IS NOT NULL AS resolved FROM ${s}.tf_inbox_items WHERE kind='mention' AND membership_id=$1 ORDER BY created_at`,
+        [membershipId],
+      )
+    ).map(item => [item.source_id, item.resolved]);
+  const mentionable = async task => (await work.mentionable(ws.id, ws.userId, tableId, task.id)).membershipIds.sort();
+  const comment = async (task, mentions) =>
+    (await work.comment(ws.id, ws.userId, tableId, task.id, { body: 'Please look', mentions })).items.findLast(
+      item => item.kind === 'comment',
+    );
+  const edit = async (task, item, mentions) =>
+    (
+      await work.editComment(ws.id, ws.userId, tableId, task.id, item.id, { body: 'Please look again', mentions })
+    ).items.find(entry => entry.id === item.id).mentions;
+
+  const hidden = await create('Plan the surprise party');
+  await work.setSharing(ws.id, ws.userId, tableId, hidden.id, { visibility: 'restricted' });
+  const secret = await comment(hidden, [teammate, former]);
+  assert.deepEqual(secret.mentions, [], 'People who cannot see the task are not saved as mentions');
+  assert.deepEqual(await edit(hidden, secret, [teammate]), [], 'An edit cannot add them either');
+  assert.deepEqual(await inbox(teammate), []);
+  assert.deepEqual(await mentionable(hidden), [ws.membershipId]);
+  await assert.rejects(work.mentionable(ws.id, ws.userId, tableId, randomUUID()), AccessDenied);
+
+  await work.setSharing(ws.id, ws.userId, tableId, hidden.id, {
+    visibility: 'restricted',
+    grants: [{ principalType: 'member', principalId: teammate, role: 'read' }],
+  });
+  assert.deepEqual(await mentionable(hidden), [ws.membershipId, teammate].sort(), 'Sharing makes a person mentionable');
+
+  const open = await create('Order new labels');
+  await work.setSharing(ws.id, ws.userId, tableId, open.id, { visibility: 'workspace' });
+  assert.deepEqual(await mentionable(open), [ws.membershipId, teammate].sort());
+  const item = await comment(open, [teammate, former]);
+  assert.deepEqual(item.mentions, [teammate]);
+  assert.deepEqual(await inbox(teammate), [[item.id, false]]);
+  assert.deepEqual(await edit(open, item, [teammate]), [teammate]);
+  assert.deepEqual(await inbox(teammate), [[item.id, false]], 'Keeping a mention does not notify again');
+  assert.deepEqual(await edit(open, item, []), []);
+  assert.deepEqual(await inbox(teammate), [[item.id, true]], 'Removing a mention clears its notification');
+  assert.deepEqual(await edit(open, item, [teammate]), [teammate]);
+  assert.deepEqual(await inbox(teammate), [[item.id, false]], 'Mentioning them again brings it back');
 });

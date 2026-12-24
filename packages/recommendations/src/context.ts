@@ -335,20 +335,22 @@ export async function collectRecommendationContext(transaction: Transaction, act
           permissions: "ARRAY['table.row.read']::text[]",
         });
   const tables = z
-    .array(candidateSchema.extend({ physical_table: z.string() }))
+    .array(candidateSchema.extend({ physical_table: z.string(), built_in: z.boolean() }))
     .max(12)
     .parse(
       (
         await tx.client.query(
           `SELECT generation.table_id::text AS id,left(COALESCE(generation.definition->>'label','Business table'),120) AS label,
       generation.revision,left(COALESCE(generation.definition->'fields','[]'::jsonb)::text,2000) AS content,
-      md5(COALESCE(generation.definition->'fields','[]'::jsonb)::text) AS digest,generation.physical_table
+      md5(COALESCE(generation.definition->'fields','[]'::jsonb)::text) AS digest,generation.physical_table,
+      EXISTS(SELECT 1 FROM ${table('tf_system_tables')} s WHERE s.table_id=generation.table_id) AS built_in
     FROM ${table('tf_table_generations')} generation JOIN ${table('tf_table_catalog')} c ON c.id=generation.table_id
     WHERE generation.state='active' AND c.archived_at IS NULL AND ${tableGrant} ORDER BY generation.table_id LIMIT 12`,
           member.role === 'admin' ? [] : [actor.membershipId],
         )
       ).rows,
     );
+  let firstTable: { label: string } | null = null;
   for (const row of tables) {
     if (!(await canAccessTable(tx, actor, row.id, 'table.row.read'))) continue;
     const { found } = z
@@ -360,7 +362,8 @@ export async function collectRecommendationContext(transaction: Transaction, act
           )
         ).rows[0],
       );
-    const { physical_table: _physical, ...metadata } = row;
+    const { physical_table: _physical, built_in: builtIn, ...metadata } = row;
+    if (!builtIn) firstTable ??= { label: row.label };
     add(
       'table',
       { ...metadata, digest: hash([metadata.digest, found]) },
@@ -801,7 +804,6 @@ export async function collectRecommendationContext(transaction: Transaction, act
   }
   const has = (provider: z.infer<typeof providerSchema>) => entries.some(entry => entry.provider === provider);
   const capability = (name: string) => entries.some(entry => entry.capabilities.includes(name));
-  const firstTable = entries.find(entry => entry.kind === 'table');
   const indexedProviders = z
     .array(z.object({ provider: z.string() }))
     .parse(
@@ -817,7 +819,7 @@ export async function collectRecommendationContext(transaction: Transaction, act
     slack: has('slack'),
     google: has('google'),
     github: has('github'),
-    table: firstTable ? { label: firstTable.label } : null,
+    table: firstTable,
     workflow: entries.some(entry => entry.kind === 'workflow'),
     knowledge: entries.some(entry => ['knowledge', 'file'].includes(entry.kind)),
     teammates,

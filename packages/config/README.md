@@ -22,6 +22,10 @@ credit per $0.01 of provider cost, with no markup and no rounding, and no charge
 calls on a member's own plan. A deployment can register its own rates (for models,
 plan calls, compute and storage) and rounding.
 
+Coding agents and app builds that run on the deployment's own model keys are charged
+the same way: each model call is priced from this catalog, or from the coding agent's
+own price when the catalog has no matching model. Runs on a member's plan or key are not.
+
 ## Model entries
 
 Each model lists its routes (provider and deployment or model ID) in order of
