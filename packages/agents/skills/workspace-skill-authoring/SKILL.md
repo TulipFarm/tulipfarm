@@ -22,6 +22,8 @@ Draft first; do not interview. When a detail is missing, choose a common default
 
 Call `skills.workspace` before creating a skill, so you do not create a duplicate. For an edit, use `skills.workspace.read` and its exact `management.version`. Do not change a different skill with a similar name.
 
+Do not read from GitHub, Google or another connected service just because the new skill will use it later. This includes looking up a repository, project or file the person named only in part: write the name they gave and have the skill find it when it runs. Read first only when the person asks you to, or when the skill's instructions must be based on what is in that content.
+
 To remove skills, call `skills.archive` with up to 20 skill IDs on one card; archived skills leave the skill list, agents already using them keep working. To bring one back, call `skills.workspace` with `archived: true`, then `skills.restore`. Both need the person to manage each skill, and human review still applies.
 
 ## 2. Import from a URL

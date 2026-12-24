@@ -10,7 +10,12 @@ export type InvokedSkill = SkillInvocation & {
   origin: 'workspace' | 'built-in';
 };
 export type ChatSkills = {
-  resolve(tx: AuthorizationTransaction, actor: HumanActor, invocation: SkillInvocation): Promise<InvokedSkill | null>;
+  resolve(
+    tx: AuthorizationTransaction,
+    actor: HumanActor,
+    invocation: SkillInvocation,
+    privateChat?: boolean,
+  ): Promise<InvokedSkill | null>;
 };
 
 const invocationSchema = z.object({ skillId: z.string(), revision: z.string() });

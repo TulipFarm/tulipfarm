@@ -195,7 +195,7 @@ export function createAgentTasks(
     const candidates = [];
     for (const row of rows) {
       try {
-        await resolveProcedures(tx, row.definition.skills, actor);
+        await resolveProcedures(tx, row.definition.skills, actor, { ownMemory: true });
         candidates.push(row);
       } catch (error) {
         if (!(error instanceof AccessDenied)) throw error;

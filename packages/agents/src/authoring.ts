@@ -62,7 +62,7 @@ async function authorize(
   command: Pick<Command, 'agent_id' | 'input'>,
 ) {
   await requireSharedMcpSlots(transaction, command.input.definition);
-  await resolveProcedures(transaction, command.input.definition.skills, actor);
+  await resolveProcedures(transaction, command.input.definition.skills, actor, { ownMemory: true });
   await requireNoMcpDerived(
     transaction,
     (command.input.definition.skills ?? [])

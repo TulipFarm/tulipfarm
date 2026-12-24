@@ -633,7 +633,8 @@ export function createAuthoringDrafts(
         const view = await rowView(tx, actor, bound, workspaceId, id, { ...proposal, before: undefined });
         proposal.before = view.rowCurrents ?? {};
       }
-      if (proposal.kind === 'agent') await resolveProcedures(tx, proposal.input.definition.skills, actor);
+      if (proposal.kind === 'agent')
+        await resolveProcedures(tx, proposal.input.definition.skills, actor, { ownMemory: true });
       if (proposal.kind === 'task-comment')
         await savepoint(
           tx,
@@ -1066,7 +1067,8 @@ export function createAuthoringDrafts(
         if (row.proposal.kind !== 'workflow') await requireNoMcpDerived(tx, row.sources);
         if (await stale(tx, row.proposal, actor, bound, workspaceId, id)) throw new AgentError('draft-stale');
         const proposal = row.proposal;
-        if (proposal.kind === 'agent') await resolveProcedures(tx, proposal.input.definition.skills, actor);
+        if (proposal.kind === 'agent')
+          await resolveProcedures(tx, proposal.input.definition.skills, actor, { ownMemory: true });
         if (proposal.kind === 'row') {
           try {
             await applyRow(bound, tx, workspaceId, actor, chatId, id, proposal);

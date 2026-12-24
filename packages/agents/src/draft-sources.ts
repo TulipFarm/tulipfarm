@@ -22,6 +22,7 @@ import { requireAgentPermission } from './saved-policy.ts';
 import { requirePersonalDefinitionSources } from './personal-definition-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { pinnedLearning } from './learning-rollout.ts';
+import { ownerStartedTask } from './owner-started.ts';
 
 type DraftSourceOptions = {
   publicOnly?: boolean | undefined;
@@ -74,7 +75,17 @@ export async function requireDraftSources(
     if (ownMemory && source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else if (slackTurn && source.kind === 'shared-slack-turn') await slackTurn(source.eventId);
     else if (privateConversation && source.kind === 'private-conversation') await privateConversation(source);
-    else await requireProtectedSource(tx, actor, source, runId, publicOnly, readOnly || savedDefinition);
+    else {
+      const ownChatRead = ownMemory && source.kind === 'github-personal' && source.origin !== 'task';
+      await requireProtectedSource(
+        tx,
+        actor,
+        source,
+        ownChatRead ? undefined : runId,
+        publicOnly,
+        readOnly || savedDefinition,
+      );
+    }
     if (source.kind === 'agent-definition') {
       if (
         !archivedTargets?.has(source.agentId) &&
@@ -167,7 +178,8 @@ export async function requireTaskDefinitionSources(
         ]
       : [],
   );
-  await requireDraftSources(tx, owner, skills, new Set(), runId);
+  const ownMemory = await ownerStartedTask(tx, owner, taskId);
+  await requireDraftSources(tx, owner, skills, new Set(), runId, { ownMemory });
   const definitions = await tx.client.query(
     `SELECT d.sources,d.conversation_id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${relation(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND s.definition_revision=$2 AND c.outcome->>'kind'='agent'`,
     [task.agent_id, task.definition_revision],
@@ -176,6 +188,7 @@ export async function requireTaskDefinitionSources(
     const sources = sourceDependenciesSchema.parse(row.sources);
     const schemas = (await protectedSourceClosure(tx, sources)).filter(source => source.kind === 'table-schema');
     await requireDraftSources(tx, owner, sources, new Set(schemas.map(source => canonicalJson(source))), runId, {
+      ownMemory,
       draftingChatId: row.conversation_id,
     });
     for (const tableId of new Set(schemas.map(source => source.tableId)))

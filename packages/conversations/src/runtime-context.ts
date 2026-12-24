@@ -159,7 +159,9 @@ export async function loadTurnContext(
         let invoked: InvokedSkill | null = null;
         if (requested) {
           if (!skills) throw new Error('conversation-skills-unavailable');
-          invoked = chat.project_id ? null : await skills.resolve(tx, chat.requester, requested);
+          invoked = chat.project_id
+            ? null
+            : await skills.resolve(tx, chat.requester, requested, !chat.slack && !chat.context);
           if (!invoked) {
             await skillUnavailable(tx, fence);
             return null;
