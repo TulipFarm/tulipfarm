@@ -6,13 +6,14 @@ import { createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspac
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { createTableService } from '@tulipfarm/tables/service';
 import { activeGeneration } from '@tulipfarm/tables/store';
-import { taskFields } from '@tulipfarm/tables/tasks-table';
+import { runStateOptions, taskFields } from '@tulipfarm/tables/tasks-table';
 import { createConversations } from '../../conversations/src/index.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { createRowWork } from '../src/row-work.ts';
 import { createTaskApprovalDecision, createTaskApprovals } from '../src/task-approvals.ts';
 import { createTaskUpkeep } from '../src/task-reminders.ts';
+import { taskToolNames } from '../src/task-tools.ts';
 import { createAgentTasks } from '../src/tasks.ts';
 import { createChatTools } from '../src/tools.ts';
 import { savedTaskAgent } from './task-fixture.ts';
@@ -462,15 +463,13 @@ test('Bud shares a private task its owner assigns and refuses for anyone else', 
   assert.equal((await work.taskByKey(ws.id, ws.userId, key)).record.values[taskFields.assignee] ?? null, null);
 });
 
-test('an agent run cannot share a private task by assigning it', { timeout: 90000 }, async t => {
-  const h = await harness(t);
-  const { db, workspace: ws, s, query, runtime, tables, tableId, teammate, member, work } = h;
+async function agentRuns(h, tools) {
+  const { db, workspace: ws, s, query, runtime, tableId } = h;
   const runner = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };
   await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [
     runner.membershipId,
     runner.userId,
   ]);
-  const tools = ['rows.get', 'rows.update', 'rows.update.batch', 'tasks.assign'];
   const agent = await savedTaskAgent(db, ws, runtime, runner.userId, runner.membershipId, [], tools);
   await grantTasks(h, agent.teamId);
   const scope = [{ assetId: tableId, permissions: rowPermissions }];
@@ -483,6 +482,53 @@ test('an agent run cannot share a private task by assigning it', { timeout: 9000
   );
   const { revision } = await runtime.transaction(ws.id, commonCompatibility, tx => activeGeneration(tx, tableId));
   const base = { tableId, expectedAppliedRevision: revision };
+  const callIn = async ({ runId }, sequence, call) => {
+    const ids = { workspaceId: ws.id, runId, callId: randomUUID() };
+    await executor.queueCall(ws.id, runner, { runId, callId: ids.callId, sequence, call });
+    const status = await executor.execute(ids);
+    return { status, result: (await executor.readResult(ids, runner)).result };
+  };
+  const start = () => executor.startDelegated(ws.id, runner, { activationId: agent.activationId, scope });
+  return { runner, agent, scope, executor, base, callIn, start };
+}
+
+async function approvedChange(h, { runner, agent, scope, executor }, calls) {
+  const { db, workspace: ws, s, query, runtime } = h;
+  const started = await createAgentTasks(runtime).start(ws.id, runner.userId, {
+    requestId: randomUUID(),
+    agentId: agent.agentId,
+    text: 'Change the task',
+    scope,
+  });
+  const proposal = await createTaskApprovals(runtime).propose(ws.id, runner.userId, started.id, {
+    requestId: randomUUID(),
+    generation: 0,
+    calls,
+  });
+  await createTaskApprovalDecision({
+    runtime,
+    resolveConfirmationCredential: async () => db.login(ws, 'confirmation'),
+  })(ws.id, runner.userId, started.id, proposal.id, { digest: proposal.digest, decision: 'approve' });
+  const ids = { workspaceId: ws.id, runId: proposal.runId, callId: proposal.actions[0].id };
+  return {
+    execute: async () => {
+      const status = await executor.execute(ids);
+      const [{ result }] = await query(`SELECT result FROM ${s}.tf_agent_tool_calls WHERE id=$1`, [ids.callId]);
+      return { status, result };
+    },
+  };
+}
+
+test('an agent run cannot share a private task by assigning it', { timeout: 90000 }, async t => {
+  const h = await harness(t);
+  const { workspace: ws, s, query, tables, tableId, teammate, member, work } = h;
+  const { runner, agent, scope, executor, base, callIn, start } = await agentRuns(h, [
+    'rows.get',
+    'rows.update',
+    'rows.update.batch',
+    'tasks.assign',
+  ]);
+  const revision = base.expectedAppliedRevision;
   const assigned = { [taskFields.assignee]: member(teammate) };
   const change = (row, values) => ({ recordId: row.id, expectedToken: row.token, values });
   const createAs = async (userId, title) => {
@@ -512,12 +558,6 @@ test('an agent run cannot share a private task by assigning it', { timeout: 9000
       rows.map(row => row.id),
     ]),
   });
-  const callIn = async ({ runId }, sequence, call) => {
-    const ids = { workspaceId: ws.id, runId, callId: randomUUID() };
-    await executor.queueCall(ws.id, runner, { runId, callId: ids.callId, sequence, call });
-    const status = await executor.execute(ids);
-    return { status, result: (await executor.readResult(ids, runner)).result };
-  };
   const calls = {
     'tasks.assign': async (_other, task) => ({
       tool: 'tasks.assign',
@@ -539,7 +579,7 @@ test('an agent run cannot share a private task by assigning it', { timeout: 9000
       await t.test(`${tool} run for ${who}`, async () => {
         const rows = [await createAs(userId, 'Book the van'), await createAs(userId, 'Send the bill')];
         const before = await state(rows);
-        const run = await executor.startDelegated(ws.id, runner, { activationId: agent.activationId, scope });
+        const run = await start();
         const { status, result } = await callIn(run, 0, await build(...rows));
         assert.deepEqual(await state(rows), before, 'A refused assignment changes nothing');
         assert.equal(status, 'completed');
@@ -551,27 +591,189 @@ test('an agent run cannot share a private task by assigning it', { timeout: 9000
   await t.test('a change the owner approved for the run', async () => {
     const task = await createAs(runner.userId, 'Send the bill');
     const before = await state([task]);
-    const started = await createAgentTasks(runtime).start(ws.id, runner.userId, {
-      requestId: randomUUID(),
-      agentId: agent.agentId,
-      text: 'Assign the bill',
-      scope,
-    });
-    const proposal = await createTaskApprovals(runtime).propose(ws.id, runner.userId, started.id, {
-      requestId: randomUUID(),
-      generation: 0,
-      calls: [{ tool: 'rows.update', ...base, ...change(task, assigned) }],
-    });
-    await createTaskApprovalDecision({
-      runtime,
-      resolveConfirmationCredential: async () => db.login(ws, 'confirmation'),
-    })(ws.id, runner.userId, started.id, proposal.id, { digest: proposal.digest, decision: 'approve' });
-    const ids = { workspaceId: ws.id, runId: proposal.runId, callId: proposal.actions[0].id };
-    const status = await executor.execute(ids);
+    const { execute } = await approvedChange(h, { runner, agent, scope, executor }, [
+      { tool: 'rows.update', ...base, ...change(task, assigned) },
+    ]);
+    const { status, result } = await execute();
     assert.deepEqual(await state([task]), before);
     assert.equal(status, 'failed');
-    const [{ result }] = await query(`SELECT result FROM ${s}.tf_agent_tool_calls WHERE id=$1`, [ids.callId]);
     assert.equal(result.error, 'task-not-shared');
+  });
+});
+
+test('an agent run records what every tasks tool returns', { timeout: 90000 }, async t => {
+  const h = await harness(t);
+  const { teammate, tables, workspace: ws, tableId } = h;
+  const { runner, base, callIn, start } = await agentRuns(h, [...taskToolNames, 'rows.update']);
+  const run = await start();
+  let sequence = 0;
+  const call = async (tool, input) => {
+    const { status, result } = await callIn(run, sequence++, { tool, ...input });
+    assert.equal(status, 'completed', `${tool} ${JSON.stringify(result)}`);
+    return result;
+  };
+  const daily = { schedule: { kind: 'daily', time: '09:00' }, timeZone: 'UTC' };
+  const parent = await call('tasks.create', { title: 'Plan the move', assignee: `member:${runner.membershipId}` });
+  const created = await call('tasks.create', {
+    title: 'Book the van',
+    description: 'Before Friday.',
+    assignee: `member:${teammate}`,
+    parentKey: parent.key,
+    reminder: daily,
+  });
+  const { key } = created;
+  assert.match(key, /^TUL-\d+$/);
+  assert.equal(created.values[taskFields.title].value, 'Book the van');
+  assert.equal(created.reminder.set, true);
+  assert.equal(created.reminder.reminders.length, 1);
+  const refusedReminder = await call('tasks.create', {
+    title: 'Send the bill',
+    assignee: `member:${teammate}`,
+    reminder: { schedule: { kind: 'once', at: new Date(Date.now() - 60_000).toISOString() } },
+  });
+  assert.equal(refusedReminder.reminder.error, 'reminder-in-past');
+
+  const updated = await call('tasks.update', { key, title: 'Book two vans' });
+  assert.equal(updated.key, key);
+  assert.equal(updated.values[taskFields.title].value, 'Book two vans');
+  assert.deepEqual(await call('tasks.comment', { key, body: 'Booked.' }), { key, posted: true });
+  const set = await call('tasks.remind', { key, action: 'set', ...daily });
+  assert.equal(set.key, key);
+  assert.equal(set.set, true);
+  const read = await call('tasks.get', { key });
+  assert.equal(read.parentKey, parent.key);
+  assert.equal(read.comments.at(-1).body, 'Booked.');
+  assert.equal(read.reminders.length, 2);
+  const reminderId = read.reminders[0].id;
+  assert.deepEqual(await call('tasks.remind', { key, action: 'cancel', reminderId }), { key, cancelled: reminderId });
+  const assigned = await call('tasks.assign', { key, assignee: `member:${runner.membershipId}` });
+  assert.equal(assigned.key, key);
+  const listed = await call('tasks.list', { assignedToMe: true, limit: 20 });
+  assert.deepEqual(
+    listed.tasks.map(task => task.key),
+    [key, parent.key],
+  );
+  assert.equal(listed.total, 2);
+  const invalid = await call('tasks.update', { key, fields: { [randomUUID()]: { kind: 'text', value: 'Blue' } } });
+  assert.equal(invalid.error, 'invalid-values');
+  const saved = await tables.read(ws.id, runner.userId, {
+    tableId,
+    revision: base.expectedAppliedRevision,
+    recordId: assigned.id,
+  });
+  assert.equal(saved.values[taskFields.assignee].actor.id, runner.membershipId);
+  const invalidRow = await call('rows.update', {
+    ...base,
+    recordId: saved.id,
+    expectedToken: saved.token,
+    values: { [randomUUID()]: { kind: 'text', value: 'Blue' } },
+  });
+  assert.equal(invalidRow.error, 'invalid-values');
+});
+
+test('an agent run gets the same refusal as chat for a change a task does not allow', { timeout: 90000 }, async t => {
+  const h = await harness(t);
+  const { workspace: ws, s, query, runtime, tables, tableId, work } = h;
+  const { runner, agent, scope, executor, base, callIn, start } = await agentRuns(h, [
+    'rows.get',
+    'rows.update',
+    'rows.update.batch',
+    'tasks.update',
+    'tasks.assign',
+  ]);
+  const revision = base.expectedAppliedRevision;
+  const title = value => ({ [taskFields.title]: { kind: 'text', value } });
+  const childOf = id => ({ [taskFields.parent]: { kind: 'relationship', tableId, recordIds: [id] } });
+  const done = { [taskFields.runState]: { kind: 'single-select', optionId: runStateOptions.done } };
+  const createAsRunner = (name, values = {}) =>
+    tables.mutate(ws.id, runner.userId, {
+      tableId,
+      revision,
+      kind: 'create',
+      recordId: randomUUID(),
+      values: { ...title(name), ...values },
+    });
+  const read = rows =>
+    Promise.all(rows.map(row => tables.read(ws.id, runner.userId, { tableId, revision, recordId: row.id })));
+  const change = (row, values) => ({ recordId: row.id, expectedToken: row.token, values });
+  const keyOf = async row => (await work.taskKeys(ws.id, runner.userId)).keys.find(item => item.rowId === row.id).key;
+  const cases = [
+    [
+      'tasks.update',
+      'parent-cycle',
+      async (parent, child) => ({ key: await keyOf(parent), parentKey: await keyOf(child) }),
+    ],
+    ['rows.update', 'parent-cycle', (parent, child) => ({ ...base, ...change(parent, childOf(child.id)) })],
+    [
+      'rows.update.batch',
+      'parent-cycle',
+      (parent, child) => ({
+        ...base,
+        rows: [change(child, title('Book two vans')), change(parent, childOf(child.id))],
+      }),
+    ],
+    ['rows.update', 'run-state-protected', parent => ({ ...base, ...change(parent, done) })],
+    [
+      'rows.update.batch',
+      'run-state-protected',
+      (parent, child) => ({ ...base, rows: [change(child, title('Book two vans')), change(parent, done)] }),
+    ],
+  ];
+  for (const [tool, code, build] of cases)
+    await t.test(`${tool} ${code}`, async () => {
+      const parent = await createAsRunner('Plan the move');
+      const rows = [parent, await createAsRunner('Book the van', childOf(parent.id))];
+      const before = await read(rows);
+      const input = { tool, ...(await build(...rows)) };
+      const run = await start();
+      const { status, result } = await callIn(run, 0, input);
+      assert.deepEqual(await read(rows), before, 'A refused change saves nothing');
+      assert.equal(status, 'completed');
+      assert.equal(result.error, code);
+      assert.match(result.instruction, /Nothing was changed/);
+      const chat = await createChatTools(runtime).invokeWithSources(
+        { workspaceId: ws.id, actor: runner, callId: randomUUID() },
+        input,
+      );
+      assert.deepEqual(chat.result, result, 'Chat gives the same refusal');
+      const next = await callIn(run, 1, { tool: 'rows.get', ...base, recordId: parent.id });
+      assert.equal(next.status, 'completed', 'The run continues after a refusal');
+    });
+  await t.test('a change the owner approved for the run', async () => {
+    const parent = await createAsRunner('Plan the move');
+    const child = await createAsRunner('Book the van');
+    const { execute } = await approvedChange(h, { runner, agent, scope, executor }, [
+      { tool: 'rows.update', ...base, ...change(parent, childOf(child.id)) },
+    ]);
+    await tables.mutate(ws.id, runner.userId, {
+      tableId,
+      revision,
+      kind: 'update',
+      ...change(child, childOf(parent.id)),
+    });
+    const before = await read([parent, child]);
+    const { status, result } = await execute();
+    assert.deepEqual(await read([parent, child]), before);
+    assert.equal(status, 'failed');
+    assert.equal(result.error, 'parent-cycle');
+  });
+  await t.test('an unexpected failure stays unavailable', async () => {
+    const task = await createAsRunner('Send the bill', {
+      [taskFields.assignee]: h.member(runner.membershipId),
+    });
+    await query(`CREATE FUNCTION ${s}.fail_notice() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'broken notice'; END $$`);
+    await query(`CREATE TRIGGER fail_notice BEFORE INSERT ON ${s}.tf_row_thread_items
+      FOR EACH ROW EXECUTE FUNCTION ${s}.fail_notice()`);
+    await query(`GRANT EXECUTE ON FUNCTION ${s}.fail_notice() TO PUBLIC`);
+    const before = await read([task]);
+    await assert.rejects(
+      callIn(await start(), 0, { tool: 'tasks.assign', key: await keyOf(task), assignee: null }).then(result => {
+        assert.fail(JSON.stringify(result));
+      }),
+      { message: 'Agent tool execution unavailable' },
+    );
+    assert.deepEqual(await read([task]), before);
   });
 });
 

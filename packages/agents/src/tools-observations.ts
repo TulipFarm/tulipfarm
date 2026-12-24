@@ -6,7 +6,7 @@ import { type ToolObservation, type ToolOutcome } from '@tulipfarm/observability
 import { AccessDenied, requireProtectedSource, type HumanActor, type SourceDependency } from '@tulipfarm/access';
 import { workspaceMembersInstruction } from './record-contracts.ts';
 import { recordConflict } from './contracts.ts';
-import { taskNotSharedRefusal } from './task-tools.ts';
+import { taskTableRefusal } from './task-tools.ts';
 import { withHuman } from './saved-policy.ts';
 import { AgentError } from './saved-contracts.ts';
 import { createAuthoringDrafts } from './drafts.ts';
@@ -337,7 +337,7 @@ export const generationErrorInstructions: Partial<Record<string, string>> = {
 };
 
 export function rowWriteFailure(error: unknown, updating = false) {
-  if (error instanceof TaskTableError && error.code === 'task-not-shared') return taskNotSharedRefusal;
+  if (error instanceof TaskTableError) return taskTableRefusal(error);
   if (error instanceof WorkspaceMemberError)
     return { error: error.code, instruction: `Nothing changed. ${memberErrorInstructions[error.code]}` };
   if (error instanceof TableValidationError)

@@ -12,6 +12,7 @@ import type { FrameworkCall } from './tools.ts';
 import { taskFileReadResultSchema } from './contracts.ts';
 import { documentUpload } from './google-tools.ts';
 import { relation, type AgentTransaction } from './store.ts';
+import { tasksTableId } from './task-reminders.ts';
 import {
   agentQueryErrorSchema,
   agentQueryRecordListSchema,
@@ -566,8 +567,12 @@ export async function resultSources(
     case 'tasks.update':
     case 'tasks.assign':
     case 'tasks.comment':
-    case 'tasks.remind':
-      throw new AccessDenied();
+    case 'tasks.remind': {
+      if (z.object({ error: z.string() }).safeParse(result).success) return [];
+      const tableId = await tasksTableId(tx);
+      if (!tableId) throw new AccessDenied();
+      return [{ kind: 'table-rows', tableId, revision: (await activeGeneration(tx, tableId)).revision }];
+    }
     default: {
       const exhaustive: never = call;
       return exhaustive;

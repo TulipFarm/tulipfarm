@@ -89,6 +89,54 @@ test('shared executor sends all three bounded operations with isolated requester
   }
 });
 
+test('an agent run can post to Slack after it reads or changes tasks', async () => {
+  const f = await outboundFixture();
+  try {
+    const query = async (sql, params) => (await f.db.platform.query(sql, params)).rows;
+    const [{ table_id: tableId }] = await query(
+      `SELECT table_id FROM ${f.table('tf_system_tables')} WHERE kind='tasks'`,
+    );
+    const permissions = ['table.row.read', 'table.row.create', 'table.row.update'];
+    for (const permission of permissions)
+      await query(`INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$2,$3)`, [
+        f.teamId,
+        tableId,
+        permission,
+      ]);
+    f.scope.push({ assetId: tableId, permissions });
+    await query(`UPDATE ${f.table('tf_agent_activations')} SET scope=$2 WHERE id=$1`, [
+      f.activationId,
+      JSON.stringify(f.scope),
+    ]);
+    await query(`UPDATE ${f.table('tf_agent_limits')} SET scope=$2 WHERE agent_id=$1`, [
+      f.agentId,
+      JSON.stringify(f.scope),
+    ]);
+    await query(
+      `UPDATE ${f.table('tf_agent_definitions')} SET definition=jsonb_set(definition,'{tools}',definition->'tools' || $2::jsonb) WHERE agent_id=$1`,
+      [f.agentId, JSON.stringify(['tasks.create', 'tasks.get', 'tasks.list'])],
+    );
+    const actor = { kind: 'human', ...f.alice };
+    const { runId } = await f.executor.startDelegated(f.workspace.id, actor, {
+      activationId: f.activationId,
+      scope: f.scope,
+    });
+    for (const [sequence, call] of [
+      { tool: 'tasks.create', title: 'Send the bill' },
+      { tool: 'tasks.list', limit: 5 },
+      { tool: 'tasks.get', key: 'TUL-404' },
+      { tool: 'slack.message.send', destinationId: f.destinationId, text: 'The bill task is ready' },
+    ].entries()) {
+      const ids = { workspaceId: f.workspace.id, runId, callId: randomUUID() };
+      await f.executor.queueCall(f.workspace.id, actor, { runId, callId: ids.callId, sequence, call });
+      assert.equal(await f.executor.execute(ids), 'completed', call.tool);
+    }
+    assert.equal(f.effects.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
 test('agent Slack actions send directly even when stored destination and agent flags still ask for approval', async () => {
   const f = await outboundFixture();
   try {

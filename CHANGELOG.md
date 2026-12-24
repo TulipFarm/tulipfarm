@@ -160,6 +160,12 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Agent runs record what every task tool returns. A task an agent created,
+  changed, commented on or read was saved or found, but the run showed the step
+  as failed and the agent never saw the result.
+- When a task change is not allowed, such as making a task its own subtask or
+  setting its run state, chat and agent runs now say why and the run continues.
+  Values a table field does not accept are explained in agent runs too.
 - When the owner of a private task assigns it to someone through Bud, the table
   view or the API, that person now gets edit access and an Inbox notice. If
   someone else assigns it to a person who can't open it, the change is refused
