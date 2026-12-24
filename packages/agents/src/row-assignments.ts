@@ -37,6 +37,7 @@ import {
   type EvidenceClaim,
 } from './assignment-evidence.ts';
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
+import { isRoundTypedByOwner, isRowPrivateToOwner } from './owner-started.ts';
 import { createRowClarification, clarificationDraftFor, parseClarificationBlock } from './task-clarifications.ts';
 import {
   cancelRowWaitConditions,
@@ -51,7 +52,7 @@ const defaultAgentConcurrency = 3;
 const defaultWorkspaceConcurrency = 10;
 const claimTimeoutSeconds = 120;
 const maxWakeDays = 30;
-const ownerTypedVersion = 105;
+const neutralSummaries = { waiting: 'Needs a person', done: 'Done', failed: 'The run failed' };
 const pauseReasons: Record<string, string> = {
   user: 'Paused by a person',
   'limit.toolCalls': 'Run limit reached',
@@ -351,7 +352,8 @@ async function notifyDelegatorAgent(
   assignment: { table_id: string; row_id: string; agent_id: string },
   state: 'waiting' | 'done' | 'failed',
   sourceId: string,
-  summary: string,
+  reply: string,
+  privateTo: string | null,
 ): Promise<boolean> {
   const generation = await activeGeneration(tx, assignment.table_id);
   const record = await readRecord(tx, generation, assignment.row_id);
@@ -395,7 +397,14 @@ async function notifyDelegatorAgent(
       )
     ).rows[0]?.display_name ?? 'an agent';
   const label = childTitle ? `${childKey} ("${childTitle}")` : childKey;
-  const trimmedSummary = summary.slice(0, 2000);
+  const readable =
+    privateTo === null ||
+    (await isRowPrivateToOwner(tx, {
+      tableId: assignment.table_id,
+      rowId: parentRowId,
+      ownerMembershipId: privateTo,
+    }));
+  const trimmedSummary = (readable ? reply : neutralSummaries[state]).slice(0, 2000);
   const body =
     state === 'waiting'
       ? `Subtask ${label} assigned to ${childAgentName} needs input: ${trimmedSummary}\nReply on ${childKey} using tasks.comment if you can answer, or end with STATUS: waiting if you need a person.`
@@ -406,7 +415,14 @@ async function notifyDelegatorAgent(
     `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_agent_id,agent_task_id,body) VALUES($1,$2,$3,'progress',$4,$5,$6)`,
     [randomUUID(), assignment.table_id, parentRowId, assignment.agent_id, sourceId, body.slice(0, 20000)],
   );
-  const delivered = await sendToWorkingTask(tx, assignment.table_id, parentRowId, body, []);
+  const delivered = await sendToWorkingTask(
+    tx,
+    assignment.table_id,
+    parentRowId,
+    { agentId: assignment.agent_id },
+    body,
+    [],
+  );
   if (delivered) return true;
   return wakeRow(tx, assignment.table_id, parentRowId);
 }
@@ -622,13 +638,14 @@ export function createRowAssignments(options: {
             failure_reason: z.string().nullable(),
             run_generation: z.coerce.number().nullable(),
             owner_user: z.string().nullable(),
+            owner_member: z.string().nullable(),
             flow_id: z.string().nullable(),
           }),
         )
         .parse(
           (
             await tx.client.query(
-              `SELECT a.*,t.status,t.pause_reason,${recordsTaskFailure(tx) ? 't.failure_reason' : 'NULL::text AS failure_reason'},r.generation AS run_generation,t.owner_user_id AS owner_user,t.flow_id::text AS flow_id
+              `SELECT a.*,t.status,t.pause_reason,${recordsTaskFailure(tx) ? 't.failure_reason' : 'NULL::text AS failure_reason'},r.generation AS run_generation,t.owner_user_id AS owner_user,t.owner_membership_id AS owner_member,t.flow_id::text AS flow_id
               FROM ${relation(tx, 'tf_row_assignments')} a
               LEFT JOIN ${relation(tx, 'tf_agent_tasks')} t ON t.id=a.current_task_id
               LEFT JOIN ${relation(tx, 'tf_row_assignment_runs')} r ON r.task_id=a.current_task_id
@@ -724,6 +741,14 @@ export function createRowAssignments(options: {
               )
             ).rows[0],
           );
+        const privateTo = (await isRoundTypedByOwner(tx, taskId)) ? row.owner_member : null;
+        const withheld =
+          privateTo !== null &&
+          !(await isRowPrivateToOwner(tx, {
+            tableId: row.table_id,
+            rowId: row.row_id,
+            ownerMembershipId: privateTo,
+          }));
         const rawReply = reply?.text ?? '';
         const { draft: clarificationDraft, text: replyWithoutClarification } = parseClarificationBlock(rawReply);
         const parsed = readRunReply(replyWithoutClarification);
@@ -732,10 +757,18 @@ export function createRowAssignments(options: {
         let reason: string | null = null;
         if (row.status === 'completed') {
           if (clarificationDraft)
-            [outcome, state, reason] = ['waiting', 'waiting', parsed.reason ?? clarificationDraft.title];
+            [outcome, state, reason] = [
+              'waiting',
+              'waiting',
+              withheld ? neutralSummaries.waiting : (parsed.reason ?? clarificationDraft.title),
+            ];
           else if (parsed.outcome === 'done') [outcome, state] = ['done', 'done'];
           else if (parsed.outcome === 'waiting')
-            [outcome, state, reason] = ['waiting', 'waiting', parsed.reason ?? 'Needs a person'];
+            [outcome, state, reason] = [
+              'waiting',
+              'waiting',
+              (withheld ? null : parsed.reason) ?? neutralSummaries.waiting,
+            ];
           else [outcome, state] = ['finished', parsed.wakeAt ? 'working' : 'done'];
         } else if (row.status === 'waiting-clarification')
           [outcome, state, reason] = ['waiting', 'waiting', 'Asked a question'];
@@ -745,7 +778,13 @@ export function createRowAssignments(options: {
           [outcome, state, reason] = ['failed', 'failed', failureReasons[row.failure_reason ?? ''] ?? 'The run failed'];
         let held: Awaited<ReturnType<typeof completionGate>> | null = null;
         let retry = false;
-        if (row.status === 'completed') await recordReadbackEvidence(tx, row, taskId, parsed.evidence);
+        if (row.status === 'completed')
+          await recordReadbackEvidence(
+            tx,
+            row,
+            taskId,
+            withheld ? parsed.evidence.map(claim => ({ ...claim, summary: 'Read back' })) : parsed.evidence,
+          );
         if (row.status === 'completed' && state === 'done' && prerequisite) {
           [outcome, state, reason] = ['waiting', 'waiting', prerequisite];
           await markPrerequisiteHold(tx, row);
@@ -760,7 +799,7 @@ export function createRowAssignments(options: {
           }
         }
         let persistedClarification = false;
-        if (state === 'waiting') {
+        if (state === 'waiting' && !withheld) {
           const draft = clarificationDraftFor(rawReply);
           if (draft) {
             const created = await createRowClarification(tx, {
@@ -774,10 +813,12 @@ export function createRowAssignments(options: {
             persistedClarification = created !== null;
           }
         }
-        const visibleNote =
+        const note =
           persistedClarification || !clarificationDraft
             ? parsed.note
             : [parsed.note, clarificationDraft.summary].filter(Boolean).join('\n\n');
+        const visibleNote = withheld ? '' : note;
+        if (withheld && rawReply) await postNote(tx, row, taskId, 'event', { type: 'reply-withheld' });
         if (visibleNote) await postNote(tx, row, taskId, 'progress', visibleNote);
         await close(outcome, state, reason, held?.next);
         if (held) {
@@ -812,7 +853,7 @@ export function createRowAssignments(options: {
             `UPDATE ${relation(tx, 'tf_row_assignments')} SET wake_at=$3 WHERE table_id=$1 AND row_id=$2`,
             [row.table_id, row.row_id, parsed.wakeAt],
           );
-        if (row.status === 'completed' && parsed.outcome === 'continue' && parsed.waitFor.length > 0) {
+        if (row.status === 'completed' && parsed.outcome === 'continue' && parsed.waitFor.length > 0 && !withheld) {
           const expiresAt = parsed.wakeAt ?? new Date(Date.now() + maxWakeDays * 86400000);
           await replaceRowWaitConditions(tx, row.table_id, row.row_id, parsed.waitFor, expiresAt);
         } else if (state === 'done' || state === 'failed' || state === 'stopped') {
@@ -821,7 +862,7 @@ export function createRowAssignments(options: {
         await syncRunState(tx, row.table_id, row.row_id, state);
         if (state === 'waiting' && !retry) {
           const summary = (held ? reason : visibleNote || reason) || 'Waiting for a person';
-          const wokeDelegator = await notifyDelegatorAgent(tx, row, 'waiting', taskId, summary);
+          const wokeDelegator = await notifyDelegatorAgent(tx, row, 'waiting', taskId, summary, privateTo);
           if (!wokeDelegator) await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
           await enqueueTaskOriginUpdate(tx, {
             tableId: row.table_id,
@@ -833,7 +874,7 @@ export function createRowAssignments(options: {
         }
         if (state === 'done' || state === 'failed') {
           const summary = visibleNote || (state === 'done' ? 'Done' : (reason ?? 'Failed'));
-          const wokeDelegator = await notifyDelegatorAgent(tx, row, state, taskId, summary);
+          const wokeDelegator = await notifyDelegatorAgent(tx, row, state, taskId, summary, privateTo);
           if (!wokeDelegator) {
             await notifySponsor(
               tx,
@@ -1079,7 +1120,7 @@ export function createRowAssignments(options: {
       );
       await syncRunState(tx, claimed.tableId, claimed.rowId, 'waiting');
       const failureSummary = failure ?? 'The run could not start';
-      const wokeDelegator = await notifyDelegatorAgent(tx, current, 'waiting', failureId, failureSummary);
+      const wokeDelegator = await notifyDelegatorAgent(tx, current, 'waiting', failureId, failureSummary, null);
       if (!wokeDelegator) await notifySponsor(tx, current, 'waiting', failureId, failureSummary);
       await enqueueTaskOriginUpdate(tx, {
         tableId: claimed.tableId,
@@ -1151,12 +1192,12 @@ export async function deliverComment(
   tx: AgentTransaction,
   tableId: string,
   rowId: string,
-  authorMembershipId: string,
+  author: { membershipId: string; agentId: string | null },
   body: string,
   attachmentIds: readonly string[] = [],
-  authorAgentId?: string,
 ) {
-  let authorLabel = `member ${authorMembershipId}`;
+  const { agentId: authorAgentId } = author;
+  let authorLabel = `member ${author.membershipId}`;
   if (authorAgentId) {
     const selfAssigned = await tx.client.query(
       `SELECT 1 FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 AND agent_id=$3`,
@@ -1172,8 +1213,8 @@ export async function deliverComment(
     authorLabel = name ? `agent ${name}` : `agent ${authorAgentId}`;
   }
   const text = `New comment on the row from ${authorLabel}:\n${body.slice(0, 20000)}${attachmentIds.length ? `\n[files: ${attachmentIds.join(', ')}, attached to this message]` : ''}`;
-  if (await sendToWorkingTask(tx, tableId, rowId, text, attachmentIds, authorAgentId ? undefined : authorMembershipId))
-    return true;
+  const writer = authorAgentId ? { agentId: authorAgentId } : { membershipId: author.membershipId };
+  if (await sendToWorkingTask(tx, tableId, rowId, writer, text, attachmentIds)) return true;
   return wakeRow(tx, tableId, rowId);
 }
 
@@ -1189,29 +1230,21 @@ export async function deliverRowFiles(
     tx,
     tableId,
     rowId,
+    { membershipId },
     `Member ${membershipId} added files to the row.\n[files: ${attachmentIds.join(', ')}, attached to this message]`,
     attachmentIds,
-    membershipId,
   );
 }
 
-async function startedByOwner(tx: AgentTransaction, taskId: string) {
-  if (!('commonVersion' in tx) || Number(tx.commonVersion) < ownerTypedVersion) return false;
-  return !!(
-    await tx.client.query(
-      `SELECT 1 FROM ${relation(tx, 'tf_agent_task_messages')} WHERE task_id=$1 AND sequence=0 AND typed`,
-      [taskId],
-    )
-  ).rowCount;
-}
+type TextAuthor = { membershipId: string } | { agentId: string } | 'unknown';
 
 async function sendToWorkingTask(
   tx: AgentTransaction,
   tableId: string,
   rowId: string,
+  author: TextAuthor,
   text: string,
   attachmentIds: readonly string[],
-  memberId?: string,
 ) {
   const working = z
     .object({ current_task_id: z.uuid() })
@@ -1238,8 +1271,8 @@ async function sendToWorkingTask(
       ).rows[0],
     );
   if (!task) return false;
-  if (memberId && memberId !== task.owner_membership_id && (await startedByOwner(tx, working.current_task_id)))
-    return false;
+  const byOwner = author !== 'unknown' && 'membershipId' in author && author.membershipId === task.owner_membership_id;
+  if (!byOwner && (await isRoundTypedByOwner(tx, working.current_task_id))) return false;
   await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_agent_task_messages')}(task_id,sequence,generation,role,text,sources)
     SELECT $1,COALESCE(max(sequence)+1,0),$2,'owner',$3,$4 FROM ${relation(tx, 'tf_agent_task_messages')} WHERE task_id=$1`,

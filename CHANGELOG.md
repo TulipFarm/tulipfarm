@@ -173,14 +173,16 @@ One version identifies all apps and images of a release.
   look at a table.
 - An agent drafted from your own memory, chats or GitHub content now runs when
   you assign it a task on the board. Before, only tasks started from chat or
-  the agent's page ran. This does not cover a task that is shared, or that someone
-  else assigned, changed or commented on.
+  the agent's page ran. This does not cover a task that is shared, or that
+  another person or agent wrote, assigned, changed, commented on or added a file
+  to. If you share the task while the agent works, the agent stops using your
+  private content and its reply is not posted to the shared task.
 - You can open the result of your own run when the agent carries your memory
   and GitHub content. When a run can't be opened, the page no longer tells its
   owner that only the owner can view it.
 - Creating a table no longer ends in `execution-timeout` in a workspace with
-  many tables, agents and skills. Each step now checks access to all of them
-  together instead of one at a time.
+  many tables, agents, skills, files, projects and knowledge documents. Each
+  step now checks access to all of them together instead of one at a time.
 - The menu on a file's own page now has **Rename**, **Move** and **Move to
   trash** for people who can manage the file. After moving a file to Trash, you
   return to Files with a message and **Undo**. If it can't be moved, the page

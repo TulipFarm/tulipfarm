@@ -1521,7 +1521,14 @@ export async function postComment(
   if (!authorAgentId) await autoWatchTask(tx, tableId, rowId, actor.membershipId, 'commented');
   await setRowAttachments(tx, actor.membershipId, { tableId, rowId, itemId: id }, input.attachmentIds);
   await notifyMentions(tx, actor, tableId, rowId, id, mentions);
-  await deliverComment(tx, tableId, rowId, actor.membershipId, input.body, input.attachmentIds, authorAgentId);
+  await deliverComment(
+    tx,
+    tableId,
+    rowId,
+    { membershipId: actor.membershipId, agentId: authorAgentId ?? null },
+    input.body,
+    input.attachmentIds,
+  );
   await stopReminders(tx, tableId, rowId, 'commented', actor.membershipId);
   return id;
 }

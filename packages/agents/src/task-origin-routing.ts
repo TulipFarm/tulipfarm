@@ -66,7 +66,7 @@ export async function routeOriginReply(
      VALUES($1,$2,$3,'comment',$4,$5)`,
     [randomUUID(), target.tableId, target.rowId, actor.membershipId, body.slice(0, 20000)],
   );
-  await deliverComment(tx, target.tableId, target.rowId, actor.membershipId, body);
+  await deliverComment(tx, target.tableId, target.rowId, { membershipId: actor.membershipId, agentId: null }, body);
   return { routed: true, tableId: target.tableId, rowId: target.rowId, key: target.key };
 }
 
