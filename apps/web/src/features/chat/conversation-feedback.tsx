@@ -52,6 +52,7 @@ export function ConversationRead<T>({
   );
 }
 
+const carriesReply = ({ kind }: { kind: string }) => kind === 'send' || kind === 'answer';
 const quietCommands = new Set(['send', 'answer', 'layout-action', 'retry', 'cancel', 'resume-maintenance']);
 
 export function CommandFeedback({
@@ -71,7 +72,7 @@ export function CommandFeedback({
   if (state.kind === 'sending' && state.waiting)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        {['send', 'answer'].includes(state.command.kind)
+        {carriesReply(state.command)
           ? 'TulipFarm is updating your workspace. Your message will send automatically when the update finishes.'
           : 'TulipFarm is updating your workspace. Your change will save automatically when the update finishes.'}
       </p>
@@ -91,7 +92,7 @@ export function CommandFeedback({
           {state.kind === 'uncertain'
             ? state.unsent
               ? "Your message hasn't been sent. Try again."
-              : uncertainCopy(['send', 'answer'].includes(state.command.kind), state.offline, state.updating)
+              : uncertainCopy(carriesReply(state.command), state.offline, state.updating)
             : state.message}
         </AlertDescription>
       </Alert>

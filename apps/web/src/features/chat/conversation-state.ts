@@ -57,7 +57,7 @@ export function useConversationCommand(
     await changes.command(command);
     return pages === 'unsent' ? 'unsent' : 'missing';
   }
-  function unrecorded(
+  function fallBackToMessage(
     command: Extract<ConversationCommand, { kind: 'answer' }>,
     controller: AbortController,
     status: number,
@@ -98,7 +98,7 @@ export function useConversationCommand(
             'status' in outcome &&
             outcome.status !== 'answered'
           )
-            return unrecorded(command, controller, 409);
+            return fallBackToMessage(command, controller, 409);
           break;
         } catch (error) {
           if (!workspaceUpdating(error) || attempt >= updatingRetries || controller.signal.aborted) throw error;
@@ -124,7 +124,7 @@ export function useConversationCommand(
         command.otherwise !== undefined &&
         [403, 404, 409].includes(error.status)
       )
-        return unrecorded(command, controller, error.status);
+        return fallBackToMessage(command, controller, error.status);
       if (command.kind === 'send' && (!rejected || error.status === 409) && !browserOffline()) {
         try {
           const found = await checkSend(command, controller);
