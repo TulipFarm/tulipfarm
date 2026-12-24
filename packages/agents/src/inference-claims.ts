@@ -1050,6 +1050,8 @@ export const rowReviewStoppedReply =
 export const otherCardKept = 'The other card in this chat is not affected.';
 export const rowReviewStoppedBesideCard = `I couldn't prepare the review card for the rows, so no rows were changed. Ask me to try again. ${otherCardKept}`;
 
+export const rowsUnpreparedBesideFieldCard =
+  'The field change is ready to review on its card. If you also asked for row changes, those are not prepared yet, so ask me for them again.';
 export const fieldReviewStoppedReply = "I couldn't prepare the review card for the field change. Ask me to try again.";
 
 export function rowReviewReceipt(result: ToolResult, items: readonly LoopItem[]) {

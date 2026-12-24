@@ -43,9 +43,8 @@ const waitForPerson = new RegExp(
 );
 
 const personChecks = /\bfor\s+(?:me|us)\s+to\s+(?:review|check|approve|confirm|look\s+(?:at|over))\b/gi;
-const checkedDraft = /\b(?:draft|prepare|propose|rows?|records?|entries)\b/i;
+const checkedDraft = /\b(?:drafts?|rows?|records?|entries)\b/i;
 const describedPart = /\b(?:with|has|have|having|contain\w*|includ\w*|where|that|which|to)\b/i;
-const phraseEnds = /^(?:\s+(?:it|this|that|them|these|those))?(?:\s*(?:$|[,;:)])|\s+(?:first|before|and|then|so)\b)/i;
 const notWaiting =
   /\bsend\w*\b|(?:\b(?:no|not|never|without)\b|n['’]t\b)[^,;]*$|\b(?:eas|hard|simpl|quick|fast|clear|better|long|enough|necessary|needed|required)\w*$/i;
 
@@ -53,11 +52,7 @@ const asksPersonToCheck = (text: string) =>
   text.split(/[.!?\n]+/).some(sentence =>
     [...sentence.matchAll(personChecks)].some(match => {
       const lead = sentence.slice(Math.max(0, match.index - 300), match.index).trimEnd();
-      if (notWaiting.test(lead) || (builtKind.test(lead) && describedPart.test(lead))) return false;
-      return (
-        checkedDraft.test(lead) ||
-        (!describedPart.test(lead) && phraseEnds.test(sentence.slice(match.index + match[0].length).slice(0, 40)))
-      );
+      return checkedDraft.test(lead) && !notWaiting.test(lead) && !(builtKind.test(lead) && describedPart.test(lead));
     }),
   );
 

@@ -233,6 +233,7 @@ import {
   otherCardInReply,
   otherCardKept,
   rowReviewStoppedBesideCard,
+  rowsUnpreparedBesideFieldCard,
   rowReviewStoppedReply,
   fieldReviewStoppedReply,
   rowReviewReceipt,
@@ -810,7 +811,8 @@ export async function inferWithTools(
     if (rowReviewRequested && !rowReviewAnswered(text)) {
       const written = writtenRows(items);
       const held = heldBackWrites(items)[0];
-      const otherCard = otherCardInReply(items) || fieldCards().length > 0;
+      const fieldCard = fieldCards().length > 0;
+      const otherCard = otherCardInReply(items) || fieldCard;
       return completeReply(
         held
           ? [written, heldBackReply(held, request)].filter(Boolean).join(' ')
@@ -818,11 +820,13 @@ export async function inferWithTools(
             ? otherCard
               ? `${written} That change has no review card. ${otherCardKept}`
               : `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
-            : otherCard
-              ? rowReviewStoppedBesideCard
-              : fieldChangeOnly()
-                ? fieldReviewStoppedReply
-                : rowReviewStoppedReply,
+            : fieldCard
+              ? rowsUnpreparedBesideFieldCard
+              : otherCard
+                ? rowReviewStoppedBesideCard
+                : fieldChangeOnly()
+                  ? fieldReviewStoppedReply
+                  : rowReviewStoppedReply,
         true,
       );
     }
@@ -2777,7 +2781,9 @@ export async function inferWithTools(
           status: 'continue',
           reason: fieldChangeOnly()
             ? 'The person asked to review a change to the fields of a table, but this turn has no saved readable review card for it. Inspect the table and propose the field change now, ask which field they mean, or say plainly why no change is needed or possible. Do not change rows.'
-            : 'The person explicitly requested rows for review, but this turn has no saved readable row-review receipt. Inspect the table and prepare the requested rows now. Reading the schema needs no extra approval. An unrelated card cannot replace the row review.',
+            : fieldCards().length
+              ? 'The review card for the field change is saved, but this turn has no saved readable row-review receipt. If the person also asked to add, fill in or change rows, prepare those rows for review now. If they asked only for the field change, do not prepare or change any rows.'
+              : 'The person explicitly requested rows for review, but this turn has no saved readable row-review receipt. Inspect the table and prepare the requested rows now. Reading the schema needs no extra approval. An unrelated card cannot replace the row review.',
         };
       if (tableCheckNeeded) {
         if (intentChecked) {
@@ -2888,7 +2894,7 @@ export async function inferWithTools(
         );
       const rowUntried =
         !tableCheckNeeded &&
-        !(rowReviewMissing && fieldChangeOnly()) &&
+        !(rowReviewMissing && (fieldChangeOnly() || fieldCards().length)) &&
         (!inventoryRecovery || rowWriteRequested) &&
         (rowReviewRequested || rowRequest.test(request)) &&
         !tableRequest.test(request) &&

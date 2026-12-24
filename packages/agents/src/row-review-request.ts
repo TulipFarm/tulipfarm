@@ -127,16 +127,13 @@ export const asksToBuild = (turns: readonly RowReviewTurn[]) => {
 };
 
 const fieldRequestWords = new Set(
-  `add make remove delete drop rename hide change draft prepare propose
-  field fields column columns table unique required optional mandatory text number date choice new called named
-  must should be needs has have always is both changes card
-  show me us let give see look at over review check approve confirm approval confirmation permission first before after until till once when
-  you i i'd it this that save saving apply applying go ahead do not don't anything yet want would like need can could so
-  the a an my our your to in on from of for and or but then also please thanks thank hi hey bud try again retry
-  which with`.split(/\s+/),
+  `add make remove delete drop rename change draft
+  field fields column columns table unique required optional text number date choice new called named
+  must should be needs changes card show me let review check approve approval first before until after
+  you i it this that save do not don't can the a an my to in on from of for and but please try again`.split(/\s+/),
 );
 const fieldRequest =
-  /\bmake\b.*\b(?:unique|required|optional|mandatory)\b|\b(?:must|should|needs\s+to|has\s+to|have\s+to)\s+(?:always\s+)?be\s+(?:unique|required|optional|mandatory)\b|\b(?:add|remove|delete|drop|rename|hide|change|make)\b.*\b(?:fields?|columns?)\b|\brename\b.*\btable\b/is;
+  /\bmake\b.*\b(?:unique|required|optional)\b|\b(?:must|should|needs\s+to)\s+be\s+(?:unique|required|optional)\b|\b(?:add|remove|delete|drop|rename|change|make)\b.*\b(?:fields?|columns?)\b|\brename\b.*\btable\b/is;
 
 export type FieldNames = { tables: readonly string[]; current: readonly string[]; proposed: readonly string[] };
 
@@ -155,7 +152,7 @@ export function asksOnlyForFieldChange(turns: readonly RowReviewTurn[], names: F
   let rest = request;
   rest = explained(rest, names.tables, String.raw`(?<=\b(?:in|to|from|on|for)\s+(?:(?:the|my|our)\s+)?${quote})`, '');
   rest = explained(rest, names.tables, '', String.raw`(?=${quote}\s+table\b)`);
-  const place = String.raw`(?=${quote}\s+(?:fields?|columns?|unique|required|optional|mandatory|must|should|needs|has)\b)`;
+  const place = String.raw`(?=${quote}\s+(?:fields?|columns?|unique|required|optional|must|should|needs)\b)`;
   const renamed = names.current.some(label =>
     new RegExp(String.raw`\brename\s+${quote}${tablePattern(label)}${quote}\s+to\b`, 'iu').test(request),
   );

@@ -171,7 +171,8 @@ One version identifies all apps and images of a release.
   such as making a field unique, the card for that change or a question about
   the field now counts as the answer. The chat used to end by saying no review
   card could be prepared and no rows were changed. If the request also adds or
-  changes rows, those rows still need their own card.
+  changes rows, those rows still need their own card, and Bud says when they
+  are not prepared yet.
 - "Draft three rows for me to review" now makes a card in Auto mode too, and
   nothing is saved until you approve it. Auto mode did not count "for me to
   review", "for me to check" or "for me to approve" as a request to wait, so Bud

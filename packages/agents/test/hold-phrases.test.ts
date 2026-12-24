@@ -19,7 +19,6 @@ test('a request to wait is a hold wherever the person puts it', () => {
     'Draft three rows for me to review for Customers: Ada, Grace, Lin.',
     'Prepare the rows for us to approve before anything is saved.',
     'Add two rows to Customers for me to check first.',
-    'Propose a new field for me to look at.',
   ])
     assert.equal(asksForPreview(text), true, text);
   for (const text of [
@@ -39,6 +38,8 @@ test('ordinary words inside the content are not a hold', () => {
     'Create an agent that answers email. It should wait for my approval before sending.',
     'Add a task: preview first.',
     'Create a task for me to review the PR.',
+    'Add a task for me to review.',
+    'Prepare a task for me to review.',
     'Create a Customers table with a checkbox for us to approve.',
     'Create an agent that prepares rows for me to review each morning.',
     'Create a reminder for me to check in the morning.',
