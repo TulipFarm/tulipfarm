@@ -2492,6 +2492,19 @@ test('the public listener owns conversation reads and matches Fastify history', 
     [sharedId, 'Build a waitlist', 2, false],
   );
   await compare(messages, 200, other.cookie);
+  const slackDefaults = table('tf_slack_default_turns');
+  await db.databaseAdmin.query('BEGIN');
+  await db.databaseAdmin.query('SET LOCAL session_replication_role=replica');
+  await db.databaseAdmin.query(
+    `INSERT INTO ${slackDefaults}(event_id,branch_id,conversation_id,turn_id,thread_snapshot,request_snapshot,context_kind)
+     VALUES(gen_random_uuid(),gen_random_uuid(),$1,gen_random_uuid(),'[]','{}','channel')`,
+    [chat],
+  );
+  await db.databaseAdmin.query('COMMIT');
+  assert.deepEqual(await read(base, 404), { error: 'conversation-not-found' });
+  await compare(messages, 404);
+  await db.platform.query(`DELETE FROM ${slackDefaults} WHERE conversation_id=$1`, [chat]);
+  await read(base);
   await db.platform.query(`UPDATE ${chats} SET deleted_at=now() WHERE id=$1`, [chat]);
   for (const viewer of [member, other]) {
     assert.deepEqual(await read(base, 404, viewer.cookie), { error: 'conversation-not-found' });

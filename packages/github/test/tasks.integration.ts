@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { requireDraftSources } from '../../agents/dist/draft-sources.js';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
+import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encryptCredential } from '../../workspaces/dist/credentials.js';
@@ -31,7 +32,8 @@ import {
   SourceAuthorizationUnavailable,
   withRemoteSourceCheckMemo,
 } from '@tulipfarm/access';
-import { connect, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
+import { connect } from '../../workspace-storage/test/integration/fixture.ts';
+import { anthropicChat } from '../../../apps/worker/test/native-chat-fixture.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { modelCatalogOf } from '../../../apps/worker/test/model-catalog-fixture.ts';
 import { taskOutputAllowed } from '../../agents/src/task-approval-gate.ts';
@@ -1066,6 +1068,20 @@ test('a GitHub token replaced during every deferred check leaves the source unav
   );
 });
 
+test('a token GitHub rejects during a task marks the account for reconnection', async t => {
+  const f = await setup(t, undefined, {
+    read: () => Response.json({ message: 'Bad credentials' }, { status: 401 }),
+  });
+  await f.select();
+  const read = await f.queue(repositoryRead);
+  await f.executor.execute(read).catch(() => {});
+  assert.equal(
+    (await f.db.platform.query(`SELECT state FROM ${f.table('tf_github_accounts')} WHERE id=$1`, [f.accountId])).rows[0]
+      .state,
+    'reconnect-required',
+  );
+});
+
 test('reconnect requires fresh task selection and invalidates the reviewed batch', async t => {
   const f = await setup(t);
   await f.select();
@@ -1274,7 +1290,8 @@ test(
     const connection = await Connection.connect({ address: process.env.TASK_TEST_TEMPORAL_ADDRESS });
     const native = await NativeConnection.connect({ address: process.env.TASK_TEST_TEMPORAL_ADDRESS });
     const client = new Client({ connection }),
-      taskQueue = `github-${randomUUID()}`;
+      taskQueue = `github-${randomUUID()}`,
+      workflowId = randomUUID();
     const startWorker = async () => {
       const runtime = f.engine(decide);
       const progress = createTaskProgress(f.runtime);
@@ -1297,11 +1314,24 @@ test(
     };
     let stop = await startWorker();
     try {
-      const execute = () =>
-        client.workflow.execute('agentTaskStep', { taskQueue, workflowId: randomUUID(), args: [f.one.id, f.task.id] });
-      await execute();
+      const wakeUntil = async wanted => {
+        await client.workflow.signalWithStart('agentTaskStep', {
+          taskQueue,
+          workflowId,
+          args: [f.one.id, f.task.id],
+          signal: 'wakeAgentTask',
+          signalArgs: [],
+          workflowIdConflictPolicy: 'USE_EXISTING',
+        });
+        const deadline = Date.now() + 30_000;
+        for (;;) {
+          const { status } = await f.tasks.read(f.one.id, f.actor.userId, f.task.id);
+          if (status === wanted || status === 'failed' || Date.now() > deadline) return status;
+          await delay(100);
+        }
+      };
       assert.equal(
-        (await f.tasks.read(f.one.id, f.actor.userId, f.task.id)).status,
+        await wakeUntil('waiting-approval'),
         'waiting-approval',
         JSON.stringify(
           (
@@ -1321,8 +1351,7 @@ test(
       });
       assert.equal((await f.tasks.read(f.one.id, f.actor.userId, f.task.id)).activeMilliseconds, active);
       stop = await startWorker();
-      await execute();
-      assert.equal((await f.tasks.read(f.one.id, f.actor.userId, f.task.id)).status, 'completed');
+      assert.equal(await wakeUntil('completed'), 'completed');
       assert.equal(f.effects.length, 1);
       assert.equal(
         (await f.tasks.history(f.one.id, f.actor.userId, f.task.id)).messages.at(-1).text,
@@ -1333,13 +1362,17 @@ test(
         expectedGeneration: 0,
         text: 'Follow up.',
       });
-      await execute();
+      assert.equal(await wakeUntil('completed'), 'completed');
       assert.equal(
         (await f.tasks.history(f.one.id, f.actor.userId, f.task.id)).messages.at(-1).text,
         'The retained issue was created.',
       );
       assert.equal(f.effects.length, 1);
     } finally {
+      await client.workflow
+        .getHandle(workflowId)
+        .terminate()
+        .catch(() => {});
       await stop();
       await native.close();
       await connection.close();
@@ -1368,28 +1401,27 @@ test(
       let output;
       if (request.url === '/api.anthropic.com/v1/messages') {
         selections++;
-        const context = JSON.parse(body.messages.at(-1).content);
-        const decision = !context.results.length
-          ? {
-              kind: 'tool',
-              text: 'Inspect the private repository.',
-              call: {
-                tool: 'github.personal.read',
-                operation: { kind: 'repository.read', owner: 'octocat', repo: 'private' },
-              },
-            }
-          : context.results.length === 1
-            ? {
-                kind: 'tool',
-                text: 'Review this exact issue.',
-                call: { tool: 'github.personal.propose', actions: [change] },
-              }
-            : { kind: 'answer', text: 'The issue was created after your approval.' };
+        const results = JSON.parse(body.messages.at(-1).content).results.length;
         output = {
           model: body.model,
-          stop_reason: 'tool_use',
-          content: [{ type: 'tool_use', name: 'select_action', input: { decision } }],
-          usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          ...anthropicChat(
+            !results
+              ? {
+                  kind: 'tool',
+                  text: 'Inspect the private repository.',
+                  call: {
+                    tool: 'github.personal.read',
+                    operation: { kind: 'repository.read', owner: 'octocat', repo: 'private' },
+                  },
+                }
+              : results === 1
+                ? {
+                    kind: 'tool',
+                    text: 'Review this exact issue.',
+                    call: { tool: 'github.personal.propose', actions: [change] },
+                  }
+                : { kind: 'answer', text: 'The issue was created after your approval.' },
+          ),
         };
       } else if (request.method === 'GET') output = { id: 1, name: 'private' };
       else {
@@ -1404,14 +1436,16 @@ test(
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     t.after(() => new Promise(resolve => server.close(resolve)));
-    await f.db.platform.query('DROP TABLE app.accounts; SET search_path TO app');
-    await loadPlatformBaseline(f.db.platform);
+    const migrations = new URL('../../../apps/database/migrations/', import.meta.url);
+    await f.db.platform.query('SET search_path TO app');
+    for (const file of (await readdir(migrations)).filter(name => /^\d{4}_.*\.sql$/.test(name)).sort())
+      if (!file.startsWith('0001_')) await f.db.platform.query(await readFile(new URL(file, migrations), 'utf8'));
     await f.db.platform.query(
       `INSERT INTO app.users (id,name,email,email_verified) VALUES ($1,'Local task owner',$2,true)`,
       [f.actor.userId, `${randomUUID()}@example.test`],
     );
     await f.db.platform.query(
-      `INSERT INTO app.workspaces(id,request_id,created_by,name,slug) VALUES ($1,$2,$3,'GitHub bootstrap','github-bootstrap')`,
+      `INSERT INTO app.workspaces(id,request_id,created_by,name,slug) VALUES ($1,$2,$3,'GitHub bootstrap','github-bootstrap') ON CONFLICT (id) DO NOTHING`,
       [f.one.id, randomUUID(), f.actor.userId],
     );
     const runtimeKey = { keyId: 'test-runtime', key: Buffer.alloc(32, 9) };
@@ -1421,7 +1455,8 @@ test(
       runtimeKey,
     );
     await f.db.platform.query(
-      `INSERT INTO app.workspace_storage(workspace_id,stage,runtime_credential,migration_credential,confirmation_credential) VALUES ($1,'ready',$2,'{}','{}')`,
+      `INSERT INTO app.workspace_storage(workspace_id,stage,runtime_credential,migration_credential,confirmation_credential) VALUES ($1,'ready',$2,'{}','{}')
+       ON CONFLICT (workspace_id) DO UPDATE SET stage='ready',runtime_credential=EXCLUDED.runtime_credential,migration_credential='{}',confirmation_credential='{}'`,
       [f.one.id, envelope],
     );
     const registryRole = `github_registry_${randomUUID().replaceAll('-', '')}`,
@@ -1558,6 +1593,9 @@ test(
         child.kill('SIGTERM');
         await stopped;
       }
+      const recovery = client.workflow.getHandle('agent-task-recovery-v1');
+      const running = await recovery.describe().catch(() => null);
+      if (running?.taskQueue === taskQueue && running.status.name === 'RUNNING') await recovery.terminate();
     }
   },
 );
