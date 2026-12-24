@@ -19,7 +19,7 @@ import { withHuman } from './saved-policy.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { createFollowUps } from './follow-ups.ts';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
-import { assignmentSharing, markTaskPrivate, mayShareTask } from '@tulipfarm/tables/task-privacy';
+import { decideAssigneeSharing, markTaskPrivate, mayShareTask } from '@tulipfarm/tables/task-privacy';
 import { recordTaskOrigin } from '@tulipfarm/tables/task-origin';
 import { createRowWork } from './row-work.ts';
 import { TaskReminderError, tasksTableId } from './task-reminders.ts';
@@ -101,6 +101,7 @@ export function createChatToolSubsystems(deps: {
   outputs: ChatFileOutputs | undefined;
   chatExecution: ChatExecution | undefined;
   telemetryRuntime: ToolRuntime;
+  shareExistingTasks: boolean;
   wakePlan: ((workspaceId: string, planId: string) => Promise<unknown>) | undefined;
   chatFiles: ChatFiles | undefined;
   apiSecrets:
@@ -122,6 +123,7 @@ export function createChatToolSubsystems(deps: {
     outputs,
     chatExecution,
     telemetryRuntime,
+    shareExistingTasks,
     wakePlan,
     chatFiles,
     apiSecrets,
@@ -743,12 +745,13 @@ export function createChatToolSubsystems(deps: {
             if (
               task &&
               assignee?.type === 'member' &&
-              (await assignmentSharing(tx, {
+              (await decideAssigneeSharing(tx, {
                 tableId: tasks.tableId,
                 rowId: task.record.id,
                 actor,
                 actorMembershipId: actor.membershipId,
                 assigneeMembershipId: assignee.id,
+                mayShare: shareExistingTasks,
               })) === 'refuse'
             )
               throw new TaskTableError('task-not-shared');

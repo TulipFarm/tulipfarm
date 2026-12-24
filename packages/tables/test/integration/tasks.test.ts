@@ -338,10 +338,27 @@ test('assigning an existing restricted task shares it only when its owner assign
   const { revision } = await runtime.transaction(workspace.id, commonCompatibility, tx =>
     activeGeneration(tx, tableId),
   );
-  const owner = { id: workspace.membershipId, userId: workspace.userId };
-  const [editor, assignee, bystander] = Array.from({ length: 3 }, () => ({ id: randomUUID(), userId: randomUUID() }));
-  for (const person of [editor, assignee, bystander])
-    await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'admin')`, [person.id, person.userId]);
+  const [owner, editor, assignee, bystander] = ['member', 'member', 'admin', 'admin'].map(role => ({
+    id: randomUUID(),
+    userId: randomUUID(),
+    role,
+  }));
+  const teamId = randomUUID();
+  await query(`INSERT INTO ${s}.tf_teams(id,name) VALUES($1,'Task editors')`, [teamId]);
+  for (const permission of ['table.row.read', 'table.row.create', 'table.row.update', 'table.row.delete'])
+    await query(`INSERT INTO ${s}.tf_grants(team_id,asset_id,permission) VALUES($1,$2,$3)`, [
+      teamId,
+      tableId,
+      permission,
+    ]);
+  for (const person of [owner, editor, assignee, bystander])
+    await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,$3)`, [
+      person.id,
+      person.userId,
+      person.role,
+    ]);
+  for (const person of [owner, editor])
+    await query(`INSERT INTO ${s}.tf_member_teams(membership_id,team_id) VALUES($1,$2)`, [person.id, teamId]);
   const tables = createTableService(runtime, { readableFiles: async () => new Set() }, commonCompatibility);
   const base = { tableId, revision };
   const assigneeValue = person => ({

@@ -15,7 +15,7 @@ import {
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { allocateTaskKey, taskKeysReady } from './task-keys.ts';
 import {
-  assignmentSharing,
+  decideAssigneeSharing,
   autoWatchTask,
   initializeTaskAccess,
   mayShareTask,
@@ -130,10 +130,11 @@ async function requireNoCycle(tx: Tx, tableId: string, recordId: string, parentI
 
 async function shareExistingTask(tx: Tx, input: TaskWrite, writer: Writer | null, assigneeMembershipId: string) {
   const target = { tableId: input.tableId, rowId: input.recordId, assigneeMembershipId };
-  const sharing = await assignmentSharing(tx, {
+  const sharing = await decideAssigneeSharing(tx, {
     ...target,
     actor: input.actor,
     actorMembershipId: writer?.membershipId ?? null,
+    mayShare: input.shareWithAssignee !== false,
   });
   if (sharing === 'not-needed') return;
   if (sharing === 'refuse' || !writer) throw new TaskTableError('task-not-shared');

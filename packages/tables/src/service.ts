@@ -208,6 +208,7 @@ const createBatchSchema = z.strictObject({
     .max(100),
 });
 export type RecordAccessHooks = {
+  shareExistingTasks?: boolean;
   readableFiles: (tx: TableTransaction, actor: Actor, fileIds: readonly string[]) => Promise<ReadonlySet<string>>;
   admitMutation?: (tx: TableTransaction, actor: Actor, mutation: RecordMutation) => Promise<void>;
 };
@@ -434,7 +435,9 @@ export function createTableService(
         ? { restoration: { historyId: mutation.historyId, version: mutation.version } }
         : {}),
       ...(mutation.kind === 'update' ? { writtenFieldIds: Object.keys(mutation.values) } : {}),
-      ...(mutation.kind === 'create' && mutation.shareWithAssignee === false ? { shareWithAssignee: false } : {}),
+      ...((mutation.kind === 'create' ? mutation.shareWithAssignee : hooks.shareExistingTasks) === false
+        ? { shareWithAssignee: false }
+        : {}),
     });
   }
 

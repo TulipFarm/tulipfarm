@@ -128,7 +128,7 @@ export async function shareTaskWithAssignee(
   );
 }
 
-export async function assignmentSharing(
+export async function decideAssigneeSharing(
   tx: Tx,
   input: {
     tableId: string;
@@ -136,12 +136,15 @@ export async function assignmentSharing(
     actor: unknown;
     actorMembershipId: string | null;
     assigneeMembershipId: string;
+    mayShare?: boolean;
   },
 ): Promise<'not-needed' | 'share' | 'refuse'> {
   if (!(await taskAccessInstalled(tx))) return 'not-needed';
   if (await privateTaskVisible(tx, input.assigneeMembershipId, input.tableId, input.rowId)) return 'not-needed';
+  const { data: actor } = actorSchema.safeParse(input.actor);
+  if (input.mayShare === false || actor?.kind === 'agent') return 'refuse';
   const owner = await privateTaskOwner(tx, input.tableId, input.rowId);
-  return owner !== null && owner === input.actorMembershipId && (await mayShareTask(tx, input.actor, input.tableId))
+  return owner !== null && owner === input.actorMembershipId && (await mayShareTask(tx, actor, input.tableId))
     ? 'share'
     : 'refuse';
 }

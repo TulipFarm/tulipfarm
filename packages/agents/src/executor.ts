@@ -46,6 +46,7 @@ import { createAgentRecordTools, markAgentRecordResult } from './record-tools.ts
 import { TableError } from '@tulipfarm/tables/service-contracts';
 import { TableValidationError } from '@tulipfarm/tables/definition';
 import { GenerationError } from '@tulipfarm/tables/store';
+import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import { WorkspaceMemberError } from '@tulipfarm/tables/workspace-members';
 import {
   agentDefinitionSchema,
@@ -63,6 +64,7 @@ export type { AgentChatToolsOptions } from './agent-chat-tools.ts';
 import { classifyTableRows, DecisionUnavailableError } from './decisions.ts';
 import { agentCompatibility, createAgentStore, relation, type AgentStorage } from './store.ts';
 import { createToolRegistry } from './registry.ts';
+import { taskNotSharedRefusal } from './task-tools.ts';
 import { requireHumanRun } from './internal-privacy.ts';
 import { requireExternalRun, type ExternalRunGuard } from './external-run.ts';
 import { listSkills, readSkill } from './skills.ts';
@@ -2344,7 +2346,8 @@ export function createAgentExecutor(options: Options) {
               !(error instanceof TableValidationError) &&
               !(error instanceof GenerationError) &&
               !(error instanceof WorkspaceMemberError) &&
-              !(error instanceof DecisionUnavailableError)
+              !(error instanceof DecisionUnavailableError) &&
+              !(error instanceof TaskTableError && error.code === 'task-not-shared')
             )
               throw executionUnavailable(error);
             const status = error instanceof AccessDenied ? 'blocked' : 'failed';
@@ -2373,6 +2376,7 @@ export function createAgentExecutor(options: Options) {
                   ? recordConflict
                   : null;
               const memberError = error instanceof WorkspaceMemberError ? { code: error.code } : null;
+              const notShared = error instanceof TaskTableError ? taskNotSharedRefusal : null;
               const decisionError = error instanceof DecisionUnavailableError ? { code: error.code } : null;
               await transaction.client.query(
                 `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = $3, result = $4 WHERE id = $1 AND run_id = $2 AND status <> 'completed'`,
@@ -2382,6 +2386,7 @@ export function createAgentExecutor(options: Options) {
                   status,
                   JSON.stringify(
                     conflict ??
+                      notShared ??
                       memberError ??
                       decisionError ??
                       googleToolError(error) ?? { code: status === 'blocked' ? 'access-denied' : 'tool-failed' },

@@ -224,6 +224,7 @@ export type ChatToolsOptions = {
   browser?: ChatBrowser | undefined;
   apps?: AppEditing | undefined;
   telemetryRuntime?: ToolRuntime | undefined;
+  shareExistingTasks?: boolean;
   wakePlan?: ((workspaceId: string, planId: string) => Promise<unknown>) | undefined;
   modelFamilyEligibility?: ModelFamilyEligibility | undefined;
   workflowWake?: ((work: Work) => Promise<void>) | undefined;
@@ -289,6 +290,7 @@ export function createChatTools(
     browser,
     apps,
     telemetryRuntime = 'chat',
+    shareExistingTasks = true,
     wakePlan,
     modelFamilyEligibility,
     workflowWake,
@@ -306,7 +308,7 @@ export function createChatTools(
     privateBud,
   }: ChatToolsOptions = {},
 ) {
-  const resources = createAgentRecordTools(runtime);
+  const resources = createAgentRecordTools(runtime, undefined, { shareExistingTasks });
   const appDirectory = createAppDirectory(runtime, { publicAppsEnabled: Boolean(apps), appLink });
   const tableService = createTableService(runtime, { readableFiles: humanReadableTableFiles }, executionCompatibility);
   const imports = objects ? createTableImports({ ...objects, requireSources: requireTableSources }) : undefined;
@@ -2813,6 +2815,7 @@ export function createChatTools(
     outputs,
     chatExecution,
     telemetryRuntime,
+    shareExistingTasks,
     wakePlan,
     chatFiles,
     apiSecrets,
