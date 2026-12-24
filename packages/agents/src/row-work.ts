@@ -1538,7 +1538,7 @@ async function readLimits(tx: AgentTransaction): Promise<AssignmentLimits> {
       `SELECT a.id AS "agentId",a.display_name AS name,COALESCE(l.concurrent,3) AS concurrent,l.daily_runs AS "dailyRuns",
         l.daily_credits AS "dailyCredits"
       FROM ${relation(tx, 'tf_agents')} a LEFT JOIN ${relation(tx, 'tf_agent_assignment_limits')} l ON l.agent_id=a.id
-      WHERE ${await runnableAgentPredicate(tx, 'a')} ORDER BY ${builtInColumn ? `(a.built_in = 'bud') DESC,` : ''}lower(a.display_name),a.id`,
+      WHERE ${await runnableAgentPredicate(tx, 'a')} ORDER BY ${builtInColumn ? `(a.built_in IS NOT DISTINCT FROM 'bud') DESC,` : ''}lower(a.display_name),a.id`,
     )
   ).rows;
   return assignmentLimitsSchema.parse({
