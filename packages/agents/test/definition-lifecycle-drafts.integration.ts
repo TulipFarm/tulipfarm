@@ -509,6 +509,7 @@ test('an agent saved from a chat that used files runs only for its author, while
   const losses = {
     unshared: fileId => db.platform.query(`DELETE FROM ${table('tf_file_grants')} WHERE item_id=$1`, [fileId]),
     trashed: fileId => db.platform.query(`UPDATE ${table('tf_files')} SET trashed_at=now() WHERE id=$1`, [fileId]),
+    deleting: fileId => db.platform.query(`UPDATE ${table('tf_files')} SET deleting_at=now() WHERE id=$1`, [fileId]),
   };
 
   for (const [name, create] of Object.entries(kinds)) {
@@ -535,7 +536,12 @@ test('an agent saved from a chat that used files runs only for its author, while
         await assert.rejects(
           tasks.history(w.id, author.userId, finished.task.id),
           AccessDenied,
-          'an earlier result is closed too',
+          'the earlier history is closed too',
+        );
+        await assert.rejects(
+          tasks.readResult(w.id, author.userId, finished.task.id),
+          AccessDenied,
+          'the earlier result is closed too',
         );
       });
     await t.test(`${name}: only the author's current delegated run is accepted`, async () => {
