@@ -84,7 +84,7 @@ export async function recoverTaskModelUsage(
   for (const row of rows) {
     const { attempt, generation } = await attemptAccounting(tx, row.attempt_id);
     await tx.client.query(
-      `UPDATE ${relation(tx, 'tf_model_attempts')} SET status='abandoned',finished_at=clock_timestamp(),outcome='{"kind":"failure","reason":"abandoned"}' WHERE id=$1 AND status='running'`,
+      `UPDATE ${relation(tx, 'tf_model_attempts')} SET status='abandoned',finished_at=clock_timestamp(),outcome=COALESCE(outcome,'{}'::jsonb) || '{"kind":"failure","reason":"abandoned"}' WHERE id=$1 AND status='running'`,
       [attempt.id],
     );
     const { dispatch, ...attribution } = row.observation;

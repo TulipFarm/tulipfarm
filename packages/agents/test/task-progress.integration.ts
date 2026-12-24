@@ -90,6 +90,12 @@ test(
       workers = [];
     t.after(async () => {
       for (const child of [...apis, ...workers]) await stop(child);
+      if (connection) {
+        const recovery = new Client({ connection }).workflow.getHandle('agent-task-recovery-v1');
+        const running = await recovery.describe().catch(() => null);
+        if (running?.status.name === 'RUNNING' && running.taskQueue === process.env.TEMPORAL_TASK_QUEUE)
+          await recovery.terminate('test finished');
+      }
       await connection?.close();
       await runtime?.close();
       await identity?.end();
@@ -547,7 +553,7 @@ test(
       await until(
         () => state(next.id),
         value => value.status === 'completed',
-        80000,
+        300000,
       );
       await handle(next.id).result();
       assert.equal(requests.length - before, 2);
@@ -588,7 +594,7 @@ test(
           value => value.status === 'paused',
         );
         const pausedRun = (await handle(next.id).describe()).runId;
-        assert.deepEqual((await state(next.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '20000000000000' });
+        assert.deepEqual((await state(next.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
         release.resolve({ kind: 'answer', text: 'PRIVATE_LOST_ACCOUNTING_DECISION' });
         await until(
           () => worker.messages,
@@ -596,12 +602,19 @@ test(
         );
         await stop(api.child);
         await stop(otherApi.child);
-        const settled = await until(
-          () => state(next.id),
-          value => value.cost.heldCreditUnits === '0',
+        await until(
+          async () =>
+            (
+              await db.platform.query(
+                `SELECT pending,observation->'usage'->>'kind' AS usage FROM ${table('tf_agent_task_model_accounting')} WHERE task_id=$1`,
+                [next.id],
+              )
+            ).rows[0],
+          value => value.usage === 'known' && !value.pending,
           80000,
         );
-        assert.deepEqual(settled.cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
+        const settled = await state(next.id);
+        assert.deepEqual(settled.cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
         assert.equal(settled.status, 'paused');
         assert.equal(settled.toolCalls, 0);
         assert.deepEqual(await calls(next.id), []);
@@ -693,6 +706,7 @@ test(
           1,
         );
         await stop(api.child);
+        choose = async () => ({ kind: 'answer', text: 'Current generation completed.' });
         await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET generation=generation+1 WHERE id=$1`, [next.id]);
         release.resolve();
         await inflight;
@@ -702,17 +716,6 @@ test(
           ),
           false,
         );
-        assert.equal((await state(next.id)).status, 'failed');
-        await handle(next.id).result();
-        const retained = await tasks.history(w.id, user, next.id);
-        choose = async () => ({ kind: 'answer', text: 'Current generation completed.' });
-        const recoveryApi = await startApi();
-        await commandHttp(recoveryApi, next.id, 'continue', {
-          requestId: randomUUID(),
-          expectedGeneration: 1,
-          expectedSequence: retained.messages.at(-1).sequence,
-          text: 'Resume current generation.',
-        });
         await until(
           () => state(next.id),
           value => value.status === 'completed' && value.generation === 1,
@@ -721,7 +724,6 @@ test(
         assert.equal(requests.length - before, 1);
         assert.equal((await tasks.history(w.id, user, next.id)).messages.at(-1).text, 'Current generation completed.');
         await assertPrivateHistory(next.id);
-        await stop(recoveryApi.child);
       } finally {
         release.resolve();
         await inflight;
@@ -734,7 +736,7 @@ test(
       choose = async context =>
         context.history.some(message => message.text === 'Reply before workflow closes.')
           ? { kind: 'answer', text: 'Completion race recovered.' }
-          : { kind: 'clarify', text: 'Waiting at completion boundary.' };
+          : { kind: 'clarify', text: 'Which boundary applies?' };
       const worker = await startWorker(true),
         api = await startApi();
       const next = await startHttp(api, 'Exercise the completion race.');

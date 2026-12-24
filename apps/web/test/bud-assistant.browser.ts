@@ -403,7 +403,7 @@ test(
       await emit('changed');
       await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
       await budChat.getByRole('radio', { name: 'Short answers', exact: true }).waitFor();
-      await budChat.getByRole('radio', { name: 'Short answers', exact: true }).check();
+      await budChat.getByRole('radio', { name: 'Short answers', exact: true }).click();
       await budChat.getByText('Remembered for this workspace', { exact: true }).waitFor();
       assert.equal(state.preferences[0].value, 'Keep replies short and direct. Lead with the answer.');
       await budChat.getByRole('button', { name: 'Undo', exact: true }).click();

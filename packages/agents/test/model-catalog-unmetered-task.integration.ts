@@ -8,6 +8,8 @@ process.env.MODEL_CATALOG_FILE = fileURLToPath(
   new URL('../../config/test/fixtures/model-catalog-unmetered.json', import.meta.url),
 );
 delete process.env.MODEL_CATALOG;
+process.env.AZURE_FOUNDRY_ENDPOINT = 'https://synthetic.services.ai.azure.com/';
+process.env.AZURE_FOUNDRY_API_KEY = 'synthetic-private-credential';
 
 const { creditGate, unlimitedCredits } = await import('@tulipfarm/extensions');
 const { createWorkspaceRuntime } = await import('@tulipfarm/workspace-storage/runtime');
@@ -53,8 +55,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   assert.equal(creditGate(), unlimitedCredits);
   const environment = modelEnvironment({
     MODEL_CATALOG_FILE: process.env.MODEL_CATALOG_FILE,
-    AZURE_FOUNDRY_ENDPOINT: 'https://synthetic.services.ai.azure.com/',
-    AZURE_FOUNDRY_API_KEY: 'synthetic-private-credential',
+    AZURE_FOUNDRY_ENDPOINT: process.env.AZURE_FOUNDRY_ENDPOINT,
+    AZURE_FOUNDRY_API_KEY: process.env.AZURE_FOUNDRY_API_KEY,
   });
   const resolutions = [];
   const model = {

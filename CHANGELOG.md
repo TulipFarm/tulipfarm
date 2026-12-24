@@ -165,6 +165,10 @@ One version identifies all apps and images of a release.
   under an init process and with room for more locks, because creating one
   workspace used almost all of the default. Run `docker compose up -d` to
   recreate the container; its data is kept.
+- A person named as the assignee of a new private task now gets edit access and
+  an Inbox notice however the task is created: by Bud, as a subtask, in the
+  table view or through the API. Before, only the New task form did this. Other
+  people still can't see the task, and a private chat behind it stays private.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries
