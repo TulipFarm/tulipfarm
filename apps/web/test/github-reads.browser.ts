@@ -228,7 +228,9 @@ try {
     .first()
     .waitFor();
   assert.equal(await page.getByText('Second account private repository.', { exact: true }).count(), 0);
-  f.setProvider(async () => Response.json({ name: 'private-repository', description: 'Private account content' }));
+  f.setProvider(async () =>
+    Response.json({ name: 'private-repository', full_name: 'octocat/private', description: 'Private account content' }),
+  );
   await page.reload();
   await page.getByText('Second account private repository.', { exact: true }).waitFor();
   await f.service.disconnect(f.one.id, f.member.userId, second);

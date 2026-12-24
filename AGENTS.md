@@ -7,7 +7,7 @@ TulipFarm lets people describe business operations in chat. Agents build and run
 ## Architectural Invariants
 
 - **Server-enforced boundaries, never prompt-only:** integration access, source-data permission, and action approval are separate server-side checks. Drafts and review cards are not human approval; a denied tool call must never be routed around.
-- **Strict runtime isolation:** `apps/api` composes HTTP and auth; `apps/worker` runs Temporal workflows and activities. Oxlint forbids `apps/api` from importing `@tulipfarm/secrets/send` — only `apps/worker` may decrypt secrets.
+- **Strict runtime isolation:** `apps/api` composes HTTP and auth; `apps/worker` runs Temporal workflows and activities. Oxlint forbids `apps/api` from importing `@tulipfarm/secrets/send` — only `apps/worker` may decrypt secrets. One exception: `apps/api-rs` decrypts GitHub tokens, only to check that a reader still has access to the GitHub sources in chat history.
 - **No-op extension seams:** optional hosted capabilities plug in via `@tulipfarm/extensions` (`TULIPFARM_EXTENSIONS`) and `apps/web/src/extensions.ts` (`VITE_TULIPFARM_WEB_EXTENSIONS`). Core OSS must build and run with no extensions configured.
 - **Distinct domain concepts:** a table defines a schema, a row is one instance; an agent has bounded authority, a skill supplies a procedure (not authority); workspace, team, project, and access area are distinct; knowledge, personal memory, project context, and chat history are distinct stores; saved, active, completed, and visible are different facts.
 - **TypeScript only, zero comments:** write all new code, scripts, and tests in `.ts`/`.tsx` (`tooling/check-no-new-js.ts` rejects new `.js`/`.mjs`, except `apps/web/public/sw.js`). Non-directive comments are banned by `tulipfarm/no-comments`; keep only compiler/linter directives and shebangs, and record non-obvious architectural decisions in `docs/adr/`.
@@ -95,7 +95,7 @@ crates/
   tulipfarm-config/            Build info, secret files and environment parsing
   tulipfarm-db/                Postgres pools, workspace schemas, roles and transactions
   tulipfarm-error/             Shared error classes, SQLSTATE mapping and tool errors
-  tulipfarm-github-verifier/   GitHub source checks for chat history over a local socket
+  tulipfarm-github-verifier/   GitHub source checks for chat history
   tulipfarm-keyring/           Encryption keys and versioned envelopes
   tulipfarm-object-storage/    Object storage client
   tulipfarm-tables/            Table definitions, proposals, execution and cleanup

@@ -305,7 +305,7 @@ async function checkProtectedSource(
       if (
         !(
           await tx.client.query(
-            `SELECT 1 FROM ${table('tf_integrations')} WHERE id=$1 AND generation=$2 AND grants_version=$3 AND enabled AND deleted_at IS NULL FOR SHARE`,
+            `SELECT 1 FROM ${table('tf_integrations')} WHERE id=$1 AND generation=$2 AND grants_version=$3 AND enabled AND deleted_at IS NULL${readOnly || tx.readOnly ? '' : ' FOR SHARE'}`,
             [source.integrationId, source.generation, source.grantsVersion],
           )
         ).rowCount

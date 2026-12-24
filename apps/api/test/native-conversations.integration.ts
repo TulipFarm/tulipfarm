@@ -2,14 +2,22 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { escapeIdentifier, escapeLiteral } from 'pg';
-import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
+import {
+  AccessDenied,
+  deferRemoteSourceChecks,
+  remoteSourceCheckDeadline,
+  requireProtectedSource,
+  SourceAuthorizationUnavailable,
+  sourceDependencySchema,
+} from '@tulipfarm/access';
+import { githubCompatibility } from '@tulipfarm/github';
+import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { lockRolloutTarget } from '../../../packages/workspace-storage/src/migrations.ts';
 import {
   fixture,
@@ -19,25 +27,26 @@ import {
 } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { credentialCipher as personalCipher } from '../../../packages/github/src/credentials.ts';
+import { configurationHash } from '../../../packages/github/src/provider.ts';
 import { credentialCipher as teamCipher } from '../../../packages/integrations/src/credentials.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
+import { apiBinary } from '../src/api-binary.ts';
 import { mintAccessToken } from '../src/access-token-secret.ts';
+import { seedReceipts, sitesDomain } from './history-receipt-cases.ts';
 import { rustFront } from './rust-front.ts';
 import { chatSchema } from '@tulipfarm/conversations/contracts';
 import { planListItemSchema } from '@tulipfarm/agents/plan-contracts';
 
-test('the public listener owns conversation reads and the history candidate matches Fastify', async t => {
+test('the public listener owns conversation reads and matches Fastify history', async t => {
   const old = { ...process.env };
   const db = await fixture();
   const url = new URL(db.connectionString);
   url.username = `entry_${randomUUID().replaceAll('-', '')}`;
   url.password = randomBytes(32).toString('hex');
   const role = escapeIdentifier(url.username);
-  let app, child, closed, front;
+  let app, front;
   t.after(async () => {
     try {
-      child?.kill();
-      await closed;
       await front?.close();
       await app?.close();
     } finally {
@@ -72,6 +81,8 @@ test('the public listener owns conversation reads and the history candidate matc
   const item = await db.create();
   const key = randomBytes(32);
   const origin = 'http://localhost:5173';
+  const ring = { activeKeyId: 'fixture', keys: { fixture: randomBytes(32).toString('hex') } };
+  const oauth = { clientId: 'fixture', clientSecret: randomUUID(), redirectUri: `${origin}/github/callback` };
   const env = {
     NODE_ENV: 'test',
     API_PROXY_MODE: 'direct',
@@ -83,7 +94,7 @@ test('the public listener owns conversation reads and the history candidate matc
     WEB_ORIGIN: origin,
     BETTER_AUTH_URL: 'http://localhost:3001',
     TULIPFARM_EXTENSIONS: '',
-    API_RATE_LIMIT_PER_MINUTE: '360',
+    API_RATE_LIMIT_PER_MINUTE: '480',
   };
   Object.assign(process.env, env, {
     ANTHROPIC_API_KEY: 'test-placeholder',
@@ -92,35 +103,90 @@ test('the public listener owns conversation reads and the history candidate matc
     EMAIL_PROVIDER: '',
     SMTP_HOST: '',
     ACS_CONNECTION_STRING: '',
-    INTEGRATION_CREDENTIAL_KEY_ID: 'test',
-    INTEGRATION_CREDENTIAL_KEY: randomBytes(32).toString('hex'),
+    INTEGRATION_CREDENTIAL_KEY_ID: ring.activeKeyId,
+    INTEGRATION_CREDENTIAL_KEY: ring.keys.fixture,
+    GITHUB_OAUTH_CLIENT_ID: oauth.clientId,
+    GITHUB_OAUTH_CLIENT_SECRET: oauth.clientSecret,
+    GITHUB_OAUTH_REDIRECT_URI: oauth.redirectUri,
     TULIPFARM_APP_KEY_ROOT: randomBytes(32).toString('hex'),
     WORKSPACE_CONFIRMATION_KEY_ID: 'test',
     WORKSPACE_CONFIRMATION_KEY: randomBytes(32).toString('hex'),
     EMAIL_DELIVERY_KEY_ID: 'test',
     EMAIL_DELIVERY_KEY: randomBytes(32).toString('hex'),
     TULIPFARM_API_ROLE: 'requests',
+    TULIPFARM_APP_SITES_DOMAIN: ` ${sitesDomain.toUpperCase()} `,
     TEMPORAL_ADDRESS: '127.0.0.1:1',
     WORKSPACE_CONFIRMATION_REGISTRY_DATABASE_URL: db.login(item, 'confirmation'),
   });
   const { buildApp } = await import('../src/app.ts');
+  const mcpTool = {
+    name: 'get_file_contents',
+    inputSchema: {
+      type: 'object',
+      properties: { owner: { type: 'string' }, path: { type: 'string' }, repo: { type: 'string' } },
+      additionalProperties: false,
+    },
+  };
+  const { toolContractDigest } = await import('../../../packages/provider-mcp/src/index.ts');
+  const catalog = [
+    ['branch.list', 'list_branches'],
+    ['repository.search', 'search_repositories'],
+    ['file.search', 'search_code'],
+    ...['read', 'diff', 'files', 'reviews', 'comments', 'commits', 'checks', 'status'].map(kind => [
+      `pull.${kind}`,
+      'pull_request_read',
+    ]),
+  ];
+  const pagedTool = (name: string) => ({
+    name,
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        owner: { type: 'string' },
+        repo: { type: 'string' },
+        query: { type: ['string', 'null'], pattern: '^fixture$' },
+        minimal_output: { type: 'boolean' },
+        pullNumber: { type: 'integer', minimum: 1 },
+        method: { type: 'string' },
+        page: { type: 'integer' },
+        perPage: { type: 'integer', maximum: 30 },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object' as const,
+      definitions: { label: { type: 'string', pattern: '^x' } },
+      properties: {
+        ok: { const: true },
+        labels: { type: 'array', uniqueItems: true, items: { $ref: '#/definitions/label', maxLength: 2 } },
+        note: { type: 'string', nullable: true },
+        score: { type: 'number', multipleOf: 0.1 },
+        extra: { default: { '10': 1e-7, '2': 1e20, '\u{10000}': true, '\ue000': false } },
+      },
+      required: ['ok'],
+    },
+    execution: { taskSupport: 'optional' as const },
+  });
+  const mcpOutput = { content: [{ type: 'text', text: 'fixture' }], structuredContent: { ok: true } };
+  const reviewed = JSON.stringify([
+    { operation: 'file.read', name: mcpTool.name, contractDigest: toolContractDigest(mcpTool) },
+    ...catalog.map(([operation, name]) => ({ operation, name, contractDigest: toolContractDigest(pagedTool(name!)) })),
+  ]);
+  process.env.GITHUB_MCP_READ_BINDINGS = reviewed;
   app = buildApp({ agentModel: null });
   let hits = 0;
   app.server.on('request', () => {
     hits++;
   });
-  front = await rustFront(app);
-  const baseline = app.listeningOrigin;
-  const accountId = randomUUID();
-  const dir = await mkdtemp('/tmp/history-');
-  const socket = `${dir}/verify.sock`;
-  const ring = { activeKeyId: 'fixture', keys: { fixture: randomBytes(32).toString('hex') } };
+  await app.ready();
   const personalToken = randomUUID();
   const teamToken = randomUUID();
+  const accountId = randomUUID();
   const providerCalls: string[] = [];
   const started = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const checking = Promise.withResolvers<void>();
+  const bothChecking = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const asset = { id: 9, name: 'fixture.zip', size: 32, state: 'uploaded', digest: null };
   const artifact = {
@@ -132,20 +198,231 @@ test('the public listener owns conversation reads and the history candidate matc
     workflow_run: { id: 13 },
   };
   const run = { id: 13, status: 'completed', run_attempt: 1, head_sha: 'c'.repeat(40) };
+  const teamHead = 'd'.repeat(40);
+  let drift = false;
+  let providerAvailable = true;
+  let overrideOutput: object | undefined;
+  let teamProbe = false;
+  let repeatCursor = false;
+  const pageInfo = { hasNextPage: false, endCursor: null };
+  const shippingPull = {
+    fullDatabaseId: '22',
+    repository: { databaseId: 123 },
+    number: 2,
+    headRefOid: run.head_sha,
+    headRefName: 'test',
+    baseRefName: 'main',
+    state: 'OPEN',
+    merged: false,
+    mergedAt: null,
+    mergeCommit: null,
+    isDraft: false,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    reviewDecision: null,
+    author: null,
+    latestOpinionatedReviews: null,
+    commits: { nodes: [{ commit: { oid: run.head_sha, statusCheckRollup: null } }] },
+  };
+  const mcpMethods: string[] = [];
   const provider = createServer(async (req, res) => {
+    if (!providerAvailable) return res.destroy();
     const path = req.url!;
     providerCalls.push(path);
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
-    const token = path.includes('/issues/7') || path.includes('/issues/8') ? teamToken : personalToken;
-    if (req.method !== 'GET' || req.headers.authorization !== `Bearer ${token}`) return send(401, {});
+    const token =
+      teamProbe ||
+      path.includes('/issues/7') ||
+      path.includes('/issues/8') ||
+      path.includes('/pulls/7') ||
+      path.includes(`/commits/${teamHead}/`)
+        ? teamToken
+        : personalToken;
+    if (req.headers.authorization !== `Bearer ${token}`) return send(401, {});
+    if (path === '/mcp/' && req.method === 'POST') {
+      const name = String(req.headers['x-mcp-tools']);
+      if (
+        (name !== mcpTool.name && !catalog.some(entry => entry[1] === name)) ||
+        req.headers['x-mcp-readonly'] !== 'true'
+      )
+        return send(403, {});
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const { id, method, params } = JSON.parse(raw);
+      mcpMethods.push(method);
+      if (method === 'notifications/initialized') {
+        res.writeHead(204);
+        return res.end();
+      }
+      if (name !== mcpTool.name && method !== 'initialize') {
+        if (method === 'tools/call') {
+          assert.equal(params.name, name);
+          if (name === 'pull_request_read') assert.equal(params.arguments.pullNumber, 2);
+          if (name === 'search_repositories') assert.equal(params.arguments.minimal_output, true);
+        }
+        const result =
+          method === 'tools/list'
+            ? params.cursor === 'second' && !repeatCursor
+              ? { tools: [pagedTool(name)] }
+              : { tools: [], nextCursor: 'second' }
+            : (overrideOutput ?? mcpOutput);
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(': hello\r\n\r\nevent: message\r\nda');
+        return res.end(`ta: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\r\n\r\n`);
+      }
+      if (method === 'tools/call')
+        assert.deepEqual(params, {
+          name: mcpTool.name,
+          arguments: { owner: 'fixture', repo: 'history', path: 'a.txt' },
+        });
+      const result =
+        method === 'initialize'
+          ? {
+              protocolVersion: '2025-03-26',
+              capabilities: { tools: {} },
+              serverInfo: { name: 'fixture', version: '1' },
+            }
+          : method === 'tools/list'
+            ? { tools: [drift ? { ...mcpTool, inputSchema: { type: 'object' } } : mcpTool] }
+            : { content: [{ type: 'text', text: 'current file' }] };
+      return send(200, { jsonrpc: '2.0', id, result });
+    }
+    if (path === '/graphql' && req.method === 'POST') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const { variables, query } = JSON.parse(raw);
+      if (variables.id === 'P2') return send(200, { errors: [{ type: 'NOT_FOUND' }] });
+      if (variables.commentId === 'C2' || /result:\s*comments\(/.test(query)) {
+        const repository = { id: 'R1', name: 'history', databaseId: 123, owner: { id: 'O1', login: 'fixture' } };
+        const discussion = { id: 'D1', number: 1, repository };
+        const result = { nodes: [], pageInfo };
+        const target = variables.commentId
+          ? { id: 'C2', discussion, result }
+          : { discussion: { ...discussion, result } };
+        return send(200, { data: { target } });
+      }
+      if (variables.id === 'P1')
+        return send(200, {
+          data: { node: { id: 'P1', number: 1, owner: { __typename: 'Organization', login: 'fixture', id: 'O1' } } },
+        });
+      if (variables.id === 'I1')
+        return send(200, {
+          data: {
+            node: {
+              __typename: 'Issue',
+              id: 'I1',
+              repository: {
+                id: 'R1',
+                databaseId: 123,
+                nameWithOwner: 'fixture/history',
+                owner: { id: 'O1', login: 'fixture' },
+              },
+            },
+          },
+        });
+      if (variables.id === 'O1' && query.includes('node('))
+        return send(200, {
+          data: { node: { __typename: 'Organization', login: 'fixture', id: 'O1', viewerCanAdminister: true } },
+        });
+      if (
+        variables.owner === 'fixture' &&
+        variables.repo === 'history' &&
+        query.includes('repository(') &&
+        !query.includes('target:')
+      ) {
+        return send(200, {
+          data: {
+            repository: {
+              id: 'R1',
+              databaseId: 123,
+              nameWithOwner: 'fixture/history',
+              owner: { id: 'O1', login: 'fixture' },
+            },
+          },
+        });
+      }
+      if (query.includes('pullRequest')) {
+        const repository = { nameWithOwner: 'fixture/history' };
+        const empty = { nodes: [], pageInfo };
+        const pullRequest = { ...shippingPull, reviewThreads: empty };
+        return send(200, {
+          data: {
+            target: variables.threadId
+              ? { id: variables.threadId, repository, pullRequest, comments: empty }
+              : { ...repository, pullRequest },
+          },
+        });
+      }
+      if (variables.owner === 'fixture' && query.includes('organization(')) {
+        const owner = { id: 'O1', login: 'fixture', __typename: 'Organization' };
+        if (query.includes('projectsV2('))
+          return send(200, {
+            data: {
+              target: {
+                ...owner,
+                viewerCanCreateProjects: false,
+                result: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+              },
+            },
+          });
+        if (query.includes('projectV2(') && variables.number === 1)
+          return send(200, { data: { target: { result: { owner, id: 'P1', number: 1, title: 'Test' } } } });
+      }
+      if (variables.owner !== 'fixture' || variables.repo !== 'history' || !query.includes('discussion('))
+        return send(400, {});
+      if (variables.number === 2) return send(200, { errors: [{ type: 'NOT_FOUND' }] });
+      if (variables.number === 3) return send(200, { errors: [{ type: 'RATE_LIMITED' }] });
+      const repository = { id: 'R1', databaseId: 123, owner: { id: 'O1' } };
+      return send(200, { data: { target: { result: { id: 'D1', number: 1, title: 'Discussion', repository } } } });
+    }
+    if (req.method !== 'GET') return send(405, {});
+    if (path === '/user') return send(200, { id: 1, login: 'fixture', type: 'User' });
+    if (path === '/orgs/fixture') return send(200, { id: 2, login: 'fixture', type: 'Organization' });
+    if (path === '/repos/fixture/fork')
+      return send(200, { id: 124, full_name: 'fixture/fork', archived: true, permissions: { push: false } });
+    if (path === '/repos/fixture/missing') return send(404, {});
+    if (path === '/repos/fixture/renamed/contents/b') return send(200, { type: 'file', path: 'b' });
+    if (path.startsWith('/search/issues?') && path.includes('q=empty'))
+      return send(200, { total_count: 0, incomplete_results: false, items: [] });
+    if (path.startsWith('/search/repositories?') || path.startsWith('/search/code?'))
+      return send(200, { total_count: 0, incomplete_results: false, items: [] });
+    if (path.startsWith('/user/repos?')) return send(200, []);
+    if (path === '/repos/fixture/renamed/pulls/2')
+      return send(200, {
+        id: 22,
+        number: 2,
+        base: { repo: { id: 123 }, ref: 'main' },
+        head: { sha: run.head_sha, ref: 'test' },
+        state: 'open',
+        merged: false,
+        draft: false,
+      });
+    if (path === '/repos/fixture/renamed')
+      return send(200, {
+        full_name: 'fixture/renamed',
+        id: 123,
+        archived: false,
+        default_branch: 'main',
+        permissions: { admin: false, push: false },
+      });
     if (path === '/repos/fixture/history/releases/assets/9') return send(200, { extra: true, ...asset });
     if (path === '/repos/fixture/history/actions/artifacts/12') return send(200, artifact);
     if (path === '/repos/fixture/history/actions/runs/13') return send(200, run);
-    if (path === '/repos/fixture/history') return send(200, { full_name: 'fixture/history' });
-    if (path === '/repos/fixture/history/pulls/2') return send(200, { number: 2 });
+    if (path === '/repos/fixture/history')
+      return send(200, { full_name: 'fixture/history', id: 123, node_id: 'R1', owner: { node_id: 'O1' } });
+    if (path === '/repos/fixture/history/pulls/2') return send(200, { number: 2, head: { sha: run.head_sha } });
+    if (path === '/repos/fixture/history/pulls/3') return send(200, { number: 3, head: { sha: 'invalid' } });
+    if (path === '/repos/fixture/history/pulls/7') return send(200, { number: 7, head: { sha: teamHead } });
+    if (path === `/repos/fixture/history/commits/${teamHead}/status?per_page=10&page=1`)
+      return send(200, { state: 'success' });
+    if (path === `/repos/fixture/history/commits/${run.head_sha}/status?per_page=10&page=2`) return send(404, {});
+    if (path === `/repos/fixture/history/commits/${run.head_sha}/check-runs?per_page=10&page=1`)
+      return send(200, { check_runs: [] });
+    if (path === `/repos/fixture/history/commits/${run.head_sha}/status?per_page=10&page=1`)
+      return send(200, { state: 'success' });
     if (path === '/repos/fixture/history/issues/7/comments?per_page=10&page=1') return send(200, []);
     if (path === '/repos/fixture/history/contents/a%20b.txt?ref=main')
       return send(200, { type: 'file', path: 'a b.txt' });
@@ -156,6 +433,7 @@ test('the public listener owns conversation reads and the history candidate matc
     if (number === 4) return send(500, { message: personalToken });
     if (number === 5) {
       checking.resolve();
+      if (providerCalls.filter(call => call === path).length === 2) bothChecking.resolve();
       await release.promise;
     }
     if (number === 6) return send(403, { message: 'secondary rate limit' });
@@ -172,67 +450,97 @@ test('the public listener owns conversation reads and the history candidate matc
     }
     return send(200, { number, title: 'current title' });
   });
-  t.after(async () => {
+  t.after(() => {
     release.resolve();
     provider.closeAllConnections();
     provider.close();
-    await rm(dir, { recursive: true, force: true });
   });
   provider.listen(0, '127.0.0.1');
   await once(provider, 'listening');
   const address = provider.address();
   assert.ok(address && typeof address === 'object');
+  process.env.GITHUB_FIXTURE_PORT = String(address.port);
+  const refuses = async (settings: NodeJS.ProcessEnv) => {
+    const denied = spawn(apiBinary(), [], {
+      env: {
+        ...process.env,
+        TULIPFARM_API_BIND: '127.0.0.1',
+        TULIPFARM_API_PORT: '0',
+        TULIPFARM_API_FALLBACK: app.listeningOrigin,
+        TULIPFARM_API_ORIGIN: 'http://127.0.0.1',
+        ...settings,
+      },
+      stdio: 'ignore',
+      timeout: 5000,
+    });
+    assert.deepEqual(await once(denied, 'close'), [1, null]);
+  };
+  front = await rustFront(app);
+  await refuses({ NODE_ENV: 'production' });
+  await refuses({ DATABASE_URL: db.connectionString });
+  await refuses({ GITHUB_OAUTH_CLIENT_SECRET: undefined });
+  delete process.env.GITHUB_FIXTURE_PORT;
+  const baseline = app.listeningOrigin;
+  const http = globalThis.fetch;
+  const runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    maxPools: 1,
+    connectionsPerPool: 2,
+    reservedConnections: 2,
+    databaseConnectionBudget: 10,
+    resolveCredential: async workspaceId => {
+      assert.equal(workspaceId, item.id);
+      return { workspaceId, generation: 1, connectionString: db.login(item) };
+    },
+  });
+  t.after(() => runtime.close());
+  const verifier = withGitHubSourceAuthorization(runtime);
+  t.mock.method(globalThis, 'fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const target = new URL(input instanceof Request ? input.url : input);
+    if (target.hostname === '127.0.0.1') return http(input, init);
+    assert.equal(
+      target.origin,
+      target.pathname === '/mcp/' ? 'https://api.githubcopilot.com' : 'https://api.github.com',
+    );
+    if (!providerAvailable) throw new TypeError('Provider unavailable');
+    return http(`http://127.0.0.1:${address.port}${target.pathname}${target.search}`, { ...init, redirect: 'error' });
+  });
   const profile = old.NATIVE_PROFILE === 'release' ? 'release' : 'debug';
   const binary = (name: string) =>
     fileURLToPath(new URL(`../../../target/${profile}/examples/${name}`, import.meta.url));
-  async function startVerifier(path: string, repository?: string) {
-    const worker = spawn(binary('github_verifier'), repository ? ['--verify-repository', repository] : [], {
+  function startVerifier(repository?: string, overrides: NodeJS.ProcessEnv = {}) {
+    const checker = spawn(binary('github_verifier'), repository ? ['--verify-repository', repository] : [], {
       env: {
-        NODE_ENV: env.NODE_ENV,
-        DATABASE_URL: env.DATABASE_URL,
-        WORKSPACE_STORAGE_CAPABILITY: env.WORKSPACE_STORAGE_CAPABILITY,
-        WORKSPACE_RUNTIME_KEY_ID: env.WORKSPACE_RUNTIME_KEY_ID,
-        WORKSPACE_RUNTIME_KEY: env.WORKSPACE_RUNTIME_KEY,
-        INTEGRATION_CREDENTIAL_KEY_ID: ring.activeKeyId,
-        INTEGRATION_CREDENTIAL_KEY: ring.keys.fixture,
-        GITHUB_CONFIG_HASH: 'fixture',
+        ...process.env,
         GITHUB_FIXTURE_PORT: repository ? undefined : String(address.port),
-        GITHUB_VERIFIER_SOCKET: path,
+        ...overrides,
       },
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['pipe', 'pipe', 'inherit'],
     });
-    const stopped = once(worker, 'close');
+    const stopped = once(checker, 'close');
+    const waiting = new Map<number, (decision: string) => void>();
+    createInterface({ input: checker.stdout }).on('line', line => {
+      const { id, decision } = JSON.parse(line);
+      waiting.get(id)!(decision);
+      waiting.delete(id);
+    });
     t.after(async () => {
-      worker.kill();
+      checker.kill();
       await stopped;
     });
-    assert.deepEqual(
-      await Promise.race([
-        stopped,
-        once(createInterface({ input: worker.stdout }), 'line', { signal: AbortSignal.timeout(10000) }),
-      ]),
-      ['ready'],
-    );
-    return { worker, stopped };
+    let id = 0;
+    return async (request: object) => {
+      const reply = Promise.withResolvers<string>();
+      waiting.set(++id, reply.resolve);
+      checker.stdin.write(`${JSON.stringify({ id, request })}\n`);
+      return Promise.race([
+        reply.promise,
+        stopped.then(() => assert.fail('GitHub checker exited')),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('GitHub check timeout')), 10000).unref()),
+      ]);
+    };
   }
-  const { worker, stopped } = await startVerifier(socket);
-  const apiEnv = { ...env, GITHUB_VERIFIER_SOCKET: socket };
-  for (const secret of [personalToken, teamToken, ring.keys.fixture])
-    assert.ok(!JSON.stringify(apiEnv).includes(secret));
-  child = spawn(binary('native_conversations'), [], {
-    env: apiEnv,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  assert.notEqual(child.pid, worker.pid);
-  const lines = createInterface({ input: child.stdout });
-  closed = once(child, 'close');
-  const [native] = await Promise.race([
-    once(lines, 'line', { signal: AbortSignal.timeout(10000) }),
-    closed.then(() => {
-      throw new Error('listener exited');
-    }),
-  ]);
-  assert.match(native, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const check = startVerifier();
   async function login(email: string) {
     const response = await fetch(`${baseline}/v1/dev/session?email=${email}`, { redirect: 'manual' });
     assert.equal(response.status, 302);
@@ -280,6 +588,16 @@ test('the public listener owns conversation reads and the history candidate matc
   const messages = `${base}/messages`;
   const paths = [base, plans, messages];
   let comparisons = 0;
+  let historyReads = 0;
+  let heads = 0;
+  async function history(path: string, options: RequestInit) {
+    const start = hits;
+    const response = await fetch(front.address + path, options);
+    assert.equal(hits, start, `${options.method ?? 'GET'} ${path} contacted Fastify`);
+    historyReads++;
+    if (options.method === 'HEAD') heads++;
+    return response;
+  }
   async function read(path: string, status = 200, cookie = member.cookie, method = 'GET', extra = {}) {
     if (path.endsWith('/messages')) return compare(path, status, cookie, method, extra);
     const start = hits;
@@ -321,22 +639,37 @@ test('the public listener owns conversation reads and the history candidate matc
     const body = await expected.text();
     assert.equal(hits, start + 1);
     assert.equal(expected.status, status, `baseline ${method} ${path}`);
-    const actual = await fetch(native + path, options);
+    const actual = await history(path, options);
     const value = await actual.text();
-    assert.equal(hits, start + 1, 'candidate contacted Fastify');
     assert.equal(actual.status, status, `${method} ${path}: ${actual.status}`);
+    assert.ok(actual.headers.get('x-request-id'));
     for (const name of [
+      'vary',
+      'content-security-policy',
+      'cross-origin-opener-policy',
+      'cross-origin-resource-policy',
+      'origin-agent-cluster',
+      'referrer-policy',
+      'x-content-type-options',
+      'x-dns-prefetch-control',
+      'x-download-options',
+      'x-frame-options',
+      'x-permitted-cross-domain-policies',
+      'x-xss-protection',
       'cache-control',
       'access-control-allow-origin',
       'access-control-allow-credentials',
       'access-control-expose-headers',
       'set-cookie',
       'content-type',
-      'retry-after',
       'permissions-policy',
     ])
       assert.equal(actual.headers.get(name), expected.headers.get(name), name);
+    const [retry, limit] = [actual, expected].map(response => response.headers.get('retry-after'));
+    if (status === 429) assert.ok([0, 1].includes(Number(limit) - Number(retry)), `retry-after ${retry} vs ${limit}`);
+    else assert.equal(retry, limit, 'retry-after');
     comparisons++;
+    if (method === 'HEAD') assert.equal(value, '');
     if (!body) {
       assert.equal(value, '');
       return;
@@ -537,6 +870,172 @@ test('the public listener owns conversation reads and the history candidate matc
   const calls = table('tf_conversation_tool_calls');
   const turns = table('tf_conversation_turns');
   const steps = table('tf_conversation_execution_steps');
+  const receiptId = randomUUID();
+  {
+    const turn = (
+      await db.platform.query(`SELECT id FROM ${turns} WHERE conversation_id=$1 AND accepted_sequence=51`, [chat])
+    ).rows[0].id;
+    const imageCall = { tool: 'images.generate', prompt: 'A hillside', count: 2, quality: 'standard' } as const;
+    const { imageCallHash, imageOutputId } = await import('../../../packages/conversations/src/image-outputs.ts');
+    const hash = imageCallHash(imageCall);
+    const imageId = imageOutputId({ kind: 'turn', turnId: turn }, hash, 0);
+    await db.platform.query(
+      `INSERT INTO ${calls}(id,conversation_id,turn_id,sequence,tool,status)
+    VALUES($1,$2,$3,1,'images.generate','running')`,
+      [receiptId, chat, turn],
+    );
+    await db.platform.query(`INSERT INTO ${steps}(call_id,turn_id,call,sources) VALUES($1,$2,$3,'[]')`, [
+      receiptId,
+      turn,
+      imageCall,
+    ]);
+    const pending = (await compare(messages)).messages.at(-3).tools[0];
+    assert.deepEqual(
+      pending.images.map(image => image.state),
+      ['pending', 'pending'],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_image_generations')}(id,origin_kind,origin_id,conversation_id,call_hash,ordinal,creator_membership_id,state,prompt,image_model_id)
+    VALUES($1,'turn',$2,$3,$4,0,$5,'saved','A hillside','fixture')`,
+      [imageId, turn, chat, hash, member.mid],
+    );
+    await db.platform.query(`UPDATE ${calls} SET status='completed' WHERE id=$1`, [receiptId]);
+    await db.platform.query(`UPDATE ${steps} SET output='{"result":{},"sources":[]}' WHERE call_id=$1`, [receiptId]);
+    assert.deepEqual((await compare(messages)).messages.at(-3).tools[0].images, [
+      { index: 0, id: imageId, state: 'saved' },
+    ]);
+    await db.platform.query(`UPDATE ${calls} SET tool='coding.run' WHERE id=$1`, [receiptId]);
+    await db.platform.query(`UPDATE ${steps} SET call='{"tool":"coding.run"}' WHERE call_id=$1`, [receiptId]);
+    assert.equal((await compare(messages)).messages.at(-3).tools[0].codingRun, undefined);
+    await db.platform.query(
+      `INSERT INTO ${table('tf_coding_runs')}(id,membership_id,user_id,conversation_id,turn_id,generation,agent,repository,task,plan_owner_membership_id,digest,expires_at)
+    VALUES($1,$2,$3,$4,$5,1,'copilot','fixture/history','Read the guide',$2,repeat('a',64),now()+interval '1 hour')`,
+      [receiptId, member.mid, member.id, chat, turn],
+    );
+    assert.equal((await compare(messages)).messages.at(-3).tools[0].codingRun, true);
+    await db.platform.query(`DELETE FROM ${steps} WHERE call_id=$1`, [receiptId]);
+    await db.platform.query(`DELETE FROM ${calls} WHERE id=$1`, [receiptId]);
+  }
+  const change = { store: 'memory', operation: 'edit', title: 'Travel preferences' };
+  for (const [tool, result, expected] of [
+    ['memory.edit', { status: 'applied', change: { ...change, private: 'omit' } }, { memoryChange: change }],
+    ['files.create', { file: { id: receiptId } }, { fileId: receiptId }],
+    [
+      'skills.draft',
+      { status: 'saved', skillId: receiptId, skillName: 'Travel' },
+      { savedSkill: { id: receiptId, name: 'Travel' } },
+    ],
+    ['followups.schedule', { followUp: { id: receiptId } }, { followUpId: receiptId }],
+    ['api.request', { status: 'sent', response: { status: 202, body: 'private' } }, { api: { httpStatus: 202 } }],
+    [
+      'integrations.connect',
+      { status: 'connect-card', app: 'github' },
+      { integration: { action: 'connect', app: 'github' } },
+    ],
+    ['browser.act', { error: 'browser-busy' }, { browserNotOpened: true }],
+    [
+      'knowledge.retrieve',
+      { provider: 'knowledge', error: 'knowledge-unavailable' },
+      { knowledge: { action: null, status: 'unavailable', branches: [] } },
+    ],
+    [
+      'web.search',
+      {
+        kind: 'public-web',
+        status: 'empty',
+        sources: [],
+        pages: [],
+        window: 'any',
+        widened: false,
+        retrievedAt: '2026-01-01T00:00:00Z',
+        untrusted: true,
+      },
+      { web: { status: 'empty', urls: [], failedUrls: [], widened: false, sources: [] } },
+    ],
+  ] as const) {
+    await db.platform.query(
+      `WITH c AS (
+        INSERT INTO ${calls}(id,conversation_id,turn_id,sequence,tool,status,activity,narration)
+        SELECT $1,$2,id,1,$3,'completed','Stored activity','Stored narration'
+        FROM ${turns} WHERE conversation_id=$2 AND accepted_sequence=51 RETURNING *)
+       INSERT INTO ${steps}(call_id,turn_id,call,sources,output)
+       SELECT id,turn_id,jsonb_build_object('tool',tool),'[]',$4 FROM c`,
+      [receiptId, chat, tool, { result, sources: [] }],
+    );
+    const receipt = (await compare(messages)).messages.at(-3).tools[0];
+    for (const [key, value] of Object.entries(expected)) assert.deepEqual(receipt[key], value);
+    const removed = {
+      kind: 'knowledge-document',
+      workspaceId: item.id,
+      sourceId: randomUUID(),
+      documentId: randomUUID(),
+      revisionId: randomUUID(),
+      publicationId: randomUUID(),
+      accessEpoch: 1,
+    };
+    await db.platform.query(`UPDATE ${steps} SET sources=$2 WHERE call_id=$1`, [receiptId, JSON.stringify([removed])]);
+    const redacted = (await compare(messages)).messages.at(-3).tools[0];
+    assert.equal(redacted.presentation.label, 'Used a tool');
+    await db.platform.query(`DELETE FROM ${steps} WHERE call_id=$1`, [receiptId]);
+    await db.platform.query(`DELETE FROM ${calls} WHERE id=$1`, [receiptId]);
+  }
+  {
+    const turn = (
+      await db.platform.query(`SELECT id FROM ${turns} WHERE conversation_id=$1 AND accepted_sequence=51`, [chat])
+    ).rows[0].id;
+    const cases = await seedReceipts(db.databaseAdmin, table, { chat, turn, member });
+    const receipts = async (view: string) => {
+      const { tools } = (await compare(messages)).messages.at(-3);
+      assert.equal(tools.length, cases.length, view);
+      return new Map(tools.map(tool => [tool.id, tool]));
+    };
+    const visible = await receipts('visible');
+    for (const { id, name, expected } of cases) {
+      const receipt = visible.get(id);
+      for (const [key, value] of Object.entries(expected)) {
+        const actual = receipt[key];
+        if (value instanceof RegExp) assert.match(actual ?? '', value, `${name} ${key}`);
+        else if (key === 'presentation' && value.label instanceof RegExp) {
+          assert.match(actual.label, value.label, name);
+          assert.equal(actual.brand, value.brand, name);
+        } else if (value && ['rowView', 'rowChange'].includes(key))
+          assert.deepEqual(actual, { callId: id, ...value }, `${name} ${key}`);
+        else assert.deepEqual(actual, value, `${name} ${key}`);
+      }
+    }
+    const missing = { kind: 'workflow-definition', workflowId: randomUUID(), revision: randomUUID() };
+    await db.platform.query(`UPDATE ${results} SET sources=$2 WHERE conversation_id=$1`, [
+      chat,
+      JSON.stringify([missing]),
+    ]);
+    for (const receipt of (await receipts('hidden')).values())
+      for (const key of [
+        'rowView',
+        'rowChange',
+        'workflows',
+        'apps',
+        'subagents',
+        'blockingWorkflows',
+        'waitingRowDraft',
+      ])
+        assert.equal(receipt[key], undefined, key);
+    await db.platform.query(`UPDATE ${results} SET sources='[]' WHERE conversation_id=$1`, [chat]);
+    await db.platform.query(`UPDATE ${steps} SET sources=$2 WHERE turn_id=$1`, [turn, JSON.stringify([missing])]);
+    for (const receipt of (await receipts('withheld')).values())
+      assert.equal(receipt.presentation.label, 'Used a tool');
+    await db.platform.query(`UPDATE ${memberships} SET role='admin' WHERE id=$1`, [member.mid]);
+    await db.platform.query(`UPDATE ${steps} SET sources='[]' WHERE turn_id=$1`, [turn]);
+    const denied = cases.find(entry => entry.name === 'deny-add');
+    assert.match((await receipts('admin')).get(denied.id).activityDetail, /Your admin role/);
+    await db.platform.query(`UPDATE ${memberships} SET role='member' WHERE id=$1`, [member.mid]);
+    const seeded = `(SELECT id FROM ${calls} WHERE turn_id='${turn}')`;
+    await db.databaseAdmin.query(
+      `DELETE FROM ${table('tf_chat_authoring_decisions')} WHERE draft_id IN ${seeded};
+      DELETE FROM ${table('tf_chat_authoring_drafts')} WHERE id IN ${seeded};
+      DELETE FROM ${steps} WHERE turn_id='${turn}';
+      DELETE FROM ${calls} WHERE turn_id='${turn}'`,
+    );
+  }
   await db.platform.query(
     `WITH c AS (
     INSERT INTO ${calls}(id,conversation_id,turn_id,sequence,tool,status)
@@ -597,8 +1096,13 @@ test('the public listener owns conversation reads and the history candidate matc
   assert.equal((await calendar()).kind, 'unavailable');
   await db.platform.query(`UPDATE ${integrations} SET ownership='personal',generation=2 WHERE id=$1`, [integrationId]);
   assert.equal((await calendar()).kind, 'unavailable');
-  const setSources = (sources: unknown[], relation = results) =>
-    db.platform.query(`UPDATE ${relation} SET sources=$2 WHERE conversation_id=$1`, [chat, JSON.stringify(sources)]);
+  const setSources = async (sources: unknown[], relation = results) => {
+    await db.platform.query('DELETE FROM app.api_rate_limits');
+    await db.platform.query(`UPDATE ${relation} SET sources=$2 WHERE conversation_id=$1`, [
+      chat,
+      JSON.stringify(sources),
+    ]);
+  };
   const google = {
     kind: 'google-integration',
     integrationId,
@@ -614,12 +1118,10 @@ test('the public listener owns conversation reads and the history candidate matc
   await setSources([{ ...google, generation: 1 }]);
   assert.match((await compare(messages)).messages.at(-2).parts[0].text, /Google account/);
   const protectedPage = async (status = 200) => {
-    const start = hits;
-    const response = await fetch(native + messages, {
+    const response = await history(messages, {
       headers: { cookie: member.cookie },
       signal: AbortSignal.timeout(15000),
     });
-    assert.equal(hits, start);
     assert.equal(response.status, status);
     const body = await response.json();
     for (const secret of [personalToken, teamToken, ring.keys.fixture])
@@ -687,8 +1189,8 @@ test('the public listener owns conversation reads and the history candidate matc
   const encrypted = personalCipher(ring).encrypt(binding, personalToken);
   await db.platform.query(
     `INSERT INTO ${table('tf_github_accounts')}(id,owner_membership_id,generation,state,config_hash,identity,credential,use_for_chat)
-     VALUES($1,$2,1,'active','fixture','{"login":"fixture"}',$3,true)`,
-    [accountId, member.mid, encrypted],
+     VALUES($1,$2,1,'active',$4,'{"id":"1","login":"fixture"}',$3,true)`,
+    [accountId, member.mid, encrypted, configurationHash(oauth)],
   );
   await db.platform.query(
     `INSERT INTO ${selection}(conversation_id,account_id,account_generation,version,context_start) VALUES($1,$2,1,1,1)`,
@@ -709,7 +1211,23 @@ test('the public listener owns conversation reads and the history candidate matc
   });
   await setSources([google, github(1)]);
   assert.deepEqual(await protectedPage(), granted);
-  assert.deepEqual(providerCalls, ['/repos/fixture/history/issues/1']);
+  const fastifyPage = async (status = 200) => {
+    const response = await fetch(baseline + messages, { headers: { cookie: member.cookie } });
+    assert.equal(response.status, status);
+    const page = await response.json();
+    for (const secret of [personalToken, teamToken, ring.keys.fixture])
+      assert.ok(!JSON.stringify(page).includes(secret));
+    if (status === 503) assert.deepEqual(page, { error: 'conversations-unavailable' });
+    return page;
+  };
+  await setSources([github(1), github(1)]);
+  const beforeDuplicate = providerCalls.length;
+  assert.deepEqual(await fastifyPage(), granted);
+  assert.equal(providerCalls.length, beforeDuplicate + 1);
+  await setSources([google, github(1)]);
+  assert.deepEqual(await compare(messages), granted);
+  await compare(messages, 200, member.cookie, 'HEAD');
+  assert.deepEqual(providerCalls, Array(6).fill('/repos/fixture/history/issues/1'));
   const [{ revision }] = (
     await db.platform.query(
       `SELECT concat_ws(':',s.xmin,a.xmin) AS revision FROM ${selection} s JOIN ${table('tf_github_accounts')} a ON a.id=s.account_id WHERE s.conversation_id=$1`,
@@ -726,36 +1244,66 @@ test('the public listener owns conversation reads and the history candidate matc
     origin: { kind: 'chat', conversationId: chat },
     binding: { Personal: { account_id: accountId, proof: github(1).proof } },
   };
-  async function ipc(input: object, path = socket) {
-    const channel = createConnection(path);
-    channel.setTimeout(5000, () => channel.destroy(new Error('IPC timeout')));
-    channel.end(JSON.stringify(input));
-    let reply = '';
-    for await (const chunk of channel) reply += chunk;
-    return reply;
-  }
-  assert.equal(await ipc(request), '"Granted"');
-  const scopedSocket = `${dir}/scoped.sock`;
-  await startVerifier(scopedSocket, 'fixture/other');
-  assert.equal(await ipc(request, scopedSocket), '"Unavailable"');
-  assert.equal(await ipc({ ...request, user: other.id }), '"Revoked"');
-  assert.equal(await ipc({ ...request, selection_version: 2 }), '"Revoked"');
-  assert.equal(await ipc({ ...request, revision: 'stale' }), '"Revoked"');
-  assert.equal(providerCalls.length, 2);
+  const beforeCheck = providerCalls.length;
+  const withoutGitHub = startVerifier(undefined, {
+    GITHUB_OAUTH_CLIENT_ID: undefined,
+    GITHUB_OAUTH_CLIENT_SECRET: undefined,
+    GITHUB_OAUTH_REDIRECT_URI: undefined,
+    GITHUB_MCP_READ_BINDINGS: undefined,
+  });
+  assert.equal(await withoutGitHub(request), 'Revoked');
+  const withoutKey = startVerifier(undefined, { INTEGRATION_CREDENTIAL_KEY: undefined });
+  assert.equal(await withoutKey(request), 'Unavailable');
+  const invalidProof = { ...github(1).proof, accessTargets: [github(2).proof.operation] };
+  for (const invalid of [
+    { user: other.id },
+    { membership: other.mid },
+    { selection_version: 2 },
+    { revision: '1:1' },
+    { binding: { Personal: { account_id: accountId, proof: invalidProof } } },
+  ])
+    assert.equal(await check({ ...request, ...invalid }), 'Revoked');
+  const actor = { kind: 'human' as const, userId: member.id, membershipId: member.mid };
+  const verify = (source: object, milliseconds: number, viewer = actor) =>
+    deferRemoteSourceChecks(
+      () => {
+        if (milliseconds < 0) remoteSourceCheckDeadline();
+        return verifier.transaction(item.id, githubCompatibility, tx =>
+          requireProtectedSource({ ...tx, readOnly: true }, viewer, sourceDependencySchema.parse(source)),
+        );
+      },
+      { milliseconds },
+    );
+  const revoked = (error: unknown) =>
+    error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable);
+  await assert.rejects(verify(github(1), 5000, { ...actor, userId: other.id }), revoked);
+  await assert.rejects(verify(github(1), 5000, { ...actor, membershipId: other.mid }), revoked);
+  await assert.rejects(verify({ ...github(1), selectionVersion: 2 }, 5000), revoked);
+  await assert.rejects(verify(github(1), -1), SourceAuthorizationUnavailable);
+  assert.equal(providerCalls.length, beforeCheck);
+  await assert.rejects(verify(github(11), 400), SourceAuthorizationUnavailable);
+  assert.equal(providerCalls.at(-1), '/repos/fixture/history/issues/11');
+  assert.equal(await check(request), 'Granted');
+  const scoped = startVerifier('fixture/other');
+  assert.equal(await scoped(request), 'Unavailable');
+  assert.equal(await check({ ...request, user: other.id }), 'Revoked');
+  assert.equal(await check({ ...request, selection_version: 2 }), 'Revoked');
+  assert.equal(await check({ ...request, revision: 'stale' }), 'Revoked');
+  assert.equal(providerCalls.length, beforeCheck + 2);
   const overlap = { ...request, binding: { Personal: { account_id: accountId, proof: github(12).proof } } };
-  const firstCheck = ipc(overlap);
+  const firstCheck = check(overlap);
   assert.equal(await Promise.race([started.promise, firstCheck]), undefined);
-  const secondCheck = ipc(overlap);
+  const secondCheck = check(overlap);
   try {
-    assert.equal(await ipc({ ...overlap, revision: 'stale' }), '"Revoked"');
-    assert.equal(await ipc(request), '"Granted"');
+    assert.equal(await check({ ...overlap, revision: 'stale' }), 'Revoked');
+    assert.equal(await check(request), 'Granted');
   } finally {
     finish.resolve();
   }
-  assert.deepEqual(await Promise.all([firstCheck, secondCheck]), ['"Granted"', '"Granted"']);
+  assert.deepEqual(await Promise.all([firstCheck, secondCheck]), ['Granted', 'Granted']);
   const checks = () => providerCalls.filter(path => path === '/repos/fixture/history/issues/12').length;
   assert.equal(checks(), 1);
-  assert.equal(await ipc(overlap), '"Granted"');
+  assert.equal(await check(overlap), 'Granted');
   assert.equal(checks(), 2);
   const accounts = table('tf_atlassian_accounts');
   const atlasGrants = table('tf_atlassian_account_team_grants');
@@ -976,15 +1524,581 @@ test('the public listener owns conversation reads and the history candidate matc
   await dependencies([github(1)]);
   assert.match(await answer(), /Answer/);
   assert.equal(providerCalls.length, beforeNested + 1);
+  assert.match((await fastifyPage()).messages.at(-2).parts[0].text, /Answer/);
   await dependencies([github(3)]);
+  assert.match((await fastifyPage()).messages.at(-2).parts[0].text, /knowledge source/);
   assert.match(await answer(), /knowledge source/);
   await dependencies([github(4)]);
+  await fastifyPage(503);
   await protectedPage(503);
   await dependencies([atlas]);
   await setSources([google, github(2)]);
   assert.deepEqual(await protectedPage(), granted);
   const source = (proof: object) => ({ ...github(1), proof: { ...github(1).proof, ...proof } });
   const repo = { owner: 'fixture', repo: 'history' };
+  await setSources([source({ operation: { kind: 'file.read', ...repo, path: 'a.txt' }, transport: 'official-mcp' })]);
+  assert.deepEqual(await compare(messages), granted);
+  const methods = ['initialize', 'notifications/initialized', 'tools/list', 'tools/list', 'tools/call'];
+  assert.deepEqual(mcpMethods, [...methods, ...methods]);
+  drift = true;
+  await compare(messages, 503);
+  assert.equal(mcpMethods.filter(method => method === 'tools/call').length, 2);
+  drift = false;
+  const mcpProofs = catalog.map(([kind]) => {
+    const paging = kind === 'pull.read' || kind === 'pull.diff' ? {} : { page: 1, perPage: 10 };
+    const target = kind?.endsWith('.search')
+      ? { query: 'fixture' }
+      : { ...repo, ...(kind?.startsWith('pull.') ? { number: 2 } : {}) };
+    return source({
+      operation: { kind, ...target, ...paging },
+      transport: 'official-mcp',
+      digest: createHash('sha256').update(JSON.stringify(mcpOutput)).digest('hex'),
+    });
+  });
+  for (const proof of mcpProofs) {
+    await setSources([proof]);
+    assert.deepEqual(await compare(messages), granted);
+  }
+  const structuredContent = {
+    ok: true,
+    labels: ['x1', 'x2'],
+    note: null,
+    score: 0.5,
+    extra: { z: 1e-7, a: [1e20, 1e21, 0.000001] },
+  };
+  const annotations = { audience: ['assistant'], priority: 0.5, lastModified: '2025-04-01T10:00:00+02:00' };
+  const normalized = {
+    _meta: { progressToken: 1, z: true, a: false },
+    content: [
+      { type: 'text', text: 'fixture', annotations, _meta: { z: 1, a: 2 } },
+      { type: 'image', data: 'YQ==', mimeType: 'image/png' },
+      { type: 'audio', data: 'YQ', mimeType: 'audio/wav' },
+      { type: 'resource', resource: { uri: 'urn:file', mimeType: 'text/plain', text: 'file' } },
+      { type: 'resource', resource: { uri: 'urn:blob', blob: 'YQ==' } },
+      { name: 'link', icons: [{ src: 'urn:icon', theme: 'dark' }], uri: 'urn:link', size: 4, type: 'resource_link' },
+    ],
+    structuredContent,
+    isError: false,
+    extension: { z: 'first', a: 'last' },
+  };
+  overrideOutput = {
+    extension: normalized.extension,
+    isError: false,
+    structuredContent,
+    content: normalized.content.map(block => ({
+      ignored: true,
+      ...Object.fromEntries(Object.entries(block).reverse()),
+    })),
+    _meta: { z: true, a: false, progressToken: 1 },
+  };
+  const mcpSearch = (query: string, result: object) =>
+    source({
+      operation: { kind: 'file.search', query, page: 1, perPage: 10 },
+      transport: 'official-mcp',
+      digest: createHash('sha256').update(JSON.stringify(result)).digest('hex'),
+    });
+  await setSources([mcpSearch('fixture', normalized)]);
+  assert.deepEqual(await compare(messages), granted);
+  overrideOutput = { ...normalized, extension: { a: 'last', z: 'first' } };
+  assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+  overrideOutput = { structuredContent };
+  await setSources([mcpSearch('fixture', { content: [], structuredContent })]);
+  assert.deepEqual(await compare(messages), granted);
+  for (const invalid of [
+    {},
+    { structuredContent: { ok: false } },
+    { structuredContent: { ok: true, labels: ['x', 'x'] } },
+    { structuredContent: { ok: true, labels: ['wrong'] } },
+    { structuredContent: { ok: true, labels: ['xyz'] } },
+    { structuredContent: { ok: true, score: 0.3 } },
+    { ...normalized, isError: true },
+    { ...normalized, _meta: { progressToken: false } },
+    { ...normalized, extension: Buffer.from(personalToken).toString('base64url') },
+    { ...normalized, extension: 'x'.repeat(131072) },
+    ...[
+      { type: 'image', data: '!', mimeType: 'image/png' },
+      { type: 'audio', data: 'YQ==' },
+      { type: 'resource', resource: { uri: 'urn:blob', blob: '?' } },
+      { type: 'resource_link', uri: 'urn:link' },
+      { type: 'text', text: 'x', annotations: { priority: 2 } },
+      { type: 'text', text: 'x', annotations: { lastModified: 'yesterday' } },
+      { type: 'text', text: 'x', annotations: { lastModified: '2025-04-01T10:00Z' } },
+      { type: 'tool_use' },
+    ].map(block => ({ structuredContent, content: [block] })),
+  ]) {
+    overrideOutput = invalid;
+    await compare(messages, 503);
+  }
+  overrideOutput = undefined;
+  await setSources([mcpSearch('other', mcpOutput)]);
+  const beforeInvalid = mcpMethods.length;
+  await compare(messages, 503);
+  assert.ok(!mcpMethods.slice(beforeInvalid).includes('tools/call'));
+  await setSources([mcpProofs[0]!]);
+  repeatCursor = true;
+  await compare(messages, 503);
+  repeatCursor = false;
+  for (const operation of [
+    { kind: 'pull.shipping', headSha: run.head_sha },
+    { kind: 'pull.threads', perPage: 10 },
+    { kind: 'pull.thread-comments', perPage: 10, threadId: 'T1', headSha: run.head_sha },
+  ]) {
+    await setSources([source({ operation: { ...operation, ...repo, number: 2 }, transport: 'graphql' })]);
+    assert.deepEqual(await compare(messages), granted);
+  }
+  await setSources([
+    source({ operation: { kind: 'pull.shipping', ...repo, number: 2, headSha: teamHead }, transport: 'graphql' }),
+  ]);
+  assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+  await setSources([
+    source({ operation: { kind: 'issue.search', query: 'empty', page: 1, perPage: 10 }, accessTargets: [] }),
+  ]);
+  assert.deepEqual(await compare(messages), granted);
+  for (const kind of ['issue.search', 'pull.search', 'file.search', 'repository.search', 'repository.list']) {
+    const list = kind === 'repository.list';
+    const operation = { kind, page: 1, perPage: 10, ...(list ? {} : { query: 'empty' }) };
+    const data = list ? { items: [], nextPage: null } : { total_count: 0, incomplete_results: false, items: [] };
+    await setSources([source({ operation, digest: createHash('sha256').update(JSON.stringify(data)).digest('hex') })]);
+    assert.deepEqual(await compare(messages), granted);
+    await setSources([source({ operation })]);
+    assert.match(JSON.stringify(await compare(messages)), /GitHub source it used changed/);
+  }
+  const agentId = randomUUID();
+  const activation = randomUUID();
+  const taskId = randomUUID();
+  const taskRevision = 'f'.repeat(64);
+  await db.platform.query(`INSERT INTO ${table('tf_agents')}(id,display_name) VALUES($1,'History')`, [agentId]);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_definitions')}(agent_id,revision,definition) VALUES($1,$2,'{}')`,
+    [agentId, taskRevision],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_activations')}(id,agent_id,definition_revision,scope) VALUES($1,$2,$3,'[]')`,
+    [activation, agentId, taskRevision],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_tasks')}(id,owner_user_id,owner_membership_id,agent_id,activation_id,definition_revision,skills,scope,limits,flow_id)
+    VALUES($1,$2,$3,$4,$5,$6,'[]','[]','{}',$1)`,
+    [taskId, member.id, member.mid, agentId, activation, taskRevision],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_github_task_selection')}(task_id,account_id,account_generation,task_generation,version) VALUES($1,$2,1,0,1)`,
+    [taskId, accountId],
+  );
+  const taskSource = { ...github(1), conversationId: undefined, taskId, taskGeneration: 0, origin: 'task' };
+  await setSources([taskSource]);
+  await db.platform.query('BEGIN');
+  try {
+    await db.platform.query(`SELECT id FROM ${table('tf_agent_tasks')} WHERE id=$1 FOR UPDATE`, [taskId]);
+    await db.platform.query(`SELECT id FROM ${table('tf_github_accounts')} WHERE id=$1 FOR UPDATE`, [accountId]);
+    assert.deepEqual(await compare(messages), granted);
+  } finally {
+    await db.platform.query('ROLLBACK');
+  }
+  await setSources([{ ...taskSource, selectionVersion: 2 }]);
+  assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+  const { batchDigest } = await import('../../../packages/github/src/write-provider.ts');
+  const batchId = randomUUID();
+  const snapshot = {
+    id: batchId,
+    workspaceId: item.id,
+    membershipId: member.mid,
+    commandId: randomUUID(),
+    accountId,
+    generation: 1,
+    selectionVersion: 1,
+    origin: { kind: 'task', taskId, callId: randomUUID(), generation: 0 },
+    sources: [],
+    actions: [{ kind: 'issue.create', ...repo, title: 'Test', body: 'Local' }],
+    configurationDigest: 'a'.repeat(64),
+    expiresAt: '2099-01-01T00:00:00.000Z',
+  };
+  const batches = table('tf_github_batches');
+  await db.platform.query(
+    `INSERT INTO ${batches}(id,membership_id,command_id,account_id,task_id,snapshot,digest,expires_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [batchId, member.mid, snapshot.commandId, accountId, taskId, snapshot, batchDigest(snapshot), snapshot.expiresAt],
+  );
+  const batchSource = { ...taskSource, proof: undefined, batchId };
+  await setSources([batchSource]);
+  const beforeBatch = providerCalls.length;
+  assert.deepEqual(await compare(messages), granted);
+  assert.deepEqual(providerCalls.slice(beforeBatch), ['/repos/fixture/history', '/repos/fixture/history']);
+  await db.platform.query(`UPDATE ${batches} SET digest=$2 WHERE id=$1`, [batchId, 'b'.repeat(64)]);
+  assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+  assert.equal(providerCalls.length, beforeBatch + 2);
+  const retainBatch = async (sources: object[], actions: object[]) => {
+    const next = {
+      ...snapshot,
+      id: randomUUID(),
+      commandId: randomUUID(),
+      sources: JSON.parse(JSON.stringify(sources)),
+      actions,
+    };
+    await db.platform.query(
+      `INSERT INTO ${batches}(id,membership_id,command_id,account_id,task_id,snapshot,digest,expires_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [next.id, member.mid, next.commandId, accountId, taskId, next, batchDigest(next), next.expiresAt],
+    );
+    return { ...batchSource, batchId: next.id };
+  };
+  const nested = await retainBatch([taskSource], snapshot.actions);
+  await setSources([await retainBatch([nested], snapshot.actions)]);
+  assert.deepEqual(await compare(messages), granted);
+  const rename = { kind: 'repository.rename', ...repo, repositoryId: 123, name: 'renamed' };
+  const retainedRepo = {
+    ...taskSource,
+    proof: { ...taskSource.proof, operation: { kind: 'repository.read', ...repo } },
+  };
+  const renamed = await retainBatch([retainedRepo], [rename]);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_github_action_receipts')}(batch_id,ordinal,status,result) VALUES($1,0,'succeeded',$2)`,
+    [renamed.batchId, { repositoryId: 123 }],
+  );
+  await setSources([renamed]);
+  const renameStart = providerCalls.length;
+  assert.deepEqual(await compare(messages), granted);
+  assert.deepEqual(providerCalls.slice(renameStart), Array(4).fill('/repos/fixture/renamed'));
+  await setSources([retainedRepo]);
+  const replayStart = providerCalls.length;
+  assert.deepEqual(await compare(messages), granted);
+  assert.deepEqual(providerCalls.slice(replayStart), Array(2).fill('/repos/fixture/renamed'));
+  const closePull = {
+    kind: 'pull.close',
+    owner: 'fixture',
+    repo: 'renamed',
+    repositoryId: 123,
+    pullNumber: 2,
+    pullRequestId: 22,
+  };
+  await setSources([await retainBatch([], [closePull])]);
+  assert.deepEqual(await compare(messages), granted);
+  await setSources([await retainBatch([], [{ ...closePull, pullRequestId: 23 }])]);
+  await compare(messages, 503);
+  await setSources([
+    await retainBatch(
+      [],
+      [{ kind: 'repository.archive', owner: repo.owner, repo: 'renamed', repositoryId: 123, archived: true }],
+    ),
+  ]);
+  assert.deepEqual(await compare(messages), granted);
+  const projectOwner = { owner: 'fixture', ownerType: 'organization' };
+  const projectIdentity = { ...projectOwner, projectId: 'P1', projectNumber: 1, ownerNodeId: 'O1', repositories: [] };
+  const pinnedRepo = {
+    id: 'R1',
+    databaseId: 123,
+    nameWithOwner: 'fixture/history',
+    owner: { id: 'O1', login: 'fixture' },
+  };
+  const projectSource = (kind: string, identity: object) =>
+    source({
+      transport: 'graphql',
+      operation: { kind, ...projectOwner, number: 1, ...(kind === 'project.read' ? {} : { perPage: 10 }) },
+      projectIdentity: identity,
+    });
+  for (const proof of [
+    projectSource('project.read', projectIdentity),
+    projectSource('project.items', { ...projectIdentity, repositories: [pinnedRepo] }),
+    source({
+      transport: 'graphql',
+      operation: { kind: 'project.list', ...projectOwner, perPage: 10 },
+      projectList: { ownerNodeId: 'O1', projects: [projectIdentity] },
+    }),
+  ]) {
+    await setSources([proof]);
+    assert.deepEqual(await compare(messages), granted);
+  }
+  for (const proof of [
+    projectSource('project.read', { ...projectIdentity, projectId: 'P2' }),
+    projectSource('project.items', { ...projectIdentity, repositories: [{ ...pinnedRepo, databaseId: 124 }] }),
+  ]) {
+    await setSources([proof]);
+    assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+  }
+  const discussionIdentity = { discussionId: 'D1', repositoryNodeId: 'R1', repositoryId: 123, ownerNodeId: 'O1' };
+  {
+    const { githubBatchInputSchema } = await import('../../../packages/github/src/batch-contracts.ts');
+    const checkWrites = async (
+      actions: object[],
+      calls: string[],
+      status = 200,
+      dependencies: object[] = [],
+      result = {},
+    ) => {
+      const validated = githubBatchInputSchema.parse({ actions });
+      const retained = await retainBatch(dependencies, validated.actions);
+      await db.platform.query(
+        `INSERT INTO ${table('tf_github_action_receipts')}(batch_id,ordinal,status,result) VALUES($1,$2,'succeeded',$3)`,
+        [retained.batchId, actions.length - 1, result],
+      );
+      await setSources([retained]);
+      const start = providerCalls.length;
+      const page = await compare(messages, status);
+      if (status === 200) assert.deepEqual(page, granted);
+      assert.deepEqual(providerCalls.slice(start), [...calls, ...calls]);
+    };
+    const baseRepo = { owner: 'fixture', repo: 'renamed', repositoryId: 123 };
+    const basePath = '/repos/fixture/renamed';
+    const commit = {
+      ...baseRepo,
+      kind: 'files.commit',
+      headSha: run.head_sha,
+      branch: 'main',
+      message: 'Change',
+      files: [
+        { kind: 'create', path: 'a', encoding: 'utf-8', content: 'test' },
+        { kind: 'update', path: 'b', blobSha: teamHead, encoding: 'base64', content: 'Yg==' },
+        { kind: 'delete', path: 'c', blobSha: teamHead },
+      ],
+    };
+    const removed = {
+      ...taskSource,
+      proof: { ...taskSource.proof, operation: { kind: 'file.read', owner: 'fixture', repo: 'renamed', path: 'c' } },
+    };
+    const committed = {
+      repositoryId: 123,
+      branch: 'main',
+      defaultBranch: 'main',
+      headSha: run.head_sha,
+      commitSha: teamHead,
+      files: commit.files.map(file => ({ path: file.path, deleted: file.kind === 'delete' })),
+    };
+    await checkWrites([commit], [basePath, basePath], 200, [removed], committed);
+    await checkWrites(
+      [commit],
+      [basePath, basePath],
+      200,
+      [
+        {
+          ...removed,
+          proof: { ...removed.proof, operation: { ...removed.proof.operation, kind: 'file.content', ref: 'main' } },
+        },
+      ],
+      committed,
+    );
+    await checkWrites([{ ...commit, repositoryId: 124 }], [basePath], 503);
+    await checkWrites(
+      [commit],
+      [`${basePath}/contents/b`, basePath],
+      200,
+      [
+        {
+          ...removed,
+          proof: { ...removed.proof, operation: { ...removed.proof.operation, path: 'b' } },
+        },
+      ],
+      { ...committed, files: [{ path: 'b', deleted: true }] },
+    );
+    const create = {
+      kind: 'repository.create',
+      ...repo,
+      ownerType: 'user',
+      ownerId: 1,
+      private: true,
+      autoInit: false,
+      description: '',
+    };
+    await checkWrites([create], ['/user']);
+    await checkWrites([{ ...create, ownerType: 'organization', ownerId: 2 }], ['/orgs/fixture']);
+    await checkWrites([{ ...create, ownerId: 2 }], ['/user'], 503);
+    const fork = {
+      ...baseRepo,
+      kind: 'pull.create-fork',
+      headOwner: 'fixture',
+      headRepo: 'fork',
+      headRepositoryId: 124,
+      head: 'feature',
+      headSha: teamHead,
+      base: 'main',
+      draft: true,
+      title: 'Test',
+      body: '',
+    };
+    await checkWrites([fork], [basePath, '/repos/fixture/fork']);
+    await checkWrites([{ ...fork, headRepositoryId: 125 }], [basePath, '/repos/fixture/fork'], 503);
+    await checkWrites([{ ...fork, headRepo: 'missing' }], [basePath, '/repos/fixture/missing'], 503);
+    const review = {
+      ...closePull,
+      kind: 'pull.review',
+      headSha: teamHead,
+      reviewerId: '1',
+      event: 'APPROVE',
+      body: 'OK',
+      comments: [{ path: 'a', line: 1, side: 'RIGHT', body: 'Test' }],
+    };
+    const thread = { ...closePull, headSha: teamHead, threadId: 'T1', batchId, ordinal: 0, commentId: 42 };
+    for (const action of [
+      review,
+      { ...closePull, kind: 'pull.request-reviewers', reviewers: [], teamReviewers: ['team'] },
+      { ...thread, kind: 'pull.thread-reply', body: 'Done', replyId: 44 },
+      { ...thread, kind: 'pull.thread-resolve' },
+      { ...thread, kind: 'pull.thread-reopen' },
+    ])
+      await checkWrites([action], [basePath, `${basePath}/pulls/2`]);
+    await checkWrites([{ ...review, pullRequestId: 23 }], [basePath, `${basePath}/pulls/2`], 503);
+    const graph = '/graphql';
+    const owner = { ...projectOwner, ownerNodeId: 'O1' };
+    const project = { ...owner, projectId: 'P1', projectNumber: 1 };
+    const content = { type: 'Issue', id: 'I1', repository: { ...repo, id: 'R1', databaseId: 123, ownerId: 'O1' } };
+    const linked = { ...project, content, itemId: 'IT1' };
+    const field = {
+      name: 'State',
+      dataType: 'SINGLE_SELECT',
+      singleSelectOptions: [{ name: 'Open', color: 'RED', description: '' }],
+    };
+    await checkWrites([{ ...owner, kind: 'project.create', title: 'Test' }], [graph]);
+    await checkWrites([{ ...owner, ownerType: 'user', kind: 'project.create', title: 'Test' }], [], 503);
+    await checkWrites([{ ...project, projectId: 'P2', kind: 'project.close' }], [graph, graph], 503);
+    for (const action of [
+      { ...project, kind: 'project.update', title: 'Test', shortDescription: '', readme: '', public: false },
+      { ...project, kind: 'project.field-create', field },
+      { ...project, kind: 'project.field-update', fieldId: 'F1', field },
+      { ...project, kind: 'project.field-delete', fieldId: 'F1' },
+      { ...project, kind: 'project.draft-create', title: 'Test', body: '' },
+      { ...linked, kind: 'project.draft-update', content: { type: 'DraftIssue', id: 'DI1' }, title: 'Test', body: '' },
+    ])
+      await checkWrites([action], [graph, graph]);
+    const addItem = { ...project, kind: 'project.item-add', content };
+    const deleteProject = { ...project, kind: 'project.delete' };
+    const deleted = { projectId: 'P1', ownerNodeId: 'O1', deleted: true };
+    for (const action of [
+      addItem,
+      ...['archive', 'unarchive', 'delete'].map(op => ({ ...linked, kind: `project.item-${op}` })),
+      { ...linked, kind: 'project.value-set', fieldId: 'F1', value: { dataType: 'NUMBER', number: 2.5 } },
+      { ...linked, kind: 'project.value-clear', fieldId: 'F1', dataType: 'LABELS' },
+    ])
+      await checkWrites([action], [graph, graph, graph]);
+    await checkWrites([addItem, deleteProject], [graph, graph, graph], 200, [], deleted);
+    const wrongContent = { ...content, repository: { ...content.repository, databaseId: 124 } };
+    await checkWrites([{ ...addItem, content: wrongContent }, deleteProject], [graph, graph], 503, [], deleted);
+    const discussion = { ...repo, ...discussionIdentity, discussionNumber: 1 };
+    const topic = { title: 'Test', body: 'Text', categoryId: 'C1' };
+    const comment = { ...discussion, commentId: 'C2' };
+    const discussionPage = (kind: string) => ({
+      ...taskSource,
+      proof: {
+        ...taskSource.proof,
+        operation: {
+          kind,
+          ...repo,
+          number: 1,
+          perPage: 10,
+          ...(kind === 'discussion.replies' ? { commentId: 'C2' } : {}),
+        },
+        transport: 'graphql',
+        discussionIdentity,
+      },
+    });
+    await checkWrites(
+      [{ ...comment, kind: 'discussion.comment-delete' }],
+      ['/repos/fixture/history', graph],
+      200,
+      [discussionPage('discussion.replies')],
+      { ...discussionIdentity, deleted: true, commentId: 'C2' },
+    );
+    for (const kind of ['discussion.replies', 'discussion.comments'])
+      await checkWrites(
+        [{ ...comment, kind: 'discussion.comment-delete' }],
+        [graph, graph],
+        200,
+        [discussionPage(kind)],
+        { ...discussionIdentity, deleted: true, commentId: 'C3' },
+      );
+    await checkWrites(
+      [{ ...discussion, kind: 'discussion.delete' }],
+      ['/repos/fixture/history', graph],
+      200,
+      [discussionPage('discussion.comments')],
+      { ...discussionIdentity, deleted: true },
+    );
+    for (const action of [
+      { ...repo, ...topic, kind: 'discussion.create', ownerNodeId: 'O1', repositoryNodeId: 'R1', repositoryId: 123 },
+      { ...discussion, ...topic, kind: 'discussion.update' },
+      { ...discussion, kind: 'discussion.comment-create', replyToId: null, body: 'Text' },
+      { ...comment, kind: 'discussion.comment-update', body: 'Text' },
+      { ...comment, kind: 'discussion.answer-mark' },
+      { ...comment, kind: 'discussion.answer-unmark' },
+    ])
+      await checkWrites([action], [graph]);
+    await checkWrites([{ ...comment, kind: 'discussion.answer-mark', repositoryNodeId: 'R2' }], [graph], 503);
+  }
+  const deletedBatch = async (operation: object, proof: object, result: object) => {
+    const retained = await retainBatch([{ ...taskSource, proof: { ...taskSource.proof, ...proof } }], [operation]);
+    await db.platform.query(
+      `INSERT INTO ${table('tf_github_action_receipts')}(batch_id,ordinal,status,result) VALUES($1,0,'succeeded',$2)`,
+      [retained.batchId, { ...result, deleted: true }],
+    );
+    await setSources([retained]);
+    assert.deepEqual(await compare(messages), granted);
+  };
+  await deletedBatch(
+    { kind: 'discussion.delete', ...repo, ...discussionIdentity, discussionNumber: 1 },
+    { operation: { kind: 'discussion.read', ...repo, number: 1 }, transport: 'graphql', discussionIdentity },
+    discussionIdentity,
+  );
+  await deletedBatch(
+    { kind: 'project.delete', ...projectOwner, ownerNodeId: 'O1', projectId: 'P1', projectNumber: 1 },
+    { operation: { kind: 'project.read', ...projectOwner, number: 1 }, transport: 'graphql', projectIdentity },
+    { projectId: 'P1', ownerNodeId: 'O1' },
+  );
+  await deletedBatch(
+    {
+      kind: 'file.delete',
+      owner: 'fixture',
+      repo: 'renamed',
+      repositoryId: 123,
+      path: 'gone.txt',
+      headSha: run.head_sha,
+      branch: 'main',
+      blobSha: teamHead,
+      message: 'Remove',
+    },
+    { operation: { kind: 'file.read', owner: 'fixture', repo: 'renamed', path: 'gone.txt' } },
+    {
+      repositoryId: 123,
+      branch: 'main',
+      headSha: run.head_sha,
+      commitSha: 'f'.repeat(40),
+      defaultBranch: 'main',
+      files: [{ path: 'gone.txt', deleted: true }],
+    },
+  );
+  for (const number of [1, 2, 3]) {
+    await setSources([
+      source({ operation: { kind: 'discussion.read', ...repo, number }, transport: 'graphql', discussionIdentity }),
+    ]);
+    const page = await compare(messages, number === 3 ? 503 : 200);
+    if (number === 1) assert.deepEqual(page, granted);
+    if (number === 2) assert.doesNotMatch(JSON.stringify(page), /Answer/);
+  }
+  await setSources([
+    source({
+      operation: { kind: 'discussion.read', ...repo, number: 1 },
+      transport: 'graphql',
+      discussionIdentity: { ...discussionIdentity, repositoryId: 124 },
+    }),
+  ]);
+  assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+  const pullStatus = { kind: 'pull.status', ...repo, number: 2, page: 1, perPage: 10 };
+  for (const [kind, suffix] of [
+    ['pull.checks', 'check-runs'],
+    ['pull.status', 'status'],
+  ] as const) {
+    await setSources([source({ operation: { ...pullStatus, kind } })]);
+    const paths = [
+      '/repos/fixture/history/pulls/2',
+      `/repos/fixture/history/commits/${run.head_sha}/${suffix}?per_page=10&page=1`,
+    ];
+    const start = providerCalls.length;
+    assert.deepEqual(await compare(messages), granted);
+    assert.deepEqual(providerCalls.slice(start), [...paths, ...paths]);
+  }
+  const beforeInvalidHead = providerCalls.length;
+  await setSources([source({ operation: { ...pullStatus, number: 3 } })]);
+  await compare(messages, 503);
+  assert.deepEqual(providerCalls.slice(beforeInvalidHead), Array(2).fill('/repos/fixture/history/pulls/3'));
+  await setSources([source({ operation: { ...pullStatus, page: 2 } })]);
+  assert.match((await compare(messages)).messages.at(-2).parts[0].text, /selected GitHub account/);
   const download = {
     id: randomUUID(),
     operation: { kind: 'release.download', ...repo, id: 9 },
@@ -998,9 +2112,9 @@ test('the public listener owns conversation reads and the history candidate matc
   assert.match(await answer(), /knowledge source/);
   await dependencies([atlas]);
   await setSources([source({ ...receipt, digest: createHash('sha256').update(JSON.stringify(asset)).digest('hex') })]);
-  assert.deepEqual(await protectedPage(), granted);
+  assert.deepEqual(await compare(messages), granted);
   await setSources([source(receipt)]);
-  assert.match((await protectedPage()).messages.at(-2).parts[0].text, /GitHub source it used changed/);
+  assert.match((await compare(messages)).messages.at(-2).parts[0].text, /GitHub source it used changed/);
   for (const [kind, read, identity] of [
     ['actions.artifact-download', 'actions.artifact', artifact],
     ['actions.run-logs-download', 'actions.run', run],
@@ -1012,21 +2126,33 @@ test('the public listener owns conversation reads and the history candidate matc
         digest: createHash('sha256').update(JSON.stringify(identity)).digest('hex'),
       }),
     ]);
-    assert.deepEqual(await protectedPage(), granted);
+    assert.deepEqual(await compare(messages), granted);
   }
   await setSources([
     source({ operation: { kind: 'repository.read', ...repo } }),
     source({ operation: { kind: 'pull.read', ...repo, number: 2 } }),
   ]);
-  assert.deepEqual(await protectedPage(), granted);
+  assert.deepEqual(await compare(messages), granted);
   const search = { kind: 'issue.search', query: 'test', page: 1, perPage: 10 };
+  for (const [kind, target] of [
+    ['repository.list', { kind: 'repository.read', ...repo }],
+    ['repository.search', { kind: 'repository.read', ...repo }],
+    ['pull.search', { kind: 'pull.read', ...repo, number: 2 }],
+    ['file.search', { kind: 'file.read', ...repo, path: 'a b.txt', ref: 'main' }],
+  ] as const) {
+    const operation = { ...search, kind, query: kind === 'repository.list' ? undefined : 'test' };
+    await setSources([source({ operation, accessTargets: [target, target] })]);
+    const start = providerCalls.length;
+    assert.deepEqual(await compare(messages), granted);
+    assert.equal(providerCalls.length, start + 2);
+  }
   await setSources([
     source({ operation: search, accessTargets: [github(1).proof.operation, github(2).proof.operation] }),
   ]);
-  assert.deepEqual(await protectedPage(), granted);
+  assert.deepEqual(await compare(messages), granted);
   assert.deepEqual(providerCalls.slice(-2), ['/repos/fixture/history/issues/1', '/repos/fixture/history/issues/2']);
   await setSources([source({ operation: { kind: 'file.read', ...repo, path: 'a b.txt', ref: 'main' } })]);
-  assert.deepEqual(await protectedPage(), granted);
+  assert.deepEqual(await compare(messages), granted);
   const beforeDenied = providerCalls.length;
   await setSources([
     source({ operation: search, accessTargets: Array(30).fill(github(1).proof.operation) }),
@@ -1038,7 +2164,6 @@ test('the public listener owns conversation reads and the history candidate matc
   for (const invalid of [
     source({ transport: 'official-mcp' }),
     source({ transport: 'graphql' }),
-    source({ operation: search, accessTargets: [] }),
     source({ operation: search, accessTargets: [{ kind: 'repository.read', ...repo }] }),
     source({ ...receipt, operation: { ...receipt.operation, id: 10 } }),
     source({ accessTargets: null }),
@@ -1058,8 +2183,14 @@ test('the public listener owns conversation reads and the history candidate matc
     encrypted,
   ]);
   assert.equal(providerCalls.length, beforeDenied);
+  await setSources([source({ operation: search, accessTargets: [] })]);
+  assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+  assert.deepEqual(providerCalls.slice(beforeDenied), Array(2).fill('/search/issues?per_page=10&page=1&q=test'));
   await setSources([github(3)]);
-  assert.match((await protectedPage()).messages.at(-2).parts[0].text, /selected GitHub account/);
+  assert.match((await compare(messages)).messages.at(-2).parts[0].text, /selected GitHub account/);
+  await setSources([github(4)]);
+  await compare(messages, 503);
+  await compare(messages, 503, member.cookie, 'HEAD');
   for (const number of [4, 6, 9, 10, 11]) {
     await setSources([github(number)]);
     await protectedPage(503);
@@ -1070,8 +2201,10 @@ test('the public listener owns conversation reads and the history candidate matc
   await setSources([{ ...github(1), proof: { ...github(1).proof, digest: 'bad' }, granted: true }]);
   assert.doesNotMatch(JSON.stringify(await protectedPage()), /Answer/);
   await setSources([github(5)]);
+  const reading = fastifyPage();
+  assert.equal(await Promise.race([checking.promise, reading]), undefined);
   const pending = protectedPage();
-  assert.equal(await Promise.race([checking.promise, pending]), undefined);
+  assert.equal(await Promise.race([bothChecking.promise, pending, reading]), undefined);
   const idle = await db.databaseAdmin.query(
     `SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction' AND pid<>pg_backend_pid()`,
   );
@@ -1079,6 +2212,7 @@ test('the public listener owns conversation reads and the history candidate matc
   await db.platform.query(`UPDATE ${selection} SET version=2 WHERE conversation_id=$1`, [chat]);
   release.resolve();
   assert.match((await pending).messages.at(-2).parts[0].text, /selected GitHub account/);
+  assert.match((await reading).messages.at(-2).parts[0].text, /selected GitHub account/);
   await db.platform.query(`UPDATE ${table('tf_integrations')} SET credential=$2 WHERE id=$1`, [
     integration,
     teamCipher(ring).encrypt(item.id, integration, 1, teamToken),
@@ -1102,35 +2236,83 @@ test('the public listener owns conversation reads and the history candidate matc
     readProof: { operation },
   });
   const comments = { kind: 'issue.comments', ...repo, number: 7, page: 1, perPage: 10 };
+  const teamStatus = {
+    ...teamSource({ ...pullStatus, number: 7 }),
+    requiredPermissions: ['github.pulls.read', 'github.actions.read'],
+  };
+  await setSources([teamStatus]);
+  const beforeGrants = providerCalls.length;
+  for (const permission of teamStatus.requiredPermissions) {
+    assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+    assert.equal(providerCalls.length, beforeGrants);
+    await db.platform.query(
+      `INSERT INTO ${teamGrants}(integration_id,source_id,team_id,permission) VALUES($1,$2,$3,$4)`,
+      [integration, sourceId, team, permission],
+    );
+  }
+  assert.deepEqual(await compare(messages), granted);
+  assert.equal(providerCalls.length, beforeGrants + 4);
+  await setSources([{ ...teamStatus, requiredPermissions: ['github.pulls.read'] }]);
+  assert.doesNotMatch(JSON.stringify(await compare(messages)), /Answer/);
+  assert.equal(providerCalls.length, beforeGrants + 4);
   await setSources([teamSource(comments)]);
-  assert.deepEqual(await protectedPage(), granted);
+  await db.platform.query('BEGIN');
+  try {
+    await db.platform.query(`SELECT id FROM ${table('tf_integrations')} WHERE id=$1 FOR UPDATE`, [integration]);
+    assert.deepEqual(await fastifyPage(), granted);
+  } finally {
+    await db.platform.query('ROLLBACK');
+  }
+  assert.deepEqual(await compare(messages), granted);
   assert.deepEqual(providerCalls.slice(-2), [
     '/repos/fixture/history/issues/7',
     '/repos/fixture/history/issues/7/comments?per_page=10&page=1',
   ]);
   await setSources([teamSource(github(8).proof.operation)]);
   assert.match((await protectedPage()).messages.at(-2).parts[0].text, /selected GitHub account/);
+  teamProbe = true;
+  await setSources([{ ...teamSource(search), readProof: { operation: search, accessTargets: [] } }]);
+  assert.deepEqual(await compare(messages), granted);
+  assert.deepEqual(providerCalls.slice(-2), Array(2).fill('/repos/fixture/history'));
+  await db.platform.query(
+    `INSERT INTO ${teamGrants}(integration_id,source_id,team_id,permission) VALUES($1,$2,$3,'github.discussions.read')`,
+    [integration, sourceId, team],
+  );
+  const discussionSearch = { kind: 'discussion.search', query: 'fixture', perPage: 10 };
+  await setSources([
+    {
+      ...teamSource(discussionSearch),
+      requiredPermissions: ['github.discussions.read'],
+      readProof: { operation: discussionSearch, accessTargets: [{ kind: 'discussion.read', ...repo, number: 1 }] },
+    },
+  ]);
+  assert.deepEqual(await compare(messages), granted);
+  assert.deepEqual(providerCalls.slice(-2), ['/graphql', '/graphql']);
+  teamProbe = false;
   await setSources([root]);
   await dependencies([teamSource(comments)]);
   assert.match(await answer(), /Answer/);
+  assert.match((await fastifyPage()).messages.at(-2).parts[0].text, /Answer/);
   const beforeTeamDenied = providerCalls.length;
   await setSources([teamSource({ ...comments, repo: 'other' })]);
   assert.doesNotMatch(JSON.stringify(await protectedPage()), /Answer/);
+  assert.doesNotMatch(JSON.stringify(await fastifyPage()), /Answer/);
   await db.platform.query(`DELETE FROM ${teamGrants} WHERE source_id=$1`, [sourceId]);
   await setSources([root]);
   assert.match(await answer(), /knowledge source/);
+  assert.match((await fastifyPage()).messages.at(-2).parts[0].text, /knowledge source/);
   await dependencies([atlas]);
   await setSources([teamSource(comments)]);
   assert.doesNotMatch(JSON.stringify(await protectedPage()), /Answer/);
   assert.equal(providerCalls.length, beforeTeamDenied);
-  worker.kill();
-  await stopped;
   await db.platform.query(
     `UPDATE ${selection} SET integration_id=NULL,integration_generation=NULL,investigation=false,account_id=$2,account_generation=1,version=4 WHERE conversation_id=$1`,
     [chat, accountId],
   );
   await setSources([{ ...github(1), selectionVersion: 4 }]);
+  providerAvailable = false;
   await protectedPage(503);
+  await fastifyPage(503);
   await setSources([]);
   const insert = (name: string, values: Record<string, unknown>) =>
     db.platform.query(
@@ -1216,8 +2398,8 @@ test('the public listener owns conversation reads and the history candidate matc
   const own = { kind: 'private-conversation', conversationId: chat };
   const gone = await savedAgent({ sources: [usable] });
   await db.platform.query(`UPDATE ${table('tf_agents')} SET deleted_at=now() WHERE id=$1`, [gone.agentId]);
-  const revoked = await savedAgent({ sources: [usable] });
-  await db.platform.query(`DELETE FROM ${table('tf_agent_grants')} WHERE agent_id=$1`, [revoked.agentId]);
+  const ungranted = await savedAgent({ sources: [usable] });
+  await db.platform.query(`DELETE FROM ${table('tf_agent_grants')} WHERE agent_id=$1`, [ungranted.agentId]);
   const output = (await db.platform.query(`SELECT output FROM ${steps} WHERE call_id=$1`, [callId])).rows[0].output;
   const setOutput = (value: object) =>
     db.platform.query(`UPDATE ${steps} SET output=$2 WHERE call_id=$1`, [callId, value]);
@@ -1226,10 +2408,10 @@ test('the public listener owns conversation reads and the history candidate matc
     ['an agent whose saved definition uses a lost app', [viewed], false],
     ['an agent drafted with a lost app', [await savedAgent({}, [lost])], false],
     ['an agent whose saved definition uses a usable app', [await savedAgent({ sources: [usable] })], true],
-    ['an agent drafted while viewing one that is now private', [await savedAgent({}, [usable, revoked, own])], true],
+    ['an agent drafted while viewing one that is now private', [await savedAgent({}, [usable, ungranted, own])], true],
     ['an agent drafted while viewing one that uses a lost app', [await savedAgent({}, [viewed, own])], false],
     ['a deleted agent that is still granted', [gone], true],
-    ['an agent whose grant was removed', [revoked], false],
+    ['an agent whose grant was removed', [ungranted], false],
   ] as const) {
     await setSources([...cited]);
     const text = (await compare(messages)).messages.at(-2).parts[0].text;
@@ -1323,14 +2505,17 @@ test('the public listener owns conversation reads and the history candidate matc
   for (const path of paths) await read(path, 404);
   await read(base.replace(chat, 'bad'), 404);
   await db.platform.query(`UPDATE ${memberships} SET removed_at=NULL WHERE id=$1`, [member.mid]);
-  const start = hits;
-  for (const path of [`${base}/events`, `${base}/plans/extra`, `${base}/messages/extra`]) {
-    const adjacent = await fetch(native + path, { headers: { cookie: member.cookie } });
-    assert.equal(adjacent.status, 404);
+  async function forwarded(method: string, url: string) {
+    const start = hits;
+    const expected = await fetch(baseline + url, { method });
+    await expected.text();
+    assert.equal(hits, start + 1);
+    const response = await front.inject({ method, url });
+    assert.equal(hits, start + 2, `${method} ${url} must forward once`);
+    assert.equal(response.statusCode, expected.status);
   }
-  for (const path of paths)
-    assert.equal((await fetch(native + path, { method: 'POST', headers: { cookie: member.cookie } })).status, 404);
-  assert.equal(hits, start);
+  for (const path of [`${base}/events`, `${plans}/extra`, `${messages}/extra`]) await forwarded('GET', path);
+  for (const path of paths) await forwarded('POST', path);
   await db.platform.query('DELETE FROM app.sessions WHERE id=$1', [other.session]);
   for (const path of paths) await read(path, 401, other.cookie);
   await db.platform.query(
@@ -1348,5 +2533,7 @@ test('the public listener owns conversation reads and the history candidate matc
   const second = base.replace(item.id, randomUUID());
   for (let i = 4; i < limit; i++) await read(second, 404, rate.cookie);
   await read(second, 429, rate.cookie);
-  t.diagnostic(`${comparisons} history comparisons; zero native read calls to Fastify`);
+  t.diagnostic(
+    `${comparisons} history comparisons; ${historyReads} history reads (${heads} HEAD); zero native read calls to Fastify`,
+  );
 });

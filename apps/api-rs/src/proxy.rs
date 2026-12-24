@@ -129,7 +129,7 @@ fn conversation_route(method: &Method, path: &str) -> Option<ConversationRoute> 
     match (parts.next(), parts.next()) {
         (None, None) => Some(ConversationRoute::Native(ConversationRead::Detail)),
         (Some("plans"), None) => Some(ConversationRoute::Native(ConversationRead::Plans)),
-        (Some("messages"), None) if method == Method::GET => Some(ConversationRoute::Messages),
+        (Some("messages"), None) => Some(ConversationRoute::Messages),
         _ => None,
     }
 }
@@ -207,7 +207,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
-            if let Some(ConversationRoute::Native(read)) = conversation {
+            if let Some(read) = conversation {
                 let mut response =
                     conversations::respond(collection.as_deref(), request, ip, read).await;
                 policy.decorate(&mut response);
@@ -451,11 +451,7 @@ mod tests {
             assert_eq!(conversation_label(&Method::POST, uri.path()), "fallback");
             assert_eq!(
                 conversation_label(&Method::HEAD, uri.path()),
-                if suffix == "/messages" {
-                    "fallback"
-                } else {
-                    conversation_label(&Method::GET, uri.path())
-                }
+                conversation_label(&Method::GET, uri.path())
             );
             assert!(entry_route(&Method::GET, uri.path()).is_none());
         }
