@@ -17,8 +17,9 @@ test('conversation writes and streamed reply text reach a realtime subscriber', 
       chatId = randomUUID();
     const received = [];
     subscriber.on('message', (channel, payload) => {
-      if (channel === conversationEventChannel)
-        received.push(conversationNotificationSchema.parse(JSON.parse(payload)));
+      if (channel !== conversationEventChannel) return;
+      const notification = conversationNotificationSchema.parse(JSON.parse(payload));
+      if (notification.workspaceId === w.id) received.push(notification);
     });
     await subscriber.subscribe([conversationEventChannel]);
 
