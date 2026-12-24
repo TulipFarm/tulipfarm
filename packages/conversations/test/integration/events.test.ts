@@ -17,11 +17,12 @@ test('conversation writes and streamed reply text reach a realtime subscriber', 
       chatId = randomUUID();
     const received = [];
     subscriber.on('message', (channel, payload) => {
-      if (channel !== conversationEventChannel) return;
+      if (channel !== conversationEventChannel || payload.startsWith('probe:')) return;
       const notification = conversationNotificationSchema.parse(JSON.parse(payload));
       if (notification.workspaceId === w.id) received.push(notification);
     });
     await subscriber.subscribe([conversationEventChannel]);
+    await subscriber.publish(conversationEventChannel, `probe:${randomUUID()}`);
 
     await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
     const sent = await f.store.send(w.id, w.userId, chatId, {
