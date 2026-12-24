@@ -160,6 +160,15 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Erasing a chat 30 days after it was deleted now also removes the text of the
+  Slack messages behind it, their edits, the replies posted for them, messages
+  the chat sent to Slack, and its Slack follow-ups. A message another chat still
+  uses keeps its text. The upgrade also cleans direct-message chats that were
+  already erased.
+- Erasing a deleted chat now also removes from Files what Bud made in it
+  (documents, program outputs, browser downloads, code diffs, skill outputs and
+  images) and the PDFs of its plans, unless someone renamed, moved, edited,
+  shared or used them. Files of chats erased before this upgrade stay.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries
