@@ -193,7 +193,7 @@ test(
             1,
           );
           assert.ok(
-            input.messages.some(message => message.text.includes('"name":"Propose business records for review"')),
+            input.messages.some(message => message.text.includes('"name":"Create and update business tables"')),
           );
           assert.ok(input.messages.some(message => message.text.startsWith('Server-enforced Plan mode:')));
           assert.equal(

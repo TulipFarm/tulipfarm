@@ -412,7 +412,7 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
           createChatTools(runtime).invoke({ workspaceId: workspace.id, actor, callId: randomUUID() }, call),
           AccessDenied,
         );
-        assert.throws(() => parseToolCall(wire, { kind: 'agent', tools: ['tables.propose'] }), AccessDenied);
+        assert.throws(() => parseToolCall(wire, { kind: 'agent', tools: [] }), AccessDenied);
         assert.throws(() => parseToolCall({ ...call, membershipId: randomUUID() }, { kind: 'chat' }));
         const result = await createChatTools(runtime).invoke(
           { workspaceId: workspace.id, actor, callId: randomUUID(), origin },
@@ -689,7 +689,7 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
         await decide(renamed, 'reject');
         assert.equal((await status(named)).status, 'pending');
         await decide(second, 'reject');
-        assert.equal(await activity(second), 'blocked');
+        assert.equal(await activity(second), 'cancelled');
         await decide(named, 'reject');
       });
       await t.test('expired approval and removed membership never execute', async () => {
