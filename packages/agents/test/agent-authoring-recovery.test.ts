@@ -352,19 +352,22 @@ test('a context read for another agent cannot fill missing guards, and field err
 });
 
 test('a prior-turn context receipt cannot fill missing draft guards', async t => {
-  let executed = false;
+  const executed = [];
   const { result } = await replay(
     t,
     [
       { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
       body => {
         assert.match(JSON.stringify(body.messages), /expectedWorkflowRevision/);
-        return { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] };
+        assert.equal(body.tool_choice.function.name, 'agents_context');
+        return { calls: [use('agents.context')] };
       },
+      { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+      { text: ready },
     ],
-    async () => {
-      executed = true;
-      return receipt;
+    async call => {
+      executed.push(call.tool);
+      return call.tool === 'agents.context' ? context : receipt;
     },
     {
       messages: [
@@ -374,8 +377,8 @@ test('a prior-turn context receipt cannot fill missing draft guards', async t =>
       ],
     },
   );
-  assert.equal(result.text, invalidStopped);
-  assert.equal(executed, false);
+  assert.equal(result.text, ready);
+  assert.deepEqual(executed, ['agents.context', 'agents.draft']);
 });
 
 test('one validation repair remains after forced context and draft preparation', async t => {
@@ -397,6 +400,86 @@ test('one validation repair remains after forced context and draft preparation',
   );
   assert.equal(result.text, ready);
   assert.equal(requests.length, 5);
+});
+
+test('a missing progress label and empty limits do not spend the one draft repair', async t => {
+  const input = draftInput();
+  input.setup.scope = [{ assetId: agentId, permissions: ['table.row.read'] }];
+  const unlabelled = (tool, args = {}) => {
+    const call = use(tool, args);
+    delete call.input.activity;
+    return call;
+  };
+  const drafts = [];
+  const { result, requests } = await replay(
+    t,
+    [
+      { calls: [unlabelled('agents.context')] },
+      { calls: [unlabelled('agents.draft', { agent: 'new', input })] },
+      { text: ready },
+    ],
+    async call => {
+      if (call.tool === 'agents.context') return context;
+      drafts.push(call.input.setup);
+      return receipt;
+    },
+  );
+  assert.equal(result.text, ready);
+  assert.equal(requests.length, 3);
+  assert.equal(drafts.length, 1);
+  assert.deepEqual(drafts[0].limits, input.setup.scope);
+  assert.deepEqual(drafts[0].scope, input.setup.scope);
+});
+
+for (const [name, agent, limits] of [
+  ['partial limits on a new agent', 'new', [{ assetId: member, permissions: ['table.row.read'] }]],
+  ['empty limits on an existing agent', { id: agentId, savedRevision: revision }, []],
+])
+  test(`${name} are returned for correction instead of being widened`, async t => {
+    const input = draftInput();
+    input.setup.scope = [{ assetId: agentId, permissions: ['table.row.read'] }];
+    input.setup.limits = limits;
+    const executed = [];
+    const { result } = await replay(
+      t,
+      [
+        { calls: [use('agents.context', agent === 'new' ? {} : { agentId })] },
+        { calls: [use('agents.draft', { agent, input })] },
+        { calls: [use('agents.draft', { agent, input })] },
+      ],
+      async call => {
+        executed.push(call.tool);
+        return context;
+      },
+    );
+    assert.equal(result.text, invalidStopped);
+    assert.deepEqual(executed, ['agents.context']);
+  });
+
+test('an invalid draft sent before setup details are read refreshes context before its one repair', async t => {
+  const input = { ...draftInput(), definition: { ...draftInput().definition, name: null } };
+  const executed = [];
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context'), use('agents.draft', { agent: 'new', input })] },
+      body => {
+        assert.equal(body.tool_choice.function.name, 'agents_context');
+        return { calls: [use('agents.context')] };
+      },
+      body => {
+        assert.equal(body.tool_choice.function.name, 'agents_draft');
+        return { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] };
+      },
+      { text: ready },
+    ],
+    async call => {
+      executed.push(call.tool);
+      return call.tool === 'agents.context' ? context : receipt;
+    },
+  );
+  assert.equal(result.text, ready);
+  assert.deepEqual(executed, ['agents.context', 'agents.draft']);
 });
 
 test('a dispatched validation error returns field paths for one repair without rereading context', async t => {

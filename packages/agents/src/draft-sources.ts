@@ -44,6 +44,15 @@ export async function archivedEvidenceTargets(
   return new Set(rows.map(row => row.id));
 }
 
+export async function archivedRestoreTargets(tx: AgentTransaction, actor: HumanActor, agentIds: readonly string[]) {
+  const { rows } = await tx.client.query<{ id: string }>(
+    `SELECT id FROM ${relation(tx, 'tf_agents')} WHERE id=ANY($1::uuid[]) AND archived_at IS NOT NULL`,
+    [agentIds],
+  );
+  for (const { id } of rows) await requireAgentPermission(tx, actor, id, 'read', { archived: true });
+  return rows.map(row => row.id);
+}
+
 type DraftSourceOptions = {
   publicOnly?: boolean | undefined;
   ownMemory?: boolean | undefined;

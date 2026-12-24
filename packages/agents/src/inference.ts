@@ -3415,6 +3415,7 @@ export async function inferWithTools(
           return finish(authoringStoppedReply(), true);
         }
         authoringRepairAttempted = true;
+        if (!authoringContextRead) authoringRepairTools.push('agents_context');
         authoringRepairTools.push('agents_draft');
         authoringRecovering = false;
         answer(

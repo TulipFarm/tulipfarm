@@ -41,7 +41,7 @@ import {
   type WorkflowProposal,
 } from './draft-contracts.ts';
 import { batchRecordIds, createAgentRecordTools } from './record-tools.ts';
-import { archivedEvidenceTargets, requireDraftSources } from './draft-sources.ts';
+import { archivedEvidenceTargets, archivedRestoreTargets, requireDraftSources } from './draft-sources.ts';
 import { bindFileSources } from '@tulipfarm/conversations/file-references';
 import { createWorkflowDrafts, previewWorkflowRuns } from './workflow-drafts.ts';
 import { createDefinitionLifecycleDrafts } from './definition-lifecycle-drafts.ts';
@@ -542,10 +542,22 @@ export function createAuthoringDrafts(
     tx: AgentTransaction,
     workspaceId: string,
     actor: HumanActor,
-    proposal: Pick<AuthoringProposal, 'kind'>,
+    chatId: string,
+    proposal:
+      | { kind: Exclude<AuthoringProposal['kind'], 'agent-restore'> }
+      | Extract<AuthoringProposal, { kind: 'agent-restore' }>,
     sources: z.infer<typeof sourcesSchema>,
-    archivedTargets?: ReadonlySet<string>,
   ) {
+    const archivedTargets = new Set([
+      ...((await archivedEvidenceTargets(tx, actor, chatId, sources)) ?? []),
+      ...(proposal.kind === 'agent-restore'
+        ? await archivedRestoreTargets(
+            tx,
+            actor,
+            proposal.input.agents.map(agent => agent.id),
+          )
+        : []),
+    ]);
     const audience = proposal.kind === 'row' ? slackTurnAudience : undefined;
     await requireDraftSources(bindFileSources(tx), actor, sources, new Set(), undefined, {
       ownMemory: true,
@@ -575,11 +587,7 @@ export function createAuthoringDrafts(
       );
     if (!row) throw new AccessDenied();
     try {
-      const archivedTargets =
-        row.proposal.kind === 'agent-archive'
-          ? await archivedEvidenceTargets(tx, actor, chatId, row.sources)
-          : undefined;
-      await requireSources(tx, workspaceId, actor, row.proposal, row.sources, archivedTargets);
+      await requireSources(tx, workspaceId, actor, chatId, row.proposal, row.sources);
     } catch (error) {
       if (error instanceof SourceAuthorizationUnavailable) throw error;
       if (!(error instanceof AccessDenied)) throw error;
@@ -618,11 +626,7 @@ export function createAuthoringDrafts(
           { kind: 'private-conversation', conversationId: origin.conversationId },
           ...sources,
         ]);
-      const archivedTargets =
-        proposal.kind === 'agent-archive'
-          ? await archivedEvidenceTargets(tx, actor, origin.conversationId, sources)
-          : undefined;
-      await requireSources(tx, workspaceId, actor, proposal, sources, archivedTargets);
+      await requireSources(tx, workspaceId, actor, origin.conversationId, proposal, sources);
       await writable(tx, actor, proposal, bound, workspaceId);
       if (proposal.kind === 'row' && proposal.input.tool === 'rows.update.batch') {
         const view = await rowView(tx, actor, bound, workspaceId, id, { ...proposal, before: undefined });
@@ -778,7 +782,7 @@ export function createAuthoringDrafts(
           ...(agent
             ? { agentIds: proposal.input.agents.map(item => item.id) }
             : { skillIds: proposal.input.skills.map(item => item.id) }),
-          instruction: `No ${noun} has been ${restoring ? 'restored' : 'archived'} yet. The human can approve on the card or confirm in a later chat message (call drafts.decide only on a later turn).${agent ? (restoring ? ' Restored agents, and the trigger Workflows their archive took down, stay turned off until a manager turns them on and activates them again.' : ' Archiving an agent also archives the Workflows created for its triggers.') : ''}`,
+          instruction: `No ${noun} has been ${restoring ? 'restored' : 'archived'} yet. The human can approve ${agent ? 'only on the card. Never call drafts.decide for it' : 'on the card or confirm in a later chat message (call drafts.decide only on a later turn)'}.${agent ? (restoring ? ' Restored agents, and the trigger Workflows their archive took down, stay turned off until a manager turns them on and activates them again.' : ' Archiving an agent also archives the Workflows created for its triggers.') : ''}`,
         };
       }
       if (isWorkflowRun(proposal)) {
@@ -1210,7 +1214,7 @@ export function createAuthoringDrafts(
       { kind: 'private-conversation', conversationId: origin.conversationId },
       ...sources,
     ]);
-    await requireSources(tx, workspaceId, actor, { kind: 'memory' }, sources);
+    await requireSources(tx, workspaceId, actor, origin.conversationId, { kind: 'memory' }, sources);
   }
   async function writeMemory(
     workspaceId: string,
@@ -1258,7 +1262,7 @@ export function createAuthoringDrafts(
       { kind: 'private-conversation', conversationId: origin.conversationId },
       ...sources,
     ]);
-    await requireSources(tx, workspaceId, actor, proposal, sources);
+    await requireSources(tx, workspaceId, actor, origin.conversationId, proposal, sources);
     await writable(tx, actor, proposal, bound, workspaceId);
     if (await stale(tx, proposal, actor, bound, workspaceId, id)) throw new AgentError('draft-stale');
     return proposal.kind === 'memory'

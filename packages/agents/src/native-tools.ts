@@ -4,6 +4,7 @@ import { googleAgentOperationSchema, googleOperationCatalog } from '@tulipfarm/g
 import { chatCallSchema, discoverTools, frameworkCallSchema, type FrameworkCall, type ToolName } from './tools.ts';
 import type { AppKind } from '@tulipfarm/apps';
 import { compactSchema } from './compact-schema.ts';
+import { toolActivityLabels } from '@tulipfarm/conversations/tool-activity';
 import { type McpModelCatalog } from './mcp-contracts.ts';
 import { setupScopeWithinLimits } from './setup-contracts.ts';
 
@@ -103,6 +104,7 @@ function draftArguments(value: unknown, context?: AgentDraftContext) {
   if (object(input.setup)) {
     const setup = { ...input.setup };
     for (const key of ['prompt', 'runLimits']) if (setup[key] === null) delete setup[key];
+    if (value.agent === 'new' && Array.isArray(setup.limits) && !setup.limits.length) setup.limits = setup.scope;
     input.setup = setup;
     for (const key of ['expectedWorkflowRevision', 'expectedWorkflowGeneration'] as const)
       if (input[key] === undefined && context) input[key] = context[key];
@@ -401,6 +403,8 @@ function nativeTools(
       if (tool === 'browser.handoff') input = browserHandoffArguments(input);
       if (tool === 'coding.run') input = codingRunArguments(input);
       if (tool === 'google.propose' || tool === 'google.read') input = googleArguments(tool, input);
+      if ((tool === 'agents.context' || tool === 'agents.draft') && object(input) && input.activity === undefined)
+        input = { ...input, activity: toolActivityLabels[tool] };
       const fields = activityFieldsSchema.safeParse(input);
       if (!fields.success)
         return {
