@@ -663,7 +663,7 @@ test('a call with bad arguments does not stop the valid reads beside it', async 
   assert.match(answers[0].bad_1, /The other calls of this response ran/);
 });
 
-test('a write beside a tool search is held, and the search is answered once', async t => {
+test('a loaded write beside a tool search runs, and each call is answered once', async t => {
   const write = use(
     'rows.create',
     { tableId: '00000000-0000-4000-8000-000000000001', expectedAppliedRevision: 'a'.repeat(40), values: {} },
@@ -671,10 +671,14 @@ test('a write beside a tool search is held, and the search is answered once', as
     { id: 'write_1' },
   );
   const answers = oneBatch(t, [{ name: 'tools_search', input: { query: 'plans' }, id: 'search_1' }, write]);
+  const ran = [];
   await inferWithTools(
     nativeRoutes.anthropic,
     [],
-    () => assert.fail('the write must not run'),
+    async call => {
+      ran.push(call.tool);
+      return { status: 'completed' };
+    },
     undefined,
     false,
     null,
@@ -682,8 +686,9 @@ test('a write beside a tool search is held, and the search is answered once', as
       preloadedTools: ['rows.create'],
     },
   );
+  assert.deepEqual(ran, ['rows.create']);
   assert.deepEqual(Object.keys(answers[0]), ['search_1', write.id]);
-  assert.match(answers[0][write.id], /Not run/);
+  assert.doesNotMatch(answers[0][write.id], /Not run/);
 });
 
 test('Google results follow the order of their calls, held results included', async t => {

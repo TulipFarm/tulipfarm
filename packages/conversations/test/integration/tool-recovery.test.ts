@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { createChatTools } from '../../../agents/src/tools.ts';
 import { createTableWithRows, tableDefinition, textValues } from '../../../tables/test/fixture.ts';
+import { createConversationRequests } from '../../src/requests.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { conversationFixture } from '../fixture.ts';
 
@@ -87,6 +88,59 @@ test('stale row revision permits one refresh and a corrected write', async t => 
   assert.equal(outputs[3].error, 'refresh-limit');
   assert.equal(outputs[4].error, undefined);
   assert.equal((await f.db.platform.query(`SELECT 1 FROM ${f.table(table.generation.physical_table)}`)).rowCount, 1);
+});
+
+test('failures before a Retry are marked, and failures after it are not', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const table = await contacts(f);
+  const write = name => ({
+    tool: 'rows.create',
+    tableId: table.tableId,
+    expectedAppliedRevision: 'b'.repeat(40),
+    values: textValues(table.definition.fields[0], name),
+  });
+  const work = await send(f, 'Add people to Contacts.');
+  const seen = [];
+  const choice = {
+    tool: 'present.choice',
+    prompt: 'Add Alan too?',
+    choices: [
+      { id: 'yes', label: 'Yes' },
+      { id: 'no', label: 'No' },
+    ],
+  };
+  const executor = createConversationExecutor(f.runtime, async input => {
+    seen.push(
+      input.priorToolResults
+        .filter(({ call }) => call.tool === 'rows.create')
+        .map(({ output, beforeRetry }) => ({ error: output.error, beforeRetry })),
+    );
+    if (seen.length === 3) return 'Alan was not added.';
+    await invoke(input, write(seen.length === 1 ? 'Ada' : 'Grace'));
+    if (seen.length === 1) throw new Error('model-incomplete-response');
+    await input.executeTool(choice.tool, false, async () => ({ result: {}, sources: [] }), [], choice);
+    return '';
+  });
+  assert.equal(await executor.process(work), 'failed');
+  const { generation } = await f.store.retry(work.workspaceId, f.workspace.userId, work.conversationId, work.turnId, {
+    commandId: randomUUID(),
+    expectedGeneration: 1,
+  });
+  assert.equal(await executor.process({ ...work, generation }), 'idle');
+  const [{ id: requestId }] = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_conversation_requests')}`)).rows;
+  await createConversationRequests(f.runtime).answer(
+    work.workspaceId,
+    f.workspace.userId,
+    work.conversationId,
+    requestId,
+    randomUUID(),
+    { commandId: randomUUID(), expectedRevision: 1, answer: { kind: 'text', text: 'No' } },
+  );
+  const [resumed] = await executor.due(work.workspaceId);
+  assert.equal(await executor.process(resumed), 'completed');
+  const before = { error: 'stale-generation', beforeRetry: true };
+  assert.deepEqual(seen, [[], [before], [before, { ...before, beforeRetry: false }]]);
 });
 
 test('PostgreSQL contention restarts whole reads in fresh transactions; programming errors fail closed', async t => {

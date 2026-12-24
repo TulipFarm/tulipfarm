@@ -25,6 +25,7 @@ import { toolTextPreview } from './tool-text.ts';
 import { withoutReasoningMarkup } from './reasoning-markup.ts';
 import type { WorkspaceInventory } from './workspace-inventory.ts';
 import { replyRenderToolName } from './reply-render.ts';
+import type { OnModelActivity } from './plan-sessions.ts';
 export { serverSentEvents } from './inference-stream.ts';
 
 import {
@@ -93,6 +94,30 @@ export function serializeChatRequest(body: object): string {
 
 function timedOut(error: unknown) {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+}
+
+function replyDeadline(idleMs: number, totalMs: number) {
+  const controller = new AbortController();
+  const expireAfter = (ms: number, message: string) =>
+    setTimeout(() => controller.abort(new DOMException(message, 'TimeoutError')), ms);
+  const idle = expireAfter(idleMs, 'The model stopped responding');
+  const total = expireAfter(totalMs, 'The model reply took too long');
+  let watching = true;
+  const unwatch = () => {
+    watching = false;
+    clearTimeout(idle);
+  };
+  return {
+    signal: controller.signal,
+    active: ((activity: Parameters<OnModelActivity>[0]) => {
+      if (activity === 'tool-call') unwatch();
+      else if (watching) idle.refresh();
+    }) satisfies OnModelActivity,
+    stop() {
+      unwatch();
+      clearTimeout(total);
+    },
+  };
 }
 
 export function billedUsage(
@@ -237,6 +262,7 @@ export async function sendChatRequest<T>(
   onSettled?: (measure: RequestMeasure, usage: InferenceUsage) => void,
   signal?: AbortSignal,
   layoutPreview?: ToolInferenceContext['layoutPreview'],
+  replyLimit?: { totalMs: number },
 ) {
   if (isPlanRoute(target) && !target.accessToken)
     throw new ModelCallError(memberRequired(target.provider), { outputStarted: false });
@@ -263,6 +289,8 @@ export async function sendChatRequest<T>(
     let published = false;
     const streamed = streamTrace();
     let readFailure: ModelCallError | undefined;
+    let readTimedOut = false;
+    const reply = replyLimit && replyDeadline(target.timeoutMs, replyLimit.totalMs);
     let previousText: string | undefined;
     const publish = (text: string) => {
       if (previousText === text) return;
@@ -290,15 +318,15 @@ export async function sendChatRequest<T>(
       error,
     } = await observeProviderResponse(
       async () => {
-        const deadline = signal
-          ? AbortSignal.any([AbortSignal.timeout(target.timeoutMs), signal])
-          : AbortSignal.timeout(target.timeoutMs);
+        const timeout = reply?.signal ?? AbortSignal.timeout(target.timeoutMs);
+        const deadline = signal ? AbortSignal.any([timeout, signal]) : timeout;
         const response = await dispatchProviderRequest(
           target,
           streamFormat ? streamUrl(streamFormat, wire.url) : wire.url,
           target.provider === 'chatgpt' ? { ...wire.headers, accept: 'text/event-stream' } : wire.headers,
           serialized,
           deadline,
+          reply?.active,
         ).catch(async (error: unknown) => {
           await observeChatDetail('settle', async () => onUsage?.({ kind: 'unknown' }, { rejected: true })).catch(
             () => undefined,
@@ -310,23 +338,29 @@ export async function sendChatRequest<T>(
           );
         });
         streamed.response(response);
+        reply?.active('output');
         const result = await readModelResponse(response, streamFormat, {
           onText,
           onFirstToken: report.firstToken,
           onEvent: streamed.observe,
-          onBytes: streamed.received,
-          ...(layoutPreview
+          onBytes: bytes => {
+            streamed.received(bytes);
+            reply?.active('output');
+          },
+          ...(layoutPreview || reply
             ? {
                 onToolInput: (_id: string, name: string, json: string) => {
-                  if (name === replyRenderToolName) layoutPreview({ step, json });
+                  reply?.active('tool-call');
+                  if (name === replyRenderToolName) layoutPreview?.({ step, json });
                 },
               }
             : {}),
         }).catch((error: unknown) => {
           const cause = error instanceof StreamReadError ? error.cause : error;
           streamed.failed(cause);
+          readTimedOut = timedOut(cause);
           readFailure = new ModelCallError(
-            timedOut(cause) ? 'timeout' : 'transport',
+            readTimedOut ? 'timeout' : 'transport',
             {
               status: response.status,
               outputStarted: published,
@@ -341,7 +375,7 @@ export async function sendChatRequest<T>(
         return { response, ...result };
       },
       result => !result.response.ok || result.body === null || result.error !== null,
-    );
+    ).finally(() => reply?.stop());
     const json = target.provider === 'chatgpt' ? chatGptResponse(received) : received;
     const value = observeChatDetailSync('response-parse', () => usage(target, json));
     reportUsage(report, value, json);
@@ -360,7 +394,7 @@ export async function sendChatRequest<T>(
         serialized,
         streamed.trace,
       );
-    if (readFailure && target.provider === 'chatgpt') throw readFailure;
+    if (readFailure && (readTimedOut || target.provider === 'chatgpt')) throw readFailure;
     if (readFailure) report.error(readFailure);
     if (target.provider === 'chatgpt' && received === null)
       throw new ModelCallError('transport', {
