@@ -608,6 +608,42 @@ const claimNegated =
   /\b(?:no|not|never|nothing|none|cannot|unable|without|instead of)\b|n['’]t\b|\b(?:can|could|would|did|was|is|are|were|has|have|will)not\b/i;
 const earlierCard = /\b(?:earlier|previous(?:ly)?|last (?:reply|message|turn)|before this)\b/i;
 
+const createdCard =
+  /\b(?:(?:(?:i|we)(?:['’]ve| have)?|have|has|were|was) (?:just |already |also |now )?(?:prepared|created|made|drafted|sent|submitted|raised|put together|set up)|here(?:['’]s| is| are))\b(?:(?!\b(?:plans?|steps?)\b).)*\b(?:cards?|reviews?|approvals?)\b/i;
+const readyCard =
+  /\bcards?\b.*\b(?:ready|now|above|below|waiting|pending)\b|\b(?:ready|waiting|pending)\b.*\bcards?\b/i;
+const awaitingReview = /\b(?:ready|waiting|awaiting|pending)\b.*\b(?:review|approv\w*)\b/i;
+const laterStep = /\b(?:when|once|after|until|unless|as soon as|before)\b/i;
+const planWork = /\b(?:plans?|steps?)\b/i;
+
+export function planSavedUnstarted(items: readonly LoopItem[]) {
+  let saved = false;
+  for (const item of items)
+    if (item.kind === 'results')
+      for (const result of item.results) {
+        if (result.error || toolErrorCode(result.output)) continue;
+        if (result.name === 'plans_create' || result.name === 'plans_update')
+          saved = z
+            .object({ planId: z.uuid(), version: z.number().int().nonnegative() })
+            .safeParse(toolResultValue(result.output)).success;
+        if (result.name === 'plans_start' || result.name === 'plans_claim') saved = false;
+      }
+  return saved;
+}
+
+function describesPlannedCard(text: string, clause: string) {
+  if (createdCard.test(clause)) return false;
+  if (!readyCard.test(clause) && (!awaitingReview.test(clause) || planWork.test(clause))) return true;
+  const sentence = text.split(/(?<=[.!?])\s+|\n+/).find(part => part.includes(clause));
+  return sentence !== undefined && laterStep.test(sentence);
+}
+
+export function claimedCards(candidate: string, items: readonly LoopItem[]) {
+  if (cardInReply(items)) return [];
+  const claims = cardClaims(candidate);
+  return planSavedUnstarted(items) ? claims.filter(claim => !describesPlannedCard(candidate, claim)) : claims;
+}
+
 const clauses = (sentences: string[]) =>
   sentences
     .flatMap(sentence => sentence.split(/[;:,–—]|\s(?:but|and|so|then|while|because|until|unless|once)\s/i))
@@ -770,8 +806,8 @@ export function waitingCardCount(items: readonly LoopItem[], counted = 0) {
 
 export function unbackedCardClaim(candidate: string, items: readonly LoopItem[], counted = 0) {
   const waiting = waitingCardCount(items, counted);
-  const claims = cardClaims(candidate).filter(claim => !waiting || newCardClaim.test(claim));
-  if (!claims.length || cardInReply(items)) return undefined;
+  const claims = claimedCards(candidate, items).filter(claim => !waiting || newCardClaim.test(claim));
+  if (!claims.length) return undefined;
   const quoted = `"${claims[0]!.slice(0, 80)}"`;
   return {
     status: 'continue' as const,

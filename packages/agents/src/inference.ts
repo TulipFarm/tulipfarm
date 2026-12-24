@@ -204,7 +204,8 @@ import {
   promisesWork,
   proposeTool,
   unbackedImportClaim,
-  cardClaims,
+  claimedCards,
+  planSavedUnstarted,
   pointsToWaitingCard,
   readOnlyNativeTools,
   reviewCardReceipt,
@@ -862,6 +863,8 @@ export async function inferWithTools(
         )
     )
       return 'The plan is complete. All tasks have been verified.';
+    if (!waiting && planSavedUnstarted(items))
+      return 'The plan is saved. Nothing in this chat is waiting for your approval yet.';
     return noCardReply(waiting, card);
   };
   const finish = async (
@@ -2586,7 +2589,7 @@ export async function inferWithTools(
       }
       if (rendered && !fileCheckNeeded) preview(rendered.input.summary);
       const importUnbacked = unbackedImportClaim(candidate, items);
-      cardClaimed ||= cardClaims(candidate).length > 0 && !cardInReply(items);
+      cardClaimed ||= claimedCards(candidate, items).length > 0;
       const waiting = waitingCardCount(
         items,
         tools?.waitingCards &&
