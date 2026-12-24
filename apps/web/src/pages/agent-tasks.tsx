@@ -649,7 +649,7 @@ function TaskStageAndActions({
                     </GitHubChatResponse>
                   </div>
                 )}
-                {task.question && (
+                {task.question && task.agentLifecycle === 'active' && (
                   <div>
                     <Button
                       size="sm"

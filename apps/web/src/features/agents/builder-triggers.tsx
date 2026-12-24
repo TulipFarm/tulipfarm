@@ -390,7 +390,7 @@ export function BuilderTriggers({
                     </div>
                   )}
                 </div>
-                {issue && !(expanded && item.kind === 'cron') && (
+                {issue && !(expanded && (item.kind === 'cron' || item.kind === 'interval')) && (
                   <p
                     role="alert"
                     className="border-t border-border bg-destructive/5 px-3 py-2 text-xs text-destructive"

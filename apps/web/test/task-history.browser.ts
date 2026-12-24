@@ -360,6 +360,7 @@ test('runs for assigned rows are named after the row, with or without a task key
 
 test('a run that ended with a question waits for an answer and links to its form', { timeout: 60000 }, async t => {
   const run = assignedRun({ table: 'Tasks', key: 'task TUL-042, ', title: 'Renew the venue contract' });
+  run.task.agentLifecycle = 'active';
   run.task.question = { taskKey: 'TUL-042', tableId: randomUUID(), rowId: randomUUID() };
   run.reply = '**Need two details**\n\nWhich venue and which date should I book?\n\n- Venue\n- Date';
   const { page, home } = await assignedRunsPage(t, [run]);
@@ -376,6 +377,18 @@ test('a run that ended with a question waits for an answer and links to its form
     await update.getByRole('link', { name: 'Answer in the task', exact: true }).getAttribute('href'),
     /\/tasks\/TUL-042$/,
   );
+});
+
+test('a question from an archived agent can be read but offers no answer link', { timeout: 60000 }, async t => {
+  const run = assignedRun({ table: 'Tasks', key: 'task TUL-042, ', title: 'Renew the venue contract' });
+  run.task.question = { taskKey: 'TUL-042', tableId: randomUUID(), rowId: randomUUID() };
+  run.reply = 'Which venue should I book?';
+  const { page, home } = await assignedRunsPage(t, [run]);
+  await page.goto(`${home}/agent-tasks/${run.task.id}`);
+  const update = page.getByRole('region', { name: 'Latest task update', exact: true });
+  await update.getByText('Which venue should I book?', { exact: true }).waitFor();
+  await update.getByText(/You can read this task but not continue it\./).waitFor();
+  assert.equal(await update.getByRole('link', { name: /^Answer in/ }).count(), 0);
 });
 
 test('a question about a row without a task key links to the row in its table', { timeout: 60000 }, async t => {

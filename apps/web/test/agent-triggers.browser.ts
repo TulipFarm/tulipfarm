@@ -129,6 +129,7 @@ test('agent schedules under 30 minutes are refused beside the field before savin
   await captureBuilderScreenshot(page, '1291-interval-29');
   await triggers.getByText(/Enter a whole number from 30 to 525600\./).waitFor();
   await triggers.getByText(/^Enter repeat minutes from 30 to 525600 before saving\. This trigger keeps/).waitFor();
+  assert.equal(await triggers.getByText(/^Enter repeat minutes from 30/).count(), 1, 'the card says it once');
   assert.equal(await minutes.getAttribute('aria-invalid'), 'true');
   assert.equal(await save().count(), 0);
   await minutes.fill('30');

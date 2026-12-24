@@ -212,7 +212,7 @@ export function TriggerSettings({
             Runs every {trigger.minutes} minutes after activation. Enter a whole number from {minimumMinutes} to 525600.
           </p>
           {intervalIssue && (
-            <p role="alert">
+            <p role="alert" className="text-sm text-destructive">
               {intervalIssue}
               {trigger.minutes >= minimumMinutes &&
                 ` This trigger keeps its last valid interval of ${trigger.minutes} minutes.`}
