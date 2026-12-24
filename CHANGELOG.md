@@ -167,6 +167,16 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Erasing a chat 30 days after it was deleted now also removes the text of the
+  Slack messages behind it, their edits, the replies posted for them, messages
+  the chat sent to Slack, and its Slack follow-ups. A message another chat still
+  uses keeps its text. The upgrade also cleans direct-message chats that were
+  already erased.
+- Erasing a deleted chat now also removes from Files what Bud made in it
+  (documents, program outputs, browser downloads, code diffs, skill outputs and
+  images) and the PDFs of its plans, unless someone renamed, moved, edited,
+  shared or used them. Files of chats erased before this upgrade stay, and so do
+  files that built-in skills made before it.
 - Approving a table or saving an agent drafted in a chat no longer fails because
   Bud listed a folder, listed or read a file in Files, or used a file attached to
   that chat. Both are still refused when you lose access to the file or folder,

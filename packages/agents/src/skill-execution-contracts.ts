@@ -21,7 +21,7 @@ export const skillExecutionResultSchema = z.strictObject({
   exitCode: z.number().int().nullable(),
   stdout: z.string(),
   stderr: z.string(),
-  files: z.array(z.strictObject({ id: z.uuid(), name: z.string() })),
+  files: z.array(z.strictObject({ id: z.uuid(), name: z.string(), path: z.string().optional() })),
   error: z.string().nullable(),
   sources: sourceDependenciesSchema,
   instruction: z.string(),
