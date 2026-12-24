@@ -708,6 +708,19 @@ impl HistoryPage {
 }
 
 impl Row {
+    fn source_items(&self) -> impl Iterator<Item = &Value> {
+        self.origins
+            .iter()
+            .chain([&self.sources])
+            .chain(
+                self.calls
+                    .iter()
+                    .flat_map(|call| [&call["retained"], &call["outputSources"]]),
+            )
+            .filter_map(Value::as_array)
+            .flatten()
+    }
+
     fn generated(&self) -> impl Iterator<Item = Value> + '_ {
         self.origins.iter().flat_map(|sources| match sources {
             Value::Array(items) => items.clone(),
@@ -825,6 +838,9 @@ impl Store {
                             record.try_get::<_, Option<Uuid>>(0)?.is_some(),
                             checks,
                         );
+                        policy
+                            .load_tables(&w, rows.iter().flat_map(|row| row.source_items()))
+                            .await?;
                         for row in &mut rows {
                             row.authorize(&w, &mut policy).await?;
                         }
