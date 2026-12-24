@@ -21,6 +21,8 @@ import { tableProposalRules } from '@tulipfarm/tables/proposal-contracts';
 import { tableProposalInputSchema } from '../src/tools-catalog.ts';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { tableDefinition } from '../../tables/test/fixture.ts';
+import { createConversationExecutor } from '../../conversations/src/runtime.ts';
+import { createTableReplyUpdates } from '../../conversations/src/table-updates.ts';
 import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
 
 test('direct private Bud saves every requested table in Auto and honors a saved table review rule', async t => {
@@ -276,6 +278,179 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
     (await f.db.platform.query(`SELECT proposal_id FROM ${f.table('tf_table_proposal_decisions')}`)).rowCount,
     0,
   );
+});
+
+test('a finished reply reports how its table change ended', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const { workspace: w, runtime } = f;
+  const admin = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  const member = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };
+  const team = randomUUID();
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_memberships')}(id,user_id,role) VALUES($1,$2,'member')`, [
+    member.membershipId,
+    member.userId,
+  ]);
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Crew')`, [team]);
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id) VALUES($1,$3),($2,$3)`, [
+    member.membershipId,
+    admin.membershipId,
+    team,
+  ]);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$1,'table.create')`,
+    [team],
+  );
+  await f.db.platform.query(`UPDATE ${f.table('tf_soul_head')} SET revision=$1 WHERE id=1`, ['a'.repeat(40)]);
+  const tools = createChatTools(runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } });
+  const advance = createTableExecution({
+    ...tableExecutionAccess,
+    resolveMigrationCredential: async () => f.db.login(w, 'migration'),
+  });
+  const publish = createTablePublication({
+    runtime,
+    ...tableExecutionAccess,
+    prepareRevision: async input => ({
+      commit: createHash('sha1').update(input.commandId).digest('hex'),
+      parentCommit: input.expectedParentCommit,
+      bundle: { key: `test/${input.commandId}`, sha256: 'c'.repeat(64) },
+      projection: { definition: input.definition },
+    }),
+  });
+  const settle = createTableReplyUpdates(runtime);
+  const apply = async id => {
+    for (let i = 0; i < 20; i++) {
+      const state = await advance(w.id, id);
+      if (state === 'completed' || state === 'blocked') return state;
+      if (state === 'publish') await publish(w.id, id);
+    }
+  };
+  const stale = 'It was queued, but publication is unconfirmed. Please try again later.';
+  const finished = 'Update: the table change has now finished.';
+  const failed = 'Update: the table change failed. Check its card for details.';
+  const ask = async (who, labels, during = async () => ({}), status = 'saving') => {
+    const conversationId = randomUUID();
+    await f.store.create(w.id, who.userId, { chatId: conversationId, commandId: randomUUID() });
+    const { turnId } = await f.store.send(w.id, who.userId, conversationId, {
+      model: 'gpt-astra',
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text: `Create ${labels.join(' and ')}.` }],
+    });
+    const saved = [];
+    const outcome = await createConversationExecutor(runtime, async () => {
+      for (const label of labels) {
+        const target = tableDefinition({ owningTeamId: team, label });
+        const { result } = await tools.invokeWithSources(
+          { workspaceId: w.id, actor: who, callId: randomUUID(), origin: { conversationId, turnId, sources: [] } },
+          {
+            tool: 'tables.propose',
+            input: JSON.stringify({
+              plans: [
+                {
+                  kind: 'schema',
+                  tableId: target.id,
+                  expectedRevision: null,
+                  dependsOn: [],
+                  target,
+                  transforms: { outputs: [] },
+                },
+              ],
+            }),
+          },
+        );
+        assert.equal(result.status, status, JSON.stringify(result));
+        saved.push({ id: result.id, digest: result.digest, link: `[Open ${label}](/test/tables/${target.id})` });
+      }
+      return { text: stale, sources: [], ...(await during(saved, conversationId)) };
+    }).process({ workspaceId: w.id, conversationId, turnId, generation: 0 });
+    assert.equal(outcome, 'completed');
+    const parts = async () =>
+      (await f.store.history(w.id, who.userId, conversationId)).messages.at(-1).parts.map(part => part.text);
+    return { saved, parts, conversationId };
+  };
+
+  for (const [who, label] of [
+    [admin, 'Orders'],
+    [member, 'Suppliers'],
+  ]) {
+    const { saved, parts } = await ask(who, [label]);
+    await settle(w.id, saved[0].id);
+    assert.deepEqual(await parts(), [stale], 'a running change is not called done');
+    assert.equal(await apply(saved[0].id), 'completed');
+    await settle(w.id, saved[0].id);
+    assert.deepEqual(await parts(), [stale, finished, saved[0].link]);
+    await settle(w.id, saved[0].id);
+    assert.deepEqual(await parts(), [stale, finished, saved[0].link], 'a retry adds nothing');
+  }
+
+  const pair = await ask(admin, ['Pets', 'Owners']);
+  assert.equal(await apply(pair.saved[0].id), 'completed');
+  await settle(w.id, pair.saved[0].id);
+  assert.deepEqual(await pair.parts(), [stale], 'one table is still being created');
+  assert.equal(await apply(pair.saved[1].id), 'completed');
+  await settle(w.id, pair.saved[1].id);
+  assert.deepEqual(await pair.parts(), [stale, finished, ...pair.saved.map(item => item.link)]);
+
+  const late = await ask(admin, ['Visits'], async ([item]) => {
+    assert.equal(await apply(item.id), 'completed');
+    return { savingTables: [item.id] };
+  });
+  assert.deepEqual(await late.parts(), [stale, finished, late.saved[0].link], 'finished while the reply was saved');
+  await settle(w.id, late.saved[0].id);
+  assert.deepEqual(await late.parts(), [stale, finished, late.saved[0].link]);
+
+  const told = await ask(admin, ['Rooms'], async ([item]) => {
+    assert.equal(await apply(item.id), 'completed');
+    await f.db.platform.query(
+      `UPDATE ${f.table('tf_table_proposal_receipts')} SET created_at=created_at-interval '1 minute' WHERE proposal_id=$1`,
+      [item.id],
+    );
+    return { text: 'I created Rooms.' };
+  });
+  await settle(w.id, told.saved[0].id);
+  assert.deepEqual(await told.parts(), ['I created Rooms.', told.saved[0].link], 'the reply already knew');
+
+  const refused = await ask(member, ['Staff']);
+  await f.db.platform.query(`DELETE FROM ${f.table('tf_member_teams')} WHERE membership_id=$1`, [member.membershipId]);
+  assert.equal(await apply(refused.saved[0].id), 'blocked');
+  await settle(w.id, refused.saved[0].id);
+  assert.deepEqual(await refused.parts(), [stale, failed]);
+
+  const settings = createActionReviewService({ runtime });
+  await settings.save(w.id, w.userId, {
+    mode: 'ask',
+    expectedRevision: (await settings.snapshot(w.id, w.userId)).revision,
+    actions: ['create-table'],
+  });
+  const approve = (item, conversationId) =>
+    createTableProposalDecisions({
+      ...tableProposalOptions(runtime, {}),
+      resolveConfirmationCredential: async () => f.db.login(w, 'confirmation'),
+    }).decide(w.id, admin, conversationId, item.id, {
+      digest: item.digest,
+      commandId: randomUUID(),
+      decision: 'approve',
+    });
+  const approved = await ask(
+    admin,
+    ['Suites'],
+    async ([item], conversationId) => {
+      await approve(item, conversationId);
+      return {};
+    },
+    'pending',
+  );
+  assert.equal(await apply(approved.saved[0].id), 'completed');
+  await settle(w.id, approved.saved[0].id);
+  assert.deepEqual(await approved.parts(), [stale, finished], 'an approved card that was still being applied');
+
+  const card = 'The card is ready for your approval.';
+  const later = await ask(admin, ['Keys'], async () => ({ text: card }), 'pending');
+  await approve(later.saved[0], later.conversationId);
+  assert.equal(await apply(later.saved[0].id), 'completed');
+  await settle(w.id, later.saved[0].id);
+  assert.deepEqual(await later.parts(), [card], 'a card approved after the reply updates only itself');
 });
 
 test('chat distinguishes creation eligibility, validates proposal arguments, and enforces current authority', async t => {

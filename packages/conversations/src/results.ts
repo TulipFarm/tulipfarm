@@ -12,6 +12,7 @@ export const conversationResultSchema = z.strictObject({
   fallbackOwnPlan: z.literal(true).optional(),
   layout: replyRenderInputSchema.optional(),
   layoutFailed: z.literal(true).optional(),
+  savingTables: z.array(z.string()).optional(),
 });
 export type ConversationResult = z.infer<typeof conversationResultSchema>;
 
@@ -48,6 +49,12 @@ export function conversationResult(value: string | ConversationResult): Conversa
   return conversationResultSchema.parse(
     typeof value === 'string' ? { text: value, sources: [{ kind: 'unknown' }] } : value,
   );
+}
+
+export function tableChangeUpdate(statuses: readonly string[]) {
+  if (statuses.every(status => status === 'completed')) return 'Update: the table change has now finished.';
+  if (statuses.includes('failed')) return 'Update: the table change failed. Check its card for details.';
+  return 'Update: the table change did not finish. Check its card for details.';
 }
 
 export function mergeSources(sources: readonly SourceDependency[]): SourceDependency[] {

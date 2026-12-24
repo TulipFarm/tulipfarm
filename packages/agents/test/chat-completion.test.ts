@@ -2069,7 +2069,7 @@ for (const [label, settlesOn, status, replies, expected] of [
     3,
     'failed',
     [stillPending],
-    `${stillPending}\n\nUpdate: the table change did not finish. Check its card for details.`,
+    `${stillPending}\n\nUpdate: the table change failed. Check its card for details.`,
   ],
   ['never', Infinity, 'completed', [stillPending], stillPending],
 ])
@@ -2106,6 +2106,7 @@ for (const [label, settlesOn, status, replies, expected] of [
     assert.equal(result.text, expected);
     assert.equal(rounds.length, 0);
     assert.equal(notes.at(-1), replies.length - 1);
+    assert.deepEqual(result.savingTables, settlesOn === Infinity ? [savingChange] : undefined);
   });
 
 for (const [status, createsTable] of [

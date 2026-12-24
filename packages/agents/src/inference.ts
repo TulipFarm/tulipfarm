@@ -45,7 +45,12 @@ import {
 } from '@tulipfarm/observability';
 import { chatToolCallLimit } from '@tulipfarm/conversations/contracts';
 import { newTableVisibility } from './table-proposals.ts';
-import { reviewCardReference, type ReviewCardReference, type ReviewCardState } from '@tulipfarm/conversations/results';
+import {
+  reviewCardReference,
+  tableChangeUpdate,
+  type ReviewCardReference,
+  type ReviewCardState,
+} from '@tulipfarm/conversations/results';
 import {
   draftFirstRequest,
   mentionsTable,
@@ -373,6 +378,7 @@ export async function inferWithTools(
   fallbackReason?: ModelFallbackReason;
   layout?: ReplyRenderInput;
   layoutFailed?: true;
+  savingTables?: string[];
 }> {
   let config = inferenceRouteSchema.parse(route);
   let answeredBy: string | undefined;
@@ -719,6 +725,7 @@ export async function inferWithTools(
       text,
       ...layout,
       ...(answeredBy ? { fallback: answeredBy, ...(fallbackReason ? { fallbackReason } : {}) } : {}),
+      ...(savingTables.size ? { savingTables: [...savingTables.keys()] } : {}),
     };
   };
   let pendingSave: z.infer<typeof automaticAgentSaveSchema> | undefined;
@@ -791,11 +798,7 @@ export async function inferWithTools(
       return completeReply('The request was submitted. The agent card shows the latest status.', true);
     }
     const settled = reviewReply || layout ? [] : await settledTables();
-    const update = settled.length
-      ? settled.every(state => state.status === 'completed')
-        ? 'Update: the table change has now finished.'
-        : 'Update: the table change did not finish. Check its card for details.'
-      : undefined;
+    const update = settled.length ? tableChangeUpdate(settled.map(state => state.status)) : undefined;
     return completeReply(
       reviewReply ?? (update ? `${text}\n\n${update}` : text),
       checked || Boolean(reviewReply),

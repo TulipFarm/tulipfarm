@@ -167,6 +167,9 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- When a table change finishes after Bud has replied, that reply now gets an
+  update saying it finished, failed or did not finish, with a link to a new
+  table. Before, the chat kept saying the table was still pending.
 - Agent runs record what every task tool returns. A task an agent created,
   changed, commented on or read was saved or found, but the run showed the step
   as failed and the agent never saw the result.

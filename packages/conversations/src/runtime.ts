@@ -15,13 +15,13 @@ import {
   withRemoteSourceCheckMemo,
   type AuthorizationTransaction,
 } from '@tulipfarm/access';
-import { escapeMarkdown } from '@tulipfarm/memory-core/parser/tokens';
 import { requireCredits, CreditsExhausted, CreditAttemptAlreadyDispatched } from '@tulipfarm/workspace-storage/credits';
 import { commonCompatibility, workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import { modelFallbackCode, modelFallbackCodePrefix } from './contracts.ts';
 import { interruptToolReceipts } from './tool-receipts.ts';
 import { notifyLayoutCalls, stoppedReplyVersion } from './event-publisher.ts';
 import { replyParts } from './stopped-replies.ts';
+import { appendCreatedLinks, appendTableOutcome } from './table-updates.ts';
 import { conversationResult, mergeSources, reviewCardReference, type SourceDependency } from './results.ts';
 import { standaloneTurn, turnRequester } from './turn-requester.ts';
 import {
@@ -457,6 +457,7 @@ export function createConversationExecutor(
       list.filter(source => source.kind !== 'knowledge-document' || !changedKnowledge.has(source.documentId));
     let text = 'Attachment received.';
     let answerLayout: AnswerLayout;
+    let savingTables = false;
     let fallback: string | undefined;
     let sources: SourceDependency[] = [{ kind: 'unknown' }];
     let replied = false;
@@ -866,6 +867,7 @@ export function createConversationExecutor(
       answerLayout = answer.layout ? { input: answer.layout } : answer.layoutFailed ? { failed: text } : undefined;
       fallback = answer.fallback && modelFallbackCode({ ...answer, fallback: answer.fallback });
       sources = answer.sources;
+      savingTables = Boolean(answer.savingTables?.length);
       replied = true;
     }
     let titleRevision: number | undefined;
@@ -971,37 +973,10 @@ export function createConversationExecutor(
             [fence.conversationId, messageId, ordinal++, text],
           );
         }
-        if (tx.commonVersion >= 113 && !chat.project_id && !chat.slack && !chat.context && !chat.standalone) {
-          const links = (
-            await tx.client.query<{ action: string; url: string; name: string | null }>(
-              `SELECT action,result->>'url' AS url,
-              CASE action
-                WHEN 'create-table' THEN (SELECT display_name FROM ${table(tx, 'tf_table_catalog')} WHERE id::text=a.result->>'tableId')
-                WHEN 'create-skill' THEN result->>'skillName'
-                ELSE (SELECT proposal#>>'{input,definition,name}' FROM ${table(tx, 'tf_chat_authoring_drafts')} WHERE id=a.call_id)
-              END AS name
-            FROM ${table(tx, 'tf_action_review_receipts')} a WHERE conversation_id=$1 AND turn_id=$2 AND result ? 'url'
-            AND (action<>'create-table' OR EXISTS (
-              SELECT 1 FROM ${table(tx, 'tf_table_proposal_receipts')} published WHERE published.proposal_id=a.call_id
-              AND published.table_id::text=a.result->>'tableId' AND published.receipt->>'status'='completed'))
-            AND action IN ('create-table','create-agent','create-skill','create-workflow') ORDER BY created_at`,
-              [fence.conversationId, fence.turnId],
-            )
-          ).rows;
-          for (const { action, url, name } of links) {
-            if (
-              !/^\/[a-zA-Z0-9_%.-]+\/(?:tables|agents|skills|workflows)\/[a-f0-9-]{36}$/.test(url) ||
-              [...result, ...(layout ? [layoutText(layout)] : [])].some(part => part.includes(url))
-            )
-              continue;
-            const label = escapeMarkdown(name?.replace(/\s+/g, ' ').trim() ?? '') || action.slice(7);
-            await tx.client.query(
-              `INSERT INTO ${table(tx, 'tf_conversation_parts')}(conversation_id,message_id,ordinal,kind,text)
-              VALUES ($1,$2,$3,'text',$4)`,
-              [fence.conversationId, messageId, ordinal++, `[Open ${label}](${url})`],
-            );
-          }
-        }
+        const saved = { conversationId: fence.conversationId, turnId: fence.turnId, messageId };
+        if (savingTables && !chat.slack && !chat.context && text !== privateReply) await appendTableOutcome(tx, saved);
+        if (tx.commonVersion >= 113 && !chat.project_id && !chat.slack && !chat.context && !chat.standalone)
+          await appendCreatedLinks(tx, saved);
         await tx.client.query(
           `INSERT INTO ${table(tx, 'tf_conversation_results')} (conversation_id, turn_id, message_id, sources) VALUES ($1,$2,$3,$4)`,
           [
