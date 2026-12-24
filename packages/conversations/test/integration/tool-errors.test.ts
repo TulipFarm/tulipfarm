@@ -638,7 +638,9 @@ test('a denied reply fails without retrying and logs the stage where the denial 
     t.mock.restoreAll();
     assert.equal(outcome, 'failed');
     const history = await f.store.history(w.id, w.userId, chatId);
-    assert.deepEqual(history.messages[0].turn, {
+    const { stats, ...turn } = history.messages[0].turn;
+    assert.equal(stats.model, 'claude-sonnet');
+    assert.deepEqual(turn, {
       id: sent.turnId,
       status: 'failed',
       generation: 1,

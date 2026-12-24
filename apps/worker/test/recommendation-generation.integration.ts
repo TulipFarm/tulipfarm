@@ -23,6 +23,7 @@ test(
       const budget = createRecommendationBudget(pool, limits);
       const work = createRecommendationWork(f.runtime);
       const memory = createPersonalMemoryService(f.runtime);
+      const memoryRevision = async () => (await memory.read(workspaceId, userId)).revision;
       const tx = operation => f.runtime.transaction(workspaceId, recommendationCompatibility, operation);
       const event = () =>
         tx(transaction =>
@@ -125,7 +126,10 @@ test(
       assert.equal(calls, 1, 'a repair without changed readable context does not call the model');
 
       await t.test('a transient publication failure resumes saved output without another provider call', async () => {
-        await memory.save(workspaceId, userId, { content: 'Prefer short customer checklists.', expectedRevision: 1 });
+        await memory.save(workspaceId, userId, {
+          content: 'Prefer short customer checklists.',
+          expectedRevision: await memoryRevision(),
+        });
         await due();
         breakPublication = true;
         await assert.rejects(run(), /^Error: recommendation-outcome-unavailable$/);
@@ -139,9 +143,12 @@ test(
         assert.equal(calls, 2);
       });
       await t.test('memory deletion during inference cannot republish the old private context', async () => {
-        await memory.save(workspaceId, userId, { content: 'Private changed preference.', expectedRevision: 2 });
+        await memory.save(workspaceId, userId, {
+          content: 'Private changed preference.',
+          expectedRevision: await memoryRevision(),
+        });
         await due();
-        duringModel = () => memory.delete(workspaceId, userId, { expectedRevision: 3 });
+        duringModel = async () => memory.delete(workspaceId, userId, { expectedRevision: await memoryRevision() });
         assert.equal(await run(), 'superseded');
         assert.equal(calls, 3);
         assert.equal(
@@ -155,7 +162,10 @@ test(
         assert.equal(calls, 3, 'cleared memory restores five deterministic setup steps without a model call');
       });
       await t.test('unknown provider outcomes hold the reservation and do not loop', async () => {
-        await memory.save(workspaceId, userId, { content: 'Another preference.', expectedRevision: 4 });
+        await memory.save(workspaceId, userId, {
+          content: 'Another preference.',
+          expectedRevision: await memoryRevision(),
+        });
         await due();
         uncertain = true;
         assert.equal(await run(), 'failed');
@@ -173,7 +183,7 @@ test(
         uncertain = false;
       });
       await t.test('interrupted dispatched work never dispatches a second provider request', async () => {
-        await memory.save(workspaceId, userId, { content: 'Changed again.', expectedRevision: 5 });
+        await memory.save(workspaceId, userId, { content: 'Changed again.', expectedRevision: await memoryRevision() });
         await due();
         const claim = await work.claim(workspaceId, membershipId);
         await budget.reserve({
@@ -190,7 +200,10 @@ test(
       });
       await t.test('a cap pauses work without a model dispatch or a workspace credit charge', async () => {
         await f.db.platform.query(`UPDATE app.platform_recommendation_budget_counters SET spent_pico_usd=1000`);
-        await memory.save(workspaceId, userId, { content: 'Final preference.', expectedRevision: 6 });
+        await memory.save(workspaceId, userId, {
+          content: 'Final preference.',
+          expectedRevision: await memoryRevision(),
+        });
         await due();
         assert.equal(await run(), 'budget-paused');
         assert.equal(calls, 4);

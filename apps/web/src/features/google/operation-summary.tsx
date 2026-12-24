@@ -71,10 +71,7 @@ export function GoogleUploadPreview({
         className={`flex flex-col overflow-hidden rounded-xl border bg-muted/40 ${operation.contentBase64 ? 'h-96 max-h-svh min-h-64' : ''}`}
       >
         {failed ? (
-          <FileError
-            message="The proposed file could not be decoded. Check the action before approving."
-            onRetry={retry}
-          />
+          <FileError message="The proposed file could not be decoded. Check the action first." onRetry={retry} />
         ) : loaded ? (
           <FileContent
             key={attempt}
@@ -165,7 +162,7 @@ function Consequences({ operation }: { operation: Operation }) {
           <p>Change the file’s folder. Check the source and destination in Details.</p>
         ) : null}
         {'fileId' in operation && operation.fileId && (
-          <p className="text-muted-foreground">Check the exact target in Details before approving.</p>
+          <p className="text-muted-foreground">Check the exact target in Details first.</p>
         )}
       </div>
     );
@@ -212,9 +209,7 @@ function Consequences({ operation }: { operation: Operation }) {
   if ('requests' in operation)
     return (
       <div className="space-y-3">
-        <p className="text-sm">
-          {operation.requests.length} changes. Review every target and change in Details before approving.
-        </p>
+        <p className="text-sm">{operation.requests.length} changes. Check every target and change in Details first.</p>
         <ol className="list-decimal space-y-3 pl-5">
           {operation.requests.map((request, index) => (
             <li key={index} className="text-sm">
@@ -232,11 +227,7 @@ function Consequences({ operation }: { operation: Operation }) {
         </ol>
       </div>
     );
-  return (
-    <p className="text-sm text-muted-foreground">
-      Review all targets, content, and changes in Details before approving this action.
-    </p>
-  );
+  return <p className="text-sm text-muted-foreground">Check all targets, content, and changes in Details first.</p>;
 }
 
 export function OperationSummary({ operation }: { operation: Operation }) {

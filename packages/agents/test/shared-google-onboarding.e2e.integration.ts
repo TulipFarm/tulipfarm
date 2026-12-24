@@ -7,6 +7,7 @@ import { createGoogleOperations } from '@tulipfarm/google-workspace/operations';
 import { createTableService } from '@tulipfarm/tables/service';
 import { activeGeneration } from '@tulipfarm/tables/store';
 import { taskFields } from '@tulipfarm/tables/tasks-table';
+import { setTaskSharing } from '@tulipfarm/tables/task-privacy';
 import { createWorkflows } from '@tulipfarm/workflows';
 import { gmailReadScopes } from '@tulipfarm/workflows/gmail-trigger';
 import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
@@ -664,6 +665,19 @@ test(
           [taskFields.assignee]: { kind: 'actor', actor: { type: 'agent', id: savedV2.agentId } },
         },
       });
+
+      await f.runtime.transaction(f.workspace.id, commonCompatibility, tx =>
+        setTaskSharing(tx, {
+          tableId: tasksTableId,
+          rowId: taskRow.id,
+          actorMembershipId: founder1.membershipId,
+          visibility: 'workspace',
+          workspaceRole: 'write',
+          grants: [],
+        }),
+      );
+
+      await f.db.platform.query(`DELETE FROM ${f.table('tf_task_watchers')} WHERE row_id=$1`, [taskRow.id]);
 
       const wokenTasks = [];
       let createdTaskId = null;

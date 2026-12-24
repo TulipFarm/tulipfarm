@@ -1,14 +1,13 @@
 import type { HumanActor } from '@tulipfarm/access';
 import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
-import { asksForPreview } from './hold-phrases.ts';
 import { withHuman } from './saved-policy.ts';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { directChatRowLimit, rowsAlreadyWrittenSchema, type rowReviewReasonSchema } from './draft-contracts.ts';
 import type { z } from 'zod';
 import { namesTable } from './chat-table-lookup.ts';
 import { planApprovalVersion } from './plans.ts';
-import { rowReviewPrefilter, type RowReviewTurn } from './row-review-request.ts';
+import { draftFirstRequest, rowReviewPrefilter, type RowReviewTurn } from './row-review-request.ts';
 
 type RowReviewReason = z.infer<typeof rowReviewReasonSchema>;
 type RowsAlreadyWritten = z.infer<typeof rowsAlreadyWrittenSchema>;
@@ -185,7 +184,7 @@ export async function chatRowReview(
     ).rows;
     const texts = turns.filter(turn => turn.role === 'user').map(turn => turn.text);
     const sent = call.tool === 'rows.create' ? [{ values: call.values }] : (call.rows ?? []);
-    const direct = auto && !asksForPreview(texts.at(-1) ?? '');
+    const direct = auto && !draftFirstRequest(turns);
     const held = direct
       ? null
       : await waitingCardRefusal(

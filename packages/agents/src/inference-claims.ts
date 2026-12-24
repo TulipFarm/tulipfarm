@@ -1173,17 +1173,23 @@ export function rowRequestSkipped(
 }
 
 const rowVerbs = [
-  { verb: /\b(?:delete|remove)\b/i, tools: ['rows.list', 'rows.delete'] },
-  { verb: /\b(?:change|update|edit|set)\b/i, tools: ['rows.list', 'rows.update.batch', 'rows.update'] },
+  { verb: /\b(?:delet(?:e|ing)|remov(?:e|ing))\b/i, tools: ['rows.list', 'rows.delete'] },
   {
-    verb: /\b(?:add|insert|append|put|include|create|prepare|draft|propose|generate)\b/i,
+    verb: /\b(?:chang(?:e|ing)|updat(?:e|ing)|edit(?:ing)?|set(?:ting)?)\b/i,
+    tools: ['rows.list', 'rows.update.batch', 'rows.update'],
+  },
+  {
+    verb: /\b(?:add(?:ing)?|insert(?:ing)?|append(?:ing)?|put(?:ting)?|includ(?:e|ing)|creat(?:e|ing)|prepar(?:e|ing)|draft(?:ing)?|propos(?:e|ing)|generat(?:e|ing))\b/i,
     tools: ['rows.create.batch', 'rows.create'],
   },
 ];
-export function forcedRowTools(request: string, offered: readonly string[]) {
-  if (!rowRequest.test(request) || tableRequest.test(request)) return [];
+const draftNoun = /\b(?:an?|the|your|my)\s+(?:draft|change|update|edit)\b/gi;
+const draftOfUpdate = /\b(?:draft|prepare|propose)\s+an?\s+(?=(?:change|update|edit)\s+(?:to|of|for|in|on)\b)/gi;
+export function forcedRowTools(request: string, offered: readonly string[], reviewRequested = false) {
+  if (!(reviewRequested || rowRequest.test(request)) || tableRequest.test(request)) return [];
+  const wording = request.replace(draftOfUpdate, '').replace(draftNoun, ' ');
   const first = rowVerbs
-    .map(entry => ({ ...entry, at: request.search(entry.verb) }))
+    .map(entry => ({ ...entry, at: wording.search(entry.verb) }))
     .filter(entry => entry.at >= 0)
     .sort((a, b) => a.at - b.at)[0];
   const write = first?.tools.map(nativeToolName).find(name => offered.includes(name));

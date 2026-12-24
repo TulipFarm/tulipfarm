@@ -605,3 +605,125 @@ test('a resumed receipt from the current turn must still match the requested tab
   );
   assert.equal(result.text, summary);
 });
+
+for (const permissionMode of ['auto', 'ask'])
+  test(`a card is kept when the person never named its table, in ${permissionMode}`, async t => {
+    provider(t, [
+      { calls: [use('schema.inspect', { tableId })] },
+      { calls: [use('rows.create.batch', { ...batch().input, rows: [batch().input.rows[0]] })] },
+      { text: 'All set.' },
+    ]);
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: 'Add a row for Ravi Nair. Show me the draft first.' }],
+      async call => (call.tool === 'schema.inspect' ? schema : receipt),
+      undefined,
+      false,
+      null,
+      { ...context, permissionMode },
+    );
+    assert.equal(result.text, summary);
+  });
+
+for (const [kind, answer] of [
+  ['picked', { kind: 'choices', choiceIds: ['orders'] }],
+  ['typed', { kind: 'text', text: 'Orders' }],
+])
+  test(`a card for the table ${kind} in the question form is kept`, async t => {
+    const other = { ...schema, id: '00000000-0000-4000-8000-000000000003', name: 'Contacts' };
+    const question = { tool: 'present.choice', prompt: 'Which table?' };
+    provider(t, [
+      { calls: [use('schema.inspect', { tableId })] },
+      { calls: [use('rows.create.batch', { ...batch().input, rows: [batch().input.rows[0]] })] },
+      { text: 'All set.' },
+    ]);
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [
+        {
+          role: 'user',
+          text: 'Add a row for Ravi Nair from my contacts. Show me the draft first. Ask me which table before you do anything.',
+        },
+      ],
+      async call => (call.tool === 'schema.inspect' ? schema : receipt),
+      undefined,
+      false,
+      null,
+      {
+        ...context,
+        permissionMode: 'auto',
+        priorCalls: 1,
+        priorToolCalls: [question],
+        priorToolResults: [
+          {
+            call: question,
+            output: {
+              prompt: 'Which table?',
+              status: 'answered',
+              answer,
+              answer_schema: {
+                kind: 'choices',
+                multiple: false,
+                choices: [
+                  { id: 'contacts', label: 'Contacts' },
+                  { id: 'orders', label: 'Orders' },
+                ],
+              },
+            },
+          },
+        ],
+        readWorkspaceInventory: async () => ({
+          tables: [schema, other],
+          agents: [],
+          workflows: [],
+          skills: [],
+          visibility: 'requester-readable',
+          complete: true,
+        }),
+      },
+    );
+    assert.equal(result.text, summary);
+  });
+
+const held = /makes a review card and writes nothing until the person approves/;
+const sent = body => JSON.stringify(body.messages);
+
+test('a held row change says the row call only makes a card, before and after a text draft', async t => {
+  for (const permissionMode of ['auto', 'ask']) {
+    const requests = provider(t, [
+      { text: 'Here is the draft: Order 1 to Order 9. Shall I save it?' },
+      { calls: [use('schema.inspect', { tableId })] },
+      { calls: [batch()] },
+      { text: 'All set.' },
+    ]);
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: 'Add 9 rows to Orders, Order 1 to Order 9. Show me the draft first.' }],
+      async call => (call.tool === 'schema.inspect' ? schema : receipt),
+      undefined,
+      false,
+      null,
+      { ...context, permissionMode },
+    );
+    assert.equal(result.text, summary);
+    assert.match(sent(requests[0]), held);
+    const correction = sent({ messages: requests[1].messages.slice(-1) });
+    assert.match(correction, held);
+    assert.match(correction, /schema_inspect, rows_create_batch/);
+    t.mock.restoreAll();
+  }
+});
+
+test('a row change that nothing holds is never described as held', async t => {
+  const requests = provider(t, [{ calls: [batch()] }, { text: 'Added.' }], { rowReviewRequested: false });
+  await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Add 9 rows to Orders, Order 1 to Order 9.' }],
+    async () => ({ records: [{ id: 'row', values: { [fieldId]: { kind: 'text', value: 'Order 1' } } }] }),
+    undefined,
+    false,
+    null,
+    { ...context, permissionMode: 'auto' },
+  );
+  for (const body of requests) assert.doesNotMatch(sent(body), held);
+});

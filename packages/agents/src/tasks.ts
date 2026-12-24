@@ -827,10 +827,10 @@ export function createAgentTasks(
             ).rows[0],
           );
         if (!candidate || candidate.status !== 'waiting-clarification') throw new AccessDenied();
-        const linkedRow = (await relationInstalled(tx.client, relation(tx, 'tf_row_assignments')))
+        const linkedRow = (await relationInstalled(tx.client, relation(tx, 'tf_row_assignment_runs')))
           ? (
               await tx.client.query<{ table_id: string; row_id: string }>(
-                `SELECT table_id, row_id FROM ${relation(tx, 'tf_row_assignments')} WHERE current_task_id=$1 OR last_task_id=$1 LIMIT 1`,
+                `SELECT table_id, row_id FROM ${relation(tx, 'tf_row_assignment_runs')} WHERE task_id=$1`,
                 [id],
               )
             ).rows[0]
