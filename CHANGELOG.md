@@ -167,6 +167,12 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Agent runs record what every task tool returns. A task an agent created,
+  changed, commented on or read was saved or found, but the run showed the step
+  as failed and the agent never saw the result.
+- When a task change is not allowed, such as making a task its own subtask or
+  setting its run state, chat and agent runs now say why and the run continues.
+  Values a table field does not accept are explained in agent runs too.
 - Erasing a chat 30 days after it was deleted now also removes the text of the
   Slack messages behind it, their edits, the replies posted for them, messages
   the chat sent to Slack, and its Slack follow-ups. A message another chat still
@@ -190,6 +196,9 @@ One version identifies all apps and images of a release.
   request instead of one request per result, so replies start sooner and reach
   GitHub's rate limit less often. Anything GitHub doesn't confirm is still
   checked individually.
+- Bud can create a skill whose instructions show an example link with a
+  placeholder address. The example no longer counts as a missing file. Links to
+  files the skill doesn't contain still stop it.
 - When the owner of a private task assigns it to someone through Bud, the table
   view or the API, that person now gets edit access and an Inbox notice. If
   someone else assigns it to a person who can't open it, the change is refused
@@ -217,6 +226,14 @@ One version identifies all apps and images of a release.
   rows, or a table Bud looked up in the chat, still needs the agent to have access.
 - Bud is less likely to look at your GitHub account when you only ask for an agent
   or skill that will use GitHub later.
+- An agent you saved from a chat that listed, read or attached Files now runs
+  when you start it. Its runs stopped before the first step. A run is still
+  refused when you lose access to one of those files or folders, when it is in
+  the trash, or when another member starts it.
+- Background tasks and agent runs save the files that a skill's script creates
+  again. Before, the save failed and the step stopped with an error. When GitHub
+  rejects an expired token during a task, the account is again marked for
+  reconnection.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries

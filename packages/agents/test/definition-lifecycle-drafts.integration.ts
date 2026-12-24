@@ -8,7 +8,7 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { createConversations } from '../../conversations/src/index.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
-import { requireDraftSources } from '../src/draft-sources.ts';
+import { requireDraftSources, requireTaskDefinitionSources } from '../src/draft-sources.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { createSavedAgentService } from '../src/saved-service.ts';
@@ -406,4 +406,167 @@ test('a saved agent keeps working after its drafting chat and the agents it look
   ]);
   assert.notEqual(await run(task), 'completed', 'data the agent was built from is still checked');
   assert.equal((await listedIds()).includes(agent.agentId), false);
+});
+
+test('an agent saved from a chat that used files runs only for its author, while they can open each file', async t => {
+  const { db, w, runtime, table } = await setup(t);
+  const author = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() },
+    teammate = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };
+  await db.platform.query(
+    `INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member'),($3,$4,'member')`,
+    [author.membershipId, author.userId, teammate.membershipId, teammate.userId],
+  );
+  const agent = await savedTaskAgent(db, w, runtime, author.userId, author.membershipId, [], ['tables.list']);
+  await db.platform.query(`INSERT INTO ${table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
+    teammate.membershipId,
+    agent.teamId,
+  ]);
+  await createAgentExecutor({ runtime }).configure(
+    w.id,
+    { kind: 'human', userId: w.userId, membershipId: w.membershipId },
+    { agentId: agent.agentId, version: 0, enabled: true, teamIds: [agent.teamId], limits: [] },
+  );
+  const chats = createConversations(runtime),
+    chatId = randomUUID(),
+    messageId = randomUUID();
+  await chats.create(w.id, author.userId, { chatId, commandId: randomUUID() });
+  const { turnId } = await chats.send(w.id, author.userId, chatId, {
+    messageId,
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Read these, then set up an agent.' }],
+  });
+  const draftId = await draftedIn(db, table, {
+    agentId: agent.agentId,
+    author,
+    conversationId: chatId,
+    turnId,
+    sources: [],
+  });
+
+  async function item(kind) {
+    const id = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${table('tf_files')} (id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256)
+      VALUES ($1::uuid,$2,$1::text,$3,true,$4,$5,$6,$7)`,
+      [id, kind, w.membershipId, ...(kind === 'file' ? [id, 1, 'text/csv', 'c'.repeat(64)] : [null, null, null, null])],
+    );
+    for (const { membershipId } of [author, teammate])
+      await db.platform.query(
+        `INSERT INTO ${table('tf_file_grants')} (item_id,subject_kind,subject_id,role) VALUES ($1,'individual',$2,'manager')`,
+        [id, membershipId],
+      );
+    return id;
+  }
+  const read = { readAt: new Date().toISOString(), sha256: 'c'.repeat(64), representation: 'text' };
+  const library = (fileId, receipt) => ({
+    kind: 'library-file',
+    fileId,
+    membershipId: author.membershipId,
+    read: receipt,
+  });
+  let ordinal = 1;
+  const kinds = {
+    'listed folder': async () => library(await item('folder'), null),
+    'listed file': async () => library(await item('file'), null),
+    'read file': async () => library(await item('file'), read),
+    'attached file': async () => {
+      const fileId = await item('file');
+      await db.platform.query(
+        `INSERT INTO ${table('tf_conversation_parts')} (conversation_id,message_id,ordinal,kind,file_id) VALUES ($1,$2,$3,'file',$4)`,
+        [chatId, messageId, ordinal++, fileId],
+      );
+      return { ...library(fileId, read), kind: 'tulipfarm-file', conversationId: chatId };
+    },
+  };
+  const builtFrom = source =>
+    db.platform.query(`UPDATE ${table('tf_chat_authoring_drafts')} SET sources=$2 WHERE id=$1`, [
+      draftId,
+      JSON.stringify([{ kind: 'private-conversation', conversationId: chatId }, source]),
+    ]);
+
+  const tasks = createAgentTasks(runtime);
+  let calls = 0;
+  const engine = createTaskRuntime(
+    runtime,
+    syntheticContinuity(async () => {
+      calls++;
+      return { kind: 'answer', text: 'Done.' };
+    }),
+  );
+  const start = person =>
+    tasks.start(w.id, person.userId, { requestId: randomUUID(), agentId: agent.agentId, text: 'Do the usual.' });
+  const status = async task =>
+    (await db.platform.query(`SELECT status FROM ${table('tf_agent_tasks')} WHERE id=$1`, [task.id])).rows[0].status;
+  async function run(person, before = async () => {}) {
+    const task = await start(person);
+    await before();
+    const earlier = calls;
+    await engine.process(w.id, task.id);
+    return { task, status: await status(task), calls: calls - earlier };
+  }
+  const check = (person, taskId, runId) =>
+    runtime.transaction(w.id, commonCompatibility, tx => requireTaskDefinitionSources(tx, person, taskId, runId));
+  const losses = {
+    unshared: fileId => db.platform.query(`DELETE FROM ${table('tf_file_grants')} WHERE item_id=$1`, [fileId]),
+    trashed: fileId => db.platform.query(`UPDATE ${table('tf_files')} SET trashed_at=now() WHERE id=$1`, [fileId]),
+    deleting: fileId => db.platform.query(`UPDATE ${table('tf_files')} SET deleting_at=now() WHERE id=$1`, [fileId]),
+  };
+
+  for (const [name, create] of Object.entries(kinds)) {
+    await t.test(`${name}: the author's run completes and its history opens`, async () => {
+      await builtFrom(await create());
+      const { task, ...outcome } = await run(author);
+      assert.deepEqual(outcome, { status: 'completed', calls: 1 });
+      assert.equal((await tasks.history(w.id, author.userId, task.id)).messages.at(-1).text, 'Done.');
+      assert.equal((await tasks.readResult(w.id, author.userId, task.id)).result, 'Done.');
+    });
+    await t.test(`${name}: a teammate's run is refused even when they can open it`, async () => {
+      await builtFrom(await create());
+      const refused = await run(teammate);
+      assert.deepEqual([refused.status, refused.calls], ['failed', 0]);
+    });
+    for (const [loss, remove] of Object.entries(losses))
+      await t.test(`${name}: ${loss} before the run is refused`, async () => {
+        const source = await create();
+        await builtFrom(source);
+        const finished = await run(author);
+        assert.equal(finished.status, 'completed');
+        const refused = await run(author, () => remove(source.fileId));
+        assert.deepEqual([refused.status, refused.calls], ['failed', 0]);
+        await assert.rejects(
+          tasks.history(w.id, author.userId, finished.task.id),
+          AccessDenied,
+          'the earlier history is closed too',
+        );
+        await assert.rejects(
+          tasks.readResult(w.id, author.userId, finished.task.id),
+          AccessDenied,
+          'the earlier result is closed too',
+        );
+      });
+    await t.test(`${name}: only the author's current delegated run is accepted`, async () => {
+      await builtFrom({ kind: 'private-conversation', conversationId: chatId });
+      const { task: theirs } = await run(teammate);
+      await builtFrom(await create());
+      const { task } = await run(author);
+      const runOf = async ({ id }) =>
+        (await db.platform.query(`SELECT run_id FROM ${table('tf_agent_task_runs')} WHERE task_id=$1`, [id])).rows[0]
+          .run_id;
+      const scheduled = randomUUID();
+      await db.platform.query(
+        `INSERT INTO ${table('tf_agent_runs')} (id,agent_id,activation_id,definition_revision,kind,status,scope) VALUES ($1,$2,$3,$4,'scheduled','completed','[]')`,
+        [scheduled, agent.agentId, agent.activationId, agent.revision],
+      );
+      const own = await runOf(task);
+      await check(author, task.id, own);
+      for (const [reason, runId] of [
+        ['random', randomUUID()],
+        ['scheduled', scheduled],
+        ["a teammate's", await runOf(theirs)],
+      ])
+        await assert.rejects(check(author, task.id, runId), AccessDenied, reason);
+      await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET generation=generation+1 WHERE id=$1`, [task.id]);
+      await assert.rejects(check(author, task.id, own), AccessDenied, 'a run from an earlier generation');
+    });
+  }
 });

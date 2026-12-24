@@ -8,8 +8,11 @@ import {
   currentTableRevisions,
   lockAuthorization,
   protectedSourceClosure,
+  requireLibraryFileReference,
+  requireMcpTaskRun,
   requirePersonalMemorySource,
   requireProtectedSource,
+  requireTulipFarmFileReference,
   reviewSourceClosure,
   savedDefinitionSources,
   sourceDependenciesSchema,
@@ -36,6 +39,7 @@ type DraftSourceOptions = {
   archivedTargets?: ReadonlySet<string> | undefined;
   latestTables?: boolean | undefined;
   draftingChatId?: string | undefined;
+  ownTaskFiles?: boolean | undefined;
 };
 
 export async function requireDraftSources(
@@ -55,6 +59,7 @@ export async function requireDraftSources(
     archivedTargets,
     latestTables = false,
     draftingChatId,
+    ownTaskFiles = false,
   }: DraftSourceOptions = {},
 ): Promise<void> {
   await currentMember(tx, actor);
@@ -76,6 +81,8 @@ export async function requireDraftSources(
     if (ownMemory && source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else if (slackTurn && source.kind === 'shared-slack-turn') await slackTurn(source.eventId);
     else if (privateConversation && source.kind === 'private-conversation') await privateConversation(source);
+    else if (ownTaskFiles && (source.kind === 'tulipfarm-file' || source.kind === 'library-file'))
+      await requireOwnTaskFile(tx, actor, source, runId);
     else {
       const ownChatRead = ownMemory && source.kind === 'github-personal' && source.origin !== 'task';
       await requireProtectedSource(
@@ -96,6 +103,18 @@ export async function requireDraftSources(
       else await requirePersonalDefinitionSources(tx, [{ ...source, revision: 'all-saved-revisions' }], actor);
     }
   }
+}
+
+async function requireOwnTaskFile(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  source: Extract<SourceDependency, { kind: 'tulipfarm-file' | 'library-file' }>,
+  runId?: string,
+) {
+  if (runId) await requireMcpTaskRun(tx, actor, runId);
+  const current = withCurrentFileAccessOnly(tx);
+  if (source.kind === 'library-file') await requireLibraryFileReference(current, actor, source);
+  else await requireTulipFarmFileReference(current, actor, source);
 }
 
 export function requireOwnDraftSources(
@@ -191,6 +210,7 @@ export async function requireTaskDefinitionSources(
     await requireDraftSources(tx, owner, sources, new Set(schemas.map(source => canonicalJson(source))), runId, {
       ownMemory,
       draftingChatId: row.conversation_id,
+      ownTaskFiles: true,
     });
     for (const tableId of new Set(schemas.map(source => source.tableId)))
       if (
