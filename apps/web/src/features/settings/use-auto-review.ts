@@ -9,6 +9,6 @@ export function useAutoReview(workspaceId: string, enabled = true) {
   });
   return {
     loading: read.state.kind === 'loading',
-    auto: read.state.kind === 'ready' && read.state.data.mode === 'auto',
+    auto: read.state.kind === 'ready' && !read.state.error && read.state.data.mode === 'auto',
   };
 }
