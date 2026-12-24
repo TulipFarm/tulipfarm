@@ -42,7 +42,24 @@ const waitForPerson = new RegExp(
   'i',
 );
 
-const personChecks = String.raw`(?<!\bsend\w*\b[^.!?\n]{0,80})(?<!(?:\b(?:no|not|never|without)|n['’]t)\b[^.!?\n,;]{0,60})(?<!\b(?:eas|hard|simpl|quick|fast|clear|better|long|enough|necessary|needed|required)\w*\s+)\bfor\s+(?:me|us)\s+to\s+(?:review|check|approve|confirm|look\s+(?:at|over))(?:\s+(?:it|this|that|them|these|those))?`;
+const personChecks = /\bfor\s+(?:me|us)\s+to\s+(?:review|check|approve|confirm|look\s+(?:at|over))\b/gi;
+const checkedDraft = /\b(?:draft|prepare|propose|rows?|records?|entries)\b/i;
+const describedPart = /\b(?:with|has|have|having|contain\w*|includ\w*|where|that|which|to)\b/i;
+const phraseEnds = /^(?:\s+(?:it|this|that|them|these|those))?(?:\s*(?:$|[,;:)])|\s+(?:first|before|and|then|so)\b)/i;
+const notWaiting =
+  /\bsend\w*\b|(?:\b(?:no|not|never|without)\b|n['’]t\b)[^,;]*$|\b(?:eas|hard|simpl|quick|fast|clear|better|long|enough|necessary|needed|required)\w*$/i;
+
+const asksPersonToCheck = (text: string) =>
+  text.split(/[.!?\n]+/).some(sentence =>
+    [...sentence.matchAll(personChecks)].some(match => {
+      const lead = sentence.slice(Math.max(0, match.index - 300), match.index).trimEnd();
+      if (notWaiting.test(lead) || (builtKind.test(lead) && describedPart.test(lead))) return false;
+      return (
+        checkedDraft.test(lead) ||
+        (!describedPart.test(lead) && phraseEnds.test(sentence.slice(match.index + match[0].length).slice(0, 40)))
+      );
+    }),
+  );
 
 const preview = new RegExp(
   [
@@ -54,8 +71,6 @@ const preview = new RegExp(
     String.raw`\b(?:don['’]t|do\s+not)\s+(?:save|create|publish|apply|commit|persist|add|insert|update|change|delete|build|make)\b[^.!?\n,]*\byet\b`,
     String.raw`\b(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)\b`,
     String.raw`(?<!\bsend\w*\b[^.!?\n]{0,80})\bfor\s+(?:review|approval|confirmation)(?=\s+first\b|\s*(?:[.,!]|$))`,
-    String.raw`${personChecks}(?=\s*(?:[.,;:!?)]|$)|\s+(?:first|before|and|then|so)\b)`,
-    String.raw`\b(?:draft|prepare|propose|rows?|records?|entries)\b[^.!?\n]*${personChecks}(?=\s+(?:in|on|to)\b)`,
   ].join('|'),
   'i',
 );
@@ -109,8 +124,11 @@ const waitsForPerson = (text: string) => {
   );
 };
 
-export const asksForPreview = (text: string) =>
-  waitsForPerson(text) || preview.test(withoutBuiltBehavior(instructions(text)));
+export const asksForPreview = (text: string) => {
+  if (waitsForPerson(text)) return true;
+  const own = withoutBuiltBehavior(instructions(text));
+  return preview.test(own) || asksPersonToCheck(own);
+};
 
 export const asksToHoldSend = (text: string) => waitsForPerson(text) || holdSend.test(instructions(text));
 

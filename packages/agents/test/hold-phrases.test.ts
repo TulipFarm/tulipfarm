@@ -16,6 +16,7 @@ test('a request to wait is a hold wherever the person puts it', () => {
     'Add row: Priya after I check it.',
     'Draft three rows for me to review in Customers: Harbour Foods, Leeds; Pine Bakery, York.',
     'Draft three rows for me to review.',
+    'Draft three rows for me to review for Customers: Ada, Grace, Lin.',
     'Prepare the rows for us to approve before anything is saved.',
     'Add two rows to Customers for me to check first.',
     'Propose a new field for me to look at.',
@@ -38,6 +39,8 @@ test('ordinary words inside the content are not a hold', () => {
     'Create an agent that answers email. It should wait for my approval before sending.',
     'Add a task: preview first.',
     'Create a task for me to review the PR.',
+    'Create a Customers table with a checkbox for us to approve.',
+    'Create an agent that prepares rows for me to review each morning.',
     'Create a reminder for me to check in the morning.',
     'Add the row, no need for me to review.',
     'Add the rows without waiting for me to approve.',
@@ -129,4 +132,15 @@ test('an activation request counts only when it is about this agent', () => {
     'Make the instructions shorter.',
   ])
     assert.equal(asks(text), false, text);
+});
+
+test('long pasted text is checked for a hold quickly', () => {
+  for (const line of ['Draft rows and records of entries, ', 'for me to review the ', 'row send not ', 'for   ']) {
+    const text = line.repeat(Math.ceil(48_000 / line.length));
+    asksForPreview(text);
+    const started = performance.now();
+    asksForPreview(text);
+    const took = performance.now() - started;
+    assert.ok(took < 40, `${JSON.stringify(line)} took ${took.toFixed(1)} ms`);
+  }
 });

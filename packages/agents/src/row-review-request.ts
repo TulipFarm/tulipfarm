@@ -126,62 +126,57 @@ export const asksToBuild = (turns: readonly RowReviewTurn[]) => {
   return separateRows.test(request) || asksForOneRow(request) ? 'with-rows' : 'only';
 };
 
-const fieldNoun = '(?:fields?|columns?)';
-const fieldRule = '(?:unique|required|optional|mandatory|hidden)';
-const fieldVerb =
-  '(?:add|insert|append|put|create|prepare|draft|propose|generate|set|change|update|edit|mark|move|fill|delete|remove|clear|assign|import|copy|make|rename|hide|convert)';
-const fieldChange = new RegExp(
-  [
-    String.raw`\b(?:make|mark|set|keep|turn)\s+(?:(?!(?:to|as)\b)\S+\s+)+(?:(?:to|as)\s+unique|${fieldRule})(?=\s*$|\s+(?:in|on|across|within|and|or|so|for\s+(?:my|our|me))\b)`,
-    String.raw`\b(?:must|should|needs?\s+to|has\s+to|have\s+to)\s+(?:always\s+)?be\s+${fieldRule}\b`,
-    String.raw`(?:(?:\b(?:not|never)|n['’]t)\s+(?:allow|accept|permit)|\b(?:prevent|block|stop|forbid|disallow|reject))\b.*\bduplicates?\b`,
-    String.raw`\b(?:add|create|insert|remove|delete|drop|rename|hide|reorder|move)\s+(?:(?!(?:from|to|in|into|for|with)\b)\S+\s+){0,6}?${fieldNoun}\b(?!.*\b(?:values?|for\s+(?:all|each|every))\b)`,
-    String.raw`\b(?:change|convert|switch|turn|make)\b.*\b${fieldNoun}\b.*\s(?:to|into)\s+an?\s+(?:[\w-]+\s+){0,2}?(?:text|number|date|choice|select|checkbox|currency|e-?mail|phone|link|file)(?=\s*$|\s+(?:${fieldNoun}|type|in)\b)`,
-    String.raw`\b(?:add|remove|delete|change|rename|update|set|edit)\b.*\b(?:options|choices|default(?:\s+value)?|(?:data|field|column)\s+type)\b`,
-    String.raw`\brename\s+(?:(?!(?:in|from|to|on)\b)\S+\s+){0,5}?table\b`,
-  ].join('|'),
-  'i',
+const fieldRequestWords = new Set(
+  `add make remove delete drop rename hide change draft prepare propose
+  field fields column columns table unique required optional mandatory text number date choice new called named
+  must should be needs has have always is both changes card
+  show me us let give see look at over review check approve confirm approval confirmation permission first before after until till once when
+  you i i'd it this that save saving apply applying go ahead do not don't anything yet want would like need can could so
+  the a an my our your to in on from of for and or but then also please thanks thank hi hey bud try again retry
+  which with`.split(/\s+/),
 );
-const nextPart = new RegExp(
-  String.raw`(?<=[.!?])\s+|\n+|[,;]\s*(?=(?:(?:and|then|but|also|please)\s+)*${fieldVerb}\b)|\s+(?=(?:and|then|but|also)\s+(?:(?:then|also|please)\s+)*${fieldVerb}\b)`,
-  'i',
-);
-const rowsKept =
-  /\bso\s+(?:that\s+)?(?:no|two|each|every|all|rows|we|I|they|it|the|there)\b[^.!?\n]*|(?:\b(?:without|do\s+not|never)|\b(?:do|must|should)n['’]t)\b(?![^.!?\n]*\b(?:until|till|before|unless|yet)\b)[^.!?\n,;]*/gi;
-const reviewStep = new RegExp(
-  [
-    String.raw`(?:\b(?:before|until|till|after|once|unless|without|do\s+not|never|if|when)|\bdon['’]t)\b.*`,
-    String.raw`\b(?:add|create|prepare|draft|propose|change|update|edit|make|generate)\s+(?:it|this|that|(?:me\s+)?(?:the|an?|your|my)\s+(?:review\s+)?(?:card|draft|proposal|change|update|edit))\b`,
-    String.raw`\b(?:the|an?|your|my|this|that|any)\s+(?:draft|change|update|edit)s?\b`,
-  ].join('|'),
-  'gi',
-);
-const anotherChange = new RegExp(String.raw`\b${fieldVerb}\b`, 'i');
-const stoppedReview = /couldn['’]t prepare the review card/i;
+const fieldRequest =
+  /\bmake\b.*\b(?:unique|required|optional|mandatory)\b|\b(?:must|should|needs\s+to|has\s+to|have\s+to)\s+(?:always\s+)?be\s+(?:unique|required|optional|mandatory)\b|\b(?:add|remove|delete|drop|rename|hide|change|make)\b.*\b(?:fields?|columns?)\b|\brename\b.*\btable\b/is;
 
-const requestParts = (text: string) => text.split(nextPart).map(part => part.replace(/[\s.!?,;]+$/, ''));
+export type FieldNames = { tables: readonly string[]; current: readonly string[]; proposed: readonly string[] };
 
-export const mentionsFieldChange = (text: string) => requestParts(spoken(text)).some(part => fieldChange.test(part));
-
-export function asksToChangeFields(turns: readonly RowReviewTurn[], tables: readonly string[] = []) {
-  const onlyFields = (request: string) => {
-    const text = tables.reduce(
-      (rest, table) => rest.replace(new RegExp(tablePattern(table), 'giu'), '_'),
-      spoken(request),
-    );
-    const parts = requestParts(text);
-    return (
-      !rowMention.test(text.replace(rowsKept, ' ')) &&
-      parts.some(part => fieldChange.test(part)) &&
-      parts.every(part => fieldChange.test(part) || !anotherChange.test(part.replace(reviewStep, ' ')))
-    );
-  };
+export function asksOnlyForFieldChange(turns: readonly RowReviewTurn[], names: FieldNames) {
   const { latest, human, claim } = latestRequest(turns);
+  const previous = turns.at(-2);
+  const retried = claim || (previous?.role === 'assistant' && stoppedReview.test(previous.text));
   const kept = draftFirstRequest(turns);
-  if (kept && kept !== latest) return onlyFields(kept);
-  const retried = claim || (turns.at(-2)?.role === 'assistant' && stoppedReview.test(turns.at(-2)!.text));
-  return onlyFields(latest) || Boolean(retried && human && onlyFields(`${human}\n${latest}`));
+  const request = kept && kept !== latest ? kept : retried && human ? `${human}\n${latest}` : latest;
+  if (request.length > 1000) return false;
+  const explained = (text: string, labels: readonly string[], before: string, after: string) =>
+    [...labels]
+      .sort((left, right) => right.length - left.length)
+      .reduce((rest, label) => rest.replace(new RegExp(`${before}${tablePattern(label)}${after}`, 'giu'), ' '), text);
+  const quote = `["'“”‘’]?`;
+  let rest = request;
+  rest = explained(rest, names.tables, String.raw`(?<=\b(?:in|to|from|on|for)\s+(?:(?:the|my|our)\s+)?${quote})`, '');
+  rest = explained(rest, names.tables, '', String.raw`(?=${quote}\s+table\b)`);
+  const place = String.raw`(?=${quote}\s+(?:fields?|columns?|unique|required|optional|mandatory|must|should|needs|has)\b)`;
+  const renamed = names.current.some(label =>
+    new RegExp(String.raw`\brename\s+${quote}${tablePattern(label)}${quote}\s+to\b`, 'iu').test(request),
+  );
+  rest = explained(rest, [...names.proposed, ...names.current], '', place);
+  rest = explained(
+    rest,
+    names.proposed,
+    String.raw`(?<=\b(?:(?:fields?|columns?)\s+(?:called|named)|rename\b[^.!?;,\n]{0,200}\sto)\s+${quote})`,
+    '',
+  );
+  rest = explained(rest, names.current, String.raw`(?<!\b(?:add|remove|delete|drop|change)\s+${quote})`, '');
+  return (
+    (renamed || fieldRequest.test(request)) &&
+    rest
+      .toLowerCase()
+      .replaceAll('’', "'")
+      .split(/[\s.,;:!?"“”()]+|(?<![a-z])'|'(?![a-z])/)
+      .every(word => !word || fieldRequestWords.has(word))
+  );
 }
+const stoppedReview = /couldn['’]t prepare the review card/i;
 
 const reviewNoun = String.raw`(?:approvals?|reviews?|confirmation|permission|sign[\s-]?off|ok|go[\s-]?ahead)`;
 const reviewVerb = '(?:approve|review|confirm|check|sign[\\s-]?off)';

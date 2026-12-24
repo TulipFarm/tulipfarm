@@ -728,7 +728,9 @@ test('a row change that nothing holds is never described as held', async t => {
   for (const body of requests) assert.doesNotMatch(sent(body), held);
 });
 
-const customers = { ...schema, name: 'Customers' };
+const fieldNames = ['Name', 'Email', 'Status', 'Notes'];
+const customerFields = fieldNames.map((label, index) => ({ id: `field-${index}`, label, kind: 'text' }));
+const customers = { ...schema, name: 'Customers', appliedDefinition: { label: 'Customers', fields: customerFields } };
 const customersInventory = {
   readWorkspaceInventory: async () => ({
     tables: [customers],
@@ -740,20 +742,47 @@ const customersInventory = {
   }),
 };
 const fieldChange = 'Make Name unique in the Customers table. Show me the change for review first.';
-const fieldCard = use('tables.propose', { input: JSON.stringify({ plans: [{ kind: 'schema', tableId }] }) });
+const inspect = { calls: [use('schema.inspect', { tableId })] };
+const proposeFields = (...added) => ({
+  calls: [
+    use('tables.propose', {
+      input: JSON.stringify({
+        plans: [
+          {
+            kind: 'schema',
+            tableId,
+            target: { label: 'Customers', fields: [...customerFields, ...added.map(label => ({ label }))] },
+          },
+        ],
+      }),
+    }),
+  ],
+});
+const rowsCall = (...names) => ({
+  calls: [
+    use('rows.create.batch', {
+      tableId,
+      expectedAppliedRevision: revision,
+      rows: names.map(value => ({ values: { [fieldId]: { kind: 'text', value } } })),
+    }),
+  ],
+});
 const fieldSummary = 'A review card for the "Customers" table is ready in this chat.';
 const asksForRowCard = /no saved readable row-review receipt/;
+const rowsStopped = /^I couldn't prepare the review card for the rows, so no rows were changed\./;
+const allSet = { text: 'All set.' };
 
-async function reviewInCustomers(t, messages, responses, { permissionMode, intent = true, onRows = receipt }) {
-  const requests = provider(t, [...responses, { text: 'All set.' }, { text: 'All set.' }]);
+async function reviewInCustomers(t, messages, responses, { permissionMode, intent }) {
+  const requests = provider(t, [...responses, allSet, allSet, allSet]);
   const calls = [];
+  const intentAnswers = [];
   const result = await inferWithTools(
     nativeRoutes.azure,
-    messages,
+    messages.map((text, index) => ({ role: index % 2 ? 'assistant' : 'user', text })),
     async call => {
       calls.push(call.tool);
       if (call.tool === 'schema.inspect') return customers;
-      return call.tool === 'tables.propose' ? { id: 'field-review', status: 'pending' } : onRows;
+      return call.tool === 'tables.propose' ? { id: 'field-review', status: 'pending' } : receipt;
     },
     undefined,
     false,
@@ -767,96 +796,103 @@ async function reviewInCustomers(t, messages, responses, { permissionMode, inten
           status: 'pending',
           summary: reference.kind === 'table' ? fieldSummary : summary,
         })),
-      decisions: { rowReviewIntent: async () => intent },
+      decisions: {
+        rowReviewIntent: async () => {
+          intentAnswers.push(intent);
+          return intent;
+        },
+      },
       permissionMode,
     },
   );
   t.mock.restoreAll();
-  return { text: result.text, calls, sent: requests.map(sent).join('\n') };
+  return { text: result.text, calls, intentAnswers, sent: requests.map(sent).join('\n') };
 }
 
 for (const permissionMode of ['auto', 'ask'])
   for (const intent of [true, undefined]) {
-    const checks = `${permissionMode} mode, ${intent ? 'both row checks' : 'the reply check'} answering yes`;
+    const options = { permissionMode, intent };
+    const checks = `${permissionMode} mode, ${intent ? 'both row checks' : 'only the reply check'} answering yes`;
+
     test(`a field change for review ends with its own card or a reply about it (${checks})`, async t => {
-      const options = { permissionMode, intent };
-      const user = text => ({ role: 'user', text });
-      const card = await reviewInCustomers(
-        t,
-        [user(fieldChange)],
-        [{ calls: [use('schema.inspect', { tableId })] }, { calls: [fieldCard] }, { text: 'All set.' }],
-        options,
-      );
+      const card = await reviewInCustomers(t, [fieldChange], [inspect, proposeFields(), allSet], options);
       assert.equal(card.text, fieldSummary);
       assert.deepEqual(card.calls, ['schema.inspect', 'tables.propose']);
+      assert.deepEqual(card.intentAnswers, [intent]);
       assert.doesNotMatch(card.sent, asksForRowCard);
 
-      const answer = 'Name is already unique in Customers, so there is nothing to change.';
-      const reply = await reviewInCustomers(
-        t,
-        [user(fieldChange)],
-        [{ calls: [use('schema.inspect', { tableId })] }, { text: answer }],
-        options,
-      );
-      assert.equal(reply.text, answer);
-      assert.deepEqual(reply.calls, ['schema.inspect']);
+      for (const text of [
+        'Name is already unique in Customers, so there is nothing to change.',
+        'Name has repeated values. Which field should be unique instead?',
+      ]) {
+        const reply = await reviewInCustomers(t, [fieldChange], [inspect, { text }], options);
+        assert.equal(reply.text, text);
+        assert.deepEqual(reply.calls, ['schema.inspect']);
+      }
 
-      const retry = await reviewInCustomers(
-        t,
-        [user(fieldChange), { role: 'assistant', text: stopped }, user('Try again.')],
-        [{ calls: [fieldCard] }, { text: 'All set.' }],
-        options,
-      );
-      assert.equal(retry.text, fieldSummary);
+      const missing = await reviewInCustomers(t, [fieldChange], [inspect, allSet, allSet, allSet], options);
+      assert.equal(missing.text, "I couldn't prepare the review card for the field change. Ask me to try again.");
+      assert.deepEqual(missing.calls, ['schema.inspect']);
+      assert.doesNotMatch(missing.sent, asksForRowCard);
 
-      const answered = await reviewInCustomers(
-        t,
+      for (const messages of [
+        [fieldChange, stopped, 'Try again.'],
         [
-          user('Make a field unique in Customers. Show me the change for review first.'),
-          { role: 'assistant', text: 'Which field should be unique?' },
-          user('Name'),
+          'Make a field unique in Customers. Show me the change for review first.',
+          'Which field should be unique?',
+          'Name',
         ],
-        [{ calls: [fieldCard] }, { text: 'All set.' }],
-        options,
-      );
-      assert.equal(answered.text, fieldSummary);
+      ]) {
+        const later = await reviewInCustomers(t, messages, [inspect, proposeFields(), allSet], options);
+        assert.equal(later.text, fieldSummary, messages.at(-1));
+      }
     });
 
-    test(`a field change together with rows still needs the row card (${checks})`, async t => {
-      const both = await reviewInCustomers(
-        t,
-        [{ role: 'user', text: 'Make Name unique in Customers, then draft three rows for me to review.' }],
-        [{ calls: [fieldCard] }, { text: 'All set.' }, { text: 'All set.' }, { text: 'All set.' }],
-        { permissionMode, intent },
-      );
-      assert.match(both.sent, asksForRowCard);
-      assert.match(both.text, /^I couldn't prepare the review card for the rows, so no rows were changed\./);
-    });
+    for (const [request, ...added] of [
+      [
+        'Update the Notes field to explain the new choices for Harbour Foods in Customers. Show me the change for review first.',
+      ],
+      ['Add a Region field to Customers and populate it with North. Show me for review first.', 'Region'],
+      ['Make Name unique in Customers, plus add Acme. Show me the changes for my review.', 'Acme'],
+      ['Make Name unique in Customers, then draft three rows for me to review.'],
+    ])
+      test(`"${request}" still needs the row card (${checks})`, async t => {
+        const cardOnly = await reviewInCustomers(t, [request], [inspect, proposeFields(...added), allSet], options);
+        assert.match(cardOnly.sent, asksForRowCard);
+        assert.match(cardOnly.text, rowsStopped);
+        assert.match(cardOnly.text, /The other card in this chat is not affected\.$/);
+
+        const reply = 'Name is already unique in Customers.';
+        const replyOnly = await reviewInCustomers(t, [request], [inspect, { text: reply }], options);
+        assert.match(replyOnly.sent, asksForRowCard);
+        assert.notEqual(replyOnly.text, reply);
+
+        const rows = rowsCall(...(request.includes('three rows') ? ['Ada', 'Grace', 'Lin'] : ['North']));
+        const both = await reviewInCustomers(t, [request], [inspect, proposeFields(...added), rows, allSet], options);
+        assert.ok(both.text.includes(summary), both.text);
+      });
   }
 
 test('drafting rows for me to review needs a row card even after Bud says it cannot make one', async t => {
-  const rows = ['Harbour Foods', 'Pine Bakery', 'Lake Tools'].map(value => ({
-    values: { [fieldId]: { kind: 'text', value } },
-  }));
-  for (const permissionMode of ['auto', 'ask']) {
-    const drafted = await reviewInCustomers(
-      t,
-      [
-        {
-          role: 'user',
-          text: 'Draft three rows for me to review in Customers: Harbour Foods, Leeds; Pine Bakery, York; Lake Tools, Hull.',
-        },
-      ],
-      [
-        { text: 'I can’t create a review card in the current mode without adding the rows.' },
-        { calls: [use('schema.inspect', { tableId })] },
-        { calls: [use('rows.create.batch', { tableId, expectedAppliedRevision: revision, rows })] },
-        { text: 'All set.' },
-      ],
-      { permissionMode },
-    );
-    assert.equal(drafted.text, summary);
-    assert.deepEqual(drafted.calls, ['schema.inspect', 'rows.create.batch']);
-    assert.match(drafted.sent, held);
-  }
+  for (const request of [
+    'Draft three rows for me to review in Customers: Harbour Foods, Leeds; Pine Bakery, York; Lake Tools, Hull.',
+    'Draft three rows for me to review for Customers: Ada, Grace, Lin.',
+  ])
+    for (const permissionMode of ['auto', 'ask'])
+      for (const intent of [true, undefined]) {
+        const drafted = await reviewInCustomers(
+          t,
+          [request],
+          [
+            { text: 'I can’t create a review card in the current mode without adding the rows.' },
+            inspect,
+            rowsCall('Ada', 'Grace', 'Lin'),
+            allSet,
+          ],
+          { permissionMode, intent },
+        );
+        assert.equal(drafted.text, summary);
+        assert.deepEqual(drafted.calls, ['schema.inspect', 'rows.create.batch']);
+        assert.match(drafted.sent, held);
+      }
 });
