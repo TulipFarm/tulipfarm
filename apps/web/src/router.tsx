@@ -1048,7 +1048,7 @@ export const workspaceModelsRoute = createRoute({
       .object({
         tab: z
           .union([
-            z.enum(['access', 'chatgpt', 'claude', 'copilot', 'keys', 'coding', 'compaction', 'images']),
+            z.enum(['access', 'chatgpt', 'claude', 'copilot', 'keys', 'coding', 'compaction', 'images', 'coach']),
             z.templateLiteral(['plan:', z.uuid()]),
           ])
           .optional()

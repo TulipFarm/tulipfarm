@@ -145,10 +145,12 @@ catalog`. `loadModelCatalog(env)` returns the served catalog and
   settings, and chats and agents already on it are refused like a model the
   workspace turned off. A flagged model cannot be the default or hold roles.
 - **Roles.** Each role is on at most one model. Without a `title` model, the
-  chat's own model titles the chat. Without a `table-search` or `recommendation`
-  model, that feature is off. `compaction`, `review`, `plan`, `heartbeat` and
-  `public-guide` use the default model; the public guide still needs an Azure
-  chat-completions route.
+  chat's own model titles the chat. Without a `table-search` model, that feature
+  is off. The `recommendation` model writes Coach's Inbox suggestions unless a
+  workspace admin chooses another in Settings → Models; without either, Coach
+  shows only suggestions that need no model. `compaction`, `review`, `plan`,
+  `heartbeat` and `public-guide` use the default model; the public guide still
+  needs an Azure chat-completions route.
 - **Context window.** `limits.maxInputTokens` is the window a chat reply fits
   in. Fit is estimated in tokens (the provider's reported prompt tokens, or a
   quarter of the request bytes). A reply never fails on its size: at the
