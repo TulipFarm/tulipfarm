@@ -12,7 +12,8 @@ import { TableRequestError } from '@/features/tables/request-state';
 import { useTableWrite } from '@/features/tables/use-table-write';
 import { formatFileSize } from '@/lib/file-viewer';
 import { apiOrigin } from '@/lib/auth';
-import { maxUploadBytes, type FilesApi, type FileSummary } from './api';
+import { maxUploadBytes, useFilesChanges, useFilesOptimism, type FilesApi, type FileSummary } from './api';
+import type { FileNotice } from './item-actions';
 import type { FinalFocus } from './sharing';
 
 export type Destination = { parentId: string | null; label: string };
@@ -32,7 +33,7 @@ export function NameDialog({
   submit: (name: string, id: string) => Promise<FileSummary>;
   done: (item: FileSummary) => void;
   refresh: () => void;
-  finalFocus?: FinalFocus;
+  finalFocus?: FinalFocus | undefined;
 }) {
   const [name, setName] = useState(mode.kind === 'rename' ? mode.item.name : '');
   const [id, setId] = useState(() => (mode.kind === 'rename' ? mode.item.id : crypto.randomUUID()));
@@ -109,6 +110,48 @@ export function NameDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function RenameDialog({
+  api,
+  item,
+  finalFocus,
+  done,
+  onClose,
+}: {
+  api: FilesApi;
+  item: FileSummary;
+  finalFocus?: FinalFocus;
+  done: (notice: FileNotice) => void;
+  onClose: () => void;
+}) {
+  const optimism = useFilesOptimism();
+  const { changed } = useFilesChanges();
+  return (
+    <NameDialog
+      mode={{ kind: 'rename', item }}
+      open
+      onOpenChange={open => {
+        if (!open) onClose();
+      }}
+      refresh={() => void changed()}
+      finalFocus={finalFocus}
+      submit={async name => {
+        const undo = await optimism([item.id], current => ({ ...current, name }));
+        try {
+          return await api.rename(item.id, name);
+        } catch (error) {
+          undo();
+          void changed();
+          throw error;
+        }
+      }}
+      done={renamed => {
+        void changed();
+        done({ kind: 'done', text: `Renamed to “${renamed.name}”.` });
+      }}
+    />
   );
 }
 

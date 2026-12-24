@@ -209,6 +209,127 @@ const directoryEntry = z.object({
   type: z.enum(['file', 'dir', 'symlink', 'submodule']),
 });
 
+const requestHeaders = (token: string) => ({
+  Authorization: `Bearer ${token}`,
+  Accept: 'application/vnd.github+json',
+  'X-GitHub-Api-Version': '2022-11-28',
+  'User-Agent': 'TulipFarm',
+});
+
+function targetLookup(operation: GitHubRead) {
+  switch (operation.kind) {
+    case 'repository.read':
+      return { ...operation, item: null };
+    case 'issue.read':
+      return {
+        ...operation,
+        item: {
+          type: 'Int!',
+          value: operation.number,
+          select: (variable: string) =>
+            `issueOrPullRequest(number: ${variable}) { ... on Issue { number repository { nameWithOwner } } ... on PullRequest { number repository { nameWithOwner } } }`,
+        },
+      };
+    case 'pull.read':
+      return {
+        ...operation,
+        item: {
+          type: 'Int!',
+          value: operation.number,
+          select: (variable: string) => `pullRequest(number: ${variable}) { number repository { nameWithOwner } }`,
+        },
+      };
+    case 'file.read':
+      return {
+        ...operation,
+        item: {
+          type: 'String!',
+          value: `${operation.ref ?? 'HEAD'}:${operation.path}`,
+          select: (variable: string) => `object(expression: ${variable}) { __typename }`,
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+const foundTarget = z.object({
+  nameWithOwner: z.string(),
+  item: z
+    .object({
+      number: z.number().optional(),
+      repository: z.object({ nameWithOwner: z.string() }).optional(),
+    })
+    .nullish(),
+});
+
+function targetConfirmed(operation: GitHubRead, value: unknown) {
+  const found = foundTarget.safeParse(value);
+  if (!found.success || !('repo' in operation)) return false;
+  const expected = `${operation.owner}/${operation.repo}`.toLowerCase();
+  const { nameWithOwner, item } = found.data;
+  if (nameWithOwner.toLowerCase() !== expected) return false;
+  if (operation.kind === 'repository.read') return true;
+  if (!item) return false;
+  if (operation.kind === 'file.read') return true;
+  return (
+    'number' in operation &&
+    item.number === operation.number &&
+    item.repository?.nameWithOwner.toLowerCase() === expected
+  );
+}
+
+const rejectedOrRateLimited = (error: unknown): error is GitHubCredentialRejected | GitHubReadError =>
+  error instanceof GitHubCredentialRejected || (error instanceof GitHubReadError && error.code === 'read-rate-limited');
+
+export async function confirmGitHubTargets(input: {
+  operations: readonly GitHubRead[];
+  credential: Pick<GitHubCredential, 'accessToken'>;
+  fetcher?: typeof fetch;
+}): Promise<GitHubRead[]> {
+  const lookups = input.operations.flatMap(operation => {
+    const lookup = targetLookup(operation);
+    return lookup ? [{ operation, lookup }] : [];
+  });
+  if (lookups.length < 2) return [];
+  const declarations: string[] = [];
+  const selections: string[] = [];
+  const variables: Record<string, string | number> = {};
+  for (const [index, { lookup }] of lookups.entries()) {
+    declarations.push(`$owner${index}: String!`, `$repo${index}: String!`);
+    variables[`owner${index}`] = lookup.owner;
+    variables[`repo${index}`] = lookup.repo;
+    let selection = 'nameWithOwner';
+    if (lookup.item) {
+      declarations.push(`$value${index}: ${lookup.item.type}`);
+      variables[`value${index}`] = lookup.item.value;
+      selection += ` item: ${lookup.item.select(`$value${index}`)}`;
+    }
+    selections.push(`target${index}: repository(owner: $owner${index}, name: $repo${index}) { ${selection} }`);
+  }
+  try {
+    const response = await observeFetch(
+      'github',
+      'request',
+      input.fetcher ?? fetch,
+    )('https://api.github.com/graphql', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+      headers: { ...requestHeaders(input.credential.accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: `query(${declarations.join(', ')}) { ${selections.join(' ')} }`, variables }),
+    });
+    await status(response);
+    const { data } = z.object({ data: z.record(z.string(), z.unknown()).nullish() }).parse(await jsonBody(response));
+    return lookups
+      .filter(({ operation }, index) => targetConfirmed(operation, data?.[`target${index}`]))
+      .map(({ operation }) => operation);
+  } catch (error) {
+    if (rejectedOrRateLimited(error)) throw error;
+    return [];
+  }
+}
+
 export async function dispatchGitHubRead(input: {
   operation: GitHubRead;
   credential: Pick<GitHubCredential, 'accessToken'>;
@@ -239,11 +360,7 @@ export async function dispatchGitHubRead(input: {
         return response;
       },
       error: () => new GitHubReadError('read-unqualified'),
-      knownError: error =>
-        error instanceof GitHubCredentialRejected ||
-        (error instanceof GitHubReadError && error.code === 'read-rate-limited')
-          ? error
-          : null,
+      knownError: error => (rejectedOrRateLimited(error) ? error : null),
       isDefiniteRejection: error => error instanceof GitHubCredentialRejected,
       authorize: async () => true,
       result: result => checkedResult(result, token),
@@ -259,12 +376,7 @@ export async function dispatchGitHubRead(input: {
     }
   }
   const signal = AbortSignal.timeout(10000);
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'TulipFarm',
-  };
+  const headers = requestHeaders(token);
   const request = (path: string, accept = headers.Accept) =>
     fetcher(`https://api.github.com${path}`, {
       method: 'GET',

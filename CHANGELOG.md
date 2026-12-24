@@ -181,6 +181,10 @@ One version identifies all apps and images of a release.
 - Creating a table no longer ends in `execution-timeout` in a workspace with
   many tables, agents and skills. Each step now checks access to all of them
   together instead of one at a time.
+- The menu on a file's own page now has **Rename**, **Move** and **Move to
+  trash** for people who can manage the file. After moving a file to Trash, you
+  return to Files with a message and **Undo**. If it can't be moved, the page
+  stays open and says why.
 - Agent runs record what every task tool returns. A task an agent created,
   changed, commented on or read was saved or found, but the run showed the step
   as failed and the agent never saw the result.
@@ -206,11 +210,21 @@ One version identifies all apps and images of a release.
   updates the check.
 - Tables made in a chat that used a project, a Google file or an MCP server's
   tool list are now applied. They were approved and then failed.
+- Chats that use GitHub search results check access to all of them in one
+  request instead of one request per result, so replies start sooner and reach
+  GitHub's rate limit less often. Anything GitHub doesn't confirm is still
+  checked individually.
+- Bud can create a skill whose instructions show an example link with a
+  placeholder address. The example no longer counts as a missing file. Links to
+  files the skill doesn't contain still stop it.
 - When the owner of a private task assigns it to someone through Bud, the table
   view or the API, that person now gets edit access and an Inbox notice. If
   someone else assigns it to a person who can't open it, the change is refused
   with a message that the owner must share the task first. Agent runs get the
   same refusal, even when the owner started them.
+- A slow GitHub check no longer holds up a chat. Opening, saving or deciding a
+  draft based on private GitHub content now checks GitHub before it locks the
+  chat, so replies and other requests in the workspace don't wait for it.
 - Bud's reply after handing a task to an agent no longer shows as hidden. It is
   hidden only when you can no longer use an app or source that the task used.
 - Local and self-hosted Postgres no longer restarts and drops every connection

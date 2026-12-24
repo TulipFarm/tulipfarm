@@ -13,6 +13,7 @@ import {
 import { failedWrite, TableRequestError } from '@/features/tables/request-state';
 import { errorMessage, roleLabels, useFilesChanges, type FilesApi, type FileSummary } from './api';
 import { FolderBrowser, useFolderPlace, type FolderDestination, type FolderPlace } from './folder-browser';
+import type { FileNotice } from './item-actions';
 import { directoryNames, useDirectory, type FinalFocus } from './sharing';
 
 export type MoveDestination = FolderDestination;
@@ -32,6 +33,18 @@ export type MoveOutcome = {
 type Names = ReturnType<typeof directoryNames>;
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+export function moveNotice(outcome: MoveOutcome, verb: 'Moved' | 'Restored' = 'Moved'): FileNotice {
+  const { moved, failed, destination } = outcome;
+  if (failed.length)
+    return {
+      kind: 'partial',
+      text: `${plural(moved.length, 'item')} ${verb.toLowerCase()} to ${destination.label}. ${plural(failed.length, 'item')} need${failed.length === 1 ? 's' : ''} attention.`,
+      failures: failed,
+    };
+  const what = moved.length === 1 ? `“${moved[0]?.name}”` : plural(moved.length, 'item');
+  return { kind: 'done', text: `${verb} ${what} to ${destination.label}.` };
+}
 
 export function MoveDialog({
   api,

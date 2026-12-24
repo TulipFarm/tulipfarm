@@ -61,7 +61,7 @@ export async function requirePersonalGitHubSource(
   actor: HumanActor,
   source: Extract<SourceDependency, { kind: 'github-personal' }>,
 ) {
-  await requirePersonalGitHubSelection(tx, actor, source);
+  await requirePersonalGitHubSelection({ ...tx, readOnly: true }, actor, source);
   if ((!source.proof && !(source.origin === 'task' && source.batchId)) || !tx.requireGitHubSource)
     throw new AccessDenied();
   await tx.requireGitHubSource(actor, source);
