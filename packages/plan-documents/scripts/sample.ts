@@ -95,8 +95,6 @@ const base = {
       key: 'mail',
       title: 'Shared mailbox can send bulk email',
       status: 'blocked',
-      reason: 'The mailbox is limited to 100 messages a day.',
-      resolution: 'Send in two batches, a day apart.',
     },
     { key: 'photos', title: 'Spring photography is ready', status: 'unknown' },
   ],

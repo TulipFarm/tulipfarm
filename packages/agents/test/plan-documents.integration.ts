@@ -101,6 +101,15 @@ test(
     assert.deepEqual([draft.revision, draft.generation], [1, 0]);
     assert.equal(draft.job.model.approval, null);
     assert.deepEqual(draft.job.model.changes, [], 'a plan never approved lists no changes');
+    assert.deepEqual(
+      draft.job.model.prerequisites.map(({ key, title, status }) => ({ key, title, status })),
+      [{ key: 'slack', title: 'Slack access', status: 'unknown' }],
+    );
+    assert.doesNotMatch(
+      JSON.stringify(draft.job),
+      /Resolve the channel first/,
+      'the saved document leaves out the reason a check is unresolved',
+    );
 
     const approve = (revision, expectedVersion) =>
       plans.control(w.id, w.userId, created.id, {
