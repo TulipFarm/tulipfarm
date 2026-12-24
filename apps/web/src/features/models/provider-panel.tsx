@@ -5,24 +5,40 @@ import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { AddIcon } from '@tulipfarm/icons';
 import { useChatGptPlan } from './chatgpt-plan';
 import { useTokenPlan } from './token-plan';
+import { usePlanFee } from './use-model-catalog';
 import { PlanAccounts, maxPlanAccounts, type PlanConnector } from './plan-accounts';
 
 type SubscriptionPanelProvider = 'chatgpt' | 'claude' | 'copilot';
 
-export const providerDetails: Record<SubscriptionPanelProvider, { name: string; description: string }> = {
+export const providerDetails: Record<SubscriptionPanelProvider, { name: string; use: string }> = {
   chatgpt: {
     name: 'ChatGPT',
-    description: 'Use your ChatGPT plan for chat models and Codex coding, instead of workspace credits.',
+    use: 'Use your ChatGPT plan for chat models and Codex coding',
   },
   claude: {
     name: 'Claude',
-    description: 'Use your Claude Pro or Max plan for chat models and Claude Code, instead of workspace credits.',
+    use: 'Use your Claude Pro or Max plan for chat models and Claude Code',
   },
   copilot: {
     name: 'GitHub Copilot',
-    description: 'Use your GitHub Copilot plan for chat models and coding, instead of workspace credits.',
+    use: 'Use your GitHub Copilot plan for chat models and coding',
   },
 };
+
+export function ProviderDescription({
+  workspaceId,
+  provider,
+}: {
+  workspaceId: string;
+  provider: SubscriptionPanelProvider;
+}) {
+  const planFee = usePlanFee(workspaceId);
+  const { use } = providerDetails[provider];
+  if (planFee === undefined) return `${use}.`;
+  return planFee
+    ? `${use}. Each chat reply also costs a small fee in workspace credits.`
+    : `${use}, instead of workspace credits.`;
+}
 
 export function PanelSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -138,7 +154,9 @@ function ConnectorPanel({
         <header>
           <div className="min-w-0 space-y-1">
             <h2 className="text-base font-semibold text-foreground">{details.name}</h2>
-            <p className="max-w-prose text-sm text-muted-foreground">{details.description}</p>
+            <p className="max-w-prose text-sm text-muted-foreground">
+              <ProviderDescription workspaceId={workspaceId} provider={provider as SubscriptionPanelProvider} />
+            </p>
           </div>
         </header>
       )}

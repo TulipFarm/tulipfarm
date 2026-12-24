@@ -34,7 +34,7 @@ Call `workflows.list` when the inventory is absent, needed trigger or step summa
 The full shapes are in two references. Read them with `skills.read` and `resource` before you draft:
 
 - `references/table-triggers.md`: record triggers (run relative to a row's date) and row triggers (run when a row is created, updated, or deleted). Read it whenever the trigger involves a table.
-- `references/steps.md`: every step kind, values, conditions, and table steps. Read it for every draft that has more than a simple `human`, `delay`, or `transform` step.
+- `references/steps.md`: every step kind, values, conditions, and table steps. Read it for every draft that has more than a simple `delay` or `transform` step, including every `human` step.
 
 ## 4. Build the definition
 

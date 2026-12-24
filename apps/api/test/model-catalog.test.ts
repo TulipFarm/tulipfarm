@@ -5,6 +5,7 @@ import { registerModelCatalog } from '../src/model-catalog.ts';
 import { modelCatalogSchema } from '../../../packages/config/src/model-catalog.ts';
 import { loadModelCatalog } from '../../../packages/config/src/model-catalog-loader.ts';
 import { modelBundleSchema, resolveModelBundle, servedModelBundle } from '../../../packages/config/src/model-bundle.ts';
+import { registerExtension, resetExtensions } from '@tulipfarm/extensions';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 Object.assign(process.env, {
@@ -167,6 +168,21 @@ test('catalog requires authentication and current membership before projecting a
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().families[0].available, true);
   assert.equal(state.projected, true);
+});
+
+test('catalog says plan replies carry a credit fee only when the deployment sets one', async t => {
+  const { request } = fixture(t);
+  assert.equal('planFee' in (await request()).json(), false);
+  t.after(resetExtensions);
+  await registerExtension(
+    {
+      name: 'test-plan-fee',
+      register: slots =>
+        slots.creditPricing({ unitsPerPicoUsd: 150n, planUnitsPerPicoUsd: 15n, round: units => units }),
+    },
+    { app: 'api', env: {} },
+  );
+  assert.equal((await request()).json().planFee, true);
 });
 
 test('catalog prices and families are visible but disabled without trusted eligibility', async t => {

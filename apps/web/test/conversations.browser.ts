@@ -328,9 +328,9 @@ try {
     writesBeforeSend + 1,
     'A saved message with a lost response is confirmed without resending',
   );
-  assert.equal(sent.body.model, 'claude-sonnet');
+  assert.equal(sent.body.model, 'kimi', 'The last model picked is kept after a reload');
   assert.equal(messages.get(chatId).length, 1);
-  await modelPicker(page, 'Claude Sonnet 5').click();
+  await modelPicker(page, 'Kimi K2.6').click();
   assert.equal(await modelOption(page, 'Gemini 3.1 Pro').count(), 0);
   await modelOption(page, 'Claude Haiku 4.5').click();
   await page.getByLabel('Message', { exact: true }).fill('Second');

@@ -9,7 +9,6 @@ import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { magicLink } from 'better-auth/plugins';
 import type { Pool } from 'pg';
-import { loadModelCatalog, modelFamilyIdSchema } from '@tulipfarm/config';
 import { emitHook, referralProgram } from '@tulipfarm/extensions';
 import { identifyUser, trackEvent } from '@tulipfarm/observability';
 import { createTurnstileVerifier, turnstileConfig } from './turnstile.ts';
@@ -297,17 +296,6 @@ export function createAuth(
             fieldName: 'referral_code',
           },
         }) as object),
-        lastModelFamilyId: {
-          type: 'string',
-          required: false,
-          fieldName: 'last_model_family_id',
-          validator: {
-            input: modelFamilyIdSchema.refine(id => {
-              const model = loadModelCatalog().model(id);
-              return !!model?.selectable && !model.paused;
-            }),
-          },
-        },
       },
     },
     session: {
