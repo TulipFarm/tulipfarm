@@ -201,7 +201,11 @@ export function registerStorageComposition(
     },
     services.knowledge,
   );
-  registerSystemPackages(app, { auth: dependencies.auth, service: services.systemPackages });
+  registerSystemPackages(app, {
+    auth: dependencies.auth,
+    service: services.systemPackages,
+    run: services.runInstallation,
+  });
   const mcp = workspaceMcpApi(app, runtime, confirmation.resolveConfirmationCredential, temporal, dependencies.pool);
   registerWorkspaceMcp(app, dependencies.auth, mcp, wakeTaskAction);
   registerSecrets(app, dependencies.auth, secretsServices(runtime), wakeTask, replies.sent);

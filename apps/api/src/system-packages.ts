@@ -16,15 +16,22 @@ import { authConfig } from './auth.ts';
 import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
+import type { InstallationRunner } from './system-package-runner.ts';
 
 export function registerSystemPackages(
   app: FastifyInstance,
   dependencies: {
     auth: Parameters<typeof authenticateRoutes>[1];
     service: ReturnType<typeof createSystemPackages>;
+    run: InstallationRunner;
   },
 ) {
-  const { service } = dependencies;
+  const { service, run } = dependencies;
+  const continuing = async (user: string, change: ReturnType<typeof service.read>) => {
+    const installation = await change;
+    run({ workspaceId: installation.workspaceId, user, id: installation.id });
+    return installation;
+  };
   app.register(async routes => {
     const validation = routeValidation({
       missing: 'Missing package validator',
@@ -76,7 +83,11 @@ export function registerSystemPackages(
         bodyLimit: 64 * 1024 * 1024,
         schema: schema('importSystemPackageV1', workspace, systemPackageInstallationSchema, importSystemPackageSchema),
       },
-      request => service.create(workspace.parse(request.params).workspaceId, user(request), request.body),
+      request =>
+        continuing(
+          user(request),
+          service.create(workspace.parse(request.params).workspaceId, user(request), request.body),
+        ),
     );
     const query = z.strictObject({ after: z.uuid().optional(), chatId: z.uuid().optional() });
     routes.get(
@@ -117,7 +128,7 @@ export function registerSystemPackages(
       },
       request => {
         const p = installation.parse(request.params);
-        return service.resume(p.workspaceId, user(request), p.installationId, request.body);
+        return continuing(user(request), service.resume(p.workspaceId, user(request), p.installationId, request.body));
       },
     );
     routes.post(
@@ -133,7 +144,7 @@ export function registerSystemPackages(
       },
       request => {
         const p = installation.parse(request.params);
-        return service.approve(p.workspaceId, user(request), p.installationId, request.body);
+        return continuing(user(request), service.approve(p.workspaceId, user(request), p.installationId, request.body));
       },
     );
     routes.post(
@@ -149,7 +160,7 @@ export function registerSystemPackages(
       },
       request => {
         const p = installation.parse(request.params);
-        return service.review(p.workspaceId, user(request), p.installationId, request.body);
+        return continuing(user(request), service.review(p.workspaceId, user(request), p.installationId, request.body));
       },
     );
   });
