@@ -653,12 +653,16 @@ export async function inferWithTools(
     const saved = z.object({ result: z.unknown() }).safeParse(output);
     if (prior.success) trackSavingTable(prior.data.tool, saved.success ? saved.data.result : output);
   }
+  const tableOutcomes = new Map<string, string>();
   const settledTables = async () => {
     if (!savingTables.size || !tools?.reviewCards) return [];
     const settled = (await tools.reviewCards([...savingTables.values()])).filter(state =>
       ['completed', 'failed', 'cancelled', 'expired'].includes(state.status),
     );
-    for (const state of settled) savingTables.delete(state.reference.id);
+    for (const state of settled) {
+      savingTables.delete(state.reference.id);
+      tableOutcomes.set(state.reference.id, state.partlyFinished ? 'partial' : state.status);
+    }
     return settled;
   };
   const visibilityNote = (states: readonly ReviewCardState[]) =>
@@ -798,8 +802,7 @@ export async function inferWithTools(
       return completeReply('The request was submitted. The agent card shows the latest status.', true);
     }
     const settled = reviewReply || layout ? [] : await settledTables();
-    const update =
-      settled.length && !savingTables.size ? tableChangeUpdate(settled.map(state => state.status)) : undefined;
+    const update = settled.length && !savingTables.size ? tableChangeUpdate([...tableOutcomes.values()]) : undefined;
     return completeReply(
       reviewReply ?? (update ? `${text}\n\n${update}` : text),
       checked || Boolean(reviewReply),

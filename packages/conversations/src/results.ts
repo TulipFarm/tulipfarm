@@ -22,6 +22,7 @@ export type ReviewCardState = {
   status: string;
   summary?: string;
   createsTable?: true;
+  partlyFinished?: true;
 };
 
 export function reviewCardReference(tool: string, value: unknown): ReviewCardReference | undefined {
@@ -54,8 +55,8 @@ export function conversationResult(value: string | ConversationResult): Conversa
 export const tableChangeUpdatePrefix = 'Update: the table change';
 
 export function tableChangeUpdate(statuses: readonly string[]) {
-  if (statuses.includes('retrying'))
-    return `${tableChangeUpdatePrefix} did not finish on this attempt and will be tried again. Check its card for the latest status.`;
+  if (statuses.includes('interrupted'))
+    return `${tableChangeUpdatePrefix} has not finished yet. Check its card for its current state.`;
   if (statuses.every(status => status === 'completed')) return `${tableChangeUpdatePrefix} has now finished.`;
   if (statuses.some(status => status === 'completed' || status === 'partial'))
     return `${tableChangeUpdatePrefix} only partly finished. Check its card for details.`;

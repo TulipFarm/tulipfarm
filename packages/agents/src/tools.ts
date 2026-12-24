@@ -2899,6 +2899,8 @@ export function createChatTools(
                 reference,
                 status: review.status === 'pending' ? review.freshness : review.status,
                 ...(created && { createsTable: true as const }),
+                ...(review.status !== 'completed' &&
+                  review.plans.some(plan => plan.receipt?.status === 'completed') && { partlyFinished: true as const }),
               });
               continue;
             }

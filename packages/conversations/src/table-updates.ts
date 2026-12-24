@@ -27,19 +27,27 @@ async function appendText(tx: RuntimeTransaction, reply: Reply, text: string, la
 export async function appendCreatedLinks(tx: RuntimeTransaction, reply: Reply) {
   const links = (
     await tx.client.query<{ action: string; url: string; name: string | null }>(
-      `SELECT action,result->>'url' AS url,
+      `SELECT action,target.url,
         CASE action
-          WHEN 'create-table' THEN (SELECT display_name FROM ${table(tx, 'tf_table_catalog')} WHERE id::text=a.result->>'tableId')
+          WHEN 'create-table' THEN (SELECT display_name FROM ${table(tx, 'tf_table_catalog')} WHERE id::text=target.table_id)
           WHEN 'create-skill' THEN result->>'skillName'
           ELSE (SELECT proposal#>>'{input,definition,name}' FROM ${table(tx, 'tf_chat_authoring_drafts')} WHERE id=a.call_id)
         END AS name
-      FROM ${table(tx, 'tf_action_review_receipts')} a WHERE conversation_id=$1 AND turn_id=$2 AND result ? 'url'
+      FROM ${table(tx, 'tf_action_review_receipts')} a
+      CROSS JOIN LATERAL (
+        SELECT NULL AS table_id,a.result->>'url' AS url,0::bigint AS position WHERE a.action<>'create-table'
+        UNION ALL
+        SELECT item.id,replace(a.result->>'url',a.result->>'tableId',item.id),item.position
+        FROM jsonb_array_elements_text(COALESCE(a.result->'tableIds',jsonb_build_array(a.result->>'tableId')))
+          WITH ORDINALITY item(id,position) WHERE a.action='create-table'
+      ) target
+      WHERE conversation_id=$1 AND turn_id=$2 AND result ? 'url'
       AND (action<>'create-table' OR EXISTS (
         SELECT 1 FROM ${table(tx, 'tf_table_proposal_receipts')} published WHERE published.proposal_id=a.call_id
-        AND published.table_id::text=a.result->>'tableId' AND published.receipt->>'status'='completed'))
+        AND published.table_id::text=target.table_id AND published.receipt->>'status'='completed'))
       AND NOT EXISTS (
-        SELECT 1 FROM ${table(tx, 'tf_conversation_parts')} part WHERE part.message_id=$3 AND strpos(part.text,a.result->>'url')>0)
-      AND action IN ('create-table','create-agent','create-skill','create-workflow') ORDER BY created_at`,
+        SELECT 1 FROM ${table(tx, 'tf_conversation_parts')} part WHERE part.message_id=$3 AND strpos(part.text,target.url)>0)
+      AND action IN ('create-table','create-agent','create-skill','create-workflow') ORDER BY created_at,target.position`,
       [reply.conversationId, reply.turnId, reply.messageId],
     )
   ).rows;
@@ -54,7 +62,7 @@ export async function appendTableOutcome(
   tx: RuntimeTransaction,
   reply: Reply,
   { unseenOnly = false, interruptedId = null }: { unseenOnly?: boolean; interruptedId?: string | null } = {},
-): Promise<'running' | 'retrying' | 'settled'> {
+): Promise<'running' | 'interrupted' | 'settled'> {
   if (tx.commonVersion < 113) return 'running';
   const name = (value: string) => table(tx, value);
   const changes = (
@@ -62,13 +70,14 @@ export async function appendTableOutcome(
       `SELECT CASE
           WHEN r.completed=jsonb_array_length(p.manifest->'plans') THEN 'completed'
           WHEN EXISTS (SELECT 1 FROM ${name('tf_table_proposal_decisions')} WHERE proposal_id=p.id AND decision='reject')
-            OR control.operation='cancel' OR p.expires_at<=clock_timestamp() THEN 'cancelled'
+            OR control.operation='cancel' OR p.expires_at<=clock_timestamp()
+            THEN CASE WHEN r.completed>0 THEN 'partial' ELSE 'cancelled' END
           WHEN EXISTS (SELECT 1 FROM ${name('tf_table_executions')} e WHERE e.proposal_id=p.id AND e.phase='blocked'
             AND NOT (control.operation IS NOT DISTINCT FROM 'resume' AND control.sequence>e.resumed_sequence))
             THEN CASE WHEN r.completed>0 THEN 'partial' ELSE 'failed' END
           WHEN ${tablePolicyState(name, tx.commonVersion)}='stopped'
             THEN CASE WHEN r.completed>0 THEN 'partial' ELSE 'cancelled' END
-          WHEN p.id=$3::uuid THEN 'retrying'
+          WHEN p.id=$3::uuid THEN 'interrupted'
           ELSE 'running' END AS status,
         COALESCE(r.settled_at>(SELECT created_at FROM ${name('tf_conversation_results')} WHERE turn_id=p.turn_id)
           -interval '${replyKnowledgeGrace}',true) AS unseen
@@ -84,10 +93,10 @@ export async function appendTableOutcome(
     )
   ).rows;
   if (!changes.length || changes.some(change => change.status === 'running')) return 'running';
-  const retrying = changes.some(change => change.status === 'retrying');
-  if (!unseenOnly || retrying || changes.some(change => change.unseen))
+  const interrupted = changes.some(change => change.status === 'interrupted');
+  if (!unseenOnly || interrupted || changes.some(change => change.unseen))
     await appendText(tx, reply, tableChangeUpdate(changes.map(change => change.status)), tableChangeUpdatePrefix);
-  return retrying ? 'retrying' : 'settled';
+  return interrupted ? 'interrupted' : 'settled';
 }
 
 export function createTableReplyUpdates(runtime: ConversationRuntime) {

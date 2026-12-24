@@ -21,7 +21,7 @@ test('a table change that runs out of attempts still updates its reply', { timeo
     await connection.close();
   });
   const client = new Client({ connection: clientConnection });
-  const run = async (path, { failing = false, updateFails = false } = {}) => {
+  const run = async (path, { failing = false, updateFailures = 0 } = {}) => {
     const queue = randomUUID();
     const calls = [];
     let published = 0;
@@ -39,7 +39,7 @@ test('a table change that runs out of attempts still updates its reply', { timeo
         },
         recordTableProposalCompleted: async (_workspaceId, _proposalId, ...rest) => {
           calls.push(rest);
-          if (updateFails) throw new Error('the reply cannot be updated');
+          if (calls.length <= updateFailures) throw new Error('the reply cannot be updated');
         },
       },
     });
@@ -62,14 +62,25 @@ test('a table change that runs out of attempts still updates its reply', { timeo
   assert.equal(exhausted.error?.cause?.cause?.message, 'publication is unavailable');
   await Worker.runReplayHistory({ workflowsPath }, exhausted.history);
 
-  const unreachable = await run(workflowsPath, { failing: true, updateFails: true });
+  const unreachable = await run(workflowsPath, { failing: true, updateFailures: Infinity });
   assert.equal(unreachable.error?.cause?.cause?.message, 'publication is unavailable', 'the first failure is kept');
+
+  assert.equal(unreachable.calls.length, 5, 'the change is released for its next attempt');
+
+  const delayed = await run(workflowsPath, { updateFailures: 8 });
+  assert.equal(delayed.error, undefined);
+  assert.equal(delayed.calls.length, 9, 'a finished change keeps trying to update its reply');
+  const [window] = delayed.history.events
+    .map(event => event.activityTaskScheduledEventAttributes)
+    .filter(scheduled => scheduled?.activityType?.name === 'recordTableProposalCompleted')
+    .map(scheduled => Number(scheduled.scheduleToCloseTimeout?.seconds));
+  assert.equal(window, 24 * 60 * 60);
 
   const finished = await run(workflowsPath);
   assert.equal(finished.error, undefined);
   assert.deepEqual(finished.calls, [[]]);
 
-  for (const options of [{}, { failing: true }]) {
+  for (const options of [{}, { failing: true }, { updateFailures: 2 }, { updateFailures: Infinity }]) {
     const { history } = await run(legacyPath, options);
     for (let end = 1; end <= history.events.length; end++)
       if (end === history.events.length || history.events[end - 1].workflowTaskStartedEventAttributes)

@@ -5,18 +5,26 @@ function tableProposalWaitMs(waits: number) {
   return Math.min(250 * 2 ** Math.max(0, waits - 1), 60_000);
 }
 
+type CompletionActivities = {
+  recordTableProposalCompleted: (workspaceId: string, proposalId: string, interrupted?: boolean) => Promise<void>;
+};
+
 export async function executeTableProposal(
   workspaceId: string,
   proposalId: string,
   storageQueue: string,
   waits = 0,
 ): Promise<void> {
-  const { publishTableProposal, recordTableProposalCompleted } = proxyActivities<{
-    publishTableProposal: ReturnType<typeof createTablePublication>;
-    recordTableProposalCompleted: (workspaceId: string, proposalId: string, interrupted?: boolean) => Promise<void>;
-  }>({
+  const { publishTableProposal, recordTableProposalCompleted: recordInterruption } = proxyActivities<
+    { publishTableProposal: ReturnType<typeof createTablePublication> } & CompletionActivities
+  >({
     startToCloseTimeout: '60 minutes',
     retry: { initialInterval: '1 second', maximumInterval: '30 seconds', maximumAttempts: 5 },
+  });
+  const { recordTableProposalCompleted } = proxyActivities<CompletionActivities>({
+    startToCloseTimeout: '5 minutes',
+    scheduleToCloseTimeout: '24 hours',
+    retry: { initialInterval: '1 second', maximumInterval: '1 minute' },
   });
   const { advanceTableProposal } = proxyActivities<{ advanceTableProposal: ReturnType<typeof createTableExecution> }>({
     taskQueue: storageQueue,
@@ -30,7 +38,7 @@ export async function executeTableProposal(
       if (status === 'publish') await publishTableProposal(workspaceId, proposalId);
     } catch (error) {
       if (patched('table-proposal-interrupted-update-v1'))
-        await recordTableProposalCompleted(workspaceId, proposalId, true).catch(() => undefined);
+        await recordInterruption(workspaceId, proposalId, true).catch(() => undefined);
       throw error;
     }
     if (status === 'completed' || status === 'blocked') {

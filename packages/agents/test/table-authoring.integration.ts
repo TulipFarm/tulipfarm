@@ -331,8 +331,7 @@ test('a finished reply reports how its table change ended', async t => {
   const finished = 'Update: the table change has now finished.';
   const failed = 'Update: the table change failed. Check its card for details.';
   const partly = 'Update: the table change only partly finished. Check its card for details.';
-  const retrying =
-    'Update: the table change did not finish on this attempt and will be tried again. Check its card for the latest status.';
+  const unfinished = 'Update: the table change has not finished yet. Check its card for its current state.';
   const notices = async conversationId => {
     await delay(20);
     return (await readConversationStreamAfter(conversationStreamKey(w.id, conversationId), '0')).length;
@@ -378,6 +377,7 @@ test('a finished reply reports how its table change ended', async t => {
           id: result.id,
           digest: result.digest,
           link: `[Open ${group[0]}](/test/tables/${targets[0].id})`,
+          links: targets.map((target, index) => `[Open ${group[index]}](/test/tables/${target.id})`),
         });
       }
       return { text: stale, sources: [], ...(await during(saved, conversationId)) };
@@ -473,28 +473,69 @@ test('a finished reply reports how its table change ended', async t => {
   const interrupted = await ask(admin, ['Doors']);
   await settle(w.id, interrupted.saved[0].id, true);
   await settle(w.id, interrupted.saved[0].id, true);
-  assert.deepEqual(await interrupted.parts(), [stale, retrying]);
+  assert.deepEqual(await interrupted.parts(), [stale, unfinished]);
   assert.equal(await apply(interrupted.saved[0].id), 'completed');
   await settle(w.id, interrupted.saved[0].id);
-  assert.deepEqual(await interrupted.parts(), [stale, retrying, finished, interrupted.saved[0].link]);
+  assert.deepEqual(await interrupted.parts(), [stale, unfinished, finished, interrupted.saved[0].link]);
 
-  const split = await ask(member, ['Leads', 'Deals'], undefined, 'saving', true);
-  const receipts = async () =>
+  const expire = id =>
+    f.db.platform.query(
+      `UPDATE ${f.table('tf_table_proposals')} SET expires_at=created_at+interval '1 millisecond' WHERE id=$1`,
+      [id],
+    );
+  const lapsed = await ask(admin, ['Vans']);
+  await settle(w.id, lapsed.saved[0].id, true);
+  await expire(lapsed.saved[0].id);
+  assert.deepEqual(await lapsed.parts(), [stale, unfinished], 'the wording stays true after the change expires');
+
+  const whole = await ask(admin, ['Boats', 'Docks'], undefined, 'saving', true);
+  assert.equal(await apply(whole.saved[0].id), 'completed');
+  await settle(w.id, whole.saved[0].id);
+  assert.deepEqual(await whole.parts(), [stale, finished, ...whole.saved[0].links]);
+
+  const receipts = async id =>
     (
       await f.db.platform.query(
-        `SELECT 1 FROM ${f.table('tf_table_proposal_receipts')} WHERE proposal_id=$1 AND receipt->>'status'='completed'`,
-        [split.saved[0].id],
+        `SELECT table_id FROM ${f.table('tf_table_proposal_receipts')} WHERE proposal_id=$1 AND receipt->>'status'='completed'`,
+        [id],
       )
-    ).rowCount;
-  for (let i = 0; i < 20 && !(await receipts()); i++)
-    if ((await advance(w.id, split.saved[0].id)) === 'publish') await publish(w.id, split.saved[0].id);
-  assert.equal(await receipts(), 1);
+    ).rows.map(row => row.table_id);
+  const half = async (who, labels) => {
+    const chat = await ask(who, labels, undefined, 'saving', true);
+    const [{ id, links }] = chat.saved;
+    for (let i = 0; i < 20 && !(await receipts(id)).length; i++)
+      if ((await advance(w.id, id)) === 'publish') await publish(w.id, id);
+    const done = await receipts(id);
+    assert.equal(done.length, 1);
+    return { ...chat, done: links.filter(link => link.includes(done[0])) };
+  };
+  for (const [labels, end] of [
+    [
+      ['Farms', 'Fields'],
+      ({ id, digest }) =>
+        f.db.platform.query(
+          `INSERT INTO ${f.table('tf_table_proposal_controls')}(proposal_id,sequence,digest,membership_id,command_id,operation)
+            VALUES($1,0,$2,$3,$4,'cancel')`,
+          [id, digest, admin.membershipId, randomUUID()],
+        ),
+    ],
+    [['Crops', 'Seeds'], ({ id }) => expire(id)],
+  ]) {
+    const chat = await half(admin, labels);
+    await end(chat.saved[0]);
+    await settle(w.id, chat.saved[0].id);
+    assert.deepEqual(await chat.parts(), [stale, partly, ...chat.done], 'the finished table is linked');
+    const [card] = await tools.reviewCards(w.id, admin, chat.conversationId, [{ kind: 'table', id: chat.saved[0].id }]);
+    assert.equal(card.partlyFinished, true);
+  }
+
+  const split = await half(member, ['Leads', 'Deals']);
   await settle(w.id, split.saved[0].id);
   assert.deepEqual(await split.parts(), [stale], 'the second table is still being created');
   await leave();
   assert.equal(await apply(split.saved[0].id), 'blocked');
   await settle(w.id, split.saved[0].id);
-  assert.equal((await split.parts())[1], partly);
+  assert.deepEqual(await split.parts(), [stale, partly, ...split.done]);
   await join();
 
   const mixed = await ask(member, ['Chairs', 'Tables two']);
@@ -518,7 +559,7 @@ test('a finished reply reports how its table change ended', async t => {
   await settle(w.id, refused.saved[0].id, true);
   assert.equal(await apply(refused.saved[0].id), 'blocked');
   await settle(w.id, refused.saved[0].id);
-  assert.deepEqual(await refused.parts(), [stale, failed, retrying, failed], 'the last line is the current outcome');
+  assert.deepEqual(await refused.parts(), [stale, failed, unfinished, failed], 'the last line is the current outcome');
 
   const settings = createActionReviewService({ runtime });
   await settings.save(w.id, w.userId, {
