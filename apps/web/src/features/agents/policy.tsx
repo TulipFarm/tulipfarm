@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@tulipfarm/sprout/input';
 import { useTableWrite } from '@/features/tables/use-table-write';
 import { UnsavedChanges, WriteFeedback } from '@/features/tables/feedback';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useAgentPolicy } from './queries';
 import { AgentRead } from './feedback';
 import type { agentApi, AgentContext } from './api';
@@ -26,7 +27,8 @@ import { taskLimitFields } from '../tasks/limits';
 type Api = ReturnType<typeof agentApi>;
 type Operation =
   | { kind: 'policy'; input: Parameters<Api['updatePolicy']>[1] }
-  | { kind: 'execution' | 'enrollment' | 'slackSender'; input: Parameters<Api['configure']>[1] }
+  | { kind: 'execution'; input: Parameters<Api['configure']>[1]; activateRevision: string | null }
+  | { kind: 'enrollment' | 'slackSender'; input: Parameters<Api['configure']>[1] }
   | { kind: 'data'; input: Parameters<Api['updateDataScope']>[1] };
 type Section = Operation['kind'];
 
@@ -40,6 +42,7 @@ export function AgentPolicy({
   workspaceId,
   slug,
   teams,
+  inactiveRevision,
   concealed,
   refresh,
   children,
@@ -49,6 +52,7 @@ export function AgentPolicy({
   workspaceId: string;
   slug: string;
   teams: AgentContext['teams'];
+  inactiveRevision: string | null;
   concealed: boolean;
   refresh: () => Promise<void>;
   children: (parts: PolicyParts) => ReactNode;
@@ -70,6 +74,7 @@ export function AgentPolicy({
       slug={slug}
       policy={snapshot}
       teams={teams}
+      inactiveRevision={inactiveRevision}
       status={status}
       concealed={concealed || read.state.kind !== 'ready'}
       refreshing={read.state.kind === 'ready' && read.state.refreshing}
@@ -90,6 +95,7 @@ function PolicyForm({
   slug,
   policy,
   teams,
+  inactiveRevision,
   status,
   refresh,
   concealed,
@@ -102,6 +108,7 @@ function PolicyForm({
   slug: string;
   policy: Policy;
   teams: AgentContext['teams'];
+  inactiveRevision: string | null;
   status: ReactNode;
   refresh: () => Promise<void>;
   concealed: boolean;
@@ -124,6 +131,11 @@ function PolicyForm({
   const [slackSender, setSlackSender] = useState(policy.slackSender);
   const [review, setReview] = useState<{ policy: Policy; reloaded: boolean } | null>(null);
   const [submitted, setSubmitted] = useState<Section | null>(null);
+  const { auto } = useAutoReview(workspaceId);
+  const activation = useTableWrite(
+    (input: Parameters<Api['activate']>[1]) => api.activate(id, input),
+    () => void refresh(),
+  );
   const write = useTableWrite(
     async (operation: Operation) => {
       setSubmitted(operation.kind);
@@ -158,6 +170,12 @@ function PolicyForm({
         if (operation.kind === 'execution') {
           setTaskLimits(operation.input.taskLimits);
           setEnabled(operation.input.enabled);
+          if (operation.activateRevision)
+            void activation.submit({
+              requestId: crypto.randomUUID(),
+              revision: operation.activateRevision,
+              scope: operation.input.limits,
+            });
         }
         if (operation.kind === 'slackSender' && operation.input.slackSender) {
           setSlackSender(operation.input.slackSender);
@@ -166,6 +184,7 @@ function PolicyForm({
       setReview(null);
     },
   );
+  const activatesOnSave = auto && enabled && inactiveRevision !== null;
   const dirty = {
     ownership:
       owner !== base.owningTeamId ||
@@ -449,6 +468,7 @@ function PolicyForm({
                   resource: '',
                   tablePermissions: [],
                 }),
+                activateRevision: activatesOnSave ? inactiveRevision : null,
               })
             }
           >
@@ -456,7 +476,11 @@ function PolicyForm({
               <CheckboxField
                 id="agent-enable-execution"
                 label="Enable execution"
-                helper="Applies to every task and workflow run for this agent."
+                helper={
+                  activatesOnSave
+                    ? 'Applies to every task and workflow run for this agent. Saving also activates the saved instructions.'
+                    : 'Applies to every task and workflow run for this agent.'
+                }
                 checked={enabled}
                 onCheckedChange={setEnabled}
               />
@@ -493,6 +517,16 @@ function PolicyForm({
                 submit={save('execution', 'Save execution settings', 'Saving execution settings…')}
               >
                 {feedback('execution')}
+                <WriteFeedback
+                  state={activation.state}
+                  checkStatus={() => void refresh()}
+                  retry={input => void activation.submit(input)}
+                />
+                {activation.state.kind === 'accepted' && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Saved instructions are activated.
+                  </p>
+                )}
               </FormFooter>
             </div>
           </Form>

@@ -29,7 +29,7 @@ export function renameLegacyToolCall(value: unknown) {
 }
 export const toolActivityLabels = {
   'bud.preference.ask': 'Asking about your preferences',
-  'bud.preference.propose': 'Preparing a preference for review',
+  'bud.preference.propose': 'Suggesting a preference',
   'present.choice': 'Asking you to choose',
   'secrets.request': 'Asking you for a secret',
   'secrets.list': 'Checking secrets in this chat',
