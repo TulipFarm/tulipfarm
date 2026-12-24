@@ -111,3 +111,124 @@ export const asksForPreview = (text: string) =>
 export const asksToHoldSend = (text: string) => waitsForPerson(text) || holdSend.test(instructions(text));
 
 export const asksToKeepInactive = (text: string) => inactive.test(instructions(text));
+
+const wordEdge = String.raw`(?<![\p{L}\p{N}_])`;
+const nameLead = String.raw`(?:(?:the|my|our|this)\s+)?["'“‘]?`;
+const nameEnd = String.raw`["'”’]?(?:\s+agent)?(?![\p{L}\p{N}_])`;
+const thisAgent = 'this agent';
+const otherAgent = '\uE000';
+
+export function withAgentNames(text: string, names: readonly string[], others: readonly string[] = []) {
+  const own = new Set(names.map(name => name.trim().toLowerCase()).filter(Boolean));
+  const known = [...new Set([...own, ...others.map(name => name.trim().toLowerCase()).filter(Boolean)])].sort(
+    (left, right) => right.length - left.length,
+  );
+  if (!known.length) return text;
+  const pattern = known.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('|');
+  return text.replace(new RegExp(`${wordEdge}${nameLead}(${pattern})${nameEnd}`, 'giu'), (_match, name: string) =>
+    own.has(name.toLowerCase().replace(/\s+/g, ' ')) ? thisAgent : otherAgent,
+  );
+}
+
+const activationTarget = String.raw`(?:both\s+)?(?:(?:it|this|(?:this|the)\s+agent|${otherAgent})(?:\s*(?:,\s*(?:and\s+)?|and\s+|&\s*))?)+?`;
+const activationRequest = new RegExp(
+  String.raw`^(.*?)\b(?:(?:activate|enable|(?:turn|switch)\s+on)\s+(${activationTarget})|(?:turn|switch)\s+(${activationTarget})\s+on|make\s+(${activationTarget})\s+active)(?:\s*,?\s*(?:please|now|right\s+away|for\s+me|too|as\s+well|thanks|thank\s+you))*\s*$`,
+  'i',
+);
+const politeLead =
+  /^(?:(?:yes|yeah|yep|ok(?:ay)?|sure|great|perfect|good|looks\s+good|lgtm|thanks|hi|hey|bud|now|please|just|also|and|then|so|go\s+ahead\s+and|you\s+can|(?:can|could|would|will)\s+you|let['’]?s|I(?:['’]d\s+like|\s+want|\s+need)\s+you\s+to)[\s,]*)*$/i;
+const conditionWords = String.raw`(?:if|when(?:ever)?|once|after|before|unless|until|till|while|assuming|suppos(?:e|ing)|provid(?:ed|ing)|given|depending|pending|contingent|subject\s+to|(?:as|so)\s+(?:long|soon)|in\s+(?:case|the\s+event)|on\s+(?:the\s+)?condition|the\s+(?:moment|minute|second|instant))`;
+const uncertainLead = new RegExp(
+  String.raw`\b(?:${conditionWords}|not|never|no|without|or|maybe|perhaps|instead|only|can|could|should|must|will|would|may|might|says?|tells?|asks?|people|users?|they|who|which|that)\b|n['’]t\b`,
+  'i',
+);
+const conditionAfter = new RegExp(String.raw`^(?:(?:but|and|so|just|even)\s+)*(?:only|${conditionWords})\b`, 'i');
+
+const singleQuoted = String.raw`(?<![\p{L}\p{N}_'’])['‘](?=\S)(?:[^'’]|['’](?=[\p{L}\p{N}]))*['’](?![\p{L}\p{N}_])`;
+const anyQuoted = new RegExp(String.raw`"[^"]*"|“[^”]*”|«[^»]*»|\x60[^\x60]*\x60|${singleQuoted}`, 'gu');
+const unclosedQuote = /["“”«»`‘]|(?<![\p{L}\p{N}_'’])'(?=\S)/u;
+const dictated = /:(?=\s)(?:(?!\n\s*\n)[\s\S])*/g;
+
+const otherKind = String.raw`(?:agents?|workflows?|automations?|apps?|bots?|skills?|tables?|routines?|integrations?|connections?|other|to)\b`;
+const agentItself = String.raw`(?:it|this|(?:this|the)\s+agent)`;
+const agentPart = String.raw`(?:instructions?|prompt|description|name|title|greeting|reply|summary|tone|wording|schedule|model|tools?|examples?|changes?|edits?)`;
+const describing = String.raw`(?:(?!${otherKind})[\w-]+\s+)`;
+const editTarget = String.raw`(?:(?:${agentItself}['’]s|its|the|this|that|these|those|my|all)\s+${describing}{0,2}${agentPart}|${agentItself})`;
+const degree = String.raw`(?:(?:a\s+(?:bit|little)|much|even|slightly|very)\s+)?`;
+const style = String.raw`(?:(?:more|less)\s+[\w-]+|shorter|longer|briefer|clearer|simpler|friendlier|warmer|nicer|kinder|better|tighter|cleaner|softer|stricter|short|brief|concise|clear|simple|friendly|formal|casual|polite)`;
+const editVerb = String.raw`(?:update|change|edit|fix|improve|shorten|simplify|tidy|trim|rewrite|revise|polish|save|apply|set|rename|make|add|remove|attach)`;
+const agentEdit = new RegExp(
+  String.raw`^(?:(?:please|also|now|first|just)\s+)*(?:${[
+    String.raw`(?:update|change|edit|fix|improve|shorten|simplify|tidy|trim|rewrite|revise|polish|save|apply|set|rename)\s+${editTarget}(?:\s+to\s+(?:be|sound)\s+${degree}(?:${style}|[\w-]+)|\s+to\s+_)?`,
+    String.raw`(?:change|set|update)\s+${editTarget.replace(agentPart, '(?:name|title|tone|schedule|model)')}\s+to\s+[\w-]+`,
+    String.raw`rename\s+${agentItself}\s+to\s+[\w-]+`,
+    String.raw`make\s+${editTarget}\s+${degree}${style}(?:\s+and\s+${style})*`,
+    String.raw`(?:add|remove|attach)\s+${describing}{0,5}${agentPart}(?:\s+(?:to|from)\s+${editTarget})?`,
+  ].join('|')})(?:\s+(?:please|now|first|for\s+me))*$`,
+  'i',
+);
+const agentContentEdit = new RegExp(
+  String.raw`^(?:(?:please|also|now|first|just)\s+)*(?:update|change|edit|improve|rewrite|revise)\s+${agentItself}\s+to\s+(?:use|include|have|cover|mention|skip|focus\s+on)\s+(?:(?!to\b)[\w'’-]+\s*)+$`,
+  'i',
+);
+const approval =
+  /^(?:(?:it|this|that|everything|(?:the|its)\s+[\w-]+)\s+(?:looks?|is|are)|(?:it|that)['’]s|looks)\s+(?:all\s+)?(?:good|great|right|fine|correct|perfect|ready)(?:\s+to\s+me)?$/i;
+const leadBreak = new RegExp(
+  String.raw`\s*(?:[,;]\s*(?:and\s+)?(?:then\s+)?|\b(?:and\s+)?then\s+|\band\s+(?=(?:(?:please|also)\s+)?${editVerb}\b))`,
+  'i',
+);
+const leadEnd = /\s*(?:([,;])\s*(?:and\s+)?(?:then\s+)?|\band\s+(then\s+)?|\bthen\s+)(?:please\s+)?$/i;
+
+function followsAgentEdits(lead: string) {
+  const joined = leadEnd.exec(lead);
+  if (!joined || uncertainLead.test(lead)) return false;
+  const separated = !/^\s*and\s+(?:please\s+)?$/i.test(joined[0]);
+  const clauses = lead.slice(0, joined.index).split(leadBreak);
+  return clauses.every((part, index) => {
+    const text = part.trim();
+    return (
+      politeLead.test(text) ||
+      approval.test(text) ||
+      agentEdit.test(text) ||
+      ((separated || index < clauses.length - 1) && agentContentEdit.test(text))
+    );
+  });
+}
+
+const withdrawn = /\b(?:not\s+(?:yet|now)|hold\s+off|wait|never\s*mind|cancel)\b/i;
+
+function withoutQuotedText(text: string, names: readonly string[]) {
+  const known = new Set(names.map(name => name.trim().toLowerCase().replace(/\s+/g, ' ')));
+  return text.replace(anyQuoted, quote => {
+    const content = quote.slice(1, -1).trim();
+    return known.has(content.toLowerCase().replace(/\s+/g, ' ')) ? content : ' _ ';
+  });
+}
+
+export function asksToActivateAgent(text: string, names: readonly string[], others: readonly string[]) {
+  const said = withAgentNames(text, names, others);
+  if (asksToKeepInactive(said) || asksForPreview(said) || withdrawn.test(spoken(said))) return false;
+  const own = withoutQuotedText(text, [...names, ...others]);
+  if (unclosedQuote.test(own)) return false;
+  const named = withAgentNames(own, names, others);
+  const mentionsOther = said.includes(otherAgent);
+  const sentences = [...named.replace(dictated, ' _ ').matchAll(/([^.!?\n]*)([.!?\n]|$)/g)]
+    .map(([, sentence = '', end = '']) => ({ sentence: sentence.trim(), end }))
+    .filter(({ sentence, end }) => sentence || (end && end !== '\n'));
+  let before = '';
+  return sentences.some(({ sentence, end }, index) => {
+    const earlier = before;
+    before = end === '\n' ? `${before}${sentence}, ` : '';
+    const match = activationRequest.exec(sentence);
+    if (!match || conditionAfter.test(sentences[index + 1]?.sentence ?? '')) return false;
+    const lead = `${earlier}${match[1] ?? ''}`;
+    const target = match[2] ?? match[3] ?? match[4] ?? '';
+    if (!/\b(?:it|this|the\s+agent)\b/i.test(target)) return false;
+    if (mentionsOther && !target.toLowerCase().includes(thisAgent)) return false;
+    if (politeLead.test(lead.trim())) {
+      const answersQuestion = sentences[index - 1]?.end === '?' && /\b(?:then|so|and)\b/i.test(lead);
+      return !answersQuestion && (end !== '?' || /\byou\b/i.test(lead));
+    }
+    return end !== '?' && followsAgentEdits(lead);
+  });
+}

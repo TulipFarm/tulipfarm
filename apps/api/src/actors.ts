@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AccessDenied } from '@tulipfarm/access';
+import { errorAttributes } from '@tulipfarm/observability';
 import { actorDirectorySchema, createActorDirectory } from '@tulipfarm/agents/actors';
 import { commonCompatibility, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { authConfig, type registerAuth } from './auth.ts';
@@ -31,8 +32,9 @@ export function registerActors(
       if (requestBoundaryError(error, reply)) return;
       if (error instanceof AccessDenied) return reply.code(404).send({ error: 'not-found' });
       if (error instanceof StorageUnavailableError) return reply.code(503).send({ error: 'workspace-unavailable' });
-      if (error instanceof z.ZodError || (typeof error === 'object' && error !== null && 'validation' in error))
+      if (typeof error === 'object' && error !== null && 'validation' in error)
         return reply.code(400).send({ error: 'invalid-request' });
+      app.log.error(errorAttributes(error), 'actors_failed');
       return reply.code(503).send({ error: 'actors-unavailable' });
     });
     routes.get(

@@ -1,7 +1,7 @@
 /* oxlint-disable tulipfarm/product-copy -- Phrases that people type, not application copy. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { asksForPreview, asksToHoldSend } from '../src/hold-phrases.ts';
+import { asksForPreview, asksToActivateAgent, asksToHoldSend } from '../src/hold-phrases.ts';
 
 test('a request to wait is a hold wherever the person puts it', () => {
   for (const text of [
@@ -34,4 +34,86 @@ test('ordinary words inside the content are not a hold', () => {
     'Add a task: preview first.',
   ])
     assert.equal(asksForPreview(text), false, text);
+});
+
+test('an activation request counts only when it is about this agent', () => {
+  const others = ['Daily Digest', 'Weekly Summary Pro', 'Research and Planning'];
+  const asks = text => asksToActivateAgent(text, ['Weekly Summary'], others);
+  for (const text of [
+    'Activate it.',
+    'Activate this agent.',
+    'Activate Weekly Summary.',
+    'activate weekly summary',
+    'The instructions look right. Activate Weekly Summary.',
+    'Yes, please activate the Weekly Summary agent now.',
+    'Can you activate Weekly Summary?',
+    'Turn Weekly Summary on.',
+    'Turn on “Weekly Summary”, please.',
+    'Update the instructions to be shorter and activate it.',
+    'Update Weekly Summary to use bullet points, then enable it.',
+    'Activate Weekly Summary and Daily Digest.',
+    "Don't activate Daily Digest. Activate Weekly Summary.",
+    'Activate Research and Planning, and Weekly Summary.',
+    'Save it and activate it.',
+    'Please add the GitHub tool, save the changes, and activate Weekly Summary.',
+    'Make it shorter and turn it on.',
+    "Fix Weekly Summary's description, then activate it.",
+    "Activate 'Weekly Summary'.",
+    "Let's activate 'Weekly Summary' now.",
+    "Change the greeting to 'Hello, team' and activate it.",
+    'Hi Bud,\nplease activate Weekly Summary.',
+    'Make it shorter\nActivate it',
+    'The instructions look right, activate Weekly Summary.',
+  ])
+    assert.equal(asks(text), true, text);
+  for (const text of [
+    "Don't activate it yet.",
+    "Don't activate Weekly Summary.",
+    'Update Weekly Summary but do not activate it.',
+    'Keep Weekly Summary inactive.',
+    'Activate Weekly Summary. Actually, not yet.',
+    'Activate Weekly Summary after I check the instructions.',
+    'If the tests pass, activate Weekly Summary.',
+    'If the tests pass,\nactivate Weekly Summary.',
+    'Assuming the tests pass, activate Weekly Summary.',
+    'Provided it works, activate Weekly Summary.',
+    'As long as the tests pass, activate Weekly Summary.',
+    'In case the tests pass, activate Weekly Summary.',
+    'Whenever the tests pass, activate Weekly Summary.',
+    'Suppose the tests pass, then activate Weekly Summary.',
+    'Given that the tests pass, activate Weekly Summary.',
+    'The moment the tests pass, activate Weekly Summary.',
+    'Update it to be shorter as long as the tests pass, then activate it.',
+    'Save it, assuming the tests pass, and activate it.',
+    'Activate Weekly Summary. But only if the tests pass.',
+    'Activate Weekly Summary\nif the tests pass',
+    'Do the tests pass? Then activate it.',
+    'With the tests green, activate Weekly Summary.',
+    'Update the billing workflow and activate it.',
+    'Update the billing agent and activate it.',
+    'Update the instructions to open settings and activate it.',
+    'Should I activate Weekly Summary?',
+    'Did you activate Weekly Summary?',
+    'Activate Daily Digest.',
+    'Activate Weekly Summary Pro.',
+    'Activate Daily Digest, not Weekly Summary.',
+    'Update Weekly Summary. Activate Daily Digest.',
+    'Update Daily Digest and activate it.',
+    'Change the reply to “Activate Weekly Summary.”',
+    'Change the reply to “Activate Weekly Summary”',
+    "Change the reply to 'Activate Weekly Summary.'",
+    "Change the reply to 'Activate Weekly Summary'",
+    "Change the reply to 'It's ready. Activate it.'",
+    'Change the reply to ‘Update it, then activate it.’',
+    'Change the reply to “It is ready. Activate Weekly Summary”',
+    'Change the reply to “It is ready.\nActivate it.”',
+    'Add a step: open settings, then activate it.',
+    'Change the reply to: It is ready. Activate it.',
+    'Make it open settings and activate it.',
+    'Add this line: activate Weekly Summary.',
+    'Tell people to open settings and activate it.',
+    'Activate the billing workflow.',
+    'Make the instructions shorter.',
+  ])
+    assert.equal(asks(text), false, text);
 });

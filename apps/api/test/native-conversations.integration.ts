@@ -2314,6 +2314,117 @@ test('the public listener owns conversation reads and matches Fastify history', 
   await protectedPage(503);
   await fastifyPage(503);
   await setSources([]);
+  const insert = (name: string, values: Record<string, unknown>) =>
+    db.platform.query(
+      `INSERT INTO ${table(name)}(${Object.keys(values).join(',')}) VALUES(${Object.keys(values).map((_, index) => `$${index + 1}`)})`,
+      Object.values(values),
+    );
+  const mcpApp = async (owner: string) => {
+    const id = randomUUID();
+    await insert('tf_mcp_integrations', {
+      id,
+      ownership: 'personal',
+      owner_membership_id: owner,
+      name: `Fixture ${id}`,
+      endpoint: 'https://example.com/mcp',
+      server_identity: 'fixture',
+      auth_method: 'none',
+      lifecycle: 'active',
+      authorization_epoch: 1,
+      credential: '{}',
+    });
+    return { kind: 'mcp-integration', integrationId: id, authorizationEpoch: 1 };
+  };
+  const drafts: string[] = [];
+  const savedAgent = async (definition: object, draftSources?: object[]) => {
+    const agentId = randomUUID();
+    const command = randomUUID();
+    const soul = randomBytes(20).toString('hex');
+    const revision = randomBytes(32).toString('hex');
+    await insert('tf_agents', { id: agentId, enabled: true, owning_team_id: team, display_name: 'Cited' });
+    await insert('tf_agent_definitions', { agent_id: agentId, revision, definition });
+    await insert('tf_agent_commands', {
+      id: command,
+      agent_id: agentId,
+      membership_id: member.mid,
+      user_id: member.id,
+      request_id: command,
+      input: '{}',
+      status: 'accepted',
+      accepted_revision: soul,
+    });
+    await insert('tf_soul_revisions', {
+      revision: soul,
+      parent_revision: '0'.repeat(40),
+      agent_command_id: command,
+      bundle_key: 'fixture',
+      bundle_sha256: 'b'.repeat(64),
+    });
+    await insert('tf_agent_saved_revisions', {
+      agent_id: agentId,
+      soul_revision: soul,
+      definition_revision: revision,
+      projection: '{}',
+    });
+    await db.platform.query(`UPDATE ${table('tf_agents')} SET saved_revision=$2 WHERE id=$1`, [agentId, soul]);
+    await insert('tf_agent_grants', { agent_id: agentId, team_id: team, permission: 'read' });
+    if (draftSources) {
+      const draft = randomUUID();
+      drafts.push(draft);
+      await db.platform.query(
+        `INSERT INTO ${table('tf_conversation_tool_calls')}(id,conversation_id,turn_id,sequence,tool,status)
+         SELECT $1,$2,t.id,(SELECT COALESCE(max(sequence),0)+1 FROM ${table('tf_conversation_tool_calls')} WHERE turn_id=t.id),'agents.draft','completed'
+         FROM ${turns} t WHERE t.conversation_id=$2 AND t.accepted_sequence=51`,
+        [draft, chat],
+      );
+      await db.platform.query(
+        `INSERT INTO ${table('tf_chat_authoring_drafts')}(id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources)
+         SELECT $1,$2,id,$3,$4,'{"kind":"agent"}',$5,$6 FROM ${turns} WHERE conversation_id=$2 AND accepted_sequence=51`,
+        [draft, chat, member.mid, member.id, 'd'.repeat(64), JSON.stringify(draftSources)],
+      );
+      await insert('tf_chat_authoring_decisions', {
+        draft_id: draft,
+        membership_id: member.mid,
+        command_id: randomUUID(),
+        input: '{}',
+        outcome: { kind: 'agent', receipt: { commandId: command } },
+      });
+    }
+    return { kind: 'agent-definition', agentId, revision: soul };
+  };
+  const usable = await mcpApp(member.mid);
+  const lost = await mcpApp(other.mid);
+  const viewed = await savedAgent({ sources: [lost] });
+  const own = { kind: 'private-conversation', conversationId: chat };
+  const gone = await savedAgent({ sources: [usable] });
+  await db.platform.query(`UPDATE ${table('tf_agents')} SET deleted_at=now() WHERE id=$1`, [gone.agentId]);
+  const ungranted = await savedAgent({ sources: [usable] });
+  await db.platform.query(`DELETE FROM ${table('tf_agent_grants')} WHERE agent_id=$1`, [ungranted.agentId]);
+  const output = (await db.platform.query(`SELECT output FROM ${steps} WHERE call_id=$1`, [callId])).rows[0].output;
+  const setOutput = (value: object) =>
+    db.platform.query(`UPDATE ${steps} SET output=$2 WHERE call_id=$1`, [callId, value]);
+  await setOutput({ ...output, sources: [google] });
+  for (const [name, cited, shown] of [
+    ['an agent whose saved definition uses a lost app', [viewed], false],
+    ['an agent drafted with a lost app', [await savedAgent({}, [lost])], false],
+    ['an agent whose saved definition uses a usable app', [await savedAgent({ sources: [usable] })], true],
+    ['an agent drafted while viewing one that is now private', [await savedAgent({}, [usable, ungranted, own])], true],
+    ['an agent drafted while viewing one that uses a lost app', [await savedAgent({}, [viewed, own])], false],
+    ['a deleted agent that is still granted', [gone], true],
+    ['an agent whose grant was removed', [ungranted], false],
+  ] as const) {
+    await setSources([...cited]);
+    const text = (await compare(messages)).messages.at(-2).parts[0].text;
+    assert.match(text, shown ? /Answer/ : /hidden/, name);
+  }
+  await setOutput(output);
+  for (const [name, column] of [
+    ['tf_chat_authoring_decisions', 'draft_id'],
+    ['tf_chat_authoring_drafts', 'id'],
+    ['tf_conversation_tool_calls', 'id'],
+  ])
+    await db.databaseAdmin.query(`DELETE FROM ${table(name)} WHERE ${column}=ANY($1)`, [drafts]);
+  await setSources([]);
   await db.platform.query(
     `INSERT INTO ${table('tf_follow_ups')}(id,membership_id,user_id,surface,origin,conversation_id,instruction,due_at,status,chain_root_id,chain_depth,chain_started_at,fired_message_id,sources)
      SELECT gen_random_uuid(),$2,$3,'chat','chat',$1,'Follow up',now(),'fired',gen_random_uuid(),1,now(),source_message_id,'[]'

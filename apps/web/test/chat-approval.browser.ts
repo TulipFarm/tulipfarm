@@ -202,6 +202,7 @@ test(
           .count(),
         0,
       );
+      await card.getByText('Everyone in its owning team will be able to see and edit it.', { exact: true }).waitFor();
       await card.getByRole('button', { name: 'Open schema', exact: true }).click();
       await page.getByRole('figure', { name: 'Schema diagram for Create Customers table' }).waitFor();
       await page

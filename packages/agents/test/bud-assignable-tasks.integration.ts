@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { AccessDenied, lockAndResolveHuman } from '@tulipfarm/access';
+import { AccessDenied, lockAndResolveHuman, requireTaskInvocation } from '@tulipfarm/access';
 import { createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { createTableService } from '@tulipfarm/tables/service';
@@ -14,7 +14,9 @@ import { createRowAssignments } from '../src/row-assignments.ts';
 import { createRowWork } from '../src/row-work.ts';
 import { createSavedAgentService } from '../src/saved-service.ts';
 import { listTasks, taskOfKey, taskValues } from '../src/task-tools.ts';
+import { createTaskRuntime } from '../src/task-runtime.ts';
 import { createAgentTasks } from '../src/tasks.ts';
+import { syntheticContinuity } from './continuity-fixture.ts';
 
 async function setup(t: test.TestContext) {
   const db = await fixture();
@@ -62,6 +64,43 @@ async function setup(t: test.TestContext) {
     s,
   };
 }
+
+test('an agent the person cannot run is listed as unavailable without failing the directory', async t => {
+  const { runtime, workspace, query, s } = await setup(t);
+  const agentId = randomUUID();
+  const revision = 'a'.repeat(40);
+  const definitionRevision = 'b'.repeat(64);
+  await query(`INSERT INTO ${s}.tf_agents(id,enabled,display_name) VALUES($1,true,'Unshared agent')`, [agentId]);
+  await query(`INSERT INTO ${s}.tf_agent_definitions(agent_id,revision,definition) VALUES($1,$2,'{}')`, [
+    agentId,
+    definitionRevision,
+  ]);
+  const command = randomUUID();
+  await query(
+    `INSERT INTO ${s}.tf_agent_commands(id,agent_id,membership_id,user_id,request_id,input) VALUES($1,$2,$3,$4,$5,'{}')`,
+    [command, agentId, workspace.membershipId, workspace.userId, randomUUID()],
+  );
+  await query(
+    `INSERT INTO ${s}.tf_soul_revisions(revision,agent_command_id,bundle_key,bundle_sha256) VALUES($1,$2,'k','s')`,
+    [revision, command],
+  );
+  await query(
+    `INSERT INTO ${s}.tf_agent_saved_revisions(agent_id,soul_revision,definition_revision,projection) VALUES($1,$2,$3,'{}')`,
+    [agentId, revision, definitionRevision],
+  );
+  await query(`UPDATE ${s}.tf_agents SET saved_revision=$2 WHERE id=$1`, [agentId, revision]);
+  const read = async () =>
+    (await createActorDirectory(runtime).read(workspace.id, workspace.userId, commonCompatibility)).agents;
+  assert.deepEqual(await read(), [
+    { id: budAgentId, name: 'Bud', available: true },
+    { id: agentId, name: 'Unshared agent', available: false },
+  ]);
+  await query(`INSERT INTO ${s}.tf_agent_person_grants(agent_id,membership_id,permission) VALUES($1,$2,'invoke')`, [
+    agentId,
+    workspace.membershipId,
+  ]);
+  assert.equal((await read()).find(agent => agent.id === agentId)?.available, true);
+});
 
 test('built-in Bud is assignable, starts runs without saved-agent setup, and stays out of saved agents list', async t => {
   const { runtime, workspace, tableId, tableRevision, tables } = await setup(t);
@@ -190,6 +229,73 @@ test('built-in Bud starts and checks sources when an assigned task has a row att
       workspace.userId,
       [{ kind: 'row-attachment', tableId, attachmentId }],
       randomUUID(),
+    ),
+    AccessDenied,
+  );
+});
+
+test('an assigned Bud task runs to completion with only the access of the member who assigned it', async t => {
+  const { runtime, workspace, otherUserId, otherMembershipId, tableId, tableRevision, tables, query, s } =
+    await setup(t);
+  const agentTasks = createAgentTasks(runtime);
+  const woken: string[] = [];
+  const assignments = createRowAssignments({
+    runtime,
+    start: (wsId, userId, input) => agentTasks.startForWorkflow(wsId, userId, input),
+    pause: async () => {},
+    wake: async (_wsId, taskId) => {
+      woken.push(taskId);
+    },
+  });
+  const engine = createTaskRuntime(
+    runtime,
+    syntheticContinuity(async () => ({ kind: 'answer', text: 'The refund is claimed.' })),
+  );
+  const assign = async (userId: string) => {
+    await tables.mutate(workspace.id, userId, {
+      tableId,
+      revision: tableRevision,
+      kind: 'create',
+      recordId: randomUUID(),
+      values: {
+        [taskFields.title]: { kind: 'text', value: 'Claim airline refund' },
+        [taskFields.assignee]: { kind: 'actor', actor: budAgentActor },
+      },
+    });
+    woken.length = 0;
+    await assignments.step(workspace.id);
+    assert.equal(woken.length, 1);
+    return woken[0]!;
+  };
+  const status = async (taskId: string) =>
+    (await query(`SELECT status FROM ${s}.tf_agent_tasks WHERE id=$1`, [taskId]))[0]!.status;
+
+  const taskId = await assign(workspace.userId);
+  await engine.process(workspace.id, taskId);
+  assert.equal(await status(taskId), 'completed');
+  const [run] = await query(`SELECT agent_id,membership_id FROM ${s}.tf_agent_runs WHERE task_id=$1`, [taskId]);
+  assert.deepEqual(run, { agent_id: budAgentId, membership_id: workspace.membershipId });
+
+  const theirs = await assign(otherUserId);
+  await query(`UPDATE ${s}.tf_memberships SET removed_at=now() WHERE id=$1`, [otherMembershipId]);
+  await engine.process(workspace.id, theirs).catch(error => assert.ok(error instanceof AccessDenied));
+  assert.notEqual(await status(theirs), 'completed');
+  await assert.rejects(
+    runtime.transaction(workspace.id, commonCompatibility, tx =>
+      requireTaskInvocation(tx, { kind: 'human', userId: otherUserId, membershipId: otherMembershipId }, budAgentId),
+    ),
+    AccessDenied,
+  );
+
+  const agentId = randomUUID();
+  await query(`INSERT INTO ${s}.tf_agents(id,enabled,display_name) VALUES($1,true,'Unshared agent')`, [agentId]);
+  await assert.rejects(
+    runtime.transaction(workspace.id, commonCompatibility, tx =>
+      requireTaskInvocation(
+        tx,
+        { kind: 'human', userId: workspace.userId, membershipId: workspace.membershipId },
+        agentId,
+      ),
     ),
     AccessDenied,
   );

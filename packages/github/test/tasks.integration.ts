@@ -784,7 +784,7 @@ test('provider permission loss hides retained task reads and prevents cross-audi
   );
   await assert.rejects(
     f.runtime.transaction(f.one.id, commonCompatibility, tx =>
-      requireDraftSources(tx, f.actor, result.sources, new Set(), undefined, true),
+      requireDraftSources(tx, f.actor, result.sources, new Set(), undefined, { publicOnly: true }),
     ),
   );
   await assert.rejects(

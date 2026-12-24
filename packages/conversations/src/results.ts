@@ -16,7 +16,12 @@ export const conversationResultSchema = z.strictObject({
 export type ConversationResult = z.infer<typeof conversationResultSchema>;
 
 export type ReviewCardReference = { kind: 'table' | 'row'; id: string };
-export type ReviewCardState = { reference: ReviewCardReference; status: string; summary?: string };
+export type ReviewCardState = {
+  reference: ReviewCardReference;
+  status: string;
+  summary?: string;
+  createsTable?: true;
+};
 
 export function reviewCardReference(tool: string, value: unknown): ReviewCardReference | undefined {
   if (!value || typeof value !== 'object' || 'error' in value) return undefined;

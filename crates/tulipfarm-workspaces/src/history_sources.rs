@@ -1467,6 +1467,75 @@ pub(crate) struct Policy {
     project: bool,
     pub checks: Checks,
     cache: HashMap<(Context, Value), Option<&'static str>>,
+    derived: HashMap<Value, Option<Derived>>,
+}
+
+type Derived = Vec<(Option<Uuid>, Vec<Value>)>;
+
+#[derive(Default)]
+struct SourceGraph {
+    sources: Vec<Value>,
+    indexes: HashMap<Value, usize>,
+    uses: Vec<HashMap<usize, bool>>,
+    limited: usize,
+}
+
+impl SourceGraph {
+    fn add(&mut self, source: &Value) -> usize {
+        if let Some(index) = self.indexes.get(source) {
+            return *index;
+        }
+        let index = self.sources.len();
+        self.indexes.insert(source.clone(), index);
+        self.sources.push(source.clone());
+        self.uses.push(HashMap::new());
+        self.limited += usize::from(source["kind"] != "public-web");
+        index
+    }
+
+    fn required(&self, roots: Vec<usize>) -> Vec<Value> {
+        let mut required = HashSet::new();
+        let mut passed = HashSet::new();
+        let mut pending: Vec<_> = roots.into_iter().map(|index| (index, false)).collect();
+        while let Some((index, incidental)) = pending.pop() {
+            let reached = if incidental {
+                &mut passed
+            } else {
+                &mut required
+            };
+            if !reached.insert(index) {
+                continue;
+            }
+            let source = &self.sources[index];
+            let chat = (source["kind"] == "private-conversation")
+                .then(|| source["conversationId"].as_str())
+                .flatten()
+                .and_then(|id| Uuid::parse_str(id).ok());
+            pending.extend(self.uses[index].iter().map(|(child, drafted)| {
+                let follows = incidental && viewed_agent_or_chat(&self.sources[*child], chat);
+                (*child, *drafted || follows)
+            }));
+        }
+        required
+            .into_iter()
+            .map(|index| self.sources[index].clone())
+            .collect()
+    }
+}
+
+fn viewed_agent_or_chat(source: &Value, chat: Option<Uuid>) -> bool {
+    source["kind"] == "agent-definition"
+        || chat.is_some_and(|chat| {
+            source["kind"] == "private-conversation"
+                && source["conversationId"] == chat.to_string().as_str()
+        })
+}
+
+async fn installed(w: &WorkspaceTx<'_>, name: &str) -> Result<bool, EntryError> {
+    Ok(w.tx
+        .query_one("SELECT to_regclass($1) IS NOT NULL", &[&w.table(name)])
+        .await?
+        .try_get(0)?)
 }
 
 fn allowed(result: Result<(), AccessError>, version: i32) -> Result<bool, EntryError> {
@@ -1497,6 +1566,7 @@ impl Policy {
             project,
             checks,
             cache: HashMap::new(),
+            derived: HashMap::new(),
         }
     }
 
@@ -1509,6 +1579,7 @@ impl Policy {
         let Some(items) = sources.as_array().filter(|v| v.len() <= 1000) else {
             return Ok(Some(HIDDEN));
         };
+        let retained_reply = context == Context::Reply;
         let context =
             if context == Context::Reply && items.iter().any(|v| v["kind"] == "mcp-integration") {
                 Context::Receipt
@@ -1517,22 +1588,7 @@ impl Policy {
             };
         let mut denial = None;
         for item in items {
-            let key = (context, item.clone());
-            let reason = if let Some(cached) = self.cache.get(&key) {
-                *cached
-            } else {
-                let reason = if item["kind"] == "knowledge-document" {
-                    self.knowledge(w, item).await?
-                } else {
-                    match serde_json::from_value::<Source>(item.clone()) {
-                        Ok(source) => self.source(w, source, context).await?,
-                        Err(_) => Some(HIDDEN),
-                    }
-                };
-                let reason = reason.map(|text| if self.project { HIDDEN } else { text });
-                self.cache.insert(key, reason);
-                reason
-            };
+            let reason = self.item(w, item, context).await?;
             if let Some(reason) = reason {
                 let priority = |text: &str| match text {
                     GOOGLE => 1,
@@ -1545,7 +1601,292 @@ impl Policy {
                 }
             }
         }
+        if retained_reply
+            && !(self.project && denial.is_some())
+            && !self.app_sources_allowed(w, items).await?
+        {
+            denial = Some(MCP);
+        }
         Ok(denial)
+    }
+
+    async fn item(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        item: &Value,
+        context: Context,
+    ) -> Result<Option<&'static str>, EntryError> {
+        let key = (context, item.clone());
+        if let Some(cached) = self.cache.get(&key) {
+            return Ok(*cached);
+        }
+        let reason = if item["kind"] == "knowledge-document" {
+            self.knowledge(w, item).await?
+        } else {
+            match serde_json::from_value::<Source>(item.clone()) {
+                Ok(source) => self.source(w, source, context).await?,
+                Err(_) => Some(HIDDEN),
+            }
+        };
+        let reason = reason.map(|text| if self.project { HIDDEN } else { text });
+        self.cache.insert(key, reason);
+        Ok(reason)
+    }
+
+    async fn app_sources_allowed(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        items: &[Value],
+    ) -> Result<bool, EntryError> {
+        let chat = self.chat.to_string();
+        let roots = items.iter().filter(|item| {
+            item["kind"] != "private-conversation" || item["conversationId"] != chat.as_str()
+        });
+        let Some(required) = self.required_sources(w, roots).await? else {
+            return Ok(false);
+        };
+        if !required
+            .iter()
+            .any(|item| item["kind"] == "mcp-integration")
+        {
+            return Ok(true);
+        }
+        let mut allowed = self.owned_chat(w, self.chat, true).await?;
+        for item in &required {
+            let context = if item["kind"] == "personal-memory" {
+                Context::Receipt
+            } else {
+                Context::Dependency
+            };
+            allowed &= self.item(w, item, context).await?.is_none();
+        }
+        Ok(allowed)
+    }
+
+    async fn required_sources(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        roots: impl Iterator<Item = &Value>,
+    ) -> Result<Option<Vec<Value>>, EntryError> {
+        let mut graph = SourceGraph::default();
+        let roots: Vec<_> = roots.map(|item| graph.add(item)).collect();
+        let mut index = 0;
+        while index < graph.sources.len() {
+            if graph.limited > 1000 {
+                return Ok(None);
+            }
+            let source = graph.sources[index].clone();
+            if !self.derived.contains_key(&source) {
+                let derived = self.derived_sources(w, &source).await?;
+                self.derived.insert(source.clone(), derived);
+            }
+            let Some(derived) = &self.derived[&source] else {
+                return Ok(None);
+            };
+            for (drafting_chat, items) in derived {
+                for item in items {
+                    let child = graph.add(item);
+                    let incidental =
+                        drafting_chat.is_some_and(|chat| viewed_agent_or_chat(item, Some(chat)));
+                    graph.uses[index]
+                        .entry(child)
+                        .and_modify(|current| *current &= incidental)
+                        .or_insert(incidental);
+                }
+            }
+            index += 1;
+        }
+        Ok(Some(graph.required(roots)))
+    }
+
+    async fn derived_sources(
+        &self,
+        w: &WorkspaceTx<'_>,
+        source: &Value,
+    ) -> Result<Option<Derived>, EntryError> {
+        let id = |name: &str| {
+            source[name]
+                .as_str()
+                .and_then(|value| Uuid::parse_str(value).ok())
+        };
+        let revision = source["revision"].as_str().unwrap_or_default();
+        let mut found = Vec::new();
+        match source["kind"].as_str() {
+            Some("tulipfarm-file" | "library-file") => {
+                let Some(file) = id("fileId") else {
+                    return Ok(None);
+                };
+                if installed(w, "tf_file_skill_sources").await? {
+                    found =
+                        w.tx.query(
+                            &format!(
+                                "SELECT NULL::uuid,sources FROM {} WHERE file_id=$1",
+                                w.table("tf_file_skill_sources")
+                            ),
+                            &[&file],
+                        )
+                        .await?;
+                }
+            }
+            Some("workspace-skill") => {
+                let Some(skill) = id("skillId") else {
+                    return Ok(None);
+                };
+                found = w
+                    .tx
+                    .query(
+                        &format!(
+                            "SELECT NULL::uuid,COALESCE(definition->'sources','[]') FROM {} WHERE skill_id=$1 AND revision=$2",
+                            w.table("tf_workspace_skill_revisions")
+                        ),
+                        &[&skill, &revision],
+                    )
+                    .await?;
+                if found.is_empty() {
+                    return Ok(None);
+                }
+                if installed(w, "tf_chat_authoring_drafts").await? {
+                    found.extend(
+                        w.tx.query(
+                            &format!(
+                                "SELECT NULL::uuid,d.sources FROM {} d JOIN {} c ON c.draft_id=d.id
+                                 WHERE d.proposal->>'targetId'=$1 AND c.outcome->>'kind'='skill'
+                                   AND c.outcome->'receipt'->>'savedRevision'=$2",
+                                w.table("tf_chat_authoring_drafts"),
+                                w.table("tf_chat_authoring_decisions")
+                            ),
+                            &[&skill.to_string(), &revision],
+                        )
+                        .await?,
+                    );
+                }
+            }
+            Some("workflow-definition") => {
+                let Some(workflow) = id("workflowId") else {
+                    return Ok(None);
+                };
+                if installed(w, "tf_chat_authoring_drafts").await? {
+                    found = w
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT NULL::uuid,d.sources FROM {} d JOIN {} c ON c.draft_id=d.id
+                                 WHERE d.proposal->>'kind'='workflow' AND c.outcome->>'kind'='workflow'
+                                   AND c.outcome->>'workflowId'=$1 AND c.outcome->>'revision'=$2",
+                                w.table("tf_chat_authoring_drafts"),
+                                w.table("tf_chat_authoring_decisions")
+                            ),
+                            &[&workflow.to_string(), &revision],
+                        )
+                        .await?;
+                }
+            }
+            Some("agent-definition") => {
+                let Some(agent) = id("agentId") else {
+                    return Ok(None);
+                };
+                found = w
+                    .tx
+                    .query(
+                        &format!(
+                            "SELECT NULL::uuid,COALESCE(d.definition->'sources','[]')||COALESCE((
+                               SELECT jsonb_agg(jsonb_build_object('kind','workspace-skill','skillId',k->>'id','revision',k->>'revision'))
+                               FROM jsonb_array_elements(COALESCE(d.definition->'skills','[]')) k
+                               WHERE pg_input_is_valid(k->>'id','uuid')),'[]')
+                             FROM {} d WHERE d.agent_id=$1 AND (d.revision=$2 OR EXISTS(
+                               SELECT FROM {} s WHERE s.agent_id=d.agent_id AND s.definition_revision=d.revision AND s.soul_revision=$2))",
+                            w.table("tf_agent_definitions"),
+                            w.table("tf_agent_saved_revisions")
+                        ),
+                        &[&agent, &revision],
+                    )
+                    .await?;
+                if found.is_empty() {
+                    return Ok(None);
+                }
+                if installed(w, "tf_chat_authoring_drafts").await? {
+                    found.extend(
+                        w.tx.query(
+                            &format!(
+                                "SELECT d.conversation_id,d.sources FROM {} d JOIN {} c ON c.draft_id=d.id
+                                 JOIN {} a ON a.id::text=c.outcome->'receipt'->>'commandId'
+                                 LEFT JOIN {} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision
+                                 WHERE a.agent_id=$1 AND (a.accepted_revision=$2 OR s.definition_revision=$2)
+                                   AND c.outcome->>'kind'='agent'",
+                                w.table("tf_chat_authoring_drafts"),
+                                w.table("tf_chat_authoring_decisions"),
+                                w.table("tf_agent_commands"),
+                                w.table("tf_agent_saved_revisions")
+                            ),
+                            &[&agent, &revision],
+                        )
+                        .await?,
+                    );
+                }
+            }
+            Some("private-conversation") if source["snapshot"] != true => {
+                let Some(chat) = id("conversationId") else {
+                    return Ok(None);
+                };
+                if installed(w, "tf_conversation_model_sources").await? {
+                    found.extend(
+                        w.tx.query(
+                            &format!(
+                                "SELECT NULL::uuid,s.sources FROM {} s JOIN {turns} t ON t.id=s.turn_id WHERE t.conversation_id=$1
+                                 UNION ALL SELECT NULL::uuid,s.sources FROM {steps} s JOIN {turns} t ON t.id=s.turn_id WHERE t.conversation_id=$1
+                                 UNION ALL SELECT NULL::uuid,s.output->'sources' FROM {steps} s JOIN {turns} t ON t.id=s.turn_id
+                                   WHERE t.conversation_id=$1 AND s.output IS NOT NULL AND s.output<>'null'::jsonb",
+                                w.table("tf_conversation_model_sources"),
+                                turns = w.table("tf_conversation_turns"),
+                                steps = w.table("tf_conversation_execution_steps")
+                            ),
+                            &[&chat],
+                        )
+                        .await?,
+                    );
+                }
+                if installed(w, "tf_conversation_results").await? {
+                    found.extend(
+                        w.tx.query(
+                            &format!(
+                                "SELECT NULL::uuid,sources FROM {} WHERE conversation_id=$1",
+                                w.table("tf_conversation_results")
+                            ),
+                            &[&chat],
+                        )
+                        .await?,
+                    );
+                }
+                if installed(w, "tf_mcp_actions").await? {
+                    found.extend(
+                        w.tx.query(
+                            &format!(
+                                "SELECT NULL::uuid,jsonb_build_array(jsonb_build_object('kind','mcp-integration',
+                                   'integrationId',a.integration_id,'authorizationEpoch',a.authorization_epoch))||a.sources||COALESCE(r.sources,'[]')
+                                 FROM {} a LEFT JOIN {} r ON r.action_id=a.id
+                                 WHERE a.origin->>'kind'='private-chat' AND a.origin->>'conversationId'=$1",
+                                w.table("tf_mcp_actions"),
+                                w.table("tf_mcp_receipts")
+                            ),
+                            &[&chat.to_string()],
+                        )
+                        .await?,
+                    );
+                }
+            }
+            Some("private-task") => return Ok(None),
+            _ => {}
+        }
+        found
+            .into_iter()
+            .map(|row| {
+                let items: Option<Value> = row.try_get(1)?;
+                Ok(match items {
+                    Some(Value::Array(items)) => Some((row.try_get(0)?, items)),
+                    _ => None,
+                })
+            })
+            .collect()
     }
 
     async fn knowledge(

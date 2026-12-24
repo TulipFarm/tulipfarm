@@ -193,14 +193,9 @@ export function createSlackChannelAgents(options: {
     );
     for (const definition of derived.rows) {
       await requireNoMcpDerived(tx, definition.sources);
-      await requireDraftSources(
-        tx,
-        actor,
-        sourceDependenciesSchema.parse(definition.sources),
-        new Set(),
-        undefined,
+      await requireDraftSources(tx, actor, sourceDependenciesSchema.parse(definition.sources), new Set(), undefined, {
         publicOnly,
-      );
+      });
     }
     const definition = z
       .object({ skills: z.array(z.object({ id: z.string(), revision: z.string() })).optional() })
@@ -209,7 +204,7 @@ export function createSlackChannelAgents(options: {
       if (z.uuid().safeParse(skill.id).success) {
         const sources = [{ kind: 'workspace-skill' as const, skillId: skill.id, revision: skill.revision }];
         await requireNoMcpDerived(tx, sources);
-        await requireDraftSources(tx, actor, sources, new Set(), undefined, publicOnly);
+        await requireDraftSources(tx, actor, sources, new Set(), undefined, { publicOnly });
       }
     const calls = z
       .array(z.object({ id: z.uuid(), call: frameworkCallSchema, result: toolResultSchema, status: z.string() }))
@@ -223,14 +218,9 @@ export function createSlackChannelAgents(options: {
       );
     for (const { id, call, result, status } of calls) {
       if (status === 'completed')
-        await requireDraftSources(
-          tx,
-          actor,
-          await resultSources(tx, call, result, actor),
-          new Set(),
-          undefined,
+        await requireDraftSources(tx, actor, await resultSources(tx, call, result, actor), new Set(), undefined, {
           publicOnly,
-        );
+        });
       if ('tableId' in call && typeof call.tableId === 'string') {
         if (!(await canAccessTable(tx, actor, call.tableId, 'table.row.read'))) throw new AccessDenied();
       } else if (call.tool === 'tables.list') {
