@@ -167,6 +167,12 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Agent runs record what every task tool returns. A task an agent created,
+  changed, commented on or read was saved or found, but the run showed the step
+  as failed and the agent never saw the result.
+- When a task change is not allowed, such as making a task its own subtask or
+  setting its run state, chat and agent runs now say why and the run continues.
+  Values a table field does not accept are explained in agent runs too.
 - Erasing a chat 30 days after it was deleted now also removes the text of the
   Slack messages behind it, their edits, the replies posted for them, messages
   the chat sent to Slack, and its Slack follow-ups. A message another chat still

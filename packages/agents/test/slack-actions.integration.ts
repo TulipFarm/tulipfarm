@@ -6,6 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createTaskProgress } from '../src/task-progress.ts';
 import { createSlackActions, createSlackActionDecision } from '../src/slack-actions.ts';
 import { createAgentExecutor } from '../src/executor.ts';
+import { resultSources } from '../src/tool-sources.ts';
+import { addTasksField } from './tasks-field-fixture.ts';
 import { createSlackChannelAgents } from '../src/slack-channels.ts';
 import { createSlackInbox } from '../../slack/src/inbox.ts';
 import { syntheticContinuity } from './continuity-fixture.ts';
@@ -84,6 +86,117 @@ test('shared executor sends all three bounded operations with isolated requester
       f.posts.map(post => JSON.parse(post.blocks)[0].type),
       ['rich_text', 'rich_text'],
     );
+  } finally {
+    await f.close();
+  }
+});
+
+async function taskRun(f, tools) {
+  const query = async (sql, params) => (await f.db.platform.query(sql, params)).rows;
+  const [{ table_id: tableId }] = await query(`SELECT table_id FROM ${f.table('tf_system_tables')} WHERE kind='tasks'`);
+  const permissions = ['table.row.read', 'table.row.create', 'table.row.update'];
+  for (const permission of permissions)
+    await query(`INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$2,$3)`, [
+      f.teamId,
+      tableId,
+      permission,
+    ]);
+  const scope = [...f.scope, { assetId: tableId, permissions }];
+  await query(`UPDATE ${f.table('tf_agent_activations')} SET scope=$2 WHERE id=$1`, [
+    f.activationId,
+    JSON.stringify(scope),
+  ]);
+  await query(`UPDATE ${f.table('tf_agent_limits')} SET scope=$2 WHERE agent_id=$1`, [
+    f.agentId,
+    JSON.stringify(scope),
+  ]);
+  await query(
+    `UPDATE ${f.table('tf_agent_definitions')} SET definition=jsonb_set(definition,'{tools}',definition->'tools' || $2::jsonb) WHERE agent_id=$1`,
+    [f.agentId, JSON.stringify(tools)],
+  );
+  const actor = { kind: 'human', ...f.alice };
+  const { runId } = await f.executor.startDelegated(f.workspace.id, actor, { activationId: f.activationId, scope });
+  let sequence = 0;
+  const call = async input => {
+    const ids = { workspaceId: f.workspace.id, runId, callId: randomUUID() };
+    await f.executor.queueCall(f.workspace.id, actor, { runId, callId: ids.callId, sequence: sequence++, call: input });
+    return f.executor.execute(ids);
+  };
+  const post = () =>
+    call({ tool: 'slack.message.send', destinationId: f.destinationId, text: 'The bill task is ready' });
+  return { tableId, runId, call, post };
+}
+
+test('an agent run can post to Slack after it reads or changes tasks', async () => {
+  const f = await outboundFixture();
+  try {
+    const { call, post } = await taskRun(f, ['tasks.create', 'tasks.get', 'tasks.list']);
+    for (const input of [
+      { tool: 'tasks.create', title: 'Send the bill' },
+      { tool: 'tasks.list', limit: 5 },
+      { tool: 'tasks.get', key: 'TUL-404' },
+    ])
+      assert.equal(await call(input), 'completed', input.tool);
+    assert.equal(await post(), 'completed');
+    assert.equal(f.effects.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an agent run cannot post to Slack once the Tasks fields change after it read a task', async () => {
+  const f = await outboundFixture();
+  try {
+    const { tableId, call, post } = await taskRun(f, ['tasks.list']);
+    assert.equal(await call({ tool: 'tasks.list', limit: 5 }), 'completed');
+    await addTasksField(f.db.platform, f.workspace.names.schema, tableId);
+    assert.notEqual(await post(), 'completed');
+    assert.equal(f.effects.length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an agent run cannot post to Slack after a tool whose sources are unknown', async t => {
+  const f = await outboundFixture();
+  try {
+    const { runId, call, post } = await taskRun(f, ['tasks.list']);
+    assert.equal(await call({ tool: 'tasks.list', limit: 5 }), 'completed');
+    await f.db.platform.query(`UPDATE ${f.table('tf_agent_tool_calls')} SET call=$2,result=$3 WHERE run_id=$1`, [
+      runId,
+      JSON.stringify({ tool: 'secrets.list' }),
+      JSON.stringify({ error: 'secrets-unavailable', instruction: 'Secrets are turned off in this workspace.' }),
+    ]);
+    await t.test('a Slack post', async () => {
+      assert.notEqual(await post(), 'completed');
+      assert.equal(f.effects.length, 0);
+    });
+    for (const tool of [
+      'bud.preference.ask',
+      'bud.preference.propose',
+      'drafts.decide',
+      'present.choice',
+      'secrets.request',
+      'secrets.list',
+      'plans.create',
+      'plans.read',
+      'plans.update',
+      'plans.claim',
+      'plans.report',
+      'plans.start',
+      'agents.delegate',
+      'browser.act',
+      'browser.handoff',
+      'browser.signIn',
+      'browser.upload',
+    ])
+      await t.test(tool, async () => {
+        for (const result of [{}, { error: 'context-unavailable' }])
+          await assert.rejects(
+            f.runtime.transaction(f.workspace.id, commonCompatibility, tx => resultSources(tx, { tool }, result)),
+            AccessDenied,
+          );
+      });
   } finally {
     await f.close();
   }
