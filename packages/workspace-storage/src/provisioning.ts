@@ -28,7 +28,6 @@ export {
   commonMigrationDirectory,
   connectMaintenance,
   lockWorkspaceMigration,
-  migrationTarget,
   readMigrations,
   rolloutCommonMigrations,
   MigrationDriftError,

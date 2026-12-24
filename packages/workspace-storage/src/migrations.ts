@@ -63,7 +63,7 @@ export function validateMigrations(input: readonly Migration[]) {
   }
 }
 
-export function migrationTarget(migrations: readonly Migration[]) {
+function migrationTarget(migrations: readonly Migration[]) {
   validateMigrations(migrations);
   return createHash('sha256')
     .update(JSON.stringify(migrations.map(({ name, checksum }) => [name, checksum])))
