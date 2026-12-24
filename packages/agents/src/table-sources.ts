@@ -26,6 +26,17 @@ export async function readTableSources(tx: AgentTransaction, actor: HumanActor, 
   return checkTableSources(tx, actor, sources, true);
 }
 
+async function requireAllowedSource(tx: AgentTransaction, actor: HumanActor, source: SourceDependency) {
+  const row = (
+    await tx.client.query(`SELECT ${relation(tx, 'tf_table_source_allowed')}($1,$2,$3) AS allowed`, [
+      actor.membershipId,
+      actor.userId,
+      source,
+    ])
+  ).rows[0];
+  if (!z.object({ allowed: z.boolean() }).parse(row).allowed) throw new AccessDenied();
+}
+
 async function checkTableSources(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -34,16 +45,7 @@ async function checkTableSources(
 ) {
   await lockAuthorization(tx);
   await requireNoMcpDerived(tx, sources);
-  const allowed = async (source: SourceDependency) => {
-    const row = (
-      await tx.client.query(`SELECT ${relation(tx, 'tf_table_source_allowed')}($1,$2,$3) AS allowed`, [
-        actor.membershipId,
-        actor.userId,
-        source,
-      ])
-    ).rows[0];
-    if (!z.object({ allowed: z.boolean() }).parse(row).allowed) throw new AccessDenied();
-  };
+  const allowed = (source: SourceDependency) => requireAllowedSource(tx, actor, source);
   for (const source of sources) {
     if (source.kind === 'github-personal') throw new AccessDenied();
     if (
@@ -129,9 +131,12 @@ export function bindTableSourceAuthorization<X extends AgentTransaction & { work
         closure.filter(item => item.kind !== 'knowledge-document'),
       );
     },
-    async requireTulipFarmFile(actor, reference) {
+    async requireFileSource(actor, source) {
       if (actor.membershipId !== requester.membershipId || actor.userId !== requester.userId) throw new AccessDenied();
-      await requireTableFiles(tx, actor, [reference.fileId]);
+      if (source.membershipId !== actor.membershipId) throw new AccessDenied();
+      if (source.kind === 'library-file' && (await readableTableFiles(tx, actor, [source.fileId])).has(source.fileId))
+        return;
+      await requireAllowedSource(tx, actor, source);
     },
     async requireWorkflowSource(actor, source) {
       if (actor.membershipId !== requester.membershipId || actor.userId !== requester.userId) throw new AccessDenied();

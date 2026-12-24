@@ -93,24 +93,70 @@ pub async fn chat_erased(
     Ok(row.is_some())
 }
 
-async fn require_table_file_allowed(
+async fn require_attached_file(
     tx: &Transaction<'_>,
     schema: &str,
     actor: &HumanActor,
-    file_id: Uuid,
+    source: &SourceDependency,
 ) -> Result<(), AccessError> {
-    let file_fn = qualified(schema, "tf_table_file_allowed");
-    let allowed: bool = tx
+    let parts = qualified(schema, "tf_conversation_parts");
+    let reads_chats: bool = tx
         .query_one(
-            &format!("SELECT {file_fn}($1,$2,$3) AS allowed"),
-            &[&actor.membership_id, &actor.user_id, &file_id],
+            "SELECT has_column_privilege($1::text,'file_id','SELECT') AS allowed",
+            &[&parts],
         )
         .await?
         .try_get("allowed")?;
-    if !allowed {
+    if !reads_chats {
+        let source_fn = qualified(schema, "tf_table_source_allowed");
+        let allowed: bool = tx
+            .query_one(
+                &format!("SELECT {source_fn}($1,$2,$3) AS allowed"),
+                &[&actor.membership_id, &actor.user_id, source],
+            )
+            .await?
+            .try_get("allowed")?;
+        return allowed.then_some(()).ok_or(AccessError::Denied);
+    }
+    let conversation_id = uuid_field(source, "conversationId")?;
+    let file_id = uuid_field(source, "fileId")?;
+    let messages = qualified(schema, "tf_conversation_messages");
+    let row = tx
+        .query_opt(
+            &format!(
+                "SELECT 1 FROM {parts} p \
+                 JOIN {messages} m ON m.id = p.message_id AND m.conversation_id = p.conversation_id \
+                 WHERE p.conversation_id = $1 AND p.kind = 'file' AND p.file_id = $2 \
+                   AND m.author_kind = 'human' AND m.membership_id = $3"
+            ),
+            &[&conversation_id, &file_id, &actor.membership_id],
+        )
+        .await?;
+    if row.is_none()
+        && !chat_erased(tx, schema, conversation_id, actor.membership_id, false).await?
+    {
         return Err(AccessError::Denied);
     }
-    Ok(())
+    require_library_file(tx, schema, actor, source).await
+}
+
+async fn require_library_file(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    source: &SourceDependency,
+) -> Result<(), AccessError> {
+    let file_id = uuid_field(source, "fileId")?;
+    let file_fn = qualified(schema, "tf_table_file_allowed");
+    let source_fn = qualified(schema, "tf_table_source_allowed");
+    let allowed: bool = tx
+        .query_one(
+            &format!("SELECT {file_fn}($1,$2,$3) OR {source_fn}($1,$2,$4) AS allowed"),
+            &[&actor.membership_id, &actor.user_id, &file_id, source],
+        )
+        .await?
+        .try_get("allowed")?;
+    allowed.then_some(()).ok_or(AccessError::Denied)
 }
 
 pub async fn require_table_sources(
@@ -266,34 +312,13 @@ pub async fn require_table_sources(
                 if uuid_field(source, "membershipId")? != actor.membership_id {
                     return Err(AccessError::Denied);
                 }
-                let conversation_id = uuid_field(source, "conversationId")?;
-                let file_id = uuid_field(source, "fileId")?;
-                let parts = qualified(schema, "tf_conversation_parts");
-                let messages = qualified(schema, "tf_conversation_messages");
-                let row = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT 1 FROM {parts} p \
-                             JOIN {messages} m ON m.id = p.message_id AND m.conversation_id = p.conversation_id \
-                             WHERE p.conversation_id = $1 AND p.kind = 'file' AND p.file_id = $2 \
-                               AND m.author_kind = 'human' AND m.membership_id = $3"
-                        ),
-                        &[&conversation_id, &file_id, &actor.membership_id],
-                    )
-                    .await?;
-                if row.is_none()
-                    && !chat_erased(tx, schema, conversation_id, actor.membership_id, false).await?
-                {
-                    return Err(AccessError::Denied);
-                }
-                require_table_file_allowed(tx, schema, actor, file_id).await?;
+                require_attached_file(tx, schema, actor, source).await?;
             }
             "library-file" => {
                 if uuid_field(source, "membershipId")? != actor.membership_id {
                     return Err(AccessError::Denied);
                 }
-                let file_id = uuid_field(source, "fileId")?;
-                require_table_file_allowed(tx, schema, actor, file_id).await?;
+                require_library_file(tx, schema, actor, source).await?;
             }
             "google-file" => {
                 if uuid_field(source, "membershipId")? != actor.membership_id {

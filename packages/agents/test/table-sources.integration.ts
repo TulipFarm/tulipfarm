@@ -444,6 +444,85 @@ test(
       await assert.rejects(publish(w.id, proposal.id), AccessDenied);
     });
 
+    const libraryItem = async (kind, { parentId = null, creator = w.membershipId } = {}) => {
+      const id = randomUUID();
+      const content = kind === 'file' ? [randomUUID(), 1, 'text/csv', 'c'.repeat(64)] : [null, null, null, null];
+      await f.db.platform.query(
+        `INSERT INTO ${s}.tf_files(id,parent_id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9)`,
+        [id, parentId, kind, `Library ${id}`, creator, ...content],
+      );
+      return id;
+    };
+    const share = (itemId, kind, subjectId) =>
+      f.db.platform.query(
+        `INSERT INTO ${s}.tf_file_grants(item_id,subject_kind,subject_id,role) VALUES($1,$2,$3,'viewer')`,
+        [itemId, kind, subjectId],
+      );
+    const listed = fileId => ({ kind: 'library-file', fileId, membershipId: w.membershipId, read: null });
+    const opened = fileId => ({
+      ...listed(fileId),
+      read: { readAt: new Date().toISOString(), sha256: 'c'.repeat(64), representation: 'text' },
+    });
+
+    await t.test('a table created after listing a folder is published', async () => {
+      const own = await libraryItem('folder');
+      const shared = await libraryItem('folder', { creator: other });
+      await share(shared, 'individual', w.membershipId);
+      const nested = await libraryItem('folder', { parentId: shared, creator: other });
+      for (const folder of [own, shared, nested])
+        assert.equal(await finish(await approved(`Listed ${folder}`, [listed(folder)])), 'completed');
+    });
+
+    await t.test('a table created after listing or reading a file is published', async () => {
+      const file = await libraryItem('file');
+      for (const [label, source] of [
+        ['Listed file', listed(file)],
+        ['Read file', opened(file)],
+      ])
+        assert.equal(await finish(await approved(label, [source])), 'completed');
+    });
+
+    await t.test('a table created from a file attached to the chat is published', async () => {
+      const file = await libraryItem('file');
+      await f.db.platform.query(
+        `INSERT INTO ${s}.tf_conversation_parts(conversation_id,message_id,ordinal,kind,file_id) VALUES($1,$2,1,'file',$3)`,
+        [chat, message, file],
+      );
+      const source = { ...opened(file), kind: 'tulipfarm-file', conversationId: chat };
+      assert.equal(await finish(await approved('Attached file', [source])), 'completed');
+    });
+
+    await t.test('losing or deleting a listed folder or a read file after approval is denied', async () => {
+      const removals = {
+        unshared: id => f.db.platform.query(`DELETE FROM ${s}.tf_file_grants WHERE item_id=$1`, [id]),
+        trashed: id => f.db.platform.query(`UPDATE ${s}.tf_files SET trashed_at=now() WHERE id=$1`, [id]),
+        deleting: id => f.db.platform.query(`UPDATE ${s}.tf_files SET deleting_at=now() WHERE id=$1`, [id]),
+      };
+      for (const [name, remove] of Object.entries(removals))
+        for (const [kind, reference] of [
+          ['folder', listed],
+          ['file', opened],
+        ]) {
+          const parent = await libraryItem('folder', { creator: other });
+          await share(parent, 'individual', w.membershipId);
+          const proposal = await approved(`${name} ${kind}`, [
+            reference(await libraryItem(kind, { parentId: parent, creator: other })),
+          ]);
+          await remove(parent);
+          await assert.rejects(publish(w.id, proposal.id), AccessDenied, `${name} ${kind}`);
+        }
+    });
+
+    await t.test('a folder cited as a read file is denied', async () => {
+      const source = opened(await libraryItem('folder'));
+      await assert.rejects(
+        f.runtime.transaction(w.id, { minimum: 0, maximum: 1000 }, tx =>
+          requireTableSources(bindTableSourceAuthorization(tx, actor), actor, [source]),
+        ),
+        AccessDenied,
+      );
+    });
+
     await t.test('a note removed after approval is denied', async () => {
       const doc = await note('Old contacts');
       const proposal = await approved('Old contacts', doc.sources);

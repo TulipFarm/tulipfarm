@@ -243,11 +243,13 @@ async function checkProtectedSource(
       break;
     case 'tulipfarm-file':
       if (runId || publicOnly) throw new AccessDenied();
-      await requireTulipFarmFileReference(tx, actor, source);
+      if (tx.requireFileSource) await tx.requireFileSource(actor, source);
+      else await requireTulipFarmFileReference(tx, actor, source);
       break;
     case 'library-file':
       if (runId || publicOnly) throw new AccessDenied();
-      await requireLibraryFileReference(tx, actor, source);
+      if (tx.requireFileSource) await tx.requireFileSource(actor, source);
+      else await requireLibraryFileReference(tx, actor, source);
       break;
     case 'google-file':
       if (runId || publicOnly) throw new AccessDenied();

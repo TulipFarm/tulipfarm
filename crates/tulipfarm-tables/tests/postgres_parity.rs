@@ -641,6 +641,15 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                 AdvanceOutcome::Publish,
             );
         }
+        library_file_edges(
+            &platform,
+            [&mut runtime, &mut migration],
+            schema,
+            names.uuid,
+            &member,
+            &outsider,
+        )
+        .await?;
         agent_grant_edges(
             &platform,
             &mut runtime,
@@ -878,6 +887,130 @@ async fn table_read_grant_edges(
         table_id
     );
     tx.commit().await?;
+    Ok(())
+}
+
+async fn library_file_edges(
+    platform: &Client,
+    clients: [&mut Client; 2],
+    schema: &str,
+    workspace_id: Uuid,
+    member: &HumanActor,
+    other: &HumanActor,
+) -> TestResult {
+    let files = qualified(schema, "tf_files");
+    let grants = qualified(schema, "tf_file_grants");
+    let shared = Uuid::new_v4();
+    let folder = Uuid::new_v4();
+    let file = Uuid::new_v4();
+    let chat = Uuid::new_v4();
+    let message = Uuid::new_v4();
+    for (id, parent) in [(shared, None), (folder, Some(shared))] {
+        platform
+            .execute(
+                &format!("INSERT INTO {files}(id,parent_id,kind,name,creator_membership_id,ready) VALUES($1,$2,'folder',$3,$4,true)"),
+                &[&id, &parent, &id.to_string(), &other.membership_id],
+            )
+            .await?;
+    }
+    platform
+        .execute(
+            &format!("INSERT INTO {files}(id,parent_id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256) VALUES($1,$2,'file','Contacts',$3,true,$4,1,'text/csv',$5)"),
+            &[&file, &shared, &other.membership_id, &Uuid::new_v4(), &"c".repeat(64)],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!("INSERT INTO {grants}(item_id,subject_kind,subject_id,role) VALUES($1,'individual',$2,'viewer')"),
+            &[&shared, &member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,kind,owner_user_id,owner_membership_id) VALUES($1,'private',$2,$3)",
+                qualified(schema, "tf_conversations")
+            ),
+            &[&chat, &member.user_id, &member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,conversation_id,author_kind,membership_id,sequence) VALUES($1,$2,'human',$3,1)",
+                qualified(schema, "tf_conversation_messages")
+            ),
+            &[&message, &chat, &member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(conversation_id,message_id,ordinal,kind,file_id) VALUES($1,$2,0,'file',$3)",
+                qualified(schema, "tf_conversation_parts")
+            ),
+            &[&chat, &message, &file],
+        )
+        .await?;
+    let read = json!({"readAt": "2026-01-01T00:00:00Z", "sha256": "c".repeat(64), "representation": "text"});
+    let library = |id: Uuid, read: &Value| json!({"kind": "library-file", "fileId": id, "membershipId": member.membership_id, "read": read});
+    let attached = |conversation: Uuid| json!({"kind": "tulipfarm-file", "fileId": file, "conversationId": conversation, "membershipId": member.membership_id, "read": read});
+    let sources = [
+        ("listed folder", library(folder, &Value::Null), true),
+        ("listed file", library(file, &Value::Null), true),
+        ("read file", library(file, &read), true),
+        ("attached file", attached(chat), true),
+        ("folder cited as a file", library(folder, &read), false),
+        ("file from another chat", attached(Uuid::new_v4()), false),
+    ];
+    let mut failures = Vec::new();
+    for client in clients {
+        let role: String = client
+            .query_one("SELECT current_user::text", &[])
+            .await?
+            .try_get(0)?;
+        for (state, readable) in [
+            ("shared", true),
+            ("trashed_at", false),
+            ("deleting_at", false),
+            ("unshared", false),
+        ] {
+            let (change, undo) = match state {
+                "shared" => (String::new(), String::new()),
+                "unshared" => (
+                    format!("DELETE FROM {grants} WHERE item_id='{shared}'"),
+                    format!(
+                        "INSERT INTO {grants}(item_id,subject_kind,subject_id,role) VALUES('{shared}','individual','{}','viewer')",
+                        member.membership_id
+                    ),
+                ),
+                column => (
+                    format!("UPDATE {files} SET {column}=now() WHERE id='{shared}'"),
+                    format!("UPDATE {files} SET {column}=NULL WHERE id='{shared}'"),
+                ),
+            };
+            platform.batch_execute(&change).await?;
+            for (name, source, valid) in &sources {
+                let tx = client.transaction().await?;
+                let result = require_table_sources(
+                    &tx,
+                    schema,
+                    workspace_id,
+                    member,
+                    std::slice::from_ref(source),
+                )
+                .await;
+                if !matches!(
+                    (&result, *valid && readable),
+                    (Ok(()), true) | (Err(AccessError::Denied), false)
+                ) {
+                    failures.push(format!("{role}: {name} ({state}): {result:?}"));
+                }
+            }
+            platform.batch_execute(&undo).await?;
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
     Ok(())
 }
 
