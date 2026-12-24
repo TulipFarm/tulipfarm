@@ -124,8 +124,8 @@ export function CreateSkillPage() {
             <FormFooter
               dirty={false}
               submit={{
-                label: 'Review skill',
-                pendingLabel: 'Starting review…',
+                label: auto ? 'Create skill' : 'Review skill',
+                pendingLabel: auto ? 'Creating skill…' : 'Starting review…',
                 state:
                   write.state.kind === 'sending'
                     ? { kind: 'busy' }

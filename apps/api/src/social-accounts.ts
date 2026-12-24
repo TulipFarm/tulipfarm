@@ -518,7 +518,7 @@ export function registerSocialAccounts(
         schema: {
           ...schema(
             'reviseSocialPostV1',
-            'Edit the unattempted variants as a new revision that needs its own approval',
+            'Edit the unattempted variants as a new revision. In Ask mode it needs its own approval; in Auto mode it is approved for the person who edits it',
             preparedPostSchema,
           ),
           params: json(postParams),

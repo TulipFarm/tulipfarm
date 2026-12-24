@@ -51,7 +51,8 @@ import {
 } from './queries';
 import { newTriggerId, triggerKindNames, triggerLine, type TriggerBody } from './triggers';
 import { TriggerIcon } from './workflow-summary';
-import { activationFailureMessage, workflowLiveMessage } from './activation-feedback';
+import { useAutoReview } from '@/features/settings/use-auto-review';
+import { activateSavedWorkflow } from './activation-feedback';
 
 type Workflow = z.infer<typeof workflowSchema>;
 export type GitHubDraft = {
@@ -159,6 +160,8 @@ export function TriggerList({
   onDenied: () => void;
   onCreateKey: (triggerId: string) => void;
 }) {
+  const { auto } = useAutoReview(workspaceId);
+  const appliesOnSave = auto && workflow.enabled && workflow.activeRevision === workflow.revision;
   const saved = workflow.definition.triggers;
   const editable = workflow.capabilities.manage && !workflow.archivedAt;
   const [items, setItems] = useState<Item[]>(() => saved.map(itemOf)),
@@ -227,18 +230,8 @@ export function TriggerList({
               ? 'Revision saved. Activate the workflow so its triggers can start runs.'
               : 'Revision saved. Activate the workflow to start runs.',
         );
-      try {
-        const active = await workflowRequest(`/workspaces/${workspaceId}/workflows/${workflow.id}/activation`, 'POST', {
-          commandId: crypto.randomUUID(),
-          expectedGeneration: savedWorkflow.generation,
-          revision: savedWorkflow.revision,
-          enabled: true,
-        });
-        const activeWorkflow = workflowSchema.parse(active);
-        onSaved(activeWorkflow, workflowLiveMessage(activeWorkflow));
-      } catch (error) {
-        onSaved(savedWorkflow, activationFailureMessage(error, savedWorkflow, 'editor'));
-      }
+      const activated = await activateSavedWorkflow(workspaceId, savedWorkflow);
+      onSaved(activated.workflow, activated.notice);
     } catch (error) {
       if (error instanceof WorkflowRequestError && [401, 403, 404].includes(error.status)) return onDenied();
       setFailure(saveFailure(error, items, saved, knownKinds));
@@ -273,7 +266,8 @@ export function TriggerList({
             Remove {removing ? removing.label.trim() || summary(removing, names, tableNames) : 'trigger'}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            It stops starting runs once you save and activate the change. A webhook loses its URL and key.
+            It stops starting runs once you save{appliesOnSave ? '' : ' and activate the change'}. A webhook loses its
+            URL and key.
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep trigger</AlertDialogCancel>
@@ -499,7 +493,7 @@ export function TriggerList({
       {editable && dirty && (
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            pendingLabel={busy === 'save' ? 'Saving triggers...' : 'Saving and activating...'}
+            pendingLabel={busy === 'save' || appliesOnSave ? 'Saving triggers...' : 'Saving and activating...'}
             state={
               busy === 'save' || busy === 'activate'
                 ? { kind: 'busy' }
@@ -511,11 +505,13 @@ export function TriggerList({
             }
             onClick={() => void save(true)}
           >
-            Save and activate
+            {appliesOnSave ? 'Save' : 'Save and activate'}
           </Button>
-          <Button variant="outline" disabled={locked || problems.size > 0} onClick={() => void save(false)}>
-            Save only
-          </Button>
+          {!appliesOnSave && (
+            <Button variant="outline" disabled={locked || problems.size > 0} onClick={() => void save(false)}>
+              Save only
+            </Button>
+          )}
           <Button
             variant="ghost"
             disabled={locked}

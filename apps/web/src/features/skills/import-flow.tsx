@@ -15,6 +15,7 @@ import { useFeatureRead } from '@/lib/query';
 import { useTableWrite } from '@/features/tables/use-table-write';
 import { WriteFeedback } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useSkillChanges } from './queries';
 import { skillImportApi, importErrors, skillDraftErrors, skillSourceLabel } from './import-api';
 import { PackageFiles } from './package-files';
@@ -144,12 +145,13 @@ export function ImportSkillPage() {
 
 export function SkillImportPage() {
   const { workspace } = workspaceRoute.useRouteContext();
+  const { auto } = useAutoReview(workspace.id);
   const { importId } = skillImportRoute.useParams();
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <PageContent>
         <PageHeader
-          title="Review skill import"
+          title={auto ? 'Skill import' : 'Review skill import'}
           back={{
             label: 'Back to skills',
             link: <Link to="/$workspaceSlug/skills" params={{ workspaceSlug: workspace.slug }} />,
@@ -247,6 +249,7 @@ function ImportReview({
   delayed: boolean;
 } & ImportNavigation) {
   const { workspace } = workspaceRoute.useRouteContext();
+  const auto = useAutoReview(workspace.id).auto && !view.input.reviewFirst;
   const draft = view.input.kind === 'draft';
   const api = useMemo(() => (draft ? skillImportApi(workspace.id, true) : readApi), [draft, workspace.id, readApi]);
   const changed = useSkillChanges();
@@ -312,7 +315,7 @@ function ImportReview({
       nativeButton={false}
       render={<Link to="/$workspaceSlug/skills/new" params={{ workspaceSlug: workspace.slug }} />}
     >
-      Review skill
+      {auto ? 'Create skill' : 'Review skill'}
     </Button>
   ) : (
     <RestartImport onRestart={onRestart} />
@@ -354,7 +357,7 @@ function ImportReview({
           <div className="space-y-4">
             <ChoiceGroup
               type="checkbox"
-              legend="Choose skills to review"
+              legend={auto ? 'Choose skills to import' : 'Choose skills to review'}
               required
               value={selected}
               onValueChange={setSelected}
@@ -368,15 +371,15 @@ function ImportReview({
             <FormFooter
               dirty={false}
               submit={{
-                label: 'Review selected skills',
-                pendingLabel: 'Starting review…',
+                label: auto ? 'Import selected skills' : 'Review selected skills',
+                pendingLabel: auto ? 'Importing…' : 'Starting review…',
                 state: busy
                   ? { kind: 'busy' }
                   : !selected.length || selected.length > 16
                     ? { kind: 'blocked', reason: 'Choose between 1 and 16 skills.' }
                     : { kind: 'ready' },
               }}
-              note="Review uses normal workspace credits."
+              note={`${auto ? 'The safety review' : 'Review'} uses normal workspace credits.`}
             />
           </div>
         </Form>
@@ -625,7 +628,7 @@ function ImportReview({
             view.error
               ? ((draft ? skillDraftErrors : importErrors)[view.error] ??
                 (draft
-                  ? 'Preparation stopped. Review the skill again to try once more.'
+                  ? `Preparation stopped. ${auto ? 'Create' : 'Review'} the skill again to try once more.`
                   : 'Preparation stopped. Check the source and try a new import.'))
               : 'No skill was installed from this review.'
           }
