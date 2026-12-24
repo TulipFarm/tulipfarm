@@ -1523,6 +1523,14 @@ impl SourceGraph {
     }
 }
 
+fn saved_list(value: Option<Value>) -> Option<Vec<Value>> {
+    match value {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(items)) => Some(items),
+        _ => None,
+    }
+}
+
 fn superseded_github(source: &Value, task: Uuid, generation: i32) -> bool {
     let (origin, task_id, read) = match source["kind"].as_str() {
         Some("github-personal") => (
@@ -1615,8 +1623,12 @@ impl Policy {
                 context
             };
         let mut denial = None;
+        let mut roots = Vec::new();
         for item in items {
             let reason = self.item(w, item, context).await?;
+            if reason.is_none() || item["kind"] != "knowledge-document" {
+                roots.push(item);
+            }
             if let Some(reason) = reason {
                 let priority = |text: &str| match text {
                     GOOGLE => 1,
@@ -1631,7 +1643,7 @@ impl Policy {
         }
         if retained_reply
             && !(self.project && denial.is_some())
-            && !self.app_sources_allowed(w, items).await?
+            && !self.app_sources_allowed(w, &roots).await?
         {
             denial = Some(MCP);
         }
@@ -1664,10 +1676,10 @@ impl Policy {
     async fn app_sources_allowed(
         &mut self,
         w: &WorkspaceTx<'_>,
-        items: &[Value],
+        items: &[&Value],
     ) -> Result<bool, EntryError> {
         let chat = self.chat.to_string();
-        let roots = items.iter().filter(|item| {
+        let roots = items.iter().copied().filter(|item| {
             item["kind"] != "private-conversation" || item["conversationId"] != chat.as_str()
         });
         let Some(required) = self.required_sources(w, roots).await? else {
@@ -1902,6 +1914,38 @@ impl Policy {
                     );
                 }
             }
+            Some("knowledge-document") => {
+                let Ok(doc) = serde_json::from_value::<Source>(source.clone()) else {
+                    return Ok(None);
+                };
+                let Source::KnowledgeDocument(doc) = doc else {
+                    return Ok(None);
+                };
+                if doc.workspace_id != self.workspace {
+                    return Ok(None);
+                }
+                found =
+                    w.tx.query(
+                        &format!(
+                            "SELECT NULL::uuid,r.sources FROM {} r JOIN {} d ON d.id=r.document_id
+                             JOIN {} p ON p.document_id=d.id AND p.revision_id=r.id
+                             WHERE r.id=$1 AND d.id=$2 AND d.source_id=$3 AND p.id=$4",
+                            w.table("tf_knowledge_revisions"),
+                            w.table("tf_knowledge_documents"),
+                            w.table("tf_knowledge_publications")
+                        ),
+                        &[
+                            &doc.revision_id,
+                            &doc.document_id,
+                            &doc.source_id,
+                            &doc.publication_id,
+                        ],
+                    )
+                    .await?;
+                if found.is_empty() {
+                    return Ok(None);
+                }
+            }
             Some("private-task") => {
                 let Some(task) = id("taskId") else {
                     return Ok(None);
@@ -2055,51 +2099,30 @@ impl Policy {
         if messages.is_empty() {
             return Ok(None);
         }
-        let steps = if installed(w, "tf_conversation_model_sources").await? {
+        let steps =
             w.tx.query(
                 &format!(
-                    "SELECT mcp_sources FROM {} WHERE task_id=$1 LIMIT 1001",
+                    "SELECT s.mcp_sources,s.source_tables FROM {} b JOIN {} s ON s.run_id=b.run_id
+                     WHERE b.task_id=$1 LIMIT 1001",
+                    w.table("tf_agent_task_runs"),
                     w.table("tf_agent_task_steps")
                 ),
                 &[&task],
             )
-            .await?
-        } else {
-            Vec::new()
-        };
-        let (receipts, tables) = if installed(w, "tf_agent_task_steps").await? {
-            (
-                w.tx.query(
-                    &format!(
-                        "SELECT CASE WHEN c.result->>'kind'='public-web' THEN COALESCE((
-                             SELECT jsonb_agg(jsonb_build_object('kind','public-web','url',page->>'url'))
-                             FROM jsonb_array_elements(COALESCE(c.result->'sources','[]')) page),'[]')
-                           ELSE COALESCE(NULLIF(c.result->'sources','null'),'[]') END
-                         ||CASE WHEN c.call->>'tableId'<>'' THEN jsonb_build_array(jsonb_build_object('kind','table','tableId',c.call->>'tableId')) ELSE '[]' END
-                         ||CASE WHEN c.call->>'tool'='tables.list' THEN COALESCE((
-                             SELECT jsonb_agg(jsonb_build_object('kind','table','tableId',item->>'id'))
-                             FROM jsonb_array_elements(COALESCE(NULLIF(c.result->'tables','null'),'[]')) item),'[]') ELSE '[]' END
-                         FROM {} c JOIN {} b ON b.run_id=c.run_id
-                         WHERE b.task_id=$1 AND b.generation>=$2 LIMIT 1001",
-                        w.table("tf_agent_tool_calls"),
-                        w.table("tf_agent_task_runs")
-                    ),
-                    &[&task, &generation],
-                )
-                .await?,
-                w.tx.query(
-                    &format!(
-                        "SELECT COALESCE((SELECT jsonb_agg(jsonb_build_object('kind','table','tableId',id)) FROM unnest(source_tables) id),'[]')
-                         FROM {} WHERE task_id=$1 LIMIT 1001",
-                        w.table("tf_agent_task_steps")
-                    ),
-                    &[&task],
-                )
-                .await?,
+            .await?;
+        let receipts =
+            w.tx.query(
+                &format!(
+                    "SELECT COALESCE(c.result->>'kind'='public-web',false),c.result->'sources',c.call->'tableId',
+                       CASE WHEN c.call->>'tool'='tables.list' THEN c.result->'tables' END
+                     FROM {} b JOIN {} c ON c.run_id=b.run_id
+                     WHERE b.task_id=$1 AND b.generation>=$2 LIMIT 1001",
+                    w.table("tf_agent_task_runs"),
+                    w.table("tf_agent_tool_calls")
+                ),
+                &[&task, &generation],
             )
-        } else {
-            (Vec::new(), Vec::new())
-        };
+            .await?;
         let actions = if installed(w, "tf_mcp_actions").await? {
             w.tx.query(
                 &format!(
@@ -2116,32 +2139,65 @@ impl Policy {
         } else {
             Vec::new()
         };
-        let mut found = Vec::new();
-        let Value::Array(own) = row.try_get(1)? else {
+        if [&messages, &steps, &receipts, &actions]
+            .iter()
+            .any(|rows| rows.len() > 1000)
+        {
             return Ok(None);
-        };
-        found.push((None, own));
-        for (rows, model) in [
-            (messages, false),
-            (steps, true),
-            (receipts, false),
-            (tables, false),
-            (actions, false),
-        ] {
-            if rows.len() > 1000 {
-                return Ok(None);
-            }
-            for row in rows {
-                let Value::Array(mut items) = row.try_get(0)? else {
-                    return Ok(None);
-                };
-                if model {
-                    items.retain(|item| !superseded_github(item, task, generation));
-                }
-                found.push((None, items));
-            }
         }
-        Ok(Some(found))
+        let mut items = Vec::new();
+        for value in std::iter::once(row.try_get(1))
+            .chain(messages.iter().chain(&actions).map(|row| row.try_get(0)))
+        {
+            let Value::Array(sources) = value? else {
+                return Ok(None);
+            };
+            items.extend(sources);
+        }
+        for step in steps {
+            let Value::Array(sources) = step.try_get(0)? else {
+                return Ok(None);
+            };
+            items.extend(
+                sources
+                    .into_iter()
+                    .filter(|item| !superseded_github(item, task, generation)),
+            );
+            items.extend(
+                step.try_get::<_, Vec<Uuid>>(1)?
+                    .into_iter()
+                    .map(|table| json!({"kind": "table", "tableId": table})),
+            );
+        }
+        for receipt in receipts {
+            let web: bool = receipt.try_get(0)?;
+            let (Some(sources), Some(tables)) = (
+                saved_list(receipt.try_get(1)?),
+                saved_list(receipt.try_get(3)?),
+            ) else {
+                return Ok(None);
+            };
+            if web {
+                items.extend(
+                    sources
+                        .iter()
+                        .map(|page| json!({"kind": "public-web", "url": page["url"]})),
+                );
+            } else {
+                items.extend(sources);
+            }
+            if let Some(table) = receipt.try_get::<_, Option<Value>>(2)?
+                && !table.is_null()
+            {
+                items.push(json!({"kind": "table", "tableId": table}));
+            }
+            items.extend(
+                tables
+                    .iter()
+                    .map(|table| json!({"kind": "table", "tableId": table["id"]})),
+            );
+        }
+        Ok(Some(vec![(None, items)]))
     }
 
     async fn knowledge(

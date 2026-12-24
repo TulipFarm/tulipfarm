@@ -2570,6 +2570,22 @@ test('the public listener owns conversation reads and matches Fastify history', 
       true,
     ],
     ['another member’s task', await citedTask({ message: [usable], owner: other }), false],
+    ['a task that read a document', await citedTask({ message: [leaf] }), true],
+    [
+      'a task that read a document revision that is gone',
+      await citedTask({ message: [{ ...leaf, revisionId: randomUUID() }] }),
+      false,
+    ],
+    [
+      'a task that read a document of another workspace',
+      await citedTask({ message: [{ ...leaf, workspaceId: randomUUID() }] }),
+      false,
+    ],
+    [
+      'a web read saved without pages',
+      await citedTask({ message: [usable], result: { kind: 'public-web', sources: null } }),
+      true,
+    ],
     ['a missing task', { kind: 'private-task', taskId: randomUUID() }, false],
   ] as const) {
     await setSources([cited]);
