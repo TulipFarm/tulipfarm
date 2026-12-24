@@ -240,7 +240,7 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
                 await verifyOfficial(tx);
               },
             );
-            output.files.push({ id: published.id, name: published.name });
+            output.files.push({ id: published.id, name: published.name, path: file.path });
           }
         }
         return output;
@@ -418,7 +418,7 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
               );
             },
           );
-          output.files.push({ id: published.id, name: published.name });
+          output.files.push({ id: published.id, name: published.name, path: file.path });
         }
       }
       if (output.status !== 'pending')

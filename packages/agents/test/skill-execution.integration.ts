@@ -9,6 +9,7 @@ import { createFiles } from '@tulipfarm/files';
 import { AccessDenied } from '@tulipfarm/access';
 import { createSkillImports } from '../src/skill-imports.ts';
 import { createSkillObjects } from '../src/skill-objects.ts';
+import { readSkill } from '../src/skills.ts';
 import { createSkillExecutionFactory } from '../src/skill-execution.ts';
 import { createWorkspaceSkills } from '../src/workspace-skills.ts';
 import { createAgentExecutor } from '../src/executor.ts';
@@ -128,12 +129,33 @@ test('reviewed script runs through the skill client to Files, replay and revocat
     assert.equal(result.status, 'completed');
     assert.equal(result.stdout, 'copied');
     assert.equal(result.files.length, 1);
+    assert.equal(result.files[0].path, 'result.txt');
     const files = createFiles(runtime, bytes);
     assert.equal(
       Buffer.from((await files.download(workspace.id, actor.userId, result.files[0].id)).bytes).toString(),
       'exact packaged bytes',
     );
     assert.deepEqual(await execution.execute(context, { ...call, invocationId: result.invocationId }), result);
+    const official = createSkillExecutionFactory(bytes, {
+      async submit() {
+        const content = Buffer.from('checked').toString('base64');
+        return { kind: 'completed', exitCode: 0, stdout: '', stderr: '', files: [{ path: 'out/lint.txt', content }] };
+      },
+    })(runtime);
+    const checked = await official.execute(
+      { ...context, callId: randomUUID() },
+      {
+        ...call,
+        skillId: 'lint',
+        revision: readSkill('lint', undefined, undefined, 'chat').revision,
+        language: 'node',
+        entrypoint: 'scripts/lint-check.mjs',
+      },
+    );
+    assert.deepEqual(
+      checked.files.map(({ name, path }) => ({ name, path })),
+      [{ name: 'lint.txt', path: 'out/lint.txt' }],
+    );
     const ownMemoryContext = {
       ...context,
       callId: randomUUID(),
