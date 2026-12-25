@@ -87,15 +87,17 @@ async function resolveAuthorizedIntegration(
   };
 }
 
+export const verifyGmailTriggerAccess: GmailTriggerAccess['verifyAccess'] = async (tx, actor, integrationId) => {
+  const resolved = await resolveAuthorizedIntegration(tx, actor, integrationId);
+  return { accountEmail: resolved.accountEmail };
+};
+
 export function createWorkflowGmailAccess(
   runtime: WorkspaceRuntime,
   google: GmailReadCredentialProvider,
 ): GmailTriggerAccess {
   return {
-    async verifyAccess(tx, actor, integrationId) {
-      const resolved = await resolveAuthorizedIntegration(tx, actor, integrationId);
-      return { accountEmail: resolved.accountEmail };
-    },
+    verifyAccess: verifyGmailTriggerAccess,
     async withCredential(workspaceId, actor, integrationId, operation) {
       const resolved = await runtime.transaction(workspaceId, commonCompatibility, tx =>
         resolveAuthorizedIntegration(tx, actor, integrationId),
