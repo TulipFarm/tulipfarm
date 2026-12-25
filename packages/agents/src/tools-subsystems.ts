@@ -91,6 +91,7 @@ export type ChatToolInvokeContext = {
   deadlineAt?: number;
   signal?: AbortSignal;
   knowledgeAttemptId?: string;
+  tableChangeChecked?: boolean;
   origin?: Parameters<ReturnType<typeof createAuthoringDrafts>['propose']>[3] & {
     files?: readonly FileSource[] | undefined;
     generation?: number;

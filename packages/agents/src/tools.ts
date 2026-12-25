@@ -177,6 +177,7 @@ import { createChatToolSubsystems } from './tools-subsystems.ts';
 import { createInvokeWithSources } from './tools-sources.ts';
 
 export { inventoryRequestForTurns, matchedInventorySources, readWorkspaceInventory } from './workspace-inventory.ts';
+export { waitForToolTable } from './tools-sources.ts';
 export { hasThirdPartyUntrustedSources } from './tools-observations.ts';
 export { apiCallSources, publicSourceUrl } from './tool-sources.ts';
 export {

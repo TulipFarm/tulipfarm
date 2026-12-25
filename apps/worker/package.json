@@ -23,7 +23,7 @@
     "test:conversations": "node --test test/conversation.integration.ts",
     "test:atlassian": "node --test test/atlassian-chat.integration.ts",
     "test:social": "node --test test/social-publisher.integration.ts",
-    "test:apps": "node --test --test-concurrency=1 test/apps.integration.ts test/app-servers.integration.ts",
+    "test:apps": "node --test --test-concurrency=1 test/apps.integration.ts test/app-servers.integration.ts test/table-change-wait.integration.ts",
     "test:app-workflows": "node --test test/app-workflows.integration.ts",
     "test:conversation-workflows": "node --test test/conversation-workflows.integration.ts",
     "start": "node dist/worker.js",

@@ -323,6 +323,7 @@ export type ConversationReply = (input: {
     call?: unknown,
     activity?: string,
     narration?: string,
+    beforeRun?: () => Promise<void>,
   ) => Promise<unknown>;
 }) => Promise<string | ConversationResult>;
 export const historySchema = z.array(
