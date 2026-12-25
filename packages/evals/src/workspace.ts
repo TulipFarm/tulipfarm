@@ -732,12 +732,12 @@ export function createWorkspaceEvals(dependencies: {
 export type WorkspaceEvals = ReturnType<typeof createWorkspaceEvals>;
 
 export function catalogEligibility(environment: ModelEnvironment | null): ModelFamilyEligibility {
-  return async ({ modelFamilyId }) => {
+  return async ({ modelFamilyId, purpose }) => {
     const model = environment?.catalog.model(modelFamilyId);
     return Boolean(
       environment &&
       model?.selectable &&
-      !isPlanProvider(model.route.type) &&
+      (purpose === 'agent-model' || !isPlanProvider(model.route.type)) &&
       !environment.paused(modelFamilyId) &&
       environment.resolve(modelFamilyId),
     );

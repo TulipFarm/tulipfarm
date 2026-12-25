@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
+import { isPlanProvider, planModelFamilyId } from '@tulipfarm/config';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
+import { createAgentAuthoring } from '@tulipfarm/agents/authoring';
 import { savedTaskAgent } from '../../agents/test/task-fixture.ts';
 import { modelEnvironment } from '../../agents/src/model-environment.ts';
 import { catalogEligibility, createWorkspaceEvals, WorkspaceEvalError } from '../src/workspace.ts';
@@ -169,5 +171,47 @@ test(
 
     await evals.deleteCase(w.id, editor, agent.agentId, created.id);
     assert.equal((await evals.read(w.id, editor, agent.agentId)).cases.length, 1);
+  },
+);
+
+test(
+  'the worker saves a drafted agent on a plan model and still refuses that model for evals',
+  { timeout: 120000 },
+  async t => {
+    const db = await fixture();
+    let runtime;
+    t.after(async () => {
+      await runtime?.close();
+      await db.close();
+    });
+    const w = await db.create(await workspaceTableMigrations());
+    runtime = createWorkspaceRuntime({
+      replicaCount: 1,
+      reservedConnections: 2,
+      databaseConnectionBudget: 20,
+      resolveCredential: async workspaceId => ({ workspaceId, generation: 1, connectionString: db.login(w) }),
+    });
+    const agent = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+    const table = name => `"${w.names.schema}".${name}`;
+    const { revision: head } = (
+      await db.platform.query(
+        `INSERT INTO ${table('tf_soul_head')}(id,revision) SELECT 1,saved_revision FROM ${table('tf_agents')} WHERE id=$1
+       ON CONFLICT (id) DO UPDATE SET revision=EXCLUDED.revision RETURNING revision`,
+        [agent.agentId],
+      )
+    ).rows[0];
+    const environment = modelEnvironment();
+    const eligible = catalogEligibility(environment);
+    const plan = environment.catalog.model(planModelFamilyId('claude', 'claude-opus-4-5'));
+    assert.ok(plan?.selectable && isPlanProvider(plan.route.type));
+    const saved = await createAgentAuthoring(runtime, eligible).save(w.id, w.userId, randomUUID(), {
+      requestId: randomUUID(),
+      owningTeamId: null,
+      expectedSoulRevision: head,
+      expectedSavedRevision: null,
+      definition: { name: 'Plan writer', instructions: 'Write plans.', tools: [], modelFamilyId: plan.id },
+    });
+    assert.equal(saved.status, 'preparing');
+    assert.equal(await eligible({ workspaceId: w.id, modelFamilyId: plan.id }), false);
   },
 );
