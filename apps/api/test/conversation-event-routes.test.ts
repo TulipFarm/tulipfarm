@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { AccessDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
 import {
+  closeRealtimePublisher,
   conversationStreamKey,
   publishRealtimeEvent,
   readConversationStreamAfter,
@@ -29,6 +30,7 @@ const auth = {
 };
 const preview = { turnId, generation: 1, epoch: 0, step: 0, seq: 2, offset: 0, text: 'Hello', reset: true };
 const progress = { turnId, generation: 1, epoch: 0, step: 0, round: 1 };
+const quietOpening = 'retry: 2000\n\nevent: current\ndata: {}\n\n';
 
 function fakeHub({ healthy = true, snapshot = [] } = {}) {
   const listeners = new Set();
@@ -179,7 +181,7 @@ test('an event stream ends when a recheck finds access revoked', async t => {
   await stream.until(body => body.startsWith('retry: 2000\n\n'), 'stream opens');
   while (service.state.reads < 3) await new Promise(resolve => setTimeout(resolve, 5));
   service.state.denied = true;
-  assert.equal(await stream.end(), 'retry: 2000\n\n');
+  assert.equal(await stream.end(), quietOpening);
   assert.equal(events.listeners.size, 0);
 });
 
@@ -283,7 +285,7 @@ test('closing the server ends open event streams', async t => {
   const started = Date.now();
   await app.close();
   assert.ok(Date.now() - started < 1_000);
-  assert.equal(await stream.end(), 'retry: 2000\n\n');
+  assert.equal(await stream.end(), quietOpening);
   assert.equal(events.listeners.size, 0);
 });
 
@@ -339,6 +341,35 @@ test('live conversation events emit SSE id lines when a stream cursor is present
   await stream.until(body => body.startsWith('retry: 2000\n\n'), 'stream opens');
   events.emit({ event: 'text', data: preview }, '1765712345678-0');
   await stream.until(body => body.includes('event: text'), 'live event arrives');
-  assert.equal(stream.body, `retry: 2000\n\nid: 1765712345678-0\nevent: text\ndata: ${JSON.stringify(preview)}\n\n`);
+  assert.equal(stream.body, `${quietOpening}id: 1765712345678-0\nevent: text\ndata: ${JSON.stringify(preview)}\n\n`);
   await stream.cancel();
+});
+
+test('a new stream says the chat is current only when its log is readable and quiet', async t => {
+  const previousUrl = process.env.VALKEY_URL;
+  delete process.env.VALKEY_URL;
+  resetInMemoryRealtimeForTests();
+  t.after(async () => {
+    await closeRealtimePublisher();
+    resetInMemoryRealtimeForTests();
+    if (previousUrl === undefined) delete process.env.VALKEY_URL;
+    else process.env.VALKEY_URL = previousUrl;
+  });
+  const opening = async (events = fakeHub()) => {
+    const { url } = await start(t, { events, eventTiming: { heartbeatMs: 20 } });
+    const stream = reader(await open(url));
+    await stream.until(body => body.includes(': keepalive'), 'stream settles');
+    await stream.cancel();
+    return stream.body;
+  };
+  assert.match(await opening(), /event: current/);
+  assert.doesNotMatch(await opening(fakeHub({ snapshot: [{ event: 'progress', data: progress }] })), /event: current/);
+  await publishRealtimeEvent(
+    conversationEventChannel,
+    JSON.stringify({ kind: 'changed', workspaceId, conversationId: chatId, turnId, settled: true }),
+    { streamKey: conversationStreamKey(workspaceId, chatId) },
+  );
+  assert.doesNotMatch(await opening(), /event: current/);
+  process.env.VALKEY_URL = 'redis://127.0.0.1:1';
+  assert.doesNotMatch(await opening(), /event: current/);
 });

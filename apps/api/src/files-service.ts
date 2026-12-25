@@ -16,9 +16,16 @@ const storedLength = z
   .max(100 * 1024 * 1024);
 
 export function filesObjectAdapter(
-  objects: Pick<NonNullable<ReturnType<typeof chatObjectStore>>, 'putIfAbsent' | 'read' | 'remove'>,
+  objects: Pick<NonNullable<ReturnType<typeof chatObjectStore>>, 'putIfAbsent' | 'read' | 'remove'> &
+    Pick<FileBytes, 'stream'>,
 ): FileBytes {
   return {
+    async *stream(key, maximumBytes, signal) {
+      objectKey.parse(key);
+      storedLength.parse(maximumBytes);
+      if (!objects.stream) throw new Error('Streaming storage unavailable');
+      yield* objects.stream(key, maximumBytes, signal);
+    },
     async putIfAbsent(key, bytes, signal) {
       ownedKey.parse(key);
       uploadLength.parse(bytes.byteLength);

@@ -386,6 +386,14 @@ function WorkflowPage({
       setBusy(false);
     }
   }
+  const archive = () => {
+    if (selected)
+      void execute({
+        path: `${base}/${selected.id}/archive`,
+        method: 'POST',
+        body: { commandId: crypto.randomUUID(), expectedGeneration: selected.generation },
+      });
+  };
   async function execute(command: Command) {
     if (busy) return;
     const access = accessVersion.current;
@@ -512,12 +520,7 @@ function WorkflowPage({
               variant="destructive"
               onClick={() => {
                 setConfirmArchive(false);
-                if (selected)
-                  void execute({
-                    path: `${base}/${selected.id}/archive`,
-                    method: 'POST',
-                    body: { commandId: crypto.randomUUID(), expectedGeneration: selected.generation },
-                  });
+                archive();
               }}
             >
               Archive workflow
@@ -1485,6 +1488,7 @@ function WorkflowPage({
                                 title={triggerName(trigger, tableNames)}
                                 url={`${apiOrigin}/v1${triggerPath}/webhook`}
                                 blocked={blocked}
+                                auto={auto}
                                 issued={webhookKey}
                                 onRotate={(mode, secret) =>
                                   void execute({
@@ -1564,7 +1568,7 @@ function WorkflowPage({
                                 ? { kind: 'blocked', reason: 'Finish or retry the current request first.' }
                                 : { kind: 'ready' }
                             }
-                            onClick={() => setConfirmArchive(true)}
+                            onClick={() => (auto ? archive() : setConfirmArchive(true))}
                           >
                             Archive workflow
                           </Button>

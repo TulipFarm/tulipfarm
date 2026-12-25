@@ -21,6 +21,7 @@ import { Spinner } from '@tulipfarm/sprout/spinner';
 import { AudienceAvatar, AudiencePicker, GeneralAccess, type AudienceOption } from '@/components/sharing';
 import { atlassianApi, atlassianError, rejected, type Account, type AccountList, type Grants } from '@/lib/atlassian';
 import { accountConnectionState } from '@/features/integrations/connection-state';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export const protocolNames: Record<AccountProtocol, string> = {
   'atlassian-mcp': 'Jira and Confluence',
@@ -185,6 +186,7 @@ export function AccountRow({
 }) {
   const changes = useIntegrationChanges();
   const [authorization, setAuthorization] = useState<Authorization>({ kind: 'idle' });
+  const { auto } = useAutoReview(workspaceId);
   const [disconnect, setDisconnect] = useState<'idle' | 'confirm' | 'pending' | 'uncertain' | 'done'>('idle');
   const [message, setMessage] = useState<string | null>(null);
   const [grantsOpen, setGrantsOpen] = useState(false);
@@ -267,7 +269,7 @@ export function AccountRow({
           <Button
             variant="outline"
             disabled={busy || account.state === 'disconnected' || disconnect === 'uncertain'}
-            onClick={() => setDisconnect('confirm')}
+            onClick={() => (auto ? void change('disconnect') : setDisconnect('confirm'))}
           >
             Disconnect
           </Button>

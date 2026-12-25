@@ -15,6 +15,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { workflowRequest, WorkflowRequestError } from './api';
 import { useWorkflowChanges } from './queries';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const reasons = {
   capacity: 'Waiting for run capacity. Events resume automatically as earlier runs finish.',
@@ -40,6 +41,7 @@ export function RowEventQueue({
 }) {
   const queue = workflow.rowQueue;
   const changes = useWorkflowChanges();
+  const { auto } = useAutoReview(workspaceId);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,10 +57,11 @@ export function RowEventQueue({
       setBusy(false);
     }
   };
-  const cancel = async () => {
+  const cancel = async (
+    body = command ?? { commandId: crypto.randomUUID(), expectedGeneration: workflow.generation },
+  ) => {
     setBusy(true);
     setError(null);
-    const body = command ?? { commandId: crypto.randomUUID(), expectedGeneration: workflow.generation };
     setCommand(body);
     try {
       workflowSchema.parse(
@@ -71,7 +74,7 @@ export function RowEventQueue({
       if (failure instanceof WorkflowRequestError && failure.code === 'stale-generation') {
         setCommand(null);
         setConfirm(false);
-        setError('This workflow changed. Check queue status, then confirm cancellation again.');
+        setError('This workflow changed. Check queue status, then cancel again.');
       } else
         setError(
           'Cancellation was not confirmed. Check queue status before retrying; the request may already have completed.',
@@ -132,6 +135,10 @@ export function RowEventQueue({
                 variant="destructive"
                 disabled={busy}
                 onClick={() => {
+                  if (auto) {
+                    void cancel({ commandId: crypto.randomUUID(), expectedGeneration: workflow.generation });
+                    return;
+                  }
                   setCommand(null);
                   setConfirm(true);
                 }}

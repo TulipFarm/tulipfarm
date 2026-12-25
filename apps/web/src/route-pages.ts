@@ -40,6 +40,7 @@ export const notificationsSettings = () => import('@/pages/notifications-setting
 export const appearanceSettings = () => import('@/pages/appearance-settings');
 export const credentialsSettings = () => import('@/pages/credentials-settings');
 export const sharingSettings = () => import('@/pages/sharing-settings');
+export const auditHistory = () => import('@/pages/audit-history');
 export const codeSettings = () => import('@/pages/code-settings');
 export const sandboxSettings = () => import('@/pages/sandbox-settings');
 export const externalAccessSettings = () => import('@/pages/external-access-settings');

@@ -28,6 +28,7 @@ import {
   useAccessRefresh,
 } from './knowledge-provider-ui';
 import { ReadResult, useCommand } from './slack-knowledge-shared';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const statusLabels = {
   queued: 'Queued for import',
@@ -79,6 +80,7 @@ function GoogleSourceRow({
   changed: () => Promise<void>;
   checkStatus: () => Promise<void>;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [showDocuments, setShowDocuments] = useState(false);
   const refresh = useAccessRefresh({
@@ -186,7 +188,11 @@ function GoogleSourceRow({
                 Retry source
               </Button>
             )}
-            <Button variant="ghost" disabled={locked} onClick={() => setConfirmRemove(true)}>
+            <Button
+              variant="ghost"
+              disabled={locked}
+              onClick={() => (auto ? manage('remove') : setConfirmRemove(true))}
+            >
               Remove source
             </Button>
           </>

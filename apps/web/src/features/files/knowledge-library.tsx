@@ -31,6 +31,7 @@ import { CommandFeedback, ReadResult, useCommand, useExpired } from '@/features/
 import { AddToKnowledgeDialog } from './add-to-knowledge';
 import { filesApi, type FileSummary } from './api';
 import { knowledgeApi, personalKnowledgeKeys, type KnowledgeEntry } from './knowledge-api';
+import { useAutoConfirm, useAutoReview } from '@/features/settings/use-auto-review';
 
 type Api = ReturnType<typeof knowledgeApi>;
 const labels = {
@@ -208,11 +209,13 @@ function EntryForm({
 }
 
 function RemoveEntry({
+  auto,
   api,
   entry,
   onClose,
   onRemoved,
 }: {
+  auto: boolean;
   api: Api;
   entry: KnowledgeEntry;
   onClose: () => void;
@@ -226,18 +229,35 @@ function RemoveEntry({
     },
     [personalKnowledgeKeys],
   );
+  const remove = () => void command.send(crypto.randomUUID());
+  const open = useAutoConfirm(auto, remove, ['rejected', 'uncertain', 'denied'].includes(command.state.kind));
   return (
-    <>
-      <CommandFeedback state={command.state} retry={command.retry} />
-      <DialogFooter>
-        <Button variant="outline" disabled={command.locked} onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="destructive" disabled={command.locked} onClick={() => void command.send(crypto.randomUUID())}>
-          Remove entry
-        </Button>
-      </DialogFooter>
-    </>
+    <Dialog
+      open={open}
+      onOpenChange={open => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Remove {entry.title}?</DialogTitle>
+          <DialogDescription>
+            {entry.learned
+              ? 'This removes the entry from your knowledge. Bud may learn it again if you share it in a later chat or task.'
+              : 'This removes the knowledge entry. The original in Files is not deleted.'}
+          </DialogDescription>
+        </DialogHeader>
+        <CommandFeedback state={command.state} retry={command.retry} />
+        <DialogFooter>
+          <Button variant="outline" disabled={command.locked} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="destructive" disabled={command.locked} onClick={remove}>
+            Remove entry
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -372,6 +392,7 @@ export function KnowledgeLibrary({
   const navigate = useNavigate();
   const { change } = useFeatureChanges();
   const [editor, setEditor] = useState<{ entry: KnowledgeEntry | null } | null>(null);
+  const { auto } = useAutoReview(workspaceId);
   const [removing, setRemoving] = useState<KnowledgeEntry | null>(null);
   const [picking, setPicking] = useState(false);
   const [selected, setSelected] = useState<FileSummary | null>(null);
@@ -634,24 +655,14 @@ export function KnowledgeLibrary({
         </Dialog>
       )}
       {removing && (
-        <Dialog
-          open
-          onOpenChange={open => {
-            if (!open) setRemoving(null);
-          }}
-        >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Remove {removing.title}?</DialogTitle>
-              <DialogDescription>
-                {removing.learned
-                  ? 'This removes the entry from your knowledge. Bud may learn it again if you share it in a later chat or task.'
-                  : 'This removes the knowledge entry. The original in Files is not deleted.'}
-              </DialogDescription>
-            </DialogHeader>
-            <RemoveEntry api={api} entry={removing} onClose={() => setRemoving(null)} onRemoved={changed} />
-          </DialogContent>
-        </Dialog>
+        <RemoveEntry
+          key={removing.documentId}
+          auto={auto}
+          api={api}
+          entry={removing}
+          onClose={() => setRemoving(null)}
+          onRemoved={changed}
+        />
       )}
       {picking && (
         <Dialog open onOpenChange={setPicking}>

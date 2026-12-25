@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { UnsavedChanges } from '@/features/tables/feedback';
 import type { SecretGrant } from './contracts';
 import { GrantsEditor, type People } from './grants-editor';
+import { useAutoConfirm } from '@/features/settings/use-auto-review';
 
 export function FormDialog({
   title,
@@ -149,6 +150,7 @@ export function GrantsSharingDialog({
 }
 
 export function ConfirmDeleteDialog({
+  auto,
   title,
   description,
   cancelLabel,
@@ -158,6 +160,7 @@ export function ConfirmDeleteDialog({
   onConfirm,
   close,
 }: {
+  auto: boolean;
   title: string;
   description: string;
   cancelLabel: string;
@@ -167,9 +170,10 @@ export function ConfirmDeleteDialog({
   onConfirm: () => void;
   close: () => void;
 }) {
+  const open = useAutoConfirm(auto, onConfirm, error !== null);
   return (
     <AlertDialog
-      open
+      open={open}
       onOpenChange={open => {
         if (!open && !sending) close();
       }}

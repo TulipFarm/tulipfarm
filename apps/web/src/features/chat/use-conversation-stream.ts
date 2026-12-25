@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { featureKey } from '@/lib/query';
 import { useFeatureContext } from '@/lib/query/provider';
 import type { ConversationApi } from './conversation-api';
 import { createConversationStream } from './conversation-stream';
 import { conversationKeys } from './queries';
+
+const freshForMs = 20_000;
 
 export function useConversationStream(api: ConversationApi, chatId: string, enabled: boolean) {
   const { runtime, scope } = useFeatureContext();
@@ -10,13 +13,22 @@ export function useConversationStream(api: ConversationApi, chatId: string, enab
   const stream = useMemo(
     () =>
       createConversationStream(api.eventsUrl(chatId), change => {
-        void runtime.applyChange(scope, {
-          keys: [
-            ...(change.history ? [conversationKeys.histories(chatId)] : []),
-            ...(change.plans ? [conversationKeys.plans(chatId)] : []),
-          ],
-          background: keepAlive.current,
-        });
+        const keys = [
+          ...(change.history ? [conversationKeys.histories(chatId)] : []),
+          ...(change.plans ? [conversationKeys.plans(chatId)] : []),
+        ].filter(
+          key =>
+            !change.unlessFresh ||
+            runtime.client
+              .getQueryCache()
+              .findAll({ queryKey: featureKey(scope, key) })
+              .some(
+                ({ state }) =>
+                  state.fetchStatus !== 'fetching' &&
+                  (state.status !== 'success' || state.isInvalidated || Date.now() - state.dataUpdatedAt >= freshForMs),
+              ),
+        );
+        if (keys.length) void runtime.applyChange(scope, { keys, background: keepAlive.current });
       }),
     [api, chatId, runtime, scope],
   );

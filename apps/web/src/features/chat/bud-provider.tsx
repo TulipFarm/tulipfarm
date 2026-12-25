@@ -89,6 +89,8 @@ export function BudProvider({ children }: { children: ReactNode }) {
     return element;
   });
   const full = !!data?.conversationId && pathname === `/${workspace.slug}/chat/${data.conversationId}`;
+  const [openedChat, setOpenedChat] = useState<string | null>(null);
+  if (full && openedChat !== data.conversationId) setOpenedChat(data.conversationId);
   const returnFromSetup = useCallback(() => {
     if (full) router.history.replace(`/${workspace.slug}`);
   }, [full, router, workspace.slug]);
@@ -290,6 +292,7 @@ export function BudProvider({ children }: { children: ReactNode }) {
       {children}
       <div hidden ref={setParkingHost} />
       {data?.conversationId &&
+        openedChat === data.conversationId &&
         createPortal(
           <Suspense fallback={<p role="status">Opening Bud...</p>}>
             <BudChat

@@ -20,6 +20,7 @@ import {
 import { type SecretSummary } from '@/features/secrets/contracts';
 import { describedBy, Labelled } from '@/features/secrets/fields';
 import { ConfirmDeleteDialog, DialogForm, FormDialog, GrantsSharingDialog } from '@/features/secrets/resource-dialogs';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export type BulkConfirm =
   | { kind: 'logout'; sites: string[] }
@@ -168,8 +169,10 @@ export function DeleteBrowserLoginDialog({
 }) {
   const api = useBrowserLoginsApi(workspaceId);
   const change = useBrowserLoginChange(close);
+  const { auto } = useAutoReview(workspaceId);
   return (
     <ConfirmDeleteDialog
+      auto={auto}
       title={`Delete ${login.name}?`}
       description="Agents stop using this browser session at once. This cannot be undone."
       cancelLabel="Keep session"

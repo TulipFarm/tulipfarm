@@ -46,7 +46,7 @@ export function MemberIdentitiesCard({ workspaceId, memberId }: { workspaceId: s
     key: memberIdentityKeys.list(memberId),
     load: signal => listMemberIdentities(workspaceId, memberId, signal),
   });
-  const confirmation = useConfirmation();
+  const confirmation = useConfirmation(workspaceId);
   const [editor, setEditor] = useState<EditorMode | null>(null);
   const [notice, setNotice] = useState('');
 

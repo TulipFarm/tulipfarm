@@ -13,7 +13,7 @@
     "build": "tsc -p tsconfig.json && node scripts/bundle-workflows.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts",
-    "test:integration": "node --test --test-concurrency=1 test/workspace.integration.ts test/support-installed.integration.ts",
+    "test:integration": "node --test --test-concurrency=1 test/workspace.integration.ts test/support-installed.integration.ts test/audit-delivery.integration.ts",
     "test:behind-workspace": "node --test test/behind-workspace.integration.ts",
     "test:telemetry": "node --test test/telemetry.integration.ts",
     "test:composition": "node --test test/storage-composition.integration.ts",

@@ -35,6 +35,7 @@ export function WebhookSetup({
   title,
   url,
   blocked,
+  auto,
   issued,
   onRotate,
   onRevokePrevious,
@@ -48,6 +49,7 @@ export function WebhookSetup({
   title: string;
   url: string;
   blocked: boolean;
+  auto: boolean;
   issued: IssuedWebhookKey | null;
   children?: ReactNode;
   onRotate: (mode: WebhookMode, secret?: string) => void;
@@ -111,7 +113,11 @@ export function WebhookSetup({
             <dd className="flex flex-wrap items-center gap-2">
               <Badge variant="warning">Still accepted</Badge>
               {`The previous key keeps working until ${formatTime(webhook.previous.expiresAt)}.`}
-              <Button variant="outline" disabled={blocked} onClick={() => setConfirmRevoke(true)}>
+              <Button
+                variant="outline"
+                disabled={blocked}
+                onClick={() => (auto ? onRevokePrevious() : setConfirmRevoke(true))}
+              >
                 Revoke previous key now
               </Button>
             </dd>

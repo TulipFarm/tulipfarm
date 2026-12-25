@@ -96,6 +96,7 @@ import { failedWrite, TableRequestError, type ReadState } from '@/features/table
 import { formatFileSize } from '@/lib/file-viewer';
 import { useFeatureRead, useFeatureScope } from '@/lib/query';
 import { useViewportInset } from '@/lib/viewport-inset';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const views: Record<FilesView, string> = {
   mine: 'My files',
@@ -192,6 +193,7 @@ function Library({
   useViewportInset(dropNotice, '--file-drop-inset', { enabled: !!drop.target, gap: 48 });
   const listDrop = drop.zone(view === 'google' || allSources ? null : destination);
   const chooser = useRef<HTMLInputElement>(null);
+  const { auto } = useAutoReview(workspaceId);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [notice, setNotice] = useState<FileNotice | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -943,6 +945,7 @@ function Library({
         )}
         {dialog?.kind === 'delete' && (
           <DeleteForeverDialog
+            auto={auto}
             api={api}
             item={dialog.item}
             finalFocus={finalFocus}

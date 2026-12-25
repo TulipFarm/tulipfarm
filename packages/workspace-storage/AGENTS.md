@@ -12,6 +12,20 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md).
 - `src/action-review.ts` — workspace action-review policy persistence (`legacy` vs current modes).
 - `test/integration/` — Postgres-backed rollout and compatibility integration tests.
 
+## Workspace Audit Retention
+
+The storage worker uses the provisioning pool to purge expired `tf_audit_history` rows from ready workspaces with migration 0189 installed. The sweep starts immediately, pages through 100 workspaces at a time, and deletes up to 1,000 rows per workspace per pass. It waits one second after a full batch or one minute when caught up. The 24-hour deletion target applies only to history, never to `tf_audit_events` or other source records. Keep the purge cutoff aligned with the API: use the later of the rolling retention cutoff and `expired_before`.
+
+Named-task MCP decisions, policy approvals, claims, receipts and reconciliations are captured atomically with their source records. A claim relies on the source approval, never on its audit record: the action may have been approved before 0189 or its record may have expired. If a receipt cannot be saved after sending, preserve the claim: recovery records `outcome-unknown` after its deadline and never redispatches the action. Reconciliation records a separate observation without rewriting the receipt.
+
+## Scheduled Audit Delivery
+
+Admins create a workspace-owned signing secret under `/workspaces/:workspaceId/audit/delivery-secrets`. Its authenticated envelope binds the workspace, secret ID, HTTPS origin, region, bucket and prefix. Listing returns only IDs and destinations. Removing an admin does not revoke it. Deleting an active secret disables delivery. `PUT /workspaces/:workspaceId/audit/delivery` accepts `secretId`, `cadence` (`hourly` by default or `daily`) and optional `includeRetained`. GET returns status; DELETE disables the schedule. New destinations exclude history visible at activation unless backfill is requested. Rotation at the same destination preserves progress.
+
+The ordinary worker scans every minute. Keep per-event delivery marks and the activation snapshot: timestamps alone skip late commits. Batches contain at most 1,000 retained events. The worker rechecks the lease and retention after public DNS resolution and before dispatch, without keeping SQL locks through provider I/O. An already dispatched request cannot be recalled. The destination must support conditional PUT and HEAD for recovery. Retries reuse the same object key and verify digest metadata on conflicts. Expiring history cascades to local marks only, never to delivered objects.
+
+For isolated local S3 verification only, set `NODE_ENV=development` and `TULIPFARM_AUDIT_TEST_S3_PORT=9000` on both API and core worker, with the same disposable integration keyring. The port must be a canonical decimal number from 1024 through 65535. Only the exact origin `http://127.0.0.1:9000` is added for that configuration. Use a loopback-bound bucket and disposable signing credentials. The first local batch is due upon activation, then follows the configured cadence. The worker connects directly without DNS or redirects. Public destinations retain the usual validation and schedule. Revoke the test secret before removing the port setting.
+
 ## Adding a Common Workspace Migration
 
 1. Add `common/NNNN_lowercase_name.sql` using the next sequential 4-digit number (`tooling/check-migration-numbers.ts` rejects gaps, duplicates, or non-lowercase names).

@@ -29,6 +29,7 @@ import { skillRuntimeEnabled } from '@tulipfarm/workflow-snippets/skill-protocol
 import type { createTemporalClient } from './temporal.ts';
 import { createAgentWork, registerAgentSweeps } from './agent-sweeps.ts';
 import { createFilesService } from './files-service.ts';
+import { createWorkspaceExports, registerWorkspaceExportSweep } from './workspace-export.ts';
 import { createKnowledgeServices, registerKnowledgeSweeps } from './knowledge-services.ts';
 import type { defaultKnowledgeStarter } from './knowledge-defaults-dispatch.ts';
 import { registerKnowledgeDispatch } from './knowledge-dispatch.ts';
@@ -146,6 +147,7 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
     chatObjects,
     workflows,
     files,
+    workspaceExports: createWorkspaceExports({ runtime, files, workflows, archives: chatObjects }),
     googleService,
     knowledge,
     attachments,
@@ -173,6 +175,7 @@ export function registerStorageSweeps(
   services: StorageServices,
 ) {
   const { pool, temporal, runtime } = dependencies;
+  registerWorkspaceExportSweep(app, pool, services.workspaceExports);
   registerRecommendationDispatch(app, { pool, runtime, temporal });
   registerWorkflowDispatch(app, { pool, service: services.workflows, temporal });
   if (services.chatObjects)

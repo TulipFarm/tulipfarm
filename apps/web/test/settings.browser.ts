@@ -97,7 +97,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
     const current = state;
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Access-Control-Allow-Credentials', 'true');
-    response.setHeader('Access-Control-Allow-Methods', 'GET, PUT, POST, OPTIONS');
+    response.setHeader('Access-Control-Allow-Methods', 'GET, PUT, POST, DELETE, OPTIONS');
     response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     response.setHeader('Cache-Control', 'no-store');
     const send = (body, status = 200) => {
@@ -114,6 +114,17 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       let raw = '';
       for await (const chunk of request) raw += chunk;
       const input = raw ? JSON.parse(raw) : undefined;
+      if (path === `${base}/exports` && request.method === 'GET') return send({ latest: null });
+      if (path.startsWith(`${base}/audit`) && current.audit) {
+        return current.audit(
+          request.method,
+          path.slice(`${base}/audit`.length),
+          input,
+          new URL(request.url, origin).searchParams,
+          send,
+          response,
+        );
+      }
       current.requests.push({ method: request.method, path, input });
       if (request.method === 'POST' && path === '/v1/user/visit') return send({ firstSession: false });
       if (request.method === 'PUT' && path === '/v1/workspaces/acme/last-used') {
@@ -182,7 +193,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
         if (path === `${base}/knowledge/settings`) return send({ mediaRecognition: false, canManage: false });
         if (path === `${base}/settings/action-review`)
           return send({ ...current.review, canManage: current.role === 'admin' });
-        if (path === `${base}/governance/directory`) return send({ members: [] });
+        if (path === `${base}/governance/directory`) return send({ members: current.directory ?? [] });
         if (path === `${base}/workspace-members`) return send({ error: 'not-found' }, 404);
         if (path === `${base}/subscriptions`) return send({ subscriptions: [] });
         for (const provider of ['claude', 'copilot'])
@@ -523,6 +534,201 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
     });
     const saveName = page => page.getByRole('button', { name: 'Save name', exact: true });
     const nav = page => page.getByRole('navigation', { name: 'Settings', exact: true });
+    await scenario('audit history recovers from an unavailable read without exposing controls', async (page, f) => {
+      f.readGate = gate();
+      let unavailable = true;
+      f.audit = async (method, path, input, params, send) => {
+        await f.readGate.promise;
+        return unavailable
+          ? send({ error: 'audit-unavailable' }, 500)
+          : send({ admin: false, activatedAt: timestamp, events: [], next: null });
+      };
+      await page.goto(`${origin}/acme/settings/audit`);
+      await page.getByText('Loading audit history…').waitFor();
+      f.readGate.release();
+      await page.getByText('Could not load audit history.').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Download JSONL' }).count(), 0);
+      unavailable = false;
+      await page.getByRole('button', { name: 'Try again' }).click();
+      await page.getByText('No events to show yet.').waitFor();
+      await page.getByText(/Coverage began/).waitFor();
+    });
+    await scenario(
+      'audit history filters and downloads all matching pages, then hides revoked access',
+      async (page, f) => {
+        f.role = 'member';
+        let denied = false;
+        const downloads = [];
+        const event = {
+          id: membershipId,
+          workspaceId,
+          actorId: membershipId,
+          timestamp,
+          action: 'team.create',
+          targetId: workspaceId,
+          outcome: 'completed',
+          correlationId: workspaceId,
+        };
+        f.audit = (method, path, input, params, send, response) => {
+          if (denied) return send({ error: 'not-found' }, 404);
+          if (path === '/export') {
+            downloads.push(Object.fromEntries(params));
+            response.setHeader('Access-Control-Expose-Headers', 'X-Audit-Next');
+            if (!params.has('before')) response.setHeader('X-Audit-Next', 'older');
+            response.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+            return response.end(
+              `${JSON.stringify(params.has('before') ? { ...event, action: 'team.update' } : event)}\n`,
+            );
+          }
+          assert.equal(path, '');
+          const older = params.has('before');
+          return send({
+            admin: false,
+            activatedAt: timestamp,
+            events: params.get('q') === 'missing' ? [] : [{ ...event, action: older ? 'team.update' : 'team.create' }],
+            next: older ? null : 'older',
+          });
+        };
+        await page.goto(`${origin}/acme/settings/audit`);
+        await page.getByText('team.create', { exact: true }).waitFor();
+        assert.equal(await page.getByRole('tab', { name: 'Manage' }).count(), 0);
+        await page.getByRole('button', { name: 'Next page' }).click();
+        await page.getByText('team.update', { exact: true }).waitFor();
+        await page.getByLabel('Search events').fill('missing');
+        assert.equal(await page.getByRole('button', { name: 'Download JSONL' }).isDisabled(), true);
+        await page.getByRole('button', { name: 'Apply filters' }).click();
+        await page.getByText('No matching events').waitFor();
+        await page.getByLabel('Search events').fill('team');
+        await page.getByLabel('Actor ID', { exact: true }).fill(membershipId);
+        await page.getByRole('button', { name: 'Apply filters' }).click();
+        await page.getByText('team.create', { exact: true }).waitFor();
+        await page.evaluate(() => {
+          const click = HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click = function () {
+            if (this.download !== 'audit.jsonl') return click.call(this);
+            window.auditDownload = fetch(this.href).then(response => response.text());
+          };
+        });
+        await page.getByRole('button', { name: 'Download JSONL' }).click();
+        await eventually(() => downloads.length, 2);
+        assert.deepEqual(downloads, [
+          { q: 'team', actorId: membershipId },
+          { q: 'team', actorId: membershipId, before: 'older' },
+        ]);
+        await page.waitForFunction(() => !!window.auditDownload);
+        assert.equal(
+          await page.evaluate(() => window.auditDownload),
+          `${JSON.stringify(event)}\n${JSON.stringify({ ...event, action: 'team.update' })}\n`,
+        );
+        denied = true;
+        await page.getByRole('button', { name: 'Refresh events' }).click();
+        await page.getByText('You don’t have access to audit history.').waitFor();
+        assert.equal(await page.getByText('team.create', { exact: true }).count(), 0);
+      },
+    );
+    await scenario('audit history advertises only the configured local test endpoint', async (page, f) => {
+      const testEndpoint = 'http://127.0.0.1:9000';
+      f.audit = (method, path, input, params, send) => {
+        if (!path) return send({ admin: true, activatedAt: timestamp, events: [], next: null });
+        if (path === '/settings') return send({ activatedAt: timestamp, auditors: [], retentionDays: 90 });
+        if (path === '/delivery') return send({ status: 'disabled', testEndpoint });
+        if (path === '/delivery-secrets') return send([]);
+        throw new Error('Unexpected audit request');
+      };
+      await page.goto(`${origin}/acme/settings/audit`);
+      await page.getByRole('tab', { name: 'Manage' }).click();
+      await page.getByRole('button', { name: 'Add signing secret' }).click();
+      await page.getByText(/http:\/\/127\.0\.0\.1:9000/).waitFor();
+      assert.equal(await page.getByLabel('Endpoint', { exact: true }).inputValue(), testEndpoint);
+    });
+    await scenario('audit history admin manages access, retention and workspace-owned delivery', async (page, f) => {
+      f.directory = Array.from({ length: 320 }, (_, i) => ({
+        id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(i).padStart(12, '0')}`,
+        name: `Person ${i}`,
+        email: `person${i}@example.test`,
+        image: null,
+        role: 'member',
+      }));
+      const chosen = f.directory.at(-1).id;
+      const secretId = '33333333-3333-4333-8333-333333333333';
+      const destination = {
+        endpoint: 'https://objects.example.test',
+        bucket: 'history',
+        prefix: 'audit',
+        region: 'us-east-1',
+      };
+      let auditors = [],
+        days = 90,
+        secrets = [],
+        delivery = { status: 'disabled' };
+      const confirmation = { revision: '1', days: 30, affected: 17 };
+      f.audit = (method, path, input, params, send) => {
+        if (!path) return send({ admin: true, activatedAt: timestamp, events: [], next: null });
+        if (path === '/settings') return send({ activatedAt: timestamp, auditors, retentionDays: days });
+        if (path === `/auditors/${chosen}`) auditors = method === 'PUT' ? [chosen] : [];
+        else if (path === '/retention') {
+          if (!input.confirm) return send({ error: 'confirm-shortening', affected: 17, confirmation }, 409);
+          assert.deepEqual(input, { days: 30, confirm: confirmation });
+          days = 30;
+        } else if (path === '/delivery-secrets') {
+          if (method === 'GET') return send(secrets);
+          assert.equal(input.secretAccessKey, 'synthetic-key');
+          secrets = [{ secretId, destination }];
+          return send({ secretId });
+        } else if (path === '/delivery') {
+          if (method === 'GET') return send(delivery);
+          assert.deepEqual(input, { secretId, cadence: 'daily', includeRetained: true });
+          delivery = {
+            status: 'scheduled',
+            destination,
+            secretId,
+            cadence: 'daily',
+            activatedAt: timestamp,
+            nextAt: timestamp,
+            lastSuccess: null,
+          };
+        } else if (path === `/delivery-secrets/${secretId}` && method === 'DELETE') {
+          secrets = [];
+          delivery = { status: 'disabled' };
+        } else throw new Error('Unexpected audit request');
+        return send({ ok: true });
+      };
+      await general(page);
+      await nav(page).getByText('Audit History', { exact: true }).click();
+      await page.getByRole('tab', { name: 'Manage' }).click();
+      await page.getByLabel('Find a member').fill('person319');
+      await page.getByRole('option', { name: /Person 319/ }).click();
+      await page.getByRole('button', { name: 'Grant access' }).click();
+      await page.getByRole('button', { name: /Revoke access/ }).click();
+      await eventually(() => auditors.length, 0);
+      await page.getByLabel('Retention days').fill('30');
+      await page.getByRole('button', { name: 'Save retention' }).click();
+      await page.getByText(/17 events/).waitFor();
+      assert.equal(days, 90);
+      await page.getByRole('button', { name: 'Confirm shortening' }).click();
+      await eventually(() => days, 30);
+      await page.getByRole('button', { name: 'Add signing secret' }).click();
+      assert.equal(await page.getByLabel('Endpoint', { exact: true }).inputValue(), '');
+      for (const [name, value] of [
+        ['Endpoint', destination.endpoint],
+        ['Bucket', 'history'],
+        ['Access key ID', 'synthetic-id'],
+        ['Secret access key', 'synthetic-key'],
+      ])
+        await page.getByLabel(name, { exact: true }).fill(value);
+      await page.getByRole('button', { name: 'Save signing secret' }).click();
+      await page.getByLabel('Delivery frequency').getByText('Hourly').waitFor();
+      await page.getByLabel('Delivery frequency').click();
+      await page.getByRole('option', { name: 'Daily' }).click();
+      const retained = page.getByRole('checkbox', { name: /Include retained history/ });
+      assert.equal(await retained.isChecked(), false);
+      await retained.click();
+      await page.getByRole('button', { name: 'Save delivery' }).click();
+      await page.getByText('Scheduled', { exact: true }).waitFor();
+      assert.equal(await page.locator('input[type=password]').count(), 0);
+      await page.getByRole('button', { name: /Revoke signing secret/ }).click();
+      await eventually(() => secrets.length, 0);
+    });
     for (const channel of ['settings', 'availability', 'fallback'])
       await scenario(
         `account ${channel} receipt checks never automatically read or replay a retained command`,
@@ -627,7 +833,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       await page.goto(`${origin}/acme/settings`);
       await page.getByRole('status', { name: 'Loading workspace settings', exact: true }).waitFor();
       await nav(page).getByRole('link', { name: 'Code', exact: true }).waitFor();
-      assert.equal(await nav(page).getByRole('link').count(), 13);
+      assert.equal(await nav(page).getByRole('link').count(), 14);
       f.readGate.release();
       await page.getByLabel('Workspace name', { exact: true }).waitFor();
       assert.equal(
@@ -781,7 +987,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       assert.equal(await page.getByLabel('Workspace name', { exact: true }).count(), 0);
       assert.equal(await page.getByLabel('Workspace ID', { exact: true }).count(), 0);
       assert.equal(await nav(page).getByRole('link', { name: 'Code', exact: true }).count(), 0);
-      assert.equal(await nav(page).getByRole('link').count(), 12);
+      assert.equal(await nav(page).getByRole('link').count(), 13);
       f.settingsStatus = 200;
       await page.getByRole('button', { name: 'Reload workspace settings' }).click();
       await page.getByLabel('Workspace name', { exact: true }).waitFor();

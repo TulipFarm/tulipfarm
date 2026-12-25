@@ -111,6 +111,7 @@ import {
   uploadSummary,
   type Upload,
 } from '@/features/projects/uploads';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 function ProjectRead<T>({
   state,
@@ -1492,6 +1493,7 @@ function ProjectMembers({
     self: boolean;
     name?: string;
   };
+  const { auto } = useAutoReview(workspace.id);
   const [undo, setUndo] = useState<Change | null>(null);
   const [leaving, setLeaving] = useState<Change | null>(null);
   const write = useTableWrite(
@@ -1534,6 +1536,7 @@ function ProjectMembers({
     setUndo(null);
     void write.submit(input);
   };
+  const leave = (change: Change) => (auto ? submit(change) : setLeaving(change));
   const removeValue = '__remove__';
   return (
     <section aria-label="Project members" className="space-y-5 pt-4">
@@ -1655,7 +1658,7 @@ function ProjectMembers({
                       onValueChange={value => {
                         if (value === removeValue) {
                           if (self) {
-                            setLeaving({
+                            leave({
                               membershipId: member.membershipId,
                               role: member.role,
                               removed: true,
@@ -1709,7 +1712,7 @@ function ProjectMembers({
                           size="sm"
                           disabled={busy}
                           onClick={() =>
-                            setLeaving({
+                            leave({
                               membershipId: member.membershipId,
                               role: member.role,
                               removed: true,

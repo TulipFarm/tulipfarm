@@ -185,6 +185,18 @@ function TaskLoaded({
     toast.add({ title: `${task.key} deleted`, type: 'success' });
     void navigate({ to: '/$workspaceSlug/tasks', params: { workspaceSlug: workspace.slug }, search: back });
   });
+  const deleteTask = async () => {
+    if (!table) return;
+    const deleted = await remove.submit({
+      kind: 'delete',
+      requestId: crypto.randomUUID(),
+      tableId: table.id,
+      revision: table.revision,
+      recordId: task.rowId,
+      expectedToken: task.record.token,
+    });
+    if (!deleted) setConfirmDelete(true);
+  };
   const editable = task.canEdit && table !== null && !update.locked && !grantingAssignee;
   const save = (values: TableValues) => {
     if (!table) return;
@@ -284,7 +296,10 @@ function TaskLoaded({
                   <MoreIcon size="md" aria-hidden="true" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" size="menu">
-                  <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => (auto && table ? void deleteTask() : setConfirmDelete(true))}
+                  >
                     Delete task
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -482,17 +497,7 @@ function TaskLoaded({
             <AlertDialogAction
               variant="destructive"
               disabled={remove.locked || !table}
-              onClick={() =>
-                table &&
-                void remove.submit({
-                  kind: 'delete',
-                  requestId: crypto.randomUUID(),
-                  tableId: table.id,
-                  revision: table.revision,
-                  recordId: task.rowId,
-                  expectedToken: task.record.token,
-                })
-              }
+              onClick={() => void deleteTask()}
             >
               {remove.state.kind === 'sending' ? 'Deleting…' : 'Delete task'}
             </AlertDialogAction>

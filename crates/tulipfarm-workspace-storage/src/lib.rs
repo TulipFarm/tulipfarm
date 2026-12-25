@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod audit;
 pub mod error;
 pub mod hooks;
 pub mod invitation_expiry;
@@ -10,6 +11,7 @@ pub mod provisioning;
 pub mod referrals;
 pub mod soul;
 
+pub use audit::{AuditSweepResult, run_audit_purge, sweep_audit_history};
 pub use error::WorkspaceStorageError;
 pub use hooks::{NoopProvisionHooks, ProvisionHooks, ReferralProgram, WorkspaceCreatedEvent};
 pub use invitation_expiry::{

@@ -30,6 +30,7 @@ import type { McpApi } from './api';
 import { packageLabel, type Capabilities, type IntegrationDetail } from './contracts';
 import { McpSetup } from './setup';
 import { useMcpCommand } from './state';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 type Grant = IntegrationDetail['grants'][number];
 const same = (a: Grant, b: Grant) => a.kind === b.kind && a.id === b.id;
@@ -311,6 +312,17 @@ export function McpAdvancedTab({
   const locked = blocked || command.blocked;
   const run = (work: () => Promise<unknown>, after: () => void | Promise<void> = refresh) =>
     void command.run(work, after);
+  const { auto } = useAutoReview(api.workspaceId);
+  const finish = (operation: 'disconnect' | 'delete') =>
+    run(
+      () => api.lifecycle(integration.id, { ...input(detail), operation }),
+      async () => {
+        setConfirm(null);
+        if (operation === 'delete')
+          await navigate({ to: '/$workspaceSlug/integrations', params: { workspaceSlug: slug } });
+        else await refresh();
+      },
+    );
   const facts: [string, React.ReactNode][] = [
     ['Type', typeLabel(detail)],
     [
@@ -380,10 +392,18 @@ export function McpAdvancedTab({
             >
               {integration.status === 'disabled' ? `Turn ${name} on` : `Turn ${name} off`}
             </Button>
-            <Button variant="outline" disabled={locked} onClick={() => setConfirm('disconnect')}>
+            <Button
+              variant="outline"
+              disabled={locked}
+              onClick={() => (auto ? finish('disconnect') : setConfirm('disconnect'))}
+            >
               Disconnect
             </Button>
-            <Button variant="destructive" disabled={locked} onClick={() => setConfirm('delete')}>
+            <Button
+              variant="destructive"
+              disabled={locked}
+              onClick={() => (auto ? finish('delete') : setConfirm('delete'))}
+            >
               Remove {name}
             </Button>
           </div>
@@ -450,17 +470,7 @@ export function McpAdvancedTab({
               disabled={locked}
               aria-busy={command.busy}
               onClick={() => {
-                const operation = confirm;
-                if (!operation) return;
-                run(
-                  () => api.lifecycle(integration.id, { ...input(detail), operation }),
-                  async () => {
-                    setConfirm(null);
-                    if (operation === 'delete')
-                      await navigate({ to: '/$workspaceSlug/integrations', params: { workspaceSlug: slug } });
-                    else await refresh();
-                  },
-                );
+                if (confirm) finish(confirm);
               }}
             >
               {confirm === 'delete' ? 'Remove' : 'Disconnect'}

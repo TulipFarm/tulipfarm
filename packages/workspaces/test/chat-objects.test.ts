@@ -95,12 +95,15 @@ test('private attachment adapter uses signed create-only byte IO with bounded in
     await store.putIfAbsent('opaque/key', Buffer.from('first'));
     await store.putIfAbsent('opaque/key', Buffer.from('other'));
     assert.equal(Buffer.from(await store.read('opaque/key', 5)).toString(), 'first');
+    const chunks = await Array.fromAsync(store.stream('opaque/key', 5));
+    assert.equal(Buffer.concat(chunks).toString(), 'first');
+    await assert.rejects(Array.fromAsync(store.stream('opaque/key', 4)), /size-mismatch/);
     await assert.rejects(store.read('opaque/key', 4), /size-mismatch/);
     await store.remove('opaque/key');
     assert.equal(objects.size, 0);
     assert.deepEqual(
       requests.map(item => item.method),
-      ['PUT', 'PUT', 'GET', 'GET', 'DELETE'],
+      ['PUT', 'PUT', 'GET', 'GET', 'GET', 'GET', 'DELETE'],
     );
     assert.equal(
       requests.filter(item => item.method === 'PUT').every(item => item.conditional === '*'),

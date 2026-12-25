@@ -51,7 +51,7 @@ class FakeSource {
 function harness() {
   const sources: FakeSource[] = [];
   let refetches = 0;
-  const changes: { history: boolean; plans: boolean }[] = [];
+  const changes: { history: boolean; plans: boolean; unlessFresh?: boolean }[] = [];
   const stream = createConversationStream(
     'https://api.test/chat/events',
     change => {
@@ -271,4 +271,33 @@ test('a server close after an open reconnects with a fresh source', t => {
   assert.equal(sources.length, 7, 'retry leaves a connecting stream alone');
   stream.stop();
   assert.equal(latest().closed, true);
+});
+
+test('a quiet log makes the first refetch optional, but never one a real event asked for', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { stream, latest, changes } = harness();
+  stream.start();
+  latest().open();
+  latest().emit('current', '{}');
+  t.mock.timers.tick(100);
+  assert.deepEqual(changes.at(-1), { history: true, plans: true, unlessFresh: true });
+  latest().emit('changed', JSON.stringify({ turnId }));
+  latest().emit('current', '{}');
+  t.mock.timers.tick(100);
+  assert.deepEqual(changes.at(-1), { history: true, plans: false });
+  latest().drop();
+  t.mock.timers.tick(2000);
+  latest().open();
+  latest().emit('current', '{}');
+  latest().emit('changed', JSON.stringify({ turnId }));
+  t.mock.timers.tick(100);
+  assert.deepEqual(changes.at(-1), { history: true, plans: true });
+  latest().drop();
+  t.mock.timers.tick(2000);
+  latest().open();
+  latest().emit('changed', JSON.stringify({ turnId }));
+  latest().emit('current', '{}');
+  t.mock.timers.tick(100);
+  assert.deepEqual(changes.at(-1), { history: true, plans: true });
+  stream.stop();
 });

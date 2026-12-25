@@ -154,6 +154,7 @@ export const conversationStreamEvents = {
   subagents: 'subagents',
   presence: 'presence',
   resync: 'resync',
+  current: 'current',
 } as const;
 
 export type StreamTextState = { identity: StreamIdentity; seq: number; text: string; complete: boolean };

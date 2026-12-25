@@ -1543,6 +1543,7 @@ export function recordWorkspaceAdmissionRejection(reason: string, background: bo
 
 export const backgroundJobs = [
   'agent-chat-discovery',
+  'workspace-export',
   'agent-setup-discovery',
   'conversation-discovery',
   'table-dispatch',
@@ -1574,6 +1575,7 @@ export const backgroundJobs = [
   'table-search',
   'table-names',
   'workflow-soul-sync',
+  'audit-delivery',
   'secrets-expiry',
   'invitation-expiry',
   'table-cleanup',

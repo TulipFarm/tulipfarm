@@ -99,6 +99,7 @@ const shareSubjectsSchema = z
 type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 type RecommendationAudience = Map<string, string[]>;
 export type FileBytes = {
+  stream?: (key: string, maximumBytes: number, signal?: AbortSignal) => AsyncIterable<Uint8Array>;
   putIfAbsent: (key: string, bytes: Uint8Array, signal?: AbortSignal) => Promise<void>;
   read: (key: string, maximumBytes: number, signal?: AbortSignal) => Promise<Uint8Array>;
   remove: (key: string) => Promise<void>;
@@ -942,6 +943,24 @@ export function createFiles(
       source: fileCopySourceSchema.parse(source),
       load,
     });
+  }
+  async function* stream(workspaceId: string, userId: string, id: string, signal?: AbortSignal) {
+    workspaceId = uuidSchema.parse(workspaceId);
+    id = uuidSchema.parse(id);
+    const authorize = () => transaction(workspaceId, userId, false, async (tx, actor) => access(tx, actor, id));
+    const { item } = await authorize();
+    if (item.kind !== 'file' || !item.object_key || item.size === null || !bytes.stream) throw new AccessDenied();
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of bytes.stream(objectPath(workspaceId, item), item.size, signal)) {
+      size += chunk.byteLength;
+      if (size > item.size) throw new FileError('integrity');
+      hash.update(chunk);
+      yield chunk;
+    }
+    if (size !== item.size || hash.digest('hex') !== item.sha256) throw new FileError('integrity');
+    const current = await authorize();
+    if (current.item.object_key !== item.object_key) throw new AccessDenied();
   }
   async function download(workspaceId: string, userId: string, id: string, signal?: AbortSignal) {
     workspaceId = uuidSchema.parse(workspaceId);
@@ -1818,6 +1837,7 @@ export function createFiles(
     publishAttachment,
     importFile,
     download,
+    stream,
     read,
     summaries,
     details,
