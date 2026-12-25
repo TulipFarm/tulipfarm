@@ -268,9 +268,12 @@ export function createAgentLessonLearning(options: {
         },
       });
     });
+    const assigned = !!(
+      await tx.client.query(`SELECT 1 FROM ${relation(tx, 'tf_row_assignment_runs')} WHERE task_id=$1`, [taskId])
+    ).rowCount;
     const facts: LearnedMessage[] = learnedVersion
       ? messages
-          .filter(message => message.role === 'owner' && message.typed === true)
+          .filter(message => message.role === 'owner' && message.typed === true && !assigned)
           .map(message => ({
             id: String(message.sequence),
             text: message.text,

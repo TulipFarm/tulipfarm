@@ -123,6 +123,7 @@ export async function shareTaskWithAssignee(
     `INSERT INTO ${relation(tx, 'tf_task_grants')} (table_id, row_id, principal_type, principal_id, role, granted_by)
      SELECT table_id, row_id, 'member', $3, 'write', owner_membership_id FROM ${relation(tx, 'tf_task_access')}
      WHERE table_id=$1 AND row_id=$2 AND owner_membership_id=$4 AND NOT (visibility='workspace' AND workspace_role='write')
+     FOR UPDATE
      ON CONFLICT (table_id, row_id, principal_type, principal_id) DO UPDATE SET role='write'`,
     [input.tableId, input.rowId, input.assigneeMembershipId, input.ownerMembershipId],
   );

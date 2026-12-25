@@ -898,8 +898,8 @@ export function createChatToolSubsystems(deps: {
                     task.tableId,
                     task.rowId,
                     { body: call.body, mentions: call.mentions ?? [], attachmentIds },
+                    { agentId: context.agentId ?? null, typed: false },
                     context.callId,
-                    context.agentId,
                   );
                 }
                 return { key: task.key, posted: true, decision: 'workspace-policy' };
@@ -960,7 +960,7 @@ export function createChatToolSubsystems(deps: {
                 body: call.body,
                 mentions: call.mentions ?? [],
               },
-              context.agentId,
+              { id: context.callId, agentId: context.agentId ?? null },
             );
             return { result: { key: task.key, posted: true }, sources };
           }

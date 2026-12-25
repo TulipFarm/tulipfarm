@@ -461,6 +461,7 @@ const reasons: Record<string, string> = {
   'invalid-tool-call': 'The model chose an invalid tool call',
   'mcp-origin-denied': 'The model chose an MCP tool the task cannot use',
   'parallel-write': 'The model chose parallel writes',
+  'table-unavailable': 'The model chose a table the task cannot open',
   'task-has-unfinished-proposal': 'The model answered while an approved batch was still running',
   'invalid-decision': 'The model step could not be read as a tool call or a reply',
 };
