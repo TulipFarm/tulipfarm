@@ -16,7 +16,7 @@ use futures_util::future::join_all;
 use serde_json::{Value, json};
 use tokio_postgres::{Row, error::SqlState, types::Type};
 use tulipfarm_config::{DEFAULT_DATABASE_URL, env_map_with_secret_files, isolated_storage_enabled};
-use tulipfarm_db::{Pool, WorkspaceRuntime, build_pool};
+use tulipfarm_db::{DbError, Pool, StoredCredential, WorkspaceRuntime, build_pool};
 use tulipfarm_keyring::parse_keyring;
 use uuid::Uuid;
 
@@ -106,10 +106,16 @@ impl Store {
         Ok(Self { pool, runtime })
     }
 
-    async fn member(&self, id: Uuid, user: Uuid, locked: bool) -> Result<bool> {
+    async fn member(
+        &self,
+        id: Uuid,
+        user: Uuid,
+        locked: bool,
+        credential: Option<StoredCredential>,
+    ) -> Result<bool> {
         Ok(self
             .runtime
-            .transaction(id, move |workspace| {
+            .transaction_with_credential::<_, _, DbError>(id, credential, move |workspace| {
                 Box::pin(async move {
                     if locked {
                         let lock = workspace.table("tf_authorization_lock");
@@ -132,7 +138,11 @@ impl Store {
             .await?)
     }
 
-    async fn candidates(&self, deadline: Instant, user: Uuid) -> Result<Vec<Row>, Failure> {
+    async fn candidates(
+        &self,
+        deadline: Instant,
+        user: Uuid,
+    ) -> Result<(Instant, Vec<Row>), Failure> {
         let mut client = self.pool.get().await.map_err(incomplete)?;
         let tx = client
             .build_transaction()
@@ -141,34 +151,37 @@ impl Store {
             .start()
             .await
             .map_err(incomplete)?;
-        tx.batch_execute("SET LOCAL statement_timeout = '5s'; SET LOCAL idle_in_transaction_session_timeout = '60s'")
-            .await.map_err(incomplete)?;
-        check_time(deadline)?;
-        let ids = if tx
-            .query_one(
+        let read_at = Instant::now();
+        let ((), supported) = tokio::try_join!(
+            biased;
+            tx.batch_execute("SET LOCAL statement_timeout = '5s'; SET LOCAL idle_in_transaction_session_timeout = '60s'"),
+            tx.query_typed_one(
                 "SELECT to_regprocedure('app.workspace_candidates(uuid)') IS NOT NULL",
                 &[],
+            ),
+        )
+        .map_err(incomplete)?;
+        check_time(deadline)?;
+        let ids = if supported.try_get::<_, bool>(0).map_err(incomplete)? {
+            tx.query_typed_one(
+                "SELECT app.workspace_candidates($1)",
+                &[(&user, Type::UUID)],
             )
             .await
             .map_err(incomplete)?
-            .try_get::<_, bool>(0)
+            .try_get::<_, Option<Vec<Uuid>>>(0)
             .map_err(incomplete)?
-        {
-            tx.query_one("SELECT app.workspace_candidates($1)", &[&user])
-                .await
-                .map_err(incomplete)?
-                .try_get::<_, Option<Vec<Uuid>>>(0)
-                .map_err(incomplete)?
         } else {
             None
         };
         let rows = tx
-            .query(
-                "SELECT w.id,w.name,w.slug,w.icon,w.created_at,w.soul_commit
+            .query_typed(
+                "SELECT w.id,w.name,w.slug,w.icon,w.created_at,w.soul_commit,
+                        s.generation,s.runtime_credential,s.stage
                      FROM app.workspaces w JOIN app.workspace_storage s ON s.workspace_id=w.id
                      WHERE s.stage='ready' AND ($1::uuid[] IS NULL OR w.id=ANY($1))
                      ORDER BY w.name,w.id LIMIT 1001",
-                &[&ids],
+                &[(&ids, Type::UUID_ARRAY)],
             )
             .await
             .map_err(incomplete)?;
@@ -178,19 +191,20 @@ impl Store {
             ));
         }
         tx.commit().await.map_err(incomplete)?;
-        Ok(rows)
+        Ok((read_at, rows))
     }
 
     pub async fn list(&self, user: &str) -> Result<Value, Failure> {
         let deadline = Instant::now() + Duration::from_secs(30);
         let user = Uuid::parse_str(user).map_err(incomplete)?;
-        let rows = self.candidates(deadline, user).await?;
+        let (read_at, rows) = self.candidates(deadline, user).await?;
         let mut visible = Vec::new();
         for batch in rows.chunks(4) {
             check_time(deadline)?;
             let results = join_all(batch.iter().map(|row| async move {
                 let id = row.try_get("id")?;
-                if self.member(id, user, false).await? {
+                let credential = StoredCredential::from_row(row, read_at)?;
+                if self.member(id, user, false, Some(credential)).await? {
                     Ok::<_, anyhow::Error>(Some(workspace(row)?))
                 } else {
                     Ok(None)
@@ -352,7 +366,12 @@ impl Store {
         if !inserted
             && result["status"] == "ready"
             && !self
-                .member(row.try_get("id").map_err(reservation_error)?, user, true)
+                .member(
+                    row.try_get("id").map_err(reservation_error)?,
+                    user,
+                    true,
+                    None,
+                )
                 .await?
         {
             return Err(not_found());

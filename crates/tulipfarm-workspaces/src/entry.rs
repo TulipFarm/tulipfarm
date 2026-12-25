@@ -1,7 +1,11 @@
+use std::time::Instant;
+
 use serde_json::{Value, json};
 use tokio_postgres::types::Type;
 use tulipfarm_access::{AccessError, can_leave, has_active_membership, lock_and_resolve_member};
-use tulipfarm_db::{COMMON_COMPATIBILITY_MAX, DbError, StorageUnavailableCode, WorkspaceTx};
+use tulipfarm_db::{
+    COMMON_COMPATIBILITY_MAX, DbError, StorageUnavailableCode, StoredCredential, WorkspaceTx,
+};
 use uuid::Uuid;
 
 use crate::{Store, log_failure, workspace};
@@ -65,13 +69,15 @@ pub(super) fn operation_error(version: i32, error: tokio_postgres::Error) -> Ent
 
 impl Store {
     async fn visible_workspace(&self, user: &str, slug: &str) -> Result<(Uuid, Value), EntryError> {
+        let read_at = Instant::now();
         let row = self
             .pool
             .get()
             .await
             .map_err(DbError::from)?
             .query_typed_opt(
-                "SELECT w.id,w.name,w.slug,w.icon,w.created_at,w.soul_commit
+                "SELECT w.id,w.name,w.slug,w.icon,w.created_at,w.soul_commit,
+                        s.generation,s.runtime_credential,s.stage
                  FROM app.workspaces w JOIN app.workspace_storage s ON s.workspace_id=w.id
                  WHERE w.slug=$1 AND s.stage='ready'",
                 &[(&slug, Type::TEXT)],
@@ -79,10 +85,11 @@ impl Store {
             .await?
             .ok_or(EntryError::NotFound)?;
         let id = row.try_get("id")?;
+        let credential = StoredCredential::from_row(&row, read_at)?;
         let user = user.to_owned();
         let active = self
             .runtime
-            .transaction_with_error(id, move |w| {
+            .transaction_with_credential(id, Some(credential), move |w| {
                 Box::pin(async move {
                     let lock = w.table("tf_authorization_lock");
                     let sql = format!("SELECT id FROM {lock} WHERE id=1 FOR SHARE");
