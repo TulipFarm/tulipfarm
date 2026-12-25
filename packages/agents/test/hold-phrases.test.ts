@@ -45,6 +45,18 @@ test('a request to wait is a hold wherever the person puts it', () => {
     "Create a Tasks table. I'll review the name, start date and owner columns first.",
     "Create a Tasks table. I'll review it, and make any changes, before you save it.",
     "Create a Tasks table. I'll review it; please wait before you create it.",
+    'Draft three rows for me to review in Customers: Harbour Foods, Leeds; Pine Bakery, York.',
+    'Draft three rows for me to review.',
+    'Draft three rows for me to review for Customers: Ada, Grace, Lin.',
+    'Prepare the rows for us to approve before anything is saved.',
+    'Add two rows to Customers for me to check first.',
+    'Draft three rows in Customers: Ada, Grace, Lin.',
+    'Please draft a customer record for Ada.',
+    'Hi Bud, can you draft two new entries in Customers?',
+    'I’d like you to draft some rows for the new hires.',
+    'Look up the new hires, then draft rows for them in Customers.',
+    'Draft a customer email record for Ada.',
+    'Don’t send anything. Draft three rows in Customers.',
   ])
     assert.equal(asksForPreview(text), true, text);
   for (const text of [
@@ -78,6 +90,41 @@ test('ordinary words inside the content are not a hold', () => {
     "Create the Tickets table now. I'll read the import instructions; put the ID column first.",
     'Create a Tickets table. Can I see the Orders table, with the ID column first?',
     "I'll review the budget before the meeting, add it to tasks.",
+    'Create a task for me to review the PR.',
+    'Add a task for me to review.',
+    'Add a row to Posts with status Draft.',
+    'Add a row to Posts with status Draft, records owner Ada.',
+    'Add Ada to the Draft customers table.',
+    'Add three rows to the Draft records table.',
+    'Set Status to Draft on three rows in Posts.',
+    'Change the status from Review to Draft for the rows in Posts.',
+    'Delete the draft rows in Posts.',
+    'Move Published and Draft rows to Archive.',
+    'Draft rows should be archived, so archive them.',
+    'Draft an email to Ada about the three rows in Customers.',
+    'Draft an email listing the records we added.',
+    'Draft a reply to Ada and add three rows to Customers.',
+    'Draft a blog entry about spring.',
+    'Don’t draft, just add three rows to Customers.',
+    'Don’t draft rows, just add them.',
+    'No need to draft the rows, add them.',
+    'I don’t want you to draft rows, add them.',
+    'Add a task: draft three rows in Customers.',
+    'Add a task called "Draft three rows" to Tasks.',
+    'Remind me to draft three rows tomorrow.',
+    'Create an agent that reads email and drafts rows in Customers.',
+    'Build a workflow that reads email and then draft rows in Customers.',
+    'Did you draft three rows yesterday?',
+    'Prepare a task for me to review.',
+    'Create a Customers table with a checkbox for us to approve.',
+    'Create an agent that prepares rows for me to review each morning.',
+    'Create a reminder for me to check in the morning.',
+    'Add the row, no need for me to review.',
+    'Add the rows without waiting for me to approve.',
+    "Don't prepare anything for me to review, add the rows.",
+    'Sort the table so it is easier for me to check.',
+    'Add a task: draft three rows for me to review.',
+    'Add a row called "for me to review" to Tasks.',
   ])
     assert.equal(asksForPreview(text), false, text);
 });
@@ -186,4 +233,22 @@ test('only a request that also asks for an edit may activate changed content', (
     'Activate Weekly Summary. The reply said “make it shorter”.',
   ])
     assert.equal(edits(text), false, text);
+});
+
+test('long pasted text is checked for a hold quickly', () => {
+  for (const line of [
+    'Draft rows and records of entries, ',
+    'for me to review the ',
+    'draft ',
+    'please draft new ',
+    'row send not ',
+    'for   ',
+  ]) {
+    const text = line.repeat(Math.ceil(48_000 / line.length));
+    asksForPreview(text);
+    const started = performance.now();
+    asksForPreview(text);
+    const took = performance.now() - started;
+    assert.ok(took < 40, `${JSON.stringify(line)} took ${took.toFixed(1)} ms`);
+  }
 });

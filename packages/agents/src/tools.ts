@@ -408,6 +408,7 @@ export function createChatTools(
       workspaceId: string;
       actor: HumanActor;
       callId: string;
+      task?: boolean;
       deadlineAt?: number;
       signal?: AbortSignal;
       knowledgeAttemptId?: string;

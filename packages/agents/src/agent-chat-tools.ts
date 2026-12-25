@@ -94,6 +94,6 @@ export async function invokeAgentChatTool(input: {
     };
   }
   const tools = createChatTools(runtime, { ...chatTools, telemetryRuntime, shareExistingTasks: false });
-  const { result } = await tools.invokeWithSources({ workspaceId, actor, callId, agentId }, call);
+  const { result } = await tools.invokeWithSources({ workspaceId, actor, callId, agentId, task: true }, call);
   return result;
 }

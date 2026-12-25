@@ -5,9 +5,10 @@ use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
+use tokio_postgres::{Row, types::Type};
 use tulipfarm_access::{
-    AccessError, HumanActor, TableAccess, TablePermission, chat_erased, require_table_sources,
-    table_access,
+    AccessError, HumanActor, SkillAccess, SourceAccess, SourceRevision, TableAccess,
+    TablePermission, chat_erased, require_table_sources, source_access, table_access,
 };
 use tulipfarm_db::WorkspaceTx;
 use uuid::Uuid;
@@ -1477,10 +1478,99 @@ pub(crate) struct Policy {
     cache: HashMap<(Context, Value), Option<&'static str>>,
     derived: HashMap<Value, Option<Derived>>,
     tables: HashMap<Uuid, Option<TableAccess>>,
+    agents: HashMap<SourceRevision, bool>,
+    skills: HashMap<SourceRevision, Option<SkillAccess>>,
     installed: HashMap<&'static str, bool>,
 }
 
-type Derived = Vec<(Option<Uuid>, Vec<Value>)>;
+type DerivedItems = (Option<Uuid>, Vec<Value>);
+type Derived = Vec<DerivedItems>;
+
+const OPTIONAL_RELATIONS: [&str; 7] = [
+    "tf_chat_authoring_drafts",
+    "tf_conversation_model_sources",
+    "tf_conversation_results",
+    "tf_file_skill_sources",
+    "tf_github_task_selection",
+    "tf_mcp_actions",
+    "tf_private_tasks",
+];
+
+pub(crate) async fn installed(
+    w: &WorkspaceTx<'_>,
+    relations: &[String],
+) -> Result<Vec<bool>, tokio_postgres::Error> {
+    w.tx.query_typed(
+        "SELECT to_regclass(name) IS NOT NULL FROM unnest($1::text[]) WITH ORDINALITY r(name,n) ORDER BY n",
+        &[(&relations, Type::TEXT_ARRAY)],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0))
+    .collect()
+}
+
+fn saved_source(source: &Value, kind: &str, id: &str) -> Option<SourceRevision> {
+    if source["kind"] != kind {
+        return None;
+    }
+    Some((
+        Uuid::parse_str(source[id].as_str()?).ok()?,
+        source["revision"].as_str()?.to_owned(),
+    ))
+}
+
+fn saved_agent(source: &Value) -> Option<SourceRevision> {
+    saved_source(source, "agent-definition", "agentId")
+}
+
+fn saved_skill(source: &Value) -> Option<SourceRevision> {
+    saved_source(source, "workspace-skill", "skillId")
+}
+
+fn derived_items(row: &Row, column: usize) -> Result<Option<DerivedItems>, EntryError> {
+    Ok(match row.try_get(column + 1)? {
+        Some(Value::Array(items)) => Some((row.try_get(column)?, items)),
+        _ => None,
+    })
+}
+
+#[derive(Default)]
+struct Batch {
+    positions: Vec<i32>,
+    ids: Vec<Uuid>,
+    revisions: Vec<String>,
+}
+
+impl Batch {
+    fn new(sources: &[Value], saved: fn(&Value) -> Option<SourceRevision>) -> Self {
+        let mut batch = Self::default();
+        for (position, source) in (0..).zip(sources) {
+            if let Some((id, revision)) = saved(source) {
+                batch.positions.push(position);
+                batch.ids.push(id);
+                batch.revisions.push(revision);
+            }
+        }
+        batch
+    }
+
+    async fn rows(&self, w: &WorkspaceTx<'_>, sql: Option<String>) -> Result<Vec<Row>, EntryError> {
+        let Some(sql) = sql.filter(|_| !self.ids.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        Ok(w.tx
+            .query_typed(
+                &sql,
+                &[
+                    (&self.positions, Type::INT4_ARRAY),
+                    (&self.ids, Type::UUID_ARRAY),
+                    (&self.revisions, Type::TEXT_ARRAY),
+                ],
+            )
+            .await?)
+    }
+}
 
 #[derive(Default)]
 struct SourceGraph {
@@ -1607,6 +1697,8 @@ impl Policy {
             cache: HashMap::new(),
             derived: HashMap::new(),
             tables: HashMap::new(),
+            agents: HashMap::new(),
+            skills: HashMap::new(),
             installed: HashMap::new(),
         }
     }
@@ -1616,18 +1708,60 @@ impl Policy {
         w: &WorkspaceTx<'_>,
         name: &'static str,
     ) -> Result<bool, EntryError> {
-        if let Some(installed) = self.installed.get(name) {
-            return Ok(*installed);
+        if self.installed.is_empty() {
+            let relations = OPTIONAL_RELATIONS.map(|name| w.table(name));
+            self.installed = OPTIONAL_RELATIONS
+                .into_iter()
+                .zip(installed(w, &relations).await?)
+                .collect();
         }
-        let installed =
-            w.tx.query_one("SELECT to_regclass($1) IS NOT NULL", &[&w.table(name)])
-                .await?
-                .try_get(0)?;
-        self.installed.insert(name, installed);
-        Ok(installed)
+        self.installed
+            .get(name)
+            .copied()
+            .ok_or(EntryError::Internal)
     }
 
-    pub(crate) async fn load_tables(
+    pub(crate) async fn load(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        sources: impl Iterator<Item = &Value>,
+    ) -> Result<(), EntryError> {
+        let sources: Vec<_> = sources.collect();
+        self.load_tables(w, sources.iter().copied()).await?;
+        let agents: HashSet<_> = sources
+            .iter()
+            .filter_map(|source| saved_agent(source))
+            .filter(|agent| !self.agents.contains_key(agent))
+            .collect();
+        let skills: HashSet<_> = sources
+            .iter()
+            .filter_map(|source| saved_skill(source))
+            .filter(|skill| !self.skills.contains_key(skill))
+            .collect();
+        if agents.is_empty() && skills.is_empty() {
+            return Ok(());
+        }
+        let agents: Vec<_> = agents.into_iter().collect();
+        let skills: Vec<_> = skills.into_iter().collect();
+        let access = match source_access(w.tx, w.schema, &self.actor, &agents, &skills).await {
+            Ok(access) => access,
+            Err(error) => {
+                allowed(Err(error), w.version)?;
+                SourceAccess::default()
+            }
+        };
+        self.agents.extend(agents.into_iter().map(|agent| {
+            let readable = access.agents.contains(&agent);
+            (agent, readable)
+        }));
+        self.skills.extend(skills.into_iter().map(|skill| {
+            let found = access.skills.get(&skill).copied();
+            (skill, found)
+        }));
+        Ok(())
+    }
+
+    async fn load_tables(
         &mut self,
         w: &WorkspaceTx<'_>,
         sources: impl Iterator<Item = &Value>,
@@ -1672,7 +1806,7 @@ impl Policy {
             return Ok(Some(HIDDEN));
         };
         let retained_reply = context == Context::Reply;
-        self.load_tables(w, items.iter()).await?;
+        self.load(w, items.iter()).await?;
         let mut denial = None;
         let mut roots = Vec::new();
         for item in items {
@@ -1745,7 +1879,7 @@ impl Policy {
         {
             return Ok(true);
         }
-        self.load_tables(w, required.iter()).await?;
+        self.load(w, required.iter()).await?;
         let mut allowed = self.owned_chat(w, self.chat, true).await?;
         for item in &required {
             let context = if item["kind"] == "personal-memory" {
@@ -1772,6 +1906,9 @@ impl Policy {
             }
             let source = graph.sources[index].clone();
             if !self.derived.contains_key(&source) {
+                self.load_derived(w, graph.sources[index..].iter()).await?;
+            }
+            if !self.derived.contains_key(&source) {
                 let derived = self.derived_sources(w, &source).await?;
                 self.derived.insert(source.clone(), derived);
             }
@@ -1792,6 +1929,118 @@ impl Policy {
             index += 1;
         }
         Ok(Some(graph.required(roots)))
+    }
+
+    pub(crate) async fn load_derived(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        sources: impl Iterator<Item = &Value>,
+    ) -> Result<(), EntryError> {
+        let missing = |derived: &HashMap<Value, Option<Derived>>, source: &Value| {
+            !derived.contains_key(source)
+                && (saved_agent(source).is_some() || saved_skill(source).is_some())
+        };
+        let mut pending: HashSet<Value> = sources
+            .filter(|source| missing(&self.derived, source))
+            .cloned()
+            .collect();
+        let mut loaded = 0;
+        while !pending.is_empty() && loaded <= 1000 {
+            let level: Vec<Value> = pending.drain().collect();
+            loaded += level.len();
+            let found = self.saved_sources(w, &level).await?;
+            let children: Vec<Value> = found
+                .iter()
+                .flatten()
+                .flatten()
+                .flat_map(|(_, items)| items)
+                .cloned()
+                .collect();
+            self.derived.extend(level.into_iter().zip(found));
+            pending.extend(
+                children
+                    .into_iter()
+                    .filter(|source| missing(&self.derived, source)),
+            );
+        }
+        Ok(())
+    }
+
+    async fn saved_sources(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        sources: &[Value],
+    ) -> Result<Vec<Option<Derived>>, EntryError> {
+        let agents = Batch::new(sources, saved_agent);
+        let skills = Batch::new(sources, saved_skill);
+        let drafted = self.installed(w, "tf_chat_authoring_drafts").await?;
+        let wanted = "unnest($1::int[],$2::uuid[],$3::text[]) q(n,id,revision)";
+        let agent_sql = format!(
+            "SELECT q.n,NULL::uuid,COALESCE(d.definition->'sources','[]')||COALESCE((
+               SELECT jsonb_agg(jsonb_build_object('kind','workspace-skill','skillId',k->>'id','revision',k->>'revision'))
+               FROM jsonb_array_elements(COALESCE(d.definition->'skills','[]')) k
+               WHERE pg_input_is_valid(k->>'id','uuid')),'[]')
+             FROM {wanted} JOIN {} d ON d.agent_id=q.id AND (d.revision=q.revision OR EXISTS(
+               SELECT FROM {} s WHERE s.agent_id=d.agent_id AND s.definition_revision=d.revision AND s.soul_revision=q.revision))",
+            w.table("tf_agent_definitions"),
+            w.table("tf_agent_saved_revisions")
+        );
+        let skill_sql = format!(
+            "SELECT q.n,NULL::uuid,COALESCE(r.definition->'sources','[]')
+             FROM {wanted} JOIN {} r ON r.skill_id=q.id AND r.revision=q.revision",
+            w.table("tf_workspace_skill_revisions")
+        );
+        let agent_draft_sql = drafted.then(|| {
+            format!(
+                "SELECT q.n,d.conversation_id,d.sources FROM {wanted}
+                 JOIN {} a ON a.agent_id=q.id
+                 LEFT JOIN {} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision
+                 JOIN {} c ON c.outcome->'receipt'->>'commandId'=a.id::text
+                 JOIN {} d ON d.id=c.draft_id
+                 WHERE (a.accepted_revision=q.revision OR s.definition_revision=q.revision)
+                   AND c.outcome->>'kind'='agent'",
+                w.table("tf_agent_commands"),
+                w.table("tf_agent_saved_revisions"),
+                w.table("tf_chat_authoring_decisions"),
+                w.table("tf_chat_authoring_drafts")
+            )
+        });
+        let skill_draft_sql = drafted.then(|| {
+            format!(
+                "SELECT q.n,NULL::uuid,d.sources FROM {wanted}
+                 JOIN {} d ON d.proposal->>'targetId'=q.id::text
+                 JOIN {} c ON c.draft_id=d.id
+                 WHERE c.outcome->>'kind'='skill' AND c.outcome->'receipt'->>'savedRevision'=q.revision",
+                w.table("tf_chat_authoring_drafts"),
+                w.table("tf_chat_authoring_decisions")
+            )
+        });
+        let (agent_rows, skill_rows, agent_drafts, skill_drafts) = tokio::try_join!(
+            agents.rows(w, Some(agent_sql)),
+            skills.rows(w, Some(skill_sql)),
+            agents.rows(w, agent_draft_sql),
+            skills.rows(w, skill_draft_sql),
+        )?;
+        let position = |row: &Row| {
+            usize::try_from(row.try_get::<_, i32>(0)?).map_err(|_| EntryError::Internal)
+        };
+        let mut found = vec![None; sources.len()];
+        for row in agent_rows.iter().chain(&skill_rows) {
+            found[position(row)?] = Some(Vec::new());
+        }
+        for row in agent_rows
+            .iter()
+            .chain(&skill_rows)
+            .chain(&agent_drafts)
+            .chain(&skill_drafts)
+        {
+            let entry: &mut Option<Derived> = &mut found[position(row)?];
+            match (derived_items(row, 1)?, entry.as_mut()) {
+                (Some(items), Some(derived)) => derived.push(items),
+                _ => *entry = None,
+            }
+        }
+        Ok(found)
     }
 
     async fn derived_sources(
@@ -1823,39 +2072,7 @@ impl Policy {
                         .await?;
                 }
             }
-            Some("workspace-skill") => {
-                let Some(skill) = id("skillId") else {
-                    return Ok(None);
-                };
-                found = w
-                    .tx
-                    .query(
-                        &format!(
-                            "SELECT NULL::uuid,COALESCE(definition->'sources','[]') FROM {} WHERE skill_id=$1 AND revision=$2",
-                            w.table("tf_workspace_skill_revisions")
-                        ),
-                        &[&skill, &revision],
-                    )
-                    .await?;
-                if found.is_empty() {
-                    return Ok(None);
-                }
-                if self.installed(w, "tf_chat_authoring_drafts").await? {
-                    found.extend(
-                        w.tx.query(
-                            &format!(
-                                "SELECT NULL::uuid,d.sources FROM {} d JOIN {} c ON c.draft_id=d.id
-                                 WHERE d.proposal->>'targetId'=$1 AND c.outcome->>'kind'='skill'
-                                   AND c.outcome->'receipt'->>'savedRevision'=$2",
-                                w.table("tf_chat_authoring_drafts"),
-                                w.table("tf_chat_authoring_decisions")
-                            ),
-                            &[&skill.to_string(), &revision],
-                        )
-                        .await?,
-                    );
-                }
-            }
+            Some("agent-definition" | "workspace-skill") => return Ok(None),
             Some("workflow-definition") => {
                 let Some(workflow) = id("workflowId") else {
                     return Ok(None);
@@ -1874,49 +2091,6 @@ impl Policy {
                             &[&workflow.to_string(), &revision],
                         )
                         .await?;
-                }
-            }
-            Some("agent-definition") => {
-                let Some(agent) = id("agentId") else {
-                    return Ok(None);
-                };
-                found = w
-                    .tx
-                    .query(
-                        &format!(
-                            "SELECT NULL::uuid,COALESCE(d.definition->'sources','[]')||COALESCE((
-                               SELECT jsonb_agg(jsonb_build_object('kind','workspace-skill','skillId',k->>'id','revision',k->>'revision'))
-                               FROM jsonb_array_elements(COALESCE(d.definition->'skills','[]')) k
-                               WHERE pg_input_is_valid(k->>'id','uuid')),'[]')
-                             FROM {} d WHERE d.agent_id=$1 AND (d.revision=$2 OR EXISTS(
-                               SELECT FROM {} s WHERE s.agent_id=d.agent_id AND s.definition_revision=d.revision AND s.soul_revision=$2))",
-                            w.table("tf_agent_definitions"),
-                            w.table("tf_agent_saved_revisions")
-                        ),
-                        &[&agent, &revision],
-                    )
-                    .await?;
-                if found.is_empty() {
-                    return Ok(None);
-                }
-                if self.installed(w, "tf_chat_authoring_drafts").await? {
-                    found.extend(
-                        w.tx.query(
-                            &format!(
-                                "SELECT d.conversation_id,d.sources FROM {} d JOIN {} c ON c.draft_id=d.id
-                                 JOIN {} a ON a.id::text=c.outcome->'receipt'->>'commandId'
-                                 LEFT JOIN {} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision
-                                 WHERE a.agent_id=$1 AND (a.accepted_revision=$2 OR s.definition_revision=$2)
-                                   AND c.outcome->>'kind'='agent'",
-                                w.table("tf_chat_authoring_drafts"),
-                                w.table("tf_chat_authoring_decisions"),
-                                w.table("tf_agent_commands"),
-                                w.table("tf_agent_saved_revisions")
-                            ),
-                            &[&agent, &revision],
-                        )
-                        .await?,
-                    );
                 }
             }
             Some("private-conversation") if source["snapshot"] != true => {
@@ -2033,16 +2207,7 @@ impl Policy {
             }
             _ => {}
         }
-        found
-            .into_iter()
-            .map(|row| {
-                let items: Option<Value> = row.try_get(1)?;
-                Ok(match items {
-                    Some(Value::Array(items)) => Some((row.try_get(0)?, items)),
-                    _ => None,
-                })
-            })
-            .collect()
+        found.iter().map(|row| derived_items(row, 0)).collect()
     }
 
     async fn attachment_sources(
@@ -2309,7 +2474,7 @@ impl Policy {
             let Some(Value::Array(children)) = row.try_get::<_, Option<Value>>(1)? else {
                 return Ok(Some(KNOWLEDGE));
             };
-            self.load_tables(w, children.iter()).await?;
+            self.load(w, children.iter()).await?;
             total += children.len();
             if total > 10000 {
                 return Ok(Some(KNOWLEDGE));
@@ -2830,12 +2995,24 @@ impl Policy {
         }
         let keeps_old_versions = self.keeps_old_versions(context);
         match local {
-            Local::WorkspaceSkill { skill_id, .. } if keeps_old_versions => {
-                return Ok(w.tx.query_opt(&format!("SELECT FROM {} s WHERE s.id=$1 AND s.deleted_at IS NULL
-                    AND (EXISTS(SELECT FROM {} WHERE skill_id=s.id AND membership_id=$2 AND permission IN ('read','manage'))
-                    OR EXISTS(SELECT FROM {} g JOIN {} t ON t.team_id=g.team_id WHERE g.skill_id=s.id AND t.membership_id=$2 AND g.permission IN ('read','manage')))",
-                    w.table("tf_workspace_skills"),w.table("tf_skill_person_grants"),w.table("tf_skill_team_grants"),w.table("tf_member_teams")),
-                    &[&skill_id,&self.actor.membership_id]).await?.is_some());
+            Local::AgentDefinition { agent_id, revision } => {
+                let source =
+                    json!({"kind": "agent-definition", "agentId": agent_id, "revision": revision});
+                self.load(w, std::iter::once(&source)).await?;
+                return Ok(self.agents.get(&(agent_id, revision)) == Some(&true));
+            }
+            Local::WorkspaceSkill { skill_id, revision } => {
+                let source =
+                    json!({"kind": "workspace-skill", "skillId": skill_id, "revision": revision});
+                self.load(w, std::iter::once(&source)).await?;
+                let Some(Some(skill)) = self.skills.get(&(skill_id, revision)) else {
+                    return Ok(false);
+                };
+                return Ok(if keeps_old_versions {
+                    !skill.deleted
+                } else {
+                    skill.usable
+                });
             }
             Local::Table { table_id }
             | Local::TableRows { table_id, .. }

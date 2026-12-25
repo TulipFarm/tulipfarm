@@ -293,6 +293,7 @@ export function AgentBuilder({
                 instructions={draft.definition.instructions}
                 source={draft.source}
                 disabled={locked || improving}
+                auto={auto}
                 onBusy={setImproving}
                 onApply={instructions => updateDefinition({ instructions })}
               />

@@ -52,6 +52,7 @@ import {
   type ReviewCardState,
 } from '@tulipfarm/conversations/results';
 import {
+  asksOnlyForFieldChange,
   draftFirstRequest,
   mentionsTable,
   rowReviewMatches,
@@ -240,9 +241,14 @@ import {
   otherCardInReply,
   otherCardKept,
   rowReviewStoppedBesideCard,
+  rowsUnpreparedBesideFieldCard,
   rowReviewStoppedReply,
+  fieldReviewStoppedReply,
   rowReviewReceipt,
   rowReviewClarification,
+  discussesFieldChange,
+  fieldPlans,
+  inspectedTableSchema,
   namedInventoryTables,
   waitingCardStretched,
   rowWriteName,
@@ -662,6 +668,77 @@ export async function inferWithTools(
         item.results.some(result => result.reviewPending === true && matchingRowReceipt(result)),
     ) || reviewStates.some(state => state.status === 'pending' && resumedRowReceipt(state.reference));
   let reviewStates: readonly ReviewCardState[] = [];
+  const savedCalls = () => [
+    ...(tools?.priorToolResults ?? []).flatMap(({ call, output }) => {
+      const prior = z.object({ tool: z.string() }).loose().safeParse(call);
+      const saved = z.object({ result: z.unknown() }).safeParse(output);
+      return prior.success
+        ? [
+            {
+              name: prior.data.tool,
+              input: prior.data as unknown,
+              value: saved.success ? saved.data.result : output,
+              card: undefined,
+            },
+          ]
+        : [];
+    }),
+    ...items.flatMap(item =>
+      item.kind === 'results'
+        ? item.results
+            .filter(result => !result.error)
+            .map(result => ({
+              name: result.name,
+              input: items
+                .flatMap(entry => (entry.kind === 'model' ? entry.calls : []))
+                .reverse()
+                .find(call => call.id === result.id && call.name === result.name)?.input,
+              value: toolResultValue(result.output),
+              card: result.reviewCard,
+            }))
+        : [],
+    ),
+  ];
+  const fieldProposals = () =>
+    savedCalls().flatMap(call => {
+      if (nativeToolName(call.name) !== nativeToolName('tables.propose')) return [];
+      const reference = call.card ?? reviewCardReference('tables.propose', call.value);
+      const plans = fieldPlans(call.input);
+      const named = namedInventoryTables(request, inventory);
+      return reference && plans && (!named.length || plans.some(plan => named.some(table => table.id === plan.tableId)))
+        ? [{ reference, plans }]
+        : [];
+    });
+  const fieldCards = (states = reviewStates) => {
+    const proposed = new Set(fieldProposals().map(({ reference }) => `${reference.kind}:${reference.id}`));
+    return states.filter(
+      state => state.status === 'pending' && proposed.has(`${state.reference.kind}:${state.reference.id}`),
+    );
+  };
+  const inspectedFields = () =>
+    savedCalls().flatMap(call => {
+      if (nativeToolName(call.name) !== nativeToolName('schema.inspect')) return [];
+      const table = inspectedTableSchema.safeParse(call.value);
+      return table.success ? [table.data] : [];
+    });
+  const fieldChangeOnly = () => {
+    const inspected = inspectedFields();
+    const targets = fieldProposals().flatMap(({ plans }) => plans.map(plan => plan.target));
+    return asksOnlyForFieldChange(sourceTurns, {
+      tables: [...(inventory?.tables ?? []), ...inspected].map(table => table.name),
+      current: inspected.flatMap(table => table.appliedDefinition.fields.map(field => field.label)),
+      proposed: targets.flatMap(target => [target.label, ...target.fields.map(field => field.label)]),
+    });
+  };
+  const fieldCardMade = () => fieldCards().length > 0 && fieldChangeOnly();
+  const fieldChangeDiscussed = (candidate: string) =>
+    fieldChangeOnly() &&
+    discussesFieldChange(
+      candidate,
+      inspectedFields().flatMap(table => table.appliedDefinition.fields.map(field => field.label)),
+    );
+  const rowReviewAnswered = (candidate: string) =>
+    rowReviewMade() || rowReviewClarification(candidate, items) || fieldCardMade() || fieldChangeDiscussed(candidate);
   const tableReviewReply = async () => {
     for (const item of items)
       if (item.kind === 'results')
@@ -679,6 +756,7 @@ export async function inferWithTools(
             state.summary &&
             (!rowReviewRequested ||
               resumedRowReceipt(state.reference) ||
+              (fieldChangeOnly() && fieldCards(states).includes(state)) ||
               items.some(
                 item =>
                   item.kind === 'results' &&
@@ -887,10 +965,11 @@ export async function inferWithTools(
     const fileFailure = fileJob.reply();
     if (fileFailure) return completeReply(fileFailure, true);
     const reviewReply = (await tableReviewReply()) ?? (rowReviewRequested ? undefined : skillReviewReply());
-    if (rowReviewRequested && !rowReviewMade() && !rowReviewClarification(text, items)) {
+    if (rowReviewRequested && !rowReviewAnswered(text)) {
       const written = writtenRows(items);
       const held = heldBackWrites(items)[0];
-      const otherCard = otherCardInReply(items);
+      const fieldCard = fieldCards().length > 0;
+      const otherCard = otherCardInReply(items) || fieldCard;
       return completeReply(
         held
           ? [written, heldBackReply(held, request)].filter(Boolean).join(' ')
@@ -898,9 +977,13 @@ export async function inferWithTools(
             ? otherCard
               ? `${written} That change has no review card. ${otherCardKept}`
               : `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
-            : otherCard
-              ? rowReviewStoppedBesideCard
-              : rowReviewStoppedReply,
+            : fieldCard
+              ? rowsUnpreparedBesideFieldCard
+              : otherCard
+                ? rowReviewStoppedBesideCard
+                : fieldChangeOnly()
+                  ? fieldReviewStoppedReply
+                  : rowReviewStoppedReply,
         true,
       );
     }
@@ -2585,7 +2668,8 @@ export async function inferWithTools(
       }
       const reviewReply = (await tableReviewReply()) ?? (rowReviewRequested ? undefined : skillReviewReply());
       const refusedBatch = refusedSourceBatch(items);
-      const rowReviewCheckNeeded: boolean = Boolean(rowReviewCandidate) && !rowReviewRequested && !rowReviewMade();
+      const rowReviewCheckNeeded: boolean =
+        Boolean(rowReviewCandidate) && !rowReviewRequested && !rowReviewMade() && !fieldCardMade();
       if ((!rowReviewCheckNeeded && reviewReply) || refusedBatch) {
         const outcome = [reviewReply, refusedBatch ? outsideContentBatchReply : undefined].filter(Boolean).join('\n\n');
         const rowOutcome =
@@ -2661,7 +2745,7 @@ export async function inferWithTools(
             rowRequestSkipped(items, request, rowCards, waitingRows) ??
             inventedFailure(candidate, items, waiting) ??
             wording);
-      let rowReviewMissing = rowReviewRequested && !rowReviewMade() && !rowReviewClarification(candidate, items);
+      let rowReviewMissing = rowReviewRequested && !rowReviewAnswered(candidate);
       if (
         !rowReviewCheckNeeded &&
         !rowReviewMissing &&
@@ -2899,13 +2983,16 @@ export async function inferWithTools(
         if (localCorrection) checked = { ...checked, ...localCorrection };
       }
       if (rowReviewAllowed && checked.rowReviewRequested === true) rowReviewRequested = true;
-      rowReviewMissing = rowReviewRequested && !rowReviewMade() && !rowReviewClarification(candidate, items);
+      rowReviewMissing = rowReviewRequested && !rowReviewAnswered(candidate);
       if (rowReviewMissing)
         checked = {
           ...checked,
           status: 'continue',
-          reason:
-            'The person explicitly requested rows for review, but this turn has no saved readable row-review receipt. Inspect the table and prepare the requested rows now. Reading the schema needs no extra approval. An unrelated card cannot replace the row review.',
+          reason: fieldChangeOnly()
+            ? 'The person asked to review a change to the fields of a table, but this turn has no saved readable review card for it. Inspect the table and propose the field change now, ask which field they mean, or say plainly why no change is needed or possible. Do not change rows.'
+            : fieldCards().length
+              ? 'The review card for the field change is saved, but this turn has no saved readable row-review receipt. If the person also asked to add, fill in or change rows, prepare those rows for review now. If they asked only for the field change, do not prepare or change any rows.'
+              : 'The person explicitly requested rows for review, but this turn has no saved readable row-review receipt. Inspect the table and prepare the requested rows now. Reading the schema needs no extra approval. An unrelated card cannot replace the row review.',
         };
       if (tableCheckNeeded) {
         if (intentChecked) {
@@ -3016,6 +3103,7 @@ export async function inferWithTools(
         );
       const rowUntried =
         !tableCheckNeeded &&
+        !(rowReviewMissing && (fieldChangeOnly() || fieldCards().length)) &&
         (!inventoryRecovery || rowWriteRequested) &&
         (rowReviewRequested || rowRequest.test(request)) &&
         !tableRequest.test(request) &&
@@ -3148,7 +3236,7 @@ export async function inferWithTools(
           kind: 'turn',
           turn: {
             role: 'user',
-            text: `That reply can't be sent yet. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}${rowReviewMissing && rowReviewCandidate ? `${heldRowGuidance} ${rowTools.length ? `Next, call in this order: ${rowTools.join(', ')}. ` : ''}` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
+            text: `That reply can't be sent yet. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}${rowReviewMissing && rowReviewCandidate && !fieldChangeOnly() ? `${heldRowGuidance} ${rowTools.length ? `Next, call in this order: ${rowTools.join(', ')}. ` : ''}` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
           },
         },
       );

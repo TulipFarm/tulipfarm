@@ -18,6 +18,7 @@ export function InstructionImprovement({
   instructions,
   source,
   disabled,
+  auto,
   onApply,
   onBusy,
 }: {
@@ -26,6 +27,7 @@ export function InstructionImprovement({
   instructions: string;
   source: AgentAuthoringSource;
   disabled: boolean;
+  auto: boolean;
   onApply: (instructions: string) => void;
   onBusy: (busy: boolean) => void;
 }) {
@@ -36,12 +38,18 @@ export function InstructionImprovement({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [suggestion, setSuggestion] = useState<ImprovedAgentInstructions | null>(null);
+  const [previous, setPrevious] = useState<string | null>(null);
+  const latest = useRef({ source, auto, onApply });
+  useEffect(() => {
+    latest.current = { source, auto, onApply };
+  });
   useEffect(
     () => () => {
       controller.current?.abort();
     },
     [],
   );
+  const applied = previous !== null && instructions === suggestion?.suggestion;
   const stale = suggestion && !isAgentAuthoringSourceCurrent(suggestion.source, source);
   async function improve() {
     if (controller.current || disabled || !instructions.trim()) return;
@@ -51,12 +59,19 @@ export function InstructionImprovement({
     onBusy(true);
     setError('');
     setSuggestion(null);
+    setPrevious(null);
     try {
       const result = await agentAuthoringApi(workspaceId).improve(
         { requestId: crypto.randomUUID(), source, instructions, agentName },
         pending.signal,
       );
-      if (!pending.signal.aborted) setSuggestion(result);
+      if (pending.signal.aborted) return;
+      setSuggestion(result);
+      const now = latest.current;
+      if (now.auto && isAgentAuthoringSourceCurrent(result.source, now.source)) {
+        setPrevious(instructions);
+        now.onApply(result.suggestion);
+      }
     } catch (error) {
       setError(
         pending.signal.aborted
@@ -94,7 +109,29 @@ export function InstructionImprovement({
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      {suggestion && (
+      {suggestion && applied && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="text-sm">
+            Instructions improved.
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={() => {
+              onApply(previous);
+              setSuggestion(null);
+              setPrevious(null);
+            }}
+          >
+            Undo
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            {suggestion.usage.credits.toLocaleString(undefined, { maximumFractionDigits: 4 })} credits used
+          </p>
+        </div>
+      )}
+      {suggestion && previous === null && (
         <div className="grid gap-3 border-t pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-medium">Suggested instructions</h3>

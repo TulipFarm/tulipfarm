@@ -1,4 +1,5 @@
 import { AccessDenied, lockAndResolveHuman, type AuthorizationTransaction, type HumanActor } from '@tulipfarm/access';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { policySchema, type OperationPolicy, type ControlCommand, type OperationQueue } from './operation-controls.ts';
 import { evaluateRecord, checkMapping, OperationConflict, type LiveSource } from './operation-evaluation.ts';
@@ -129,6 +130,7 @@ export async function currentWork(tx: Tx, actor: HumanActor, id?: string) {
      ORDER BY w.created_at DESC,w.id`,
     [actor.membershipId, id ?? null],
   );
+  const auto = await isAutoMode(tx);
   const sources = new Map<string, LiveSource | null>();
   const visible: OperationQueue['work'] = [];
   const now = new Date();
@@ -153,7 +155,7 @@ export async function currentWork(tx: Tx, actor: HumanActor, id?: string) {
       generation: row.operation_generation,
       workId: row.id,
       workGeneration: row.generation,
-      state: row.state,
+      state: auto && ['review', 'held'].includes(row.state) ? 'routed' : row.state,
       revision: row.revision,
       title: policy.definition.title,
       owner: actor.membershipId === row.owner_id,
@@ -182,8 +184,8 @@ export async function resolveWork(tx: Tx, actor: HumanActor, command: Extract<Co
   else if (item.state === 'routed' && command.action === 'complete') next = 'completed';
   else throw new AccessDenied();
   const result = await tx.client.query(
-    `UPDATE ${work} SET state=$2,decided_by=$3,generation=generation+1 WHERE id=$1 AND generation=$4 AND state=$5`,
-    [item.workId, next, actor.membershipId, item.workGeneration, item.state],
+    `UPDATE ${work} SET state=$2,decided_by=$3,generation=generation+1 WHERE id=$1 AND generation=$4`,
+    [item.workId, next, actor.membershipId, item.workGeneration],
   );
   if (!result.rowCount) throw new OperationConflict('This item was already handled.');
 }

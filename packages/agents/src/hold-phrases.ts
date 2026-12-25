@@ -59,6 +59,42 @@ const waitForPerson = new RegExp(
   'i',
 );
 
+const personChecks = /\bfor\s+(?:me|us)\s+to\s+(?:review|check|approve|confirm|look\s+(?:at|over))\b/gi;
+const checkedDraft = /\b(?:drafts?|rows?|records?|entries)\b/i;
+const describedPart = /\b(?:with|has|have|having|contain\w*|includ\w*|where|that|which|to)\b/i;
+const notWaiting =
+  /\bsend\w*\b|(?:\b(?:no|not|never|without)\b|n['’]t\b)[^,;]*$|\b(?:eas|hard|simpl|quick|fast|clear|better|long|enough|necessary|needed|required)\w*$/i;
+
+const asksPersonToCheck = (text: string) =>
+  text.split(/[.!?\n]+/).some(sentence =>
+    [...sentence.matchAll(personChecks)].some(match => {
+      const lead = sentence.slice(Math.max(0, match.index - 300), match.index).trimEnd();
+      return checkedDraft.test(lead) && !notWaiting.test(lead) && !(builtKind.test(lead) && describedPart.test(lead));
+    }),
+  );
+
+const draftedText = String.raw`(?:e-?mails?|messages?|repl(?:y|ies)|posts?|letters?|notes?|documents?|summar(?:y|ies)|announcements?|responses?)`;
+const draftedRows = new RegExp(
+  String.raw`\bdraft\s+(?:(?!(?:about|to|for|with|in|into|on|from|of|that|which|and|or|but|as|blog|journal|diary|is|are|draft)\b)(?!${draftedText}\s+(?!(?:rows?|records?|entry|entries)\b))[\w'’-]+\s+){0,6}?(?:rows?|records?|entry|entries)\b(?!-)`,
+  'gi',
+);
+const draftVerbLead =
+  /(?:^|[,;:)]|\b(?:and|then|also|please|now|just|bud|let['’]?s|help\s+me|(?:can|could|would|will)\s+you|(?:want|need|like)\s+(?:you\s+)?to))\s*$/i;
+const refusesDraft = /\b(?:no|not|never|without)\b|n['’]t\b/i;
+const bareDraft = /^draft\s+(?:rows?|records?|entry|entries)$/i;
+const describesDraft = /^\s+(?:should|must|need|are|is|were|was|have|has|can|that|which)\b/i;
+
+const asksToDraftRows = (text: string) =>
+  text.split(/[.!?\n]+/).some(sentence =>
+    [...sentence.matchAll(draftedRows)].some(match => {
+      const lead = sentence.slice(Math.max(0, match.index - 300), match.index).trim();
+      if (!draftVerbLead.test(lead) || refusesDraft.test(lead.split(/[,;]/).at(-1)!)) return false;
+      if (builtKind.test(lead) && describedPart.test(lead)) return false;
+      const after = sentence.slice(match.index + match[0].length).slice(0, 40);
+      return !bareDraft.test(match[0]) || (!describesDraft.test(after) && (!lead || match[0].startsWith('d')));
+    }),
+  );
+
 const preview = new RegExp(
   [
     String.raw`(?:^|[.!?\n]\s*)(?:please\s+)?(?:preview|dry[\s-]run)\b`,
@@ -123,8 +159,11 @@ const waitsForPerson = (text: string) => {
   );
 };
 
-export const asksForPreview = (text: string) =>
-  waitsForPerson(text) || preview.test(withoutBuiltBehavior(instructions(text)));
+export const asksForPreview = (text: string) => {
+  if (waitsForPerson(text)) return true;
+  const own = withoutBuiltBehavior(instructions(text));
+  return preview.test(own) || asksPersonToCheck(own) || asksToDraftRows(own);
+};
 
 export const asksToHoldSend = (text: string) => waitsForPerson(text) || holdSend.test(instructions(text));
 
