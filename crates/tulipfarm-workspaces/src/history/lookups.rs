@@ -1,8 +1,8 @@
 use super::{assets, json, labels, outcome};
-use crate::{EntryError, entry::operation_error};
+use crate::{EntryError, entry::operation_error, history_sources::installed};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use tokio_postgres::types::Type;
+use tokio_postgres::{Error, Row, types::Type};
 use tulipfarm_db::WorkspaceTx;
 use uuid::Uuid;
 
@@ -284,6 +284,27 @@ fn query(w: &WorkspaceTx<'_>, name: &str) -> (&'static str, String) {
     }
 }
 
+async fn find_records(
+    w: &WorkspaceTx<'_>,
+    name: &'static str,
+    keys: Vec<String>,
+    sql: String,
+    member: &str,
+    user: &str,
+) -> Result<(&'static str, Vec<Row>), Error> {
+    let rows =
+        w.tx.query_typed(
+            &format!("SELECT r.key::text,to_jsonb(r) FROM ({sql}) r"),
+            &[
+                (&keys, Type::TEXT_ARRAY),
+                (&member, Type::TEXT),
+                (&user, Type::TEXT),
+            ],
+        )
+        .await?;
+    Ok((name, rows))
+}
+
 impl Saved {
     pub(super) fn find(&self, name: &str, key: &str) -> Option<&Value> {
         self.0.get(name)?.get(&record_key(key))
@@ -304,31 +325,28 @@ impl Saved {
         }
         let mut saved = Self::default();
         let member = member.to_string();
+        if keys.is_empty() {
+            return Ok(saved);
+        }
+        let (mut relations, mut lookups) = (Vec::new(), Vec::new());
         for (name, keys) in keys {
             let (relation, sql) = query(w, name);
-            let installed: bool =
-                w.tx.query_typed_one(
-                    "SELECT to_regclass($1) IS NOT NULL",
-                    &[(&w.table(relation), Type::TEXT)],
-                )
-                .await
-                .map_err(|e| operation_error(w.version, e))?
-                .try_get(0)?;
-            if !installed {
-                continue;
-            }
-            let keys = keys.into_iter().collect::<Vec<_>>();
-            let rows =
-                w.tx.query_typed(
-                    &format!("SELECT r.key::text,to_jsonb(r) FROM ({sql}) r"),
-                    &[
-                        (&keys, Type::TEXT_ARRAY),
-                        (&member, Type::TEXT),
-                        (&user, Type::TEXT),
-                    ],
-                )
-                .await
-                .map_err(|e| operation_error(w.version, e))?;
+            relations.push(w.table(relation));
+            lookups.push((name, keys.into_iter().collect::<Vec<_>>(), sql));
+        }
+        let installed = installed(w, &relations)
+            .await
+            .map_err(|e| operation_error(w.version, e))?;
+        let found = futures_util::future::try_join_all(
+            lookups
+                .into_iter()
+                .zip(installed)
+                .filter(|(_, installed)| *installed)
+                .map(|((name, keys, sql), _)| find_records(w, name, keys, sql, &member, user)),
+        )
+        .await
+        .map_err(|e| operation_error(w.version, e))?;
+        for (name, rows) in found {
             let records = saved.0.entry(name).or_default();
             for row in rows {
                 records.insert(row.try_get(0)?, row.try_get(1)?);
