@@ -173,10 +173,17 @@ One version identifies all apps and images of a release.
   card could be prepared and no rows were changed. If the request also adds or
   changes rows, those rows still need their own card, and Bud says when they
   are not prepared yet.
-- "Draft three rows for me to review" now makes a card in Auto mode too, and
-  nothing is saved until you approve it. Auto mode did not count "for me to
-  review", "for me to check" or "for me to approve" as a request to wait, so Bud
-  could add the rows directly or say it couldn't make a card.
+- When you ask Bud to draft rows or records, such as "Draft three rows in
+  Customers", it now makes a card in Auto mode too, and nothing is saved until
+  you approve it. Asking for rows "for me to review", "for me to check" or "for
+  me to approve" does the same. Auto mode did not count these as a request to
+  wait, so Bud could add the rows directly or say it couldn't make a card.
+- When a table change finishes after Bud has replied, that reply now gets an
+  update once every table change it started has ended. The update says whether
+  they finished, partly finished, failed or did not finish, with a link to each
+  finished table. If an attempt is interrupted, the reply says the change has
+  not finished yet and points to its card.
+  Before, the chat kept saying the table was still pending.
 - The menu on a file's own page now has **Rename**, **Move** and **Move to
   trash** for people who can manage the file. After moving a file to Trash, you
   return to Files with a message and **Undo**. If it can't be moved, the page

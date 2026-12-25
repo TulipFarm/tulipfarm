@@ -2069,7 +2069,7 @@ for (const [label, settlesOn, status, replies, expected] of [
     3,
     'failed',
     [stillPending],
-    `${stillPending}\n\nUpdate: the table change did not finish. Check its card for details.`,
+    `${stillPending}\n\nUpdate: the table change failed. Check its card for details.`,
   ],
   ['never', Infinity, 'completed', [stillPending], stillPending],
 ])
@@ -2106,7 +2106,115 @@ for (const [label, settlesOn, status, replies, expected] of [
     assert.equal(result.text, expected);
     assert.equal(rounds.length, 0);
     assert.equal(notes.at(-1), replies.length - 1);
+    assert.deepEqual(result.savingTables, settlesOn === Infinity ? [savingChange] : undefined);
   });
+
+for (const [label, first, last, expected] of [
+  [
+    'an earlier failure',
+    { status: 'failed' },
+    { status: 'completed' },
+    'only partly finished. Check its card for details.',
+  ],
+  [
+    'an earlier success',
+    { status: 'completed' },
+    { status: 'failed' },
+    'only partly finished. Check its card for details.',
+  ],
+  ['two successes', { status: 'completed' }, { status: 'completed' }, 'has now finished.'],
+  [
+    'a cancelled change that finished some tables',
+    { status: 'failed' },
+    { status: 'cancelled', partlyFinished: true },
+    'only partly finished. Check its card for details.',
+  ],
+])
+  test(`the last check reports ${label} together with the other change from the same reply`, async t => {
+    const other = '00000000-0000-4000-8000-000000000013';
+    const rounds = [
+      { calls: [use('tables.propose', { input: JSON.stringify({ plans: [] }) })] },
+      { calls: [use('tables.propose', { input: JSON.stringify({ plans: [{}] }) })] },
+      { text: stillPending },
+    ];
+    t.mock.method(globalThis, 'fetch', async (_url, init) =>
+      Response.json(
+        isCompletionRequest(JSON.parse(init.body))
+          ? selectReply('azure', verdict())
+          : nativeReply('azure', rounds.shift()),
+      ),
+    );
+    const changes = [savingChange, other];
+    let alone = 0;
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: 'Delete the microchip_id field from Pets and from Owners.' }],
+      async () => ({ id: changes.shift(), digest: 'a'.repeat(64), tableId: petsTable, status: 'saving' }),
+      undefined,
+      false,
+      null,
+      {
+        preloadedTools: ['tables.propose'],
+        reviewCards: async references => {
+          if (references.length === 1 && references[0].id === other) alone++;
+          return references.map(reference => ({
+            reference,
+            ...(reference.id === savingChange
+              ? references.length === 2
+                ? first
+                : { status: 'running' }
+              : alone >= 2
+                ? last
+                : { status: 'running' }),
+          }));
+        },
+      },
+    );
+    assert.equal(rounds.length, 0);
+    assert.equal(alone, 2);
+    assert.equal(result.text, `${stillPending}\n\nUpdate: the table change ${expected}`);
+    assert.equal(result.savingTables, undefined);
+  });
+
+test('the last check stays silent while another table change from the same reply still runs', async t => {
+  const other = '00000000-0000-4000-8000-000000000013';
+  const rounds = [
+    { calls: [use('tables.propose', { input: JSON.stringify({ plans: [] }) })] },
+    { calls: [use('tables.propose', { input: JSON.stringify({ plans: [{}] }) })] },
+    { text: stillPending },
+  ];
+  t.mock.method(globalThis, 'fetch', async (_url, init) =>
+    Response.json(
+      isCompletionRequest(JSON.parse(init.body))
+        ? selectReply('azure', verdict())
+        : nativeReply('azure', rounds.shift()),
+    ),
+  );
+  const changes = [savingChange, other];
+  let checks = 0;
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Delete the microchip_id field from Pets and from Owners.' }],
+    async () => ({ id: changes.shift(), digest: 'a'.repeat(64), tableId: petsTable, status: 'saving' }),
+    undefined,
+    false,
+    null,
+    {
+      preloadedTools: ['tables.propose'],
+      reviewCards: async references => {
+        if (references.length === 2) checks++;
+        return references.map(reference => ({
+          reference,
+          status: reference.id === savingChange && checks >= 3 ? 'completed' : 'running',
+        }));
+      },
+    },
+  );
+  assert.equal(rounds.length, 0);
+  assert.equal(checks, 3);
+  assert.equal(result.text, stillPending);
+  assert.deepEqual(result.savingTables, [other]);
+});
 
 for (const [status, createsTable] of [
   ['completed', true],
