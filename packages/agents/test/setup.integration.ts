@@ -1799,10 +1799,22 @@ test('a clear team answer counts however the model worded its team question', as
     'Which team should be notified about table access requests?',
     'Which team should not get table access?',
     'Which of these teams should lose read access to the Customers table?',
+    'Which team should receive the daily digest?',
+    'Which team should own the Customers table?',
+    'Which team should handle table access requests?',
+    'Which team should be blocked from table access?',
   ]) {
     assert.equal(await allowed('Operations', { prompt: question }), false, question);
     assert.equal(await allowed(typed('Operations'), { prompt: question }), false, `card: ${question}`);
     assert.equal(await allowed(picked(data.teamId), { prompt: question }), false, `picked: ${question}`);
+  }
+  for (const question of [
+    'Which team should the reports agent use for table access?',
+    'Which team should provide read access to Email Reports?',
+  ]) {
+    assert.equal(await allowed('Operations', { prompt: question }), true, question);
+    assert.equal(await allowed(typed('Operations'), { prompt: question }), true, `card: ${question}`);
+    assert.equal(await allowed(picked(data.teamId), { prompt: question }), true, `picked: ${question}`);
   }
   const roles = [
     { id: 'lead', label: 'Operations' },

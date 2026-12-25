@@ -1,6 +1,6 @@
 /* oxlint-disable tulipfarm/product-copy -- Patterns that match what people type, not application copy. */
 const quoted =
-  /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`|(?<![\p{L}\p{N}_'’])['‘](?=\S)(?!\d)(?:[^'’‘\n]|(?<=\p{L})['’](?=\p{L}))*['’](?![\p{L}\p{N}_])/gu;
+  /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`|(?<![\p{L}\p{N}_'’])['‘](?=\S)(?!\d|(?:em|cause|til|tis|twas)(?![\p{L}\p{N}_]))(?:[^'’‘\n]|(?<=\p{L})['’](?=\p{L}))*['’](?![\p{L}\p{N}_])/giu;
 const clause = String.raw`(?:(?!\bbut\b)[^.!?\n,;])*`;
 const afterColon = new RegExp(
   String.raw`(?<!\b(?:note|important|reminder|ps|fyi|rules?|please|also|clear|want|need|remember|first|wait|careful|one\s+thing))\s*:(?=\s)${clause}`,
@@ -198,8 +198,16 @@ const waitsForPerson = (text: string) => {
 };
 
 const requestedCard = /\b(?:review|approval)\s+cards?\b/i;
-const cardAsTopic =
-  /\b(?:how|what|why|about|explain\w*|describ\w*|I(?:['’]ve|\s+have)?\s+(?:already\s+|just\s+)?(?:approved|accepted|clicked|pressed))\b[^.!?\n]*\b(?:review|approval)\s+cards?\b/i;
+const theCard = String.raw`(?:(?:an?|the|these|those|this|that|your|my|last|first|separate|individual)\s+){0,2}(?:review|approval)\s+cards?\b`;
+const cardAsTopic = new RegExp(
+  [
+    String.raw`\b(?:about|explain\w*|describ\w*)\s+${theCard}`,
+    String.raw`\b(?:how|what|why)\s+(?:(?!(?:with|in|on|by|using|via|through|before|after|give|show|send|want|need)\b)[\w'’-]+\s+){0,4}${theCard}`,
+    String.raw`\bwhy\s+(?:did|do|does)\s+(?:you|it)\s+(?:give|show|send|need|want)\s+(?:(?:me|us)\s+)?${theCard}`,
+    String.raw`\bI(?:['’]ve|\s+have)?\s+(?:already\s+|just\s+)?(?:approved|accepted|clicked|pressed)\s+(?:(?:[\w'’-]+\s+){0,3}(?:in|on|from|through)\s+)?${theCard}`,
+  ].join('|'),
+  'i',
+);
 const cardForMe =
   /\b(?:(?:give|show|send|get|make)\s+(?:me|us)|I(?:['’]d|\s+would)?\s+(?:want|need|like))\s+(?:(?:an?|one|separate|individual|its\s+own)\s+){0,2}cards?\s+(?:for|per|on)\s+(?:each|every)\b/i;
 const separateCard =

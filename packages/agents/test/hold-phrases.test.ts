@@ -108,6 +108,11 @@ test('asking for approval cards holds the change, and asking for none does not',
     'Archive the old rows only after an approval card.',
     "Update the '24 orders but let me review before you apply the teams' changes.",
     "Update the '24 orders, show me the customers' rows first.",
+    "Get 'em ready but let me review before you apply the teams' changes.",
+    "Archive them 'cause they are stale but show me the customers' rows first.",
+    'Archive the rows about billing with an approval card.',
+    'Archive what is stale with a review card.',
+    'Describe the change in a review card before you apply it.',
   ])
     assert.equal(asksForPreview(text), true, text);
   for (const text of [
@@ -132,6 +137,10 @@ test('asking for approval cards holds the change, and asking for none does not',
     'Archive the old rows and skip the approval card.',
     'I approved the approval card, so archive the old rows.',
     'Tell me what an approval card is, then archive the old rows.',
+    'Explain the approval card, then archive the old rows.',
+    'Why did you show me an approval card? Archive the old rows.',
+    'I approved it in the approval card, so archive the old rows.',
+    'Add a page about approval cards.',
   ])
     assert.equal(asksForPreview(text), false, text);
 });

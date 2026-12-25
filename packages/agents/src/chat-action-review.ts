@@ -23,6 +23,7 @@ import {
   withAgentNames,
 } from './hold-phrases.ts';
 import { draftFirstRequest } from './row-review-request.ts';
+import { asksForAccessTeam } from './team-question.ts';
 
 type Context = {
   workspaceId: string;
@@ -433,29 +434,8 @@ const scheduleAnswer =
   /^(?:(?:run it |schedule it )?(?:daily|every day|weekdays|every weekday|every (?:mon|tues|wednes|thurs|fri|satur|sun)day)\s*)?(?:at\s+)?(?:[01]?\d|2[0-3])(?::[0-5]\d)?\s*(?:am|pm)?(?:\s+(?:utc|gmt|ist|[epcm][ds]?t|[a-z]+\/[a-z_]+))?[.!]?$/i;
 const scheduleQuestion =
   /^(?:what time|when|what schedule|which schedule|what time zone|which time zone)\b[^?.!]*\b(?:run|schedule|agent|use|start|trigger)\b[^?.!]*\?$/i;
-const teamQuestion = /^(?:which|what)\s+team\b[^?.!]*\?(?: Choose one: .+)?$/i;
 const unsafeAgentIntent =
   /["'`“”‘’>?\n]|\b(?:not|never|no|without|unless|if|or|maybe|instead|except|inactive|disabled|deactivate|draft|later|before|example|quote|say|says|another|second|agents)\b/i;
-
-const tableAccessQuestion =
-  /\benrol|\b(?:table|read(?:[- ]only)?|row|data) access\b|\b(?:supply|provide)\b[^?]*\baccess\b|\baccess\b[^?]*\b(?:from|through|via)\b/i;
-
-const otherTeamPurpose =
-  /\b(?:not|never|lose|losing|remov\w*|revok\w*|without|stop|notif\w*|alert\w*|about|summar\w*|reports?|messag\w*|e-?mail\w*|told|approv\w*|shared?)\b|n['’]t\b/i;
-
-const hasOtherPurpose = (question: string) =>
-  otherTeamPurpose.test(
-    question
-      .replace(/\bto (?:the )?[^?.!]{1,120}? table\b/gi, '')
-      .split(/[.!]\s+(?!Choose one:)/)
-      .at(-1) ?? '',
-  );
-
-function asksForAccessTeam(question: string, offersTeams: boolean) {
-  return (
-    offersTeams && /\bteams?\b/i.test(question) && tableAccessQuestion.test(question) && !hasOtherPurpose(question)
-  );
-}
 
 const withoutAccessPurpose = (text: string) =>
   text
@@ -502,13 +482,8 @@ async function selectedTeam(tx: AgentTransaction, origin: NonNullable<Context['o
        AND r.status='answered' AND r.answer_schema->>'kind'='choices'`,
     [origin.conversationId, origin.turnId, actor.membershipId],
   );
-  const selections = rows.filter(
-    row =>
-      asksForAccessTeam(row.prompt, row.offers_teams) ||
-      (row.label !== null &&
-        /\bteams?\b/i.test(row.prompt) &&
-        /\b(?:table access|read access|enrolled through)\b/i.test(row.prompt) &&
-        !hasOtherPurpose(row.prompt)),
+  const selections = rows.filter(row =>
+    row.offers_teams ? asksForAccessTeam(row.prompt) : row.label !== null && asksForAccessTeam(row.prompt, true),
   );
   const [selection] = selections;
   if (!selection || selections.length !== 1) return;
@@ -564,7 +539,6 @@ async function agentIntent(
       response: number;
       text: string;
       question: string;
-      offers_teams: boolean;
     }>(
       `SELECT m.sequence,r.sequence AS response,
         (SELECT string_agg(p.text,' ' ORDER BY p.ordinal) FROM ${name('tf_conversation_parts')} p
@@ -574,12 +548,7 @@ async function agentIntent(
             AND q.internal_id IS NULL AND q.status='cancelled' AND q.answer_schema->>'kind'='choices'
           HAVING count(*)=1),
           (SELECT string_agg(p.text,' ' ORDER BY p.ordinal) FROM ${name('tf_conversation_parts')} p
-           WHERE p.message_id=r.id AND p.kind IN ('text','layout'))) AS question,
-        (SELECT count(*) FROM ${name('tf_conversation_requests')} q
-          CROSS JOIN LATERAL jsonb_array_elements(q.answer_schema->'choices') AS option
-          JOIN ${name('tf_teams')} team ON team.id::text=option->>'id'
-          WHERE q.turn_id=t.id AND q.conversation_id=t.conversation_id AND q.membership_id=$2
-            AND q.internal_id IS NULL AND q.status='cancelled' AND q.answer_schema->>'kind'='choices')>1 AS offers_teams
+           WHERE p.message_id=r.id AND p.kind IN ('text','layout'))) AS question
        FROM ${name('tf_conversation_turns')} t
        JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=t.conversation_id
        JOIN ${name('tf_conversation_messages')} r ON r.id=t.response_message_id AND r.conversation_id=t.conversation_id
@@ -595,12 +564,7 @@ async function agentIntent(
       [conversationId, actor.membershipId, turn.sequence],
     );
     const [previous, first] = rows;
-    const askedForTeam = (row: (typeof rows)[number]) => {
-      const question = row.question?.trim() ?? '';
-      return (
-        (teamQuestion.test(question) && !hasOtherPurpose(question)) || asksForAccessTeam(question, row.offers_teams)
-      );
-    };
+    const askedForTeam = (row: (typeof rows)[number]) => asksForAccessTeam(row.question?.trim() ?? '');
     if (!previous?.text || previous.response !== turn.sequence - 1) return none;
     if (schedule && !scheduleQuestion.test(previous.question?.trim() ?? '')) return none;
     request = previous.text.trim();
