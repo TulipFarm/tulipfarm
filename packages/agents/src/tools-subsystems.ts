@@ -32,7 +32,7 @@ import {
   getTask,
   listTasks,
   readableTasks,
-  taskNotSharedRefusal,
+  taskTableRefusal,
   taskOfKey,
   TaskToolError,
   taskValues,
@@ -711,8 +711,7 @@ export function createChatToolSubsystems(deps: {
           },
           sources: [],
         };
-      if (error instanceof TaskTableError && error.code === 'task-not-shared')
-        return { result: taskNotSharedRefusal, sources: [] };
+      if (error instanceof TaskTableError) return { result: taskTableRefusal(error), sources: [] };
       throw error;
     };
     const untrusted = async () =>

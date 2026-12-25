@@ -1019,6 +1019,7 @@ function AgentEditWorkspace({
                             workspaceId={workspaceId}
                             slug={slug}
                             teams={snapshot.context.teams}
+                            inactiveRevision={detail.activations.length ? null : detail.definitionRevision}
                             concealed={!ready}
                             refresh={refresh}
                           >

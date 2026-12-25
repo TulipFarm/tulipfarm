@@ -27,7 +27,7 @@ import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { createGitHubAccounts, type AccountRuntime, type GitHubCredential } from './accounts.ts';
 import { GitHubAccountError } from './contracts.ts';
-import { dispatchGitHubRead, githubRateLimited } from './read-provider.ts';
+import { confirmGitHubTargets, dispatchGitHubRead, githubRateLimited } from './read-provider.ts';
 import { githubRuntimeConfiguration } from './configuration.ts';
 import { downloadMetadataOperation, downloadIdentity } from './download-provider.ts';
 import { githubReadSchema, GitHubReadError } from './read-contracts.ts';
@@ -111,16 +111,18 @@ async function verifyGitHubProof(
   let transient: GitHubSourceUnavailable['code'] | null = null;
   try {
     const output = await withCredential(async credential => {
+      const timedFetch: typeof fetch = (url, init) =>
+        fetch(url, {
+          ...init,
+          signal: AbortSignal.any([
+            AbortSignal.timeout(Math.max(1, limits.deadline - Date.now())),
+            ...(init?.signal ? [init.signal] : []),
+          ]),
+        });
       const fetcher: typeof fetch = async (url, init) => {
         let response: Response;
         try {
-          response = await fetch(url, {
-            ...init,
-            signal: AbortSignal.any([
-              AbortSignal.timeout(Math.max(1, limits.deadline - Date.now())),
-              ...(init?.signal ? [init.signal] : []),
-            ]),
-          });
+          response = await timedFetch(url, init);
         } catch (error) {
           transient ??= 'github-unavailable';
           throw error;
@@ -195,7 +197,7 @@ async function verifyGitHubProof(
         return output;
       }
       if (pinnedSearch && proof.accessTargets) {
-        const targets: { operation: Proof['operation']; key: string }[] = [];
+        const pending: { operation: Proof['operation']; key: string }[] = [];
         const seen = new Set<string>();
         for (const operation of proof.accessTargets) {
           if (!hasFixedAccessTarget(operation)) throw new AccessDenied();
@@ -203,8 +205,17 @@ async function verifyGitHubProof(
           const key = accessTargetKey(workspaceId, actor, source, operation);
           if (seen.has(key) || isRemoteSourceCheckRemembered(key)) continue;
           seen.add(key);
-          targets.push({ operation, key });
+          pending.push({ operation, key });
         }
+        const confirmed = new Set(
+          await confirmGitHubTargets({
+            operations: pending.map(target => target.operation),
+            credential,
+            fetcher: timedFetch,
+          }),
+        );
+        for (const target of pending) if (confirmed.has(target.operation)) rememberRemoteSourceCheck(target.key);
+        const targets = pending.filter(target => !confirmed.has(target.operation));
         let failure: { error: unknown } | undefined;
         await Promise.all(
           Array.from({ length: Math.min(accessTargetConcurrency, targets.length) }, async () => {

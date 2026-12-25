@@ -3,7 +3,14 @@ import { AccessDenied, type HumanActor, requireTablePermission } from '@tulipfar
 import { type Actor, actorKey, parseActorKey, valueSchema } from '@tulipfarm/tables/definition';
 import { activeGeneration, readRecord, readRecords } from '@tulipfarm/tables/store';
 import { allTaskKeys, formatTaskKey, parseTaskKey, rowOfTaskNumber, taskKeysReady } from '@tulipfarm/tables/task-keys';
-import { budAgentActor, runStateOf, runStates, taskFields } from '@tulipfarm/tables/tasks-table';
+import {
+  budAgentActor,
+  runStateOf,
+  runStates,
+  type TaskErrorCode,
+  taskFields,
+  type TaskTableError,
+} from '@tulipfarm/tables/tasks-table';
 import { hiddenPrivateTaskIds, privateTasksInstalled, privateTaskVisible } from '@tulipfarm/tables/task-privacy';
 import { activeMembers } from './members.ts';
 import { readTaskDetail } from './row-work.ts';
@@ -132,11 +139,24 @@ export const tasksTableRefusal = {
     'This is the Tasks table. Use the tasks.* tools instead: tasks.list, tasks.get, tasks.create, tasks.update, tasks.assign, tasks.comment and tasks.remind. Nothing was changed.',
 };
 
-export const taskNotSharedRefusal = {
-  error: 'task-not-shared',
-  instruction:
+const taskTableInstructions: Record<TaskErrorCode, string> = {
+  'task-not-shared':
     "The task is private and that person can't open it. Its owner must share it with them first, or assign it themselves. Nothing was changed. Tell the person in this chat.",
+  'parent-cycle':
+    'A task cannot be its own parent or sit under one of its own subtasks. Nothing was changed. Choose another parent task.',
+  'run-state-protected': 'Run state follows the work on the task and cannot be set. Nothing was changed.',
+  'assignment-protected':
+    'The assignee and reporter of this task cannot be changed from here. Nothing was changed. Tell the person to change them on the task.',
+  'tasks-field-protected':
+    "The built-in Tasks fields cannot be changed or removed. Nothing was changed. Only the workspace's own fields can be.",
+  'tasks-table-protected':
+    'The Tasks table cannot be renamed, moved, deleted or replaced this way. Nothing was changed.',
+  'tasks-unavailable': 'Tasks are unavailable right now. Nothing was changed. Tell the person and try again later.',
 };
+
+export function taskTableRefusal(error: TaskTableError) {
+  return { error: error.code, instruction: taskTableInstructions[error.code] };
+}
 
 const text = (value: TableValue | undefined) => (value?.kind === 'text' ? value.value : null);
 const actorOf = (value: TableValue | undefined) => (value?.kind === 'actor' ? actorKey(value.actor) : null);

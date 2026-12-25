@@ -72,6 +72,8 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
     let password = Uuid::new_v4().simple().to_string();
     let workspace_id = Uuid::new_v4().to_string();
     let names = workspace_names(&workspace_id)?;
+    let previous_id = Uuid::new_v4().to_string();
+    let previous_names = workspace_names(&previous_id)?;
     let db = escape_identifier(&database);
     let role = escape_identifier(&owner);
     let port = config.get_ports().first().copied().unwrap_or(5432);
@@ -641,6 +643,48 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                 AdvanceOutcome::Publish,
             );
         }
+        library_file_edges(
+            &platform,
+            [&mut runtime, &mut migration],
+            schema,
+            names.uuid,
+            &member,
+            &outsider,
+            186,
+        )
+        .await?;
+        for case in skill_file_cases() {
+            skill_file_apply(
+                &mut platform,
+                &mut runtime,
+                schema,
+                &migration_url,
+                names.uuid,
+                [&member, &outsider],
+                team_id,
+                &case,
+            )
+            .await?;
+        }
+        source_kind_edges(
+            &mut platform,
+            &mut runtime,
+            schema,
+            &migration_url,
+            [names.uuid, team_id],
+            &member,
+            embedded_common_migrations().len(),
+        )
+        .await?;
+        previous_schema_edges(
+            &mut platform,
+            &platform_url,
+            &lock_config,
+            &previous_id,
+            [&member, &outsider],
+            team_id,
+        )
+        .await?;
         agent_grant_edges(
             &platform,
             &mut runtime,
@@ -672,7 +716,7 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
         database_diagnostics(&mut platform, schema).await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())
     });
-    let result = tokio::time::timeout(Duration::from_secs(55), &mut setup).await;
+    let result = tokio::time::timeout(Duration::from_secs(110), &mut setup).await;
     if result.is_err() {
         setup.abort();
         let _ = setup.await;
@@ -685,6 +729,10 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
         &names.migration,
         &names.confirmation,
         &names.custom_owner,
+        &previous_names.runtime,
+        &previous_names.migration,
+        &previous_names.confirmation,
+        &previous_names.custom_owner,
     ] {
         admin
             .batch_execute(&format!("DROP ROLE IF EXISTS {}", escape_identifier(role)))
@@ -965,6 +1013,1151 @@ async fn table_read_grant_edges(
     );
     tx.commit().await?;
     Ok(())
+}
+
+async fn library_file_edges(
+    platform: &Client,
+    clients: [&mut Client; 2],
+    schema: &str,
+    workspace_id: Uuid,
+    member: &HumanActor,
+    other: &HumanActor,
+    common_version: i32,
+) -> TestResult {
+    let current = common_version >= 186;
+    let files = qualified(schema, "tf_files");
+    let grants = qualified(schema, "tf_file_grants");
+    let shared = Uuid::new_v4();
+    let folder = Uuid::new_v4();
+    let file = Uuid::new_v4();
+    let chat = Uuid::new_v4();
+    let message = Uuid::new_v4();
+    for (id, parent) in [(shared, None), (folder, Some(shared))] {
+        platform
+            .execute(
+                &format!("INSERT INTO {files}(id,parent_id,kind,name,creator_membership_id,ready) VALUES($1,$2,'folder',$3,$4,true)"),
+                &[&id, &parent, &id.to_string(), &other.membership_id],
+            )
+            .await?;
+    }
+    platform
+        .execute(
+            &format!("INSERT INTO {files}(id,parent_id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256) VALUES($1,$2,'file','Contacts',$3,true,$4,1,'text/csv',$5)"),
+            &[&file, &shared, &other.membership_id, &Uuid::new_v4(), &"c".repeat(64)],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!("INSERT INTO {grants}(item_id,subject_kind,subject_id,role) VALUES($1,'individual',$2,'viewer')"),
+            &[&shared, &member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,kind,owner_user_id,owner_membership_id) VALUES($1,'private',$2,$3)",
+                qualified(schema, "tf_conversations")
+            ),
+            &[&chat, &member.user_id, &member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,conversation_id,author_kind,membership_id,sequence) VALUES($1,$2,'human',$3,1)",
+                qualified(schema, "tf_conversation_messages")
+            ),
+            &[&message, &chat, &member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(conversation_id,message_id,ordinal,kind,file_id) VALUES($1,$2,0,'file',$3)",
+                qualified(schema, "tf_conversation_parts")
+            ),
+            &[&chat, &message, &file],
+        )
+        .await?;
+    let read = json!({"readAt": "2026-01-01T00:00:00Z", "sha256": "c".repeat(64), "representation": "text"});
+    let library = |id: Uuid, read: &Value| json!({"kind": "library-file", "fileId": id, "membershipId": member.membership_id, "read": read});
+    let attached = |conversation: Uuid| json!({"kind": "tulipfarm-file", "fileId": file, "conversationId": conversation, "membershipId": member.membership_id, "read": read});
+    let sources = [
+        ("listed folder", library(folder, &Value::Null), current),
+        ("listed file", library(file, &Value::Null), true),
+        ("read file", library(file, &read), true),
+        ("attached file", attached(chat), true),
+        ("folder cited as a file", library(folder, &read), false),
+        ("file from another chat", attached(Uuid::new_v4()), false),
+    ];
+    let mut failures = Vec::new();
+    for client in clients {
+        let role: String = client
+            .query_one("SELECT current_user::text", &[])
+            .await?
+            .try_get(0)?;
+        for (state, readable) in [
+            ("shared", true),
+            ("trashed_at", false),
+            ("deleting_at", !current),
+            ("unshared", false),
+        ] {
+            let (change, undo) = match state {
+                "shared" => (String::new(), String::new()),
+                "unshared" => (
+                    format!("DELETE FROM {grants} WHERE item_id='{shared}'"),
+                    format!(
+                        "INSERT INTO {grants}(item_id,subject_kind,subject_id,role) VALUES('{shared}','individual','{}','viewer')",
+                        member.membership_id
+                    ),
+                ),
+                column => (
+                    format!("UPDATE {files} SET {column}=now() WHERE id='{shared}'"),
+                    format!("UPDATE {files} SET {column}=NULL WHERE id='{shared}'"),
+                ),
+            };
+            platform.batch_execute(&change).await?;
+            for (name, source, valid) in &sources {
+                let valid =
+                    *valid && (current || *name != "attached file" || role.ends_with("_runtime"));
+                let tx = client.transaction().await?;
+                let result = require_table_sources(
+                    &tx,
+                    schema,
+                    workspace_id,
+                    member,
+                    std::slice::from_ref(source),
+                )
+                .await;
+                if !matches!(
+                    (&result, valid && readable),
+                    (Ok(()), true) | (Err(AccessError::Denied), false)
+                ) {
+                    failures.push(format!("{role}: {name} ({state}): {result:?}"));
+                }
+            }
+            platform.batch_execute(&undo).await?;
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    Ok(())
+}
+
+struct SkillFileCase {
+    name: &'static str,
+    nested: bool,
+    kept: bool,
+}
+
+fn skill_file_cases() -> [SkillFileCase; 4] {
+    [
+        ("source kept", false, true),
+        ("source lost", false, false),
+        ("nested source kept", true, true),
+        ("nested source lost", true, false),
+    ]
+    .map(|(name, nested, kept)| SkillFileCase { name, nested, kept })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn skill_file_apply(
+    platform: &mut Client,
+    runtime: &mut Client,
+    schema: &str,
+    migration_url: &str,
+    workspace_id: Uuid,
+    [member, other]: [&HumanActor; 2],
+    team_id: Uuid,
+    case: &SkillFileCase,
+) -> TestResult {
+    let files = qualified(schema, "tf_files");
+    let grants = qualified(schema, "tf_file_grants");
+    let [source, made, derived, skill, invocation] = [(); 5].map(|()| Uuid::new_v4());
+    let revision = "d".repeat(64);
+    for (id, creator) in [(source, other), (made, member), (derived, member)] {
+        platform
+            .execute(
+                &format!("INSERT INTO {files}(id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256) VALUES($1,'file',$2,$3,true,$4,1,'text/csv',$5)"),
+                &[&id, &id.to_string(), &creator.membership_id, &Uuid::new_v4(), &"c".repeat(64)],
+            )
+            .await?;
+    }
+    platform
+        .execute(
+            &format!("INSERT INTO {grants}(item_id,subject_kind,subject_id,role) VALUES($1,'individual',$2,'viewer')"),
+            &[&source, &member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "WITH skill AS (INSERT INTO {}(id,creator_id,saved_revision,active_revision,enabled) VALUES($1,$2,$3,$3,true) RETURNING id) \
+                 INSERT INTO {}(skill_id,revision,definition,author_id) SELECT id,$3,'{{}}',$2 FROM skill",
+                qualified(schema, "tf_workspace_skills"),
+                qualified(schema, "tf_workspace_skill_revisions")
+            ),
+            &[&skill, &member.membership_id, &revision],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,membership_id,skill_id,revision,request,sources,scope) VALUES($1,$2,$3,$4,'{{}}','[]','{{}}')",
+                qualified(schema, "tf_skill_invocations")
+            ),
+            &[&invocation, &member.membership_id, &skill, &revision],
+        )
+        .await?;
+    let read = |id: Uuid| {
+        json!([{"kind": "library-file", "fileId": id, "membershipId": member.membership_id,
+            "read": {"readAt": "2026-01-01T00:00:00Z", "sha256": "c".repeat(64), "representation": "text"}}])
+    };
+    platform
+        .execute(
+            &format!(
+                "WITH review AS (INSERT INTO {}(skill_id,revision,reviewer_id) VALUES($1,$2,$3) RETURNING skill_id) \
+                 INSERT INTO {}(skill_id,membership_id,permission) SELECT skill_id,$3,'read' FROM review",
+                qualified(schema, "tf_workspace_skill_reviews"),
+                qualified(schema, "tf_skill_person_grants")
+            ),
+            &[&skill, &revision, &member.membership_id],
+        )
+        .await?;
+    let built_from = |id: Uuid| {
+        let mut sources = read(id);
+        if let Some(sources) = sources.as_array_mut() {
+            sources
+                .push(json!({"kind": "workspace-skill", "skillId": skill, "revision": revision}));
+            sources.push(json!({"kind": "file", "fileId": id}));
+        }
+        sources
+    };
+    for (id, sources) in [(made, built_from(source)), (derived, built_from(made))] {
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {}(file_id,invocation_id,sources) VALUES($1,$2,$3)",
+                    qualified(schema, "tf_file_skill_sources")
+                ),
+                &[&id, &invocation, &sources],
+            )
+            .await?;
+    }
+    let definition: TableDefinition = serde_json::from_value(json!({
+        "formatVersion": 2, "id": Uuid::new_v4(), "owningTeamId": team_id, "label": case.name,
+        "fields": [{"id": Uuid::new_v4(), "label": "Title", "kind": "text", "required": false, "maxLength": 1000}],
+        "uniqueKeys": [],
+    }))?;
+    let proposal_id = seed_sourced_proposal(
+        platform,
+        schema,
+        workspace_id,
+        member,
+        creation_plans(&[&definition])?,
+        &read(if case.nested { derived } else { made }),
+        true,
+    )
+    .await?;
+    let workspace = workspace_id.hyphenated().to_string();
+    let config = TableExecutionConfig {
+        batch_rows: 8,
+        cutover_rows: 1,
+    };
+    assert_eq!(
+        advance_table_proposal(migration_url, &workspace, proposal_id, &config).await?,
+        AdvanceOutcome::Publish,
+        "{}",
+        case.name
+    );
+    let commit = format!("{}00000000", definition.id.simple());
+    publish(runtime, schema, proposal_id, &definition, &commit).await?;
+    if !case.kept {
+        platform
+            .execute(
+                &format!("DELETE FROM {grants} WHERE item_id=$1"),
+                &[&source],
+            )
+            .await?;
+    }
+    let mut outcome = AdvanceOutcome::More;
+    for _ in 0..30 {
+        outcome = advance_table_proposal(migration_url, &workspace, proposal_id, &config).await?;
+        if !matches!(outcome, AdvanceOutcome::More | AdvanceOutcome::Wait) {
+            break;
+        }
+    }
+    let receipt: Value = platform
+        .query_one(
+            &format!(
+                "SELECT receipt FROM {} WHERE proposal_id=$1 ORDER BY attempt DESC LIMIT 1",
+                qualified(schema, "tf_table_proposal_receipts")
+            ),
+            &[&proposal_id],
+        )
+        .await?
+        .try_get("receipt")?;
+    let expected = if case.kept {
+        (AdvanceOutcome::Completed, Value::Null)
+    } else {
+        (AdvanceOutcome::Blocked, json!("access-denied"))
+    };
+    assert_eq!(
+        (outcome, receipt["code"].clone()),
+        expected,
+        "{}",
+        case.name
+    );
+    Ok(())
+}
+
+struct SourceKind {
+    name: &'static str,
+    source: Value,
+    lose: String,
+    restore: String,
+    direct: bool,
+}
+
+async fn seed_source_kinds(
+    platform: &Client,
+    schema: &str,
+    member: &HumanActor,
+    [workspace_id, team_id]: [Uuid; 2],
+) -> TestResult<Vec<SourceKind>> {
+    let t = |name: &str| qualified(schema, name);
+    let user = &member.user_id;
+    let person = member.membership_id;
+    let [chat, message, project, google, agent, activation, task, mcp] =
+        [(); 8].map(|()| Uuid::new_v4());
+    let [
+        account,
+        integration,
+        repository,
+        skill,
+        atlassian,
+        atlassian_source,
+    ] = [(); 6].map(|()| Uuid::new_v4());
+    let [
+        team_chat,
+        team_task,
+        code_only,
+        team,
+        table,
+        workflow,
+        workflow_revision,
+        provider,
+    ] = [(); 8].map(|()| Uuid::new_v4());
+    let [origin, document, note, publication, personal_mcp] = [(); 5].map(|()| Uuid::new_v4());
+    let revision = "e".repeat(64);
+    let google_file = json!({"fileId": "drive-file", "integrationId": google, "accountId": "drive",
+        "generation": 1, "name": "Plan", "mimeType": "text/plain"});
+    let mut sql = vec![
+        format!(
+            "INSERT INTO {}(id,owner_user_id,owner_membership_id) VALUES('{chat}','{user}','{person}')",
+            t("tf_conversations")
+        ),
+        format!(
+            "INSERT INTO {}(id,conversation_id,sequence,author_kind,membership_id) VALUES('{message}','{chat}',1,'human','{person}')",
+            t("tf_conversation_messages")
+        ),
+        format!(
+            "INSERT INTO {}(conversation_id,message_id,ordinal,kind,google_file) VALUES('{chat}','{message}',0,'google-file','{google_file}')",
+            t("tf_conversation_parts")
+        ),
+        format!(
+            "INSERT INTO {}(id,name,creator_membership_id) VALUES('{project}','Launch','{person}')",
+            t("tf_projects")
+        ),
+        format!(
+            "INSERT INTO {}(project_id,membership_id,role) VALUES('{project}','{person}','member')",
+            t("tf_project_members")
+        ),
+        format!(
+            "INSERT INTO {}(id,user_id,membership_id,generation,status,account_id,email,scopes,credential,ownership) VALUES('{google}','{user}','{person}',1,'connected','drive','drive@example.com',ARRAY['https://www.googleapis.com/auth/drive'],'{{}}','shared')",
+            t("tf_google_integrations")
+        ),
+        format!(
+            "INSERT INTO {}(id,owning_team_id,display_name) VALUES('{agent}','{team_id}','Source agent')",
+            t("tf_agents")
+        ),
+        format!(
+            "INSERT INTO {}(agent_id,revision,definition) VALUES('{agent}','{revision}','{{}}')",
+            t("tf_agent_definitions")
+        ),
+        format!(
+            "INSERT INTO {}(agent_id,soul_revision,definition_revision,projection) SELECT '{agent}',revision,'{revision}','{{}}' FROM {} WHERE id=1",
+            t("tf_agent_saved_revisions"),
+            t("tf_soul_head")
+        ),
+        format!(
+            "UPDATE {} SET saved_revision=(SELECT soul_revision FROM {} WHERE agent_id='{agent}') WHERE id='{agent}'",
+            t("tf_agents"),
+            t("tf_agent_saved_revisions")
+        ),
+        format!(
+            "INSERT INTO {}(id,agent_id,definition_revision,scope) VALUES('{activation}','{agent}','{revision}','[]')",
+            t("tf_agent_activations")
+        ),
+        format!(
+            "INSERT INTO {}(id,owner_user_id,owner_membership_id,agent_id,activation_id,definition_revision,skills,scope,limits,flow_id) VALUES('{task}','{user}','{person}','{agent}','{activation}','{revision}','[]','[]','{{}}','{task}')",
+            t("tf_agent_tasks")
+        ),
+        format!(
+            "INSERT INTO {}(id,ownership,name,endpoint,server_identity,auth_method,lifecycle,credential,shared_with_workspace) VALUES('{mcp}','shared','Catalog','https://mcp.example.com','https://mcp.example.com','none','active','{{}}',true)",
+            t("tf_mcp_integrations")
+        ),
+        format!(
+            "INSERT INTO {}(id,owner_membership_id,state,config_hash,identity,credential) VALUES('{account}','{person}','active','hash','{{}}','{{}}')",
+            t("tf_github_accounts")
+        ),
+        format!(
+            "INSERT INTO {}(conversation_id,account_id,account_generation,version,context_start) VALUES('{chat}','{account}',1,1,1)",
+            t("tf_github_chat_selection")
+        ),
+        format!(
+            "INSERT INTO {}(task_id,account_id,account_generation,task_generation,version) VALUES('{task}','{account}',1,0,1)",
+            t("tf_github_task_selection")
+        ),
+        format!(
+            "INSERT INTO {}(id,owning_team_id,name,credential,creation_intent,created_by) VALUES('{integration}','{team_id}','Github','{{}}','{{}}','{{}}')",
+            t("tf_integrations")
+        ),
+        format!(
+            "INSERT INTO {}(id,integration_id,owner,repo) VALUES('{repository}','{integration}','owner','repo')",
+            t("tf_integration_sources")
+        ),
+        format!(
+            "INSERT INTO {}(integration_id,membership_id,permission) VALUES('{integration}','{person}','read'),('{integration}','{person}','use')",
+            t("tf_integration_person_grants")
+        ),
+        format!(
+            "WITH saved AS (INSERT INTO {}(id,creator_id,saved_revision,active_revision,enabled) VALUES('{skill}','{person}','{revision}','{revision}',true)) INSERT INTO {}(skill_id,revision,definition,author_id) VALUES('{skill}','{revision}','{{}}','{person}')",
+            t("tf_workspace_skills"),
+            t("tf_workspace_skill_revisions")
+        ),
+        format!(
+            "INSERT INTO {}(skill_id,revision,reviewer_id) VALUES('{skill}','{revision}','{person}')",
+            t("tf_workspace_skill_reviews")
+        ),
+        format!(
+            "INSERT INTO {}(id,name) VALUES('{team}','Sources')",
+            t("tf_teams")
+        ),
+        format!(
+            "INSERT INTO {}(id,owning_team_id,physical_table,display_name,target_revision) VALUES('{table}','{team}','source_{}','Orders','{revision}')",
+            t("tf_table_catalog"),
+            table.simple()
+        ),
+        format!(
+            "INSERT INTO {}(id,owner_user_id,owner_membership_id) VALUES('{team_chat}','{user}','{person}')",
+            t("tf_conversations")
+        ),
+        format!(
+            "INSERT INTO {}(id,owner_user_id,owner_membership_id,agent_id,activation_id,definition_revision,skills,scope,limits,flow_id) VALUES('{team_task}','{user}','{person}','{agent}','{activation}','{revision}','[]','[]','{{}}','{team_task}')",
+            t("tf_agent_tasks")
+        ),
+        format!(
+            "INSERT INTO {}(id,integration_id,owner,repo) VALUES('{code_only}','{integration}','owner','code')",
+            t("tf_integration_sources")
+        ),
+        format!(
+            "INSERT INTO {}(membership_id,team_id) VALUES('{person}','{team}')",
+            t("tf_member_teams")
+        ),
+        format!(
+            "INSERT INTO {}(conversation_id,integration_id,integration_generation,investigation,version,context_start) VALUES('{team_chat}','{integration}',1,true,1,1)",
+            t("tf_github_chat_selection")
+        ),
+        format!(
+            "INSERT INTO {}(task_id,integration_id,integration_generation,investigation,task_generation,version) VALUES('{team_task}','{integration}',1,true,0,1)",
+            t("tf_github_task_selection")
+        ),
+        format!(
+            "INSERT INTO {}(id,ownership,owner_membership_id,name,endpoint,server_identity,auth_method,lifecycle,credential) VALUES('{personal_mcp}','personal','{person}','Mine','https://mine.example.com','https://mine.example.com','none','active','{{}}')",
+            t("tf_mcp_integrations")
+        ),
+        format!(
+            "WITH saved AS (INSERT INTO {}(id,revision) VALUES('{workflow}','{workflow_revision}')) INSERT INTO {}(workflow_id,id,definition,author_membership_id) VALUES('{workflow}','{workflow_revision}','{{\"steps\":[]}}','{person}')",
+            t("tf_workflows"),
+            t("tf_workflow_revisions")
+        ),
+        format!(
+            "INSERT INTO {}(id,name,source,membership_id,credential,creation_digest) VALUES('{provider}','Provider','{{}}','{person}','{{}}','digest')",
+            t("tf_provider_integrations")
+        ),
+        format!(
+            "INSERT INTO {}(id,provider,account_namespace,selection,owner_membership_id) VALUES('{origin}','note','notes','{origin}','{person}')",
+            t("tf_knowledge_sources")
+        ),
+        format!(
+            "INSERT INTO {}(id,source_id,native_id) VALUES('{document}','{origin}','note')",
+            t("tf_knowledge_documents")
+        ),
+        format!(
+            "INSERT INTO {}(id,document_id,source_revision,title,original,original_bytes,parser_profile,sources,fingerprint) VALUES('{note}','{document}','1','Note','{{\"kind\":\"note\"}}',1,'{{}}','[]','{revision}')",
+            t("tf_knowledge_revisions")
+        ),
+        format!(
+            "INSERT INTO {}(id,document_id,revision_id,markdown,pages,tokens,chunk_count,fingerprint) VALUES('{publication}','{document}','{note}','Note',0,1,1,'{revision}')",
+            t("tf_knowledge_publications")
+        ),
+        format!(
+            "UPDATE {} SET observed_revision_id='{note}',lexical_publication_id='{publication}' WHERE id='{document}'",
+            t("tf_knowledge_documents")
+        ),
+        format!(
+            "INSERT INTO {}(id,protocol,ownership,owner_membership_id,state,config_hash,identity,credential,expires_at) VALUES('{atlassian}','atlassian-rest','personal','{person}','active','hash','{{}}','{{}}',now()+interval '1 hour')",
+            t("tf_atlassian_accounts")
+        ),
+        format!(
+            "INSERT INTO {}(id,account_id,membership_id,name,binding) VALUES('{atlassian_source}','{atlassian}','{person}','Jira','{{}}')",
+            t("tf_atlassian_sources")
+        ),
+    ];
+    let grant = |name: &str, columns: &str, values: String| {
+        let (key, id) = values.split_once('|').unwrap_or_default();
+        (
+            format!("DELETE FROM {} WHERE {key}='{id}'", t(name)),
+            format!("INSERT INTO {}({key},{columns}", t(name)),
+        )
+    };
+    let set = |name: &str, change: &str, id: Uuid| {
+        format!("UPDATE {} SET {change} WHERE id='{id}'", t(name))
+    };
+    let (google_lose, google_grant) = grant(
+        "tf_google_grants",
+        "grantee,membership_id,role,granted_by)",
+        format!("integration_id|{google}"),
+    );
+    let google_grant =
+        format!("{google_grant} VALUES('{google}','member:{person}','{person}','use','{person}')");
+    let (agent_lose, agent_grant) = grant(
+        "tf_agent_person_grants",
+        "membership_id,permission)",
+        format!("agent_id|{agent}"),
+    );
+    let agent_grant = format!("{agent_grant} VALUES('{agent}','{person}','read')");
+    let (skill_lose, skill_grant) = grant(
+        "tf_skill_person_grants",
+        "membership_id,permission)",
+        format!("skill_id|{skill}"),
+    );
+    let skill_grant = format!("{skill_grant} VALUES('{skill}','{person}','read')");
+    let (repo_lose, repo_grant) = grant(
+        "tf_integration_source_person_grants",
+        "integration_id,membership_id,permission)",
+        format!("source_id|{repository}"),
+    );
+    let repo_grant = format!(
+        "{repo_grant} VALUES('{repository}','{integration}','{person}','github.issue.read')"
+    );
+    let code_lose = format!(
+        "DELETE FROM {} WHERE source_id='{code_only}'",
+        t("tf_integration_source_grants")
+    );
+    let code_grant = format!(
+        "INSERT INTO {}(source_id,integration_id,team_id,permission) VALUES('{code_only}','{integration}','{team}','github.code.read')",
+        t("tf_integration_source_grants")
+    );
+    let table_lose = format!(
+        "DELETE FROM {} WHERE asset_id='{table}'",
+        t("tf_table_person_grants")
+    );
+    let table_grant = format!(
+        "INSERT INTO {}(membership_id,asset_id,permission) VALUES('{person}','{table}','table.row.read')",
+        t("tf_table_person_grants")
+    );
+    let create_lose = format!(
+        "DELETE FROM {} WHERE asset_id='{team}'",
+        t("tf_table_person_grants")
+    );
+    let create_grant = format!(
+        "INSERT INTO {}(membership_id,asset_id,permission) VALUES('{person}','{team}','table.create')",
+        t("tf_table_person_grants")
+    );
+    let workflow_lose = format!(
+        "DELETE FROM {} WHERE workflow_id='{workflow}'",
+        t("tf_workflow_grants")
+    );
+    let workflow_grant = format!(
+        "INSERT INTO {}(workflow_id,membership_id,permission) VALUES('{workflow}','{person}','read')",
+        t("tf_workflow_grants")
+    );
+    let provider_lose = format!(
+        "DELETE FROM {} WHERE integration_id='{provider}'",
+        t("tf_workflow_provider_grants")
+    );
+    let provider_grant = format!(
+        "INSERT INTO {}(integration_id,membership_id,permission) VALUES('{provider}','{person}','use')",
+        t("tf_workflow_provider_grants")
+    );
+    sql.extend([
+        google_grant.clone(),
+        agent_grant.clone(),
+        skill_grant.clone(),
+        repo_grant.clone(),
+        code_grant.clone(),
+        table_grant.clone(),
+        create_grant.clone(),
+        workflow_grant.clone(),
+        provider_grant.clone(),
+    ]);
+    for statement in &sql {
+        platform
+            .batch_execute(statement)
+            .await
+            .map_err(|error| format!("{statement}: {error:?}"))?;
+    }
+    let read = json!({"readAt": "2026-01-01T00:00:00Z", "sha256": "c".repeat(64), "representation": "text"});
+    let proof = json!({"operation": {"kind": "issue.read", "owner": "owner", "repo": "repo", "number": 1},
+        "transport": "rest", "digest": "c".repeat(64)});
+    let kind = |name, source, lose, restore, direct| SourceKind {
+        name,
+        source,
+        lose,
+        restore,
+        direct,
+    };
+    let drive_scopes = json!(["https://www.googleapis.com/auth/drive"]);
+    Ok(vec![
+        kind(
+            "project",
+            json!({"kind": "project", "projectId": project, "revision": 0}),
+            format!(
+                "UPDATE {} SET removed_at=now() WHERE project_id='{project}'",
+                t("tf_project_members")
+            ),
+            format!(
+                "UPDATE {} SET removed_at=NULL WHERE project_id='{project}'",
+                t("tf_project_members")
+            ),
+            true,
+        ),
+        kind(
+            "google-file",
+            json!({"kind": "google-file", "fileId": "drive-file", "conversationId": chat, "membershipId": person,
+            "integrationId": google, "accountId": "drive", "generation": 1, "read": read}),
+            google_lose.clone(),
+            google_grant.clone(),
+            true,
+        ),
+        kind(
+            "google-integration",
+            json!({"kind": "google-integration", "integrationId": google, "accountId": "drive",
+            "membershipId": person, "generation": 1, "scopes": drive_scopes, "requiredScopes": drive_scopes}),
+            google_lose,
+            google_grant,
+            true,
+        ),
+        kind(
+            "private-task",
+            json!({"kind": "private-task", "taskId": task}),
+            set("tf_agent_tasks", "owner_user_id='someone-else'", task),
+            set("tf_agent_tasks", &format!("owner_user_id='{user}'"), task),
+            false,
+        ),
+        kind(
+            "mcp-integration catalog",
+            json!({"kind": "mcp-integration", "integrationId": mcp, "authorizationEpoch": 1, "catalog": true}),
+            set("tf_mcp_integrations", "lifecycle='disabled'", mcp),
+            set("tf_mcp_integrations", "lifecycle='active'", mcp),
+            true,
+        ),
+        kind(
+            "agent-definition",
+            json!({"kind": "agent-definition", "agentId": agent, "revision": revision}),
+            agent_lose,
+            agent_grant,
+            true,
+        ),
+        kind(
+            "workspace-skill",
+            json!({"kind": "workspace-skill", "skillId": skill, "revision": revision}),
+            skill_lose,
+            skill_grant,
+            true,
+        ),
+        kind(
+            "private-conversation",
+            json!({"kind": "private-conversation", "conversationId": chat}),
+            set("tf_conversations", "deleted_at=now()", chat),
+            set("tf_conversations", "deleted_at=NULL", chat),
+            true,
+        ),
+        kind(
+            "github-personal chat",
+            json!({"kind": "github-personal", "accountId": account, "membershipId": person, "generation": 1,
+            "selectionVersion": 1, "conversationId": chat, "proof": proof}),
+            set("tf_github_accounts", "use_for_chat=false", account),
+            set("tf_github_accounts", "use_for_chat=true", account),
+            false,
+        ),
+        kind(
+            "github-personal task",
+            json!({"kind": "github-personal", "accountId": account, "membershipId": person, "generation": 1,
+            "selectionVersion": 1, "origin": "task", "taskId": task, "taskGeneration": 0, "proof": proof}),
+            set("tf_github_accounts", "expires_at=now()", account),
+            set("tf_github_accounts", "expires_at=NULL", account),
+            false,
+        ),
+        kind(
+            "github-source chat",
+            json!({"kind": "github-source", "integrationId": integration, "sourceId": code_only, "generation": 1, "grantsVersion": 1,
+            "requiredPermissions": ["github.code.read"], "readProof": {"operation": proof["operation"]},
+            "investigation": {"membershipId": person, "selectionVersion": 1, "origin": {"kind": "chat", "conversationId": team_chat}}}),
+            code_lose.clone(),
+            code_grant.clone(),
+            false,
+        ),
+        kind(
+            "github-source task",
+            json!({"kind": "github-source", "integrationId": integration, "sourceId": code_only, "generation": 1, "grantsVersion": 1,
+            "requiredPermissions": ["github.code.read"], "readProof": {"operation": proof["operation"]},
+            "investigation": {"membershipId": person, "selectionVersion": 1, "origin": {"kind": "task", "taskId": team_task, "generation": 0}}}),
+            code_lose,
+            code_grant,
+            false,
+        ),
+        kind(
+            "mcp-integration personal",
+            json!({"kind": "mcp-integration", "integrationId": personal_mcp, "authorizationEpoch": 1, "catalog": true}),
+            set("tf_mcp_integrations", "lifecycle='disabled'", personal_mcp),
+            set("tf_mcp_integrations", "lifecycle='active'", personal_mcp),
+            true,
+        ),
+        kind(
+            "table",
+            json!({"kind": "table", "tableId": table}),
+            table_lose.clone(),
+            table_grant.clone(),
+            true,
+        ),
+        kind(
+            "table-rows",
+            json!({"kind": "table-rows", "tableId": table, "revision": revision}),
+            table_lose.clone(),
+            table_grant.clone(),
+            true,
+        ),
+        kind(
+            "table-schema",
+            json!({"kind": "table-schema", "tableId": table, "revision": revision}),
+            table_lose,
+            table_grant,
+            true,
+        ),
+        kind(
+            "creation-team table",
+            json!({"kind": "creation-team", "teamId": team, "authority": "table"}),
+            create_lose,
+            create_grant,
+            true,
+        ),
+        kind(
+            "creation-team agent",
+            json!({"kind": "creation-team", "teamId": team, "authority": "agent"}),
+            format!(
+                "DELETE FROM {} WHERE team_id='{team}'",
+                t("tf_member_teams")
+            ),
+            format!(
+                "INSERT INTO {}(membership_id,team_id) VALUES('{person}','{team}')",
+                t("tf_member_teams")
+            ),
+            true,
+        ),
+        kind(
+            "workflow-definition",
+            json!({"kind": "workflow-definition", "workflowId": workflow, "revision": workflow_revision}),
+            workflow_lose,
+            workflow_grant,
+            true,
+        ),
+        kind(
+            "workflow-provider",
+            json!({"kind": "workflow-provider", "integrationId": provider, "generation": 1}),
+            provider_lose,
+            provider_grant,
+            true,
+        ),
+        kind(
+            "knowledge-document",
+            json!({"kind": "knowledge-document", "workspaceId": workspace_id, "sourceId": origin, "documentId": document,
+            "revisionId": note, "publicationId": publication, "accessEpoch": 1}),
+            format!(
+                "UPDATE {} SET state='disconnected' WHERE id='{origin}'",
+                t("tf_knowledge_sources")
+            ),
+            format!(
+                "UPDATE {} SET state='active' WHERE id='{origin}'",
+                t("tf_knowledge_sources")
+            ),
+            true,
+        ),
+        kind(
+            "public-web",
+            json!({"kind": "public-web", "url": "https://example.com"}),
+            String::new(),
+            String::new(),
+            true,
+        ),
+        kind(
+            "personal-memory",
+            json!({"kind": "personal-memory", "membershipId": person}),
+            String::new(),
+            String::new(),
+            true,
+        ),
+        kind(
+            "github-source",
+            json!({"kind": "github-source", "integrationId": integration, "sourceId": repository, "generation": 1, "grantsVersion": 1}),
+            repo_lose.clone(),
+            repo_grant.clone(),
+            true,
+        ),
+        kind(
+            "integration-source",
+            json!({"kind": "integration-source", "integrationId": integration, "sourceId": repository}),
+            repo_lose,
+            repo_grant,
+            true,
+        ),
+        kind(
+            "atlassian-source",
+            json!({"kind": "atlassian-source", "sourceId": atlassian_source, "accountId": atlassian, "membershipId": person,
+            "generation": 1, "grantsVersion": 1, "binding": "{}"}),
+            set("tf_atlassian_sources", "enabled=false", atlassian_source),
+            set("tf_atlassian_sources", "enabled=true", atlassian_source),
+            true,
+        ),
+    ])
+}
+
+async fn source_kind_edges(
+    platform: &mut Client,
+    runtime: &mut Client,
+    schema: &str,
+    migration_url: &str,
+    [workspace_id, team_id]: [Uuid; 2],
+    member: &HumanActor,
+    common_version: usize,
+) -> TestResult {
+    let kinds = seed_source_kinds(platform, schema, member, [workspace_id, team_id]).await?;
+    let mut mismatches = Vec::new();
+    let current = common_version >= 186;
+    for item in &kinds {
+        let kind = item.source["kind"].as_str();
+        let needs_rule = matches!(kind, Some("project" | "google-file" | "mcp-integration"));
+        let behind_rule = matches!(
+            kind,
+            Some("private-task" | "github-personal" | "github-source")
+        );
+        if !current && !needs_rule && !behind_rule {
+            continue;
+        }
+        for behind in [true, false] {
+            let sources = if behind {
+                let file = seed_skill_file(platform, schema, member, &item.source).await?;
+                json!([{"kind": "library-file", "fileId": file, "membershipId": member.membership_id, "read": null}])
+            } else {
+                json!([item.source])
+            };
+            for kept in [true, false] {
+                if !kept && item.lose.is_empty() {
+                    continue;
+                }
+                let lose = if kept { "" } else { &item.lose };
+                let actual = source_kind_apply(
+                    platform,
+                    runtime,
+                    schema,
+                    migration_url,
+                    [workspace_id, team_id],
+                    member,
+                    &sources,
+                    lose,
+                )
+                .await?;
+                if !kept {
+                    platform.batch_execute(&item.lose).await?;
+                    platform.batch_execute(&item.restore).await?;
+                }
+                let applies = if behind {
+                    kept || !current
+                } else {
+                    kept && item.direct && (current || !needs_rule)
+                };
+                let refused = json!("access-denied");
+                let expected = if applies {
+                    (AdvanceOutcome::Completed, Value::Null)
+                } else {
+                    (AdvanceOutcome::Blocked, refused)
+                };
+                if actual != expected {
+                    mismatches.push(format!(
+                        "{} behind={behind} kept={kept}: {actual:?}",
+                        item.name
+                    ));
+                }
+            }
+        }
+    }
+    for item in &kinds {
+        let submitted = json!([{"kind": "skill-file-source", "source": item.source}]);
+        let actual = source_kind_apply(
+            platform,
+            runtime,
+            schema,
+            migration_url,
+            [workspace_id, team_id],
+            member,
+            &submitted,
+            "",
+        )
+        .await?;
+        if actual != (AdvanceOutcome::Blocked, json!("access-denied")) {
+            mismatches.push(format!(
+                "{} submitted as skill-file-source: {actual:?}",
+                item.name
+            ));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    Ok(())
+}
+
+async fn seed_skill_file(
+    platform: &Client,
+    schema: &str,
+    member: &HumanActor,
+    source: &Value,
+) -> TestResult<Uuid> {
+    let file = Uuid::new_v4();
+    platform
+        .execute(
+            &format!("INSERT INTO {}(id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256) VALUES($1,'file',$2,$3,true,$4,1,'text/csv',$5)", qualified(schema, "tf_files")),
+            &[&file, &file.to_string(), &member.membership_id, &Uuid::new_v4(), &"c".repeat(64)],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "WITH skill AS (INSERT INTO {}(id,creator_id,saved_revision,active_revision,enabled) VALUES($1,$2,$3,$3,true) RETURNING id), \
+                 revision AS (INSERT INTO {}(skill_id,revision,definition,author_id) SELECT id,$3,'{{}}',$2 FROM skill RETURNING skill_id), \
+                 invocation AS (INSERT INTO {}(id,membership_id,skill_id,revision,request,sources,scope) SELECT $1,$2,skill_id,$3,'{{}}','[]','{{}}' FROM revision RETURNING id) \
+                 INSERT INTO {}(file_id,invocation_id,sources) SELECT $1,id,$4 FROM invocation",
+                qualified(schema, "tf_workspace_skills"),
+                qualified(schema, "tf_workspace_skill_revisions"),
+                qualified(schema, "tf_skill_invocations"),
+                qualified(schema, "tf_file_skill_sources")
+            ),
+            &[&file, &member.membership_id, &"d".repeat(64), &json!([source])],
+        )
+        .await?;
+    Ok(file)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn source_kind_apply(
+    platform: &mut Client,
+    runtime: &mut Client,
+    schema: &str,
+    migration_url: &str,
+    [workspace_id, team_id]: [Uuid; 2],
+    member: &HumanActor,
+    sources: &Value,
+    lose: &str,
+) -> TestResult<(AdvanceOutcome, Value)> {
+    let definition: TableDefinition = serde_json::from_value(json!({
+        "formatVersion": 2, "id": Uuid::new_v4(), "owningTeamId": team_id, "label": "Sources",
+        "fields": [{"id": Uuid::new_v4(), "label": "Title", "kind": "text", "required": false, "maxLength": 1000}],
+        "uniqueKeys": [],
+    }))?;
+    let proposal_id = seed_sourced_proposal(
+        platform,
+        schema,
+        workspace_id,
+        member,
+        creation_plans(&[&definition])?,
+        sources,
+        true,
+    )
+    .await?;
+    let workspace = workspace_id.hyphenated().to_string();
+    let config = TableExecutionConfig {
+        batch_rows: 8,
+        cutover_rows: 1,
+    };
+    let mut outcome =
+        advance_table_proposal(migration_url, &workspace, proposal_id, &config).await?;
+    if outcome == AdvanceOutcome::Publish {
+        let commit = format!("{}00000000", definition.id.simple());
+        publish(runtime, schema, proposal_id, &definition, &commit).await?;
+        platform.batch_execute(lose).await?;
+        for _ in 0..30 {
+            outcome =
+                advance_table_proposal(migration_url, &workspace, proposal_id, &config).await?;
+            if !matches!(outcome, AdvanceOutcome::More | AdvanceOutcome::Wait) {
+                break;
+            }
+        }
+    }
+    let code: Option<String> = platform
+        .query_one(
+            &format!(
+                "SELECT (SELECT receipt->>'code' FROM {} WHERE proposal_id=$1 ORDER BY attempt DESC LIMIT 1) AS code",
+                qualified(schema, "tf_table_proposal_receipts")
+            ),
+            &[&proposal_id],
+        )
+        .await?
+        .try_get("code")?;
+    Ok((outcome, json!(code)))
+}
+
+async fn previous_schema_edges(
+    platform: &mut Client,
+    platform_url: &str,
+    platform_config: &Config,
+    workspace_id: &str,
+    [member, other]: [&HumanActor; 2],
+    team_id: Uuid,
+) -> TestResult {
+    let passwords = ProvisionPasswords {
+        runtime: Uuid::new_v4().simple().to_string(),
+        migration: Uuid::new_v4().simple().to_string(),
+        confirmation: Uuid::new_v4().simple().to_string(),
+    };
+    platform
+        .batch_execute("DELETE FROM database_management.common_target")
+        .await?;
+    let names = provision_workspace(
+        platform_url,
+        workspace_id,
+        &passwords,
+        &member.user_id,
+        member.membership_id,
+        &embedded_common_migrations()[..185],
+        &NoopProvisionHooks,
+    )
+    .await?;
+    let schema = &names.schema;
+    platform
+        .execute(
+            "INSERT INTO app.workspaces(id,request_id,created_by,name,slug) SELECT $1,$2,id,'Previous',$3 FROM app.users LIMIT 1",
+            &[&names.uuid, &Uuid::new_v4(), &format!("ws-{}", names.uuid.simple())],
+        )
+        .await?;
+    platform
+        .execute(
+            "INSERT INTO app.workspace_storage(workspace_id) VALUES($1)",
+            &[&names.uuid],
+        )
+        .await?;
+    let applied: i64 = platform
+        .query_one(
+            &format!(
+                "SELECT count(*) FROM {}",
+                qualified(schema, "tf_common_migrations")
+            ),
+            &[],
+        )
+        .await?
+        .get(0);
+    assert_eq!(applied, 185);
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,user_id,role) VALUES($1,$2,'member')",
+                qualified(schema, "tf_memberships")
+            ),
+            &[&other.membership_id, &other.user_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,name) VALUES($1,'Support')",
+                qualified(schema, "tf_teams")
+            ),
+            &[&team_id],
+        )
+        .await?;
+    let mut runtime_config = platform_config.clone();
+    runtime_config
+        .user(&names.runtime)
+        .password(&passwords.runtime);
+    let mut runtime = connect(&runtime_config).await?;
+    let mut migration_config = platform_config.clone();
+    migration_config
+        .user(&names.migration)
+        .password(&passwords.migration);
+    let mut migration = connect(&migration_config).await?;
+    library_file_edges(
+        platform,
+        [&mut runtime, &mut migration],
+        schema,
+        names.uuid,
+        member,
+        other,
+        185,
+    )
+    .await?;
+    let (_, endpoint) = platform_url.split_once('@').ok_or("Invalid URL")?;
+    let migration_url = format!(
+        "postgresql://{}:{}@{endpoint}",
+        names.migration, passwords.migration
+    );
+    for case in skill_file_cases().into_iter().filter(|case| case.kept) {
+        skill_file_apply(
+            platform,
+            &mut runtime,
+            schema,
+            &migration_url,
+            names.uuid,
+            [member, other],
+            team_id,
+            &case,
+        )
+        .await?;
+    }
+    platform
+        .execute(
+            &format!(
+                "UPDATE {} SET role=CASE id WHEN $1 THEN 'member' ELSE 'admin' END",
+                qualified(schema, "tf_memberships")
+            ),
+            &[&member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(membership_id,team_id) VALUES($1,$2)",
+                qualified(schema, "tf_member_teams")
+            ),
+            &[&member.membership_id, &team_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(team_id,asset_id,permission) VALUES($1,$1,'table.create')",
+                qualified(schema, "tf_grants")
+            ),
+            &[&team_id],
+        )
+        .await?;
+    source_kind_edges(
+        platform,
+        &mut runtime,
+        schema,
+        &migration_url,
+        [names.uuid, team_id],
+        member,
+        185,
+    )
+    .await
 }
 
 async fn agent_grant_edges(
@@ -1397,8 +2590,13 @@ async fn seed_creation(
     definitions: &[&TableDefinition],
     approved: bool,
 ) -> TestResult<Uuid> {
+    let plans = creation_plans(definitions)?;
+    seed_proposal(client, schema, workspace_id, actor, plans, approved).await
+}
+
+fn creation_plans(definitions: &[&TableDefinition]) -> TestResult<Vec<Value>> {
     let empty_digest = table_proposal_digest(&json!([]))?;
-    let plans = definitions
+    Ok(definitions
         .iter()
         .map(|definition| {
             json!({
@@ -1408,8 +2606,7 @@ async fn seed_creation(
                 "freshnessDigest": empty_digest, "importSources": [],
             })
         })
-        .collect();
-    seed_proposal(client, schema, workspace_id, actor, plans, approved).await
+        .collect())
 }
 
 async fn earlier_chat_steps_advance_pins(
@@ -1476,6 +2673,27 @@ async fn seed_proposal(
     plans: Vec<Value>,
     approved: bool,
 ) -> TestResult<Uuid> {
+    seed_sourced_proposal(
+        client,
+        schema,
+        workspace_id,
+        actor,
+        plans,
+        &json!([]),
+        approved,
+    )
+    .await
+}
+
+async fn seed_sourced_proposal(
+    client: &mut Client,
+    schema: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+    plans: Vec<Value>,
+    sources: &Value,
+    approved: bool,
+) -> TestResult<Uuid> {
     let proposal_id = Uuid::new_v4();
     let conversation_id = Uuid::new_v4();
     let turn_id = Uuid::new_v4();
@@ -1483,7 +2701,7 @@ async fn seed_proposal(
     let manifest = json!({
         "formatVersion": 1, "id": proposal_id, "workspaceId": workspace_id,
         "requester": {"kind": "human", "userId": actor.user_id, "membershipId": actor.membership_id},
-        "conversationId": conversation_id, "turnId": turn_id, "sources": [],
+        "conversationId": conversation_id, "turnId": turn_id, "sources": sources,
         "plans": plans,
     });
     let digest = table_proposal_digest(&manifest)?;

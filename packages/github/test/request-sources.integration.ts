@@ -85,11 +85,33 @@ test('review requests over many GitHub search results open, survive unavailable 
 
     let mode = 'ok';
     let rereads = 0;
-    globalThis.fetch = async input => {
-      rereads++;
+    let batches = 0;
+    globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (mode === 'rate-limited')
         return Response.json({ message: 'rate limited' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+      if (url.pathname === '/graphql') {
+        batches++;
+        if (mode === 'batch-unavailable') return Response.json({ message: 'Bad gateway' }, { status: 502 });
+        if (mode === 'batch-quota') return Response.json({ data: null, errors: [{ type: 'RATE_LIMITED' }] });
+        if (mode === 'batch-hangs')
+          return new Promise((_, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason));
+          });
+        const { variables } = JSON.parse(init.body);
+        const data = Object.fromEntries(
+          Object.entries(variables).flatMap(([name, number]) => {
+            if (!name.startsWith('value')) return [];
+            const repository = { nameWithOwner: 'Octocat/Private' };
+            const missing = mode === 'revoked' || (mode === 'partial' && number === 3);
+            const item = missing ? null : { number, repository };
+            if (mode === 'partial' && number === 4) item.repository = { nameWithOwner: 'octocat/elsewhere' };
+            return [[name.replace('value', 'target'), { ...repository, item }]];
+          }),
+        );
+        return Response.json({ data, errors: [] });
+      }
+      rereads++;
       if (mode === 'revoked' && url.pathname.startsWith('/repos/'))
         return Response.json({ message: 'Not Found' }, { status: 404 });
       if (url.pathname.startsWith('/search/')) return Response.json(issues(url.search.includes('second') ? 31 : 1));
@@ -112,11 +134,21 @@ test('review requests over many GitHub search results open, survive unavailable 
         )
       ).rows[0];
 
-    assert.equal((await read()).status, 'pending');
-    assert.equal(rereads, 60, 'every search target is reread once');
-
-    assert.equal((await read()).status, 'pending');
-    assert.equal(rereads, 120);
+    const calls = async () => {
+      rereads = batches = 0;
+      assert.equal((await read()).status, 'pending');
+      return { batches, rereads };
+    };
+    assert.deepEqual(await calls(), { batches: 2, rereads: 0 }, 'each search is confirmed in one request');
+    assert.deepEqual(await calls(), { batches: 2, rereads: 0 }, 'a later read checks access again');
+    mode = 'partial';
+    assert.deepEqual(await calls(), { batches: 2, rereads: 2 }, 'unconfirmed targets are checked one by one');
+    mode = 'batch-unavailable';
+    assert.deepEqual(await calls(), { batches: 2, rereads: 60 });
+    mode = 'batch-quota';
+    assert.deepEqual(await calls(), { batches: 2, rereads: 60 }, 'the separate GraphQL quota does not block access');
+    mode = 'batch-hangs';
+    assert.deepEqual(await calls(), { batches: 2, rereads: 60 }, 'a stalled batch leaves time for single checks');
 
     const together = count =>
       guarded.transaction(f.one.id, { minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, tx =>
@@ -131,7 +163,9 @@ test('review requests over many GitHub search results open, survive unavailable 
     rereads = 120;
 
     mode = 'rate-limited';
+    rereads = 0;
     await assert.rejects(read(), error => error instanceof SourceAuthorizationUnavailable);
+    assert.equal(rereads, 0, 'a rate limit stops further checks');
     mode = 'ok';
     remoteSourceCheckLimits.checks = 1;
     await assert.rejects(read(), error => error instanceof SourceAuthorizationUnavailable);

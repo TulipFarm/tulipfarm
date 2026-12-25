@@ -9,7 +9,6 @@ import type { AgentAuthoringSource } from '@tulipfarm/agents/authoring-assistanc
 import { defaultTaskLimits, limitDraft, parseLimits } from '../tasks/limits.ts';
 import type { AgentContext, AgentInput } from './api';
 import type { BuilderAccessDraft } from './builder-access';
-import type { BuilderChannel } from './builder-slack';
 import type { BuilderTrigger } from './builder-triggers';
 import type { BuilderStep } from './builder-layout';
 
@@ -17,7 +16,7 @@ export type BuilderDraft = {
   definition: AgentInput['definition'];
   owningTeamId: string | null;
   access: BuilderAccessDraft;
-  channels: BuilderChannel[];
+  channels: (AgentSetup['slackChannels'][number] & { replaceConsent: boolean })[];
   triggers: BuilderTrigger[];
   prompt: string | undefined;
   runLimits: AgentSetup['runLimits'];
@@ -35,6 +34,10 @@ export type BuilderInitial = Pick<
   | 'expectedWorkflowGeneration'
   | 'commandId'
 >;
+
+export function replacesChannelAgent(channel: AgentSetup['slackChannels'][number], agentId: string) {
+  return channel.replaceAgentId !== null && channel.replaceAgentId !== agentId;
+}
 
 export function builderDraft(initial?: BuilderInitial): BuilderDraft {
   const setup = initial?.setup;
@@ -60,8 +63,6 @@ export function builderDraft(initial?: BuilderInitial): BuilderDraft {
     },
     channels: (setup?.slackChannels ?? []).map(channel => ({
       ...channel,
-      name: channel.channel,
-      channelResponses: null,
       replaceConsent: false,
     })),
     triggers: setup?.triggers ?? [],
@@ -145,16 +146,7 @@ export function parseBuilder(
         message:
           'This agent has table access but no action that reads rows. Add Find rows or Read a row in the Access step, or remove its table access.',
       });
-    if (draft.channels.some(channel => !channel.detach && !channel.channelResponses))
-      problems.push({
-        step: 'triggers',
-        message: 'Recheck channel delivery before activation. DM-only channels cannot be activated here.',
-      });
-    if (
-      draft.channels.some(
-        channel => channel.replaceAgentId && channel.replaceAgentId !== agentId && !channel.replaceConsent,
-      )
-    )
+    if (draft.channels.some(channel => replacesChannelAgent(channel, agentId) && !channel.replaceConsent))
       problems.push({ step: 'triggers', message: 'Confirm each existing Slack agent replacement.' });
   }
   const parsed = agentSetupSchema.safeParse({

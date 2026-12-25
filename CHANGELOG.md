@@ -167,11 +167,56 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- When a table change finishes after Bud has replied, that reply now gets an
+  update once every table change it started has ended. The update says whether
+  they finished, partly finished, failed or did not finish, with a link to each
+  finished table. If an attempt is interrupted, the reply says the change has
+  not finished yet and points to its card.
+  Before, the chat kept saying the table was still pending.
+- The menu on a file's own page now has **Rename**, **Move** and **Move to
+  trash** for people who can manage the file. After moving a file to Trash, you
+  return to Files with a message and **Undo**. If it can't be moved, the page
+  stays open and says why.
+- Agent runs record what every task tool returns. A task an agent created,
+  changed, commented on or read was saved or found, but the run showed the step
+  as failed and the agent never saw the result.
+- When a task change is not allowed, such as making a task its own subtask or
+  setting its run state, chat and agent runs now say why and the run continues.
+  Values a table field does not accept are explained in agent runs too.
+- Erasing a chat 30 days after it was deleted now also removes the text of the
+  Slack messages behind it, their edits, the replies posted for them, messages
+  the chat sent to Slack, and its Slack follow-ups. A message another chat still
+  uses keeps its text. The upgrade also cleans direct-message chats that were
+  already erased.
+- Erasing a deleted chat now also removes from Files what Bud made in it
+  (documents, program outputs, browser downloads, code diffs, skill outputs and
+  images) and the PDFs of its plans, unless someone renamed, moved, edited,
+  shared or used them. Files of chats erased before this upgrade stay, and so do
+  files that built-in skills made before it.
+- Approving a table or saving an agent drafted in a chat no longer fails because
+  Bud listed a folder, listed or read a file in Files, or used a file attached to
+  that chat. Both are still refused when you lose access to the file or folder,
+  or when it is moved to the trash or deleted, before the change is published.
+  When a skill made the file, a table is also refused if you lose access to
+  what the skill used before the table is applied. Workspace migration 0186
+  updates the check.
+- Tables made in a chat that used a project, a Google file or an MCP server's
+  tool list are now applied. They were approved and then failed.
+- Chats that use GitHub search results check access to all of them in one
+  request instead of one request per result, so replies start sooner and reach
+  GitHub's rate limit less often. Anything GitHub doesn't confirm is still
+  checked individually.
+- Bud can create a skill whose instructions show an example link with a
+  placeholder address. The example no longer counts as a missing file. Links to
+  files the skill doesn't contain still stop it.
 - When the owner of a private task assigns it to someone through Bud, the table
   view or the API, that person now gets edit access and an Inbox notice. If
   someone else assigns it to a person who can't open it, the change is refused
   with a message that the owner must share the task first. Agent runs get the
   same refusal, even when the owner started them.
+- A slow GitHub check no longer holds up a chat. Opening, saving or deciding a
+  draft based on private GitHub content now checks GitHub before it locks the
+  chat, so replies and other requests in the workspace don't wait for it.
 - Bud's reply after handing a task to an agent no longer shows as hidden. It is
   hidden only when you can no longer use an app or source that the task used.
 - Local and self-hosted Postgres no longer restarts and drops every connection
@@ -194,6 +239,14 @@ One version identifies all apps and images of a release.
   rows, or a table Bud looked up in the chat, still needs the agent to have access.
 - Bud is less likely to look at your GitHub account when you only ask for an agent
   or skill that will use GitHub later.
+- An agent you saved from a chat that listed, read or attached Files now runs
+  when you start it. Its runs stopped before the first step. A run is still
+  refused when you lose access to one of those files or folders, when it is in
+  the trash, or when another member starts it.
+- Background tasks and agent runs save the files that a skill's script creates
+  again. Before, the save failed and the step stopped with an error. When GitHub
+  rejects an expired token during a task, the account is again marked for
+  reconnection.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries

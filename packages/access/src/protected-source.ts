@@ -243,11 +243,13 @@ async function checkProtectedSource(
       break;
     case 'tulipfarm-file':
       if (runId || publicOnly) throw new AccessDenied();
-      await requireTulipFarmFileReference(tx, actor, source);
+      if (tx.requireFileSource) await tx.requireFileSource(actor, source);
+      else await requireTulipFarmFileReference(tx, actor, source);
       break;
     case 'library-file':
       if (runId || publicOnly) throw new AccessDenied();
-      await requireLibraryFileReference(tx, actor, source);
+      if (tx.requireFileSource) await tx.requireFileSource(actor, source);
+      else await requireLibraryFileReference(tx, actor, source);
       break;
     case 'google-file':
       if (runId || publicOnly) throw new AccessDenied();
@@ -276,7 +278,7 @@ async function checkProtectedSource(
           ).rowCount)
       )
         throw new AccessDenied();
-      await requirePersonalGitHubSource(readOnly || tx.readOnly ? { ...tx, readOnly: true } : tx, actor, source);
+      await requirePersonalGitHubSource(tx, actor, source);
       break;
     case 'table':
     case 'table-rows':
@@ -322,7 +324,7 @@ async function checkProtectedSource(
         )
           throw new AccessDenied();
         if (source.readProof.operation.kind.startsWith('project.')) throw new AccessDenied();
-        const sourceTx = readOnly || tx.readOnly ? { ...tx, readOnly: true } : tx;
+        const sourceTx = { ...tx, readOnly: true };
         if (origin.kind === 'chat') {
           if (runId) throw new AccessDenied();
           await requireOrdinaryGitHubChat(sourceTx, actor, origin.conversationId);
@@ -345,7 +347,7 @@ async function checkProtectedSource(
         if (
           !(
             await tx.client.query(
-              `SELECT 1 FROM ${table(selectedTable)} WHERE ${column}=$1 AND integration_id=$2 AND integration_generation=$3 AND version=$4 AND investigation AND account_id IS NULL${sourceTx.readOnly ? '' : ' FOR SHARE'}`,
+              `SELECT 1 FROM ${table(selectedTable)} WHERE ${column}=$1 AND integration_id=$2 AND integration_generation=$3 AND version=$4 AND investigation AND account_id IS NULL`,
               [
                 origin.kind === 'chat' ? origin.conversationId : origin.taskId,
                 source.integrationId,

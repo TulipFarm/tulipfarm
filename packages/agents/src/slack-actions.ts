@@ -435,9 +435,16 @@ export function createSlackActions(options: Options) {
         !(await canAccessAsset(tx, actor, row.call.tableId, 'table.row.read'))
       )
         throw new AccessDenied();
-      await requireDraftSources(tx, actor, await resultSources(tx, row.call, row.result, actor), new Set(), undefined, {
-        publicOnly: true,
-      });
+      await requireDraftSources(
+        tx,
+        actor,
+        await resultSources(tx, row.call, row.result, actor, { runId }),
+        new Set(),
+        undefined,
+        {
+          publicOnly: true,
+        },
+      );
     }
   }
   async function fresh(tx: AgentTransaction, workspaceId: string, row: Row) {

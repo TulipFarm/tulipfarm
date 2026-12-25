@@ -1,4 +1,10 @@
-import { AccessDenied, type HumanActor, type SourceDependency } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
+  type HumanActor,
+  type SourceDependency,
+} from '@tulipfarm/access';
 import { isAutoMode, readReviewPolicy, shouldAsk, type ReviewAction } from '@tulipfarm/workspace-storage/action-review';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { withHuman } from './saved-policy.ts';
@@ -617,12 +623,28 @@ export const isAutoWorkspace = (runtime: AgentStorage, workspaceId: string, acto
 
 export function boundStorage(tx: AgentTransaction & { commonVersion: number }, workspaceId: string): AgentStorage {
   return {
+    transactionBound: true,
     transaction: async (ws, range, fn) => {
       if (ws !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
         throw new AccessDenied();
       return fn({ ...tx, workspaceId });
     },
   };
+}
+
+function policyTransaction<T>(
+  runtime: AgentStorage,
+  workspaceId: string,
+  actor: HumanActor,
+  operation: (tx: AgentTransaction & { commonVersion: number }) => Promise<T>,
+) {
+  const run = () =>
+    withHuman(runtime, workspaceId, actor, 'write', async tx => {
+      const result = await operation(tx);
+      flushDeferredRemoteSourceChecks();
+      return result;
+    });
+  return runtime.transactionBound ? run() : deferRemoteSourceChecks(run);
 }
 
 export async function policyWrite(
@@ -651,7 +673,7 @@ export async function policyWrite(
   const { actor, origin, workspaceId, callId } = context;
   if (!privateBud || !origin) return null;
   const row = action.endsWith('-row');
-  return withHuman(runtime, workspaceId, actor, 'write', async tx => {
+  return policyTransaction(runtime, workspaceId, actor, async tx => {
     if (tx.commonVersion < 113) return null;
     const policy = await readReviewPolicy(tx);
     const approvedPlan =
@@ -766,7 +788,7 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
 ): Promise<{ result: T } | null> {
   const { actor, origin, workspaceId } = context;
   if (!privateBud || !origin) return null;
-  return withHuman(runtime, workspaceId, actor, 'write', async tx => {
+  return policyTransaction(runtime, workspaceId, actor, async tx => {
     if (tx.commonVersion < 113) return null;
     const policy = await readReviewPolicy(tx);
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
