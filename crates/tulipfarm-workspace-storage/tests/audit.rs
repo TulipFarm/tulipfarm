@@ -44,7 +44,7 @@ async fn exercise(url: &str) -> TestResult {
     let id = Uuid::new_v4();
     let schema = workspace_names_from_uuid(id).schema;
     let migration =
-        include_str!("../../../packages/workspace-storage/common/0189_workspace_audit.sql")
+        include_str!("../../../packages/workspace-storage/common/0190_workspace_audit.sql")
             .replace("{{schema}}", &schema)
             .replace("{{runtime}}", "CURRENT_USER");
     client.batch_execute(&format!(
@@ -65,7 +65,7 @@ async fn exercise(url: &str) -> TestResult {
          CREATE TABLE {schema}.tf_mcp_receipts ();
          CREATE TABLE {schema}.tf_mcp_reconciliations ();
          {migration}
-         INSERT INTO {schema}.tf_common_migrations VALUES ('0189_workspace_audit.sql');
+         INSERT INTO {schema}.tf_common_migrations VALUES ('0190_workspace_audit.sql');
          INSERT INTO {schema}.tf_audit_events SELECT gen_random_uuid(), 'fixture', 'table.transfer', gen_random_uuid()
            FROM generate_series(1, 2002);
          UPDATE {schema}.tf_audit_history SET occurred_at=now()-interval '92 days'

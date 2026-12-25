@@ -112,6 +112,8 @@ function eventText(event: Record<string, unknown> | null, noun = 'record') {
       return 'run stopped';
     case 'approval-requested':
       return 'asked for approval';
+    case 'reply-withheld':
+      return `hid its reply because this ${noun} was shared while it worked`;
     case 'marked-done':
       return 'marked this done';
     case 'reopened':

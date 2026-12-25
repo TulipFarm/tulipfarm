@@ -79,11 +79,10 @@ export function registerRowWork(
     if (!files) throw new StorageUnavailableError('disabled');
     return files;
   };
-  const service = createRowWork(
-    dependencies.runtime,
-    commonCompatibility,
-    files ? { removeObjects: files.removeObjects } : {},
-  );
+  const service = createRowWork(dependencies.runtime, commonCompatibility, {
+    direct: true,
+    ...(files ? { removeObjects: files.removeObjects } : {}),
+  });
   const clarifications = createTaskClarifications({ runtime: dependencies.runtime });
   const workspace = z.object({ workspaceId: z.uuid() });
   const row = workspace.extend({ tableId: z.uuid(), rowId: z.uuid() });

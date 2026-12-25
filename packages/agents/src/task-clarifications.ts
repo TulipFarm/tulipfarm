@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, canAccessAsset, requireTablePermission, type HumanActor } from '@tulipfarm/access';
+import { recordsTypedWrites } from '@tulipfarm/tables/typed-writes';
 import { writeRunState } from '@tulipfarm/tables/store';
 import { formatTaskKey, taskNumberOf } from '@tulipfarm/tables/task-keys';
 import { canWriteTask, privateTaskVisible } from '@tulipfarm/tables/task-privacy';
@@ -528,10 +529,11 @@ export function createTaskClarifications(options: {
         .map(field => formatAnswerLine(field, normalizedAnswers[field.id]!, accounts));
       const body = [`Answered "${row.title}"${via === 'slack' ? ' (via Slack)' : ''}:`, ...lines].join('\n');
 
+      const typed = via === 'web' && recordsTypedWrites(tx);
       await tx.client.query(
         `INSERT INTO ${relation(tx, 'tf_row_thread_items')}
-          (id, table_id, row_id, kind, author_membership_id, body)
-         VALUES ($1, $2, $3, 'comment', $4, $5)`,
+          (id, table_id, row_id, kind, author_membership_id, body${typed ? ', typed' : ''})
+         VALUES ($1, $2, $3, 'comment', $4, $5${typed ? ', true' : ''})`,
         [randomUUID(), row.table_id, row.row_id, actor.membershipId, body.slice(0, 20000)],
       );
 

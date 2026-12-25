@@ -57,6 +57,12 @@ export async function taskRun(tx: AgentTransaction, runId: string) {
 export async function lockTask(tx: AgentTransaction, taskId: string) {
   await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 648291))', [`${tx.schema}:${taskId}`]);
 }
+export async function tryLockTask(tx: AgentTransaction, taskId: string): Promise<boolean> {
+  const { rows } = await tx.client.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 648291)) AS locked', [
+    `${tx.schema}:${taskId}`,
+  ]);
+  return rows[0]?.locked === true;
+}
 export async function loadTaskProposal(tx: AgentTransaction, id: string) {
   const value = taskProposalSchema
     .optional()

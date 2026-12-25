@@ -81,8 +81,8 @@ function TaskRead<T>({
       unavailable={() => (
         <StatePanel
           kind="unavailable"
-          title="Task data unavailable"
-          description="Only the task owner can view it. Your membership or source permissions may have changed."
+          title="You can’t open this run"
+          description="It may belong to someone else, or it may use a table, file or chat you can no longer open."
         >
           <Button variant="outline" onClick={() => void refresh()}>
             Check access again

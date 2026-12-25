@@ -252,9 +252,7 @@ for (const lifecycle of ['deleted', 'archived']) {
       assert.equal(await page.getByText(/Send a follow-up to continue this task/).count(), 0);
       assert.equal(
         await page
-          .getByText(
-            /Only the task owner can view it|no longer available to your current membership|Your access changed/,
-          )
+          .getByText(/You can’t open this run|no longer available to your current membership|Your access changed/)
           .count(),
         0,
       );

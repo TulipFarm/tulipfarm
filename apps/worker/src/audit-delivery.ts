@@ -7,7 +7,7 @@ import { resolveAuditSigningKeys } from '@tulipfarm/secrets/send';
 import { pinnedRequest } from '@tulipfarm/workspace-mcp-transport';
 import { commonCompatibility, qualified, workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 
-const compatibility = { ...commonCompatibility, minimum: 189 };
+const compatibility = { ...commonCompatibility, minimum: 190 };
 const visible = `h.occurred_at>=greatest(p.expired_before,clock_timestamp()-make_interval(days=>p.retention_days))`;
 const cadence = `CASE WHEN cadence='daily' THEN interval '24 hours' ELSE interval '1 hour' END`;
 const batchSize = 1000;

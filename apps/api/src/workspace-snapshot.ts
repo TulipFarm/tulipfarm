@@ -15,7 +15,7 @@ export type ExportSources = {
   workflows: ReturnType<typeof createWorkflows>;
 };
 export type ExportTransaction = Parameters<Parameters<WorkspaceRuntime['transaction']>[2]>[0];
-export const compatibility = { ...commonCompatibility, minimum: 190 };
+export const compatibility = { ...commonCompatibility, minimum: 191 };
 export const digest = (content: Uint8Array | string) => createHash('sha256').update(content).digest('hex');
 type Workflow = Awaited<ReturnType<ExportSources['workflows']['definition']>>['definition'];
 

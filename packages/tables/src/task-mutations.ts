@@ -99,6 +99,7 @@ export type TaskWrite = {
   operation: 'create' | 'update' | 'delete' | 'restore';
   system?: boolean;
   shareWithAssignee?: boolean;
+  direct?: boolean;
 };
 
 export type TaskPlan = {
@@ -282,5 +283,6 @@ export async function finishTaskWrite(tx: Tx, input: TaskWrite, plan: TaskPlan) 
     type: next ? (previous ? 'reassigned' : 'assigned') : 'unassigned',
     from: previous ? actorKey(previous) : null,
     to: next ? actorKey(next) : null,
+    ...(input.direct && next?.type === 'agent' ? { direct: true } : {}),
   });
 }

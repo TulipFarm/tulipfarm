@@ -152,7 +152,7 @@ export function registerWorkspaceAudit(
         try {
           const result = await dependencies.runtime.transaction(
             workspaceId,
-            { ...commonCompatibility, minimum: 189 },
+            { ...commonCompatibility, minimum: 190 },
             async tx => {
               const actor = await lockAndResolveHuman(tx, session.user.id, method === 'GET' ? 'read' : 'write');
               const admin = await requireAuditReader(tx, actor, management);

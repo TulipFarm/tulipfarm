@@ -98,7 +98,7 @@ async fn purge_batch(pool: &Pool, workspace_id: Uuid) -> Result<u64, WorkspaceSt
     let client = pool.get().await?;
     if client
         .query_opt(
-            &format!("SELECT 1 FROM {ledger} WHERE name='0189_workspace_audit.sql'"),
+            &format!("SELECT 1 FROM {ledger} WHERE name='0190_workspace_audit.sql'"),
             &[],
         )
         .await?

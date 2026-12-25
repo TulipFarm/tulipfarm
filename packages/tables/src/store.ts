@@ -30,6 +30,7 @@ import type { ProposalData } from './proposal-data.ts';
 import { finishTaskWrite, prepareTaskWrite, tasksTable } from './task-mutations.ts';
 import { taskKeysReady, welcomeTaskNumber } from './task-keys.ts';
 import { requireTasksDefinition, runStateOptions, taskFields, type RunState } from './tasks-table.ts';
+import { recordsTypedWrites } from './typed-writes.ts';
 import { recordTableRecommendationChange } from './recommendations.ts';
 import { nonTableAssetIds } from './identities.ts';
 import {
@@ -96,19 +97,44 @@ export function historyId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export async function lockCatalogs(tx: GenerationTransaction, ids: string[], exclusive = false) {
-  for (const id of [...new Set(ids.map(id => tableIdSchema.parse(id)))].sort()) {
-    await tx.client.query(
-      'SELECT pg_advisory_xact_lock' + (exclusive ? '' : '_shared') + '(hashtextextended($1, 7701))',
-      [`${tx.schema}/${id}`],
-    );
-  }
+type AdvisoryLock = { key: string; seed: number; shared?: boolean };
+
+const catalogLocks = (tx: GenerationTransaction, ids: string[], exclusive = false): AdvisoryLock[] =>
+  [...new Set(ids.map(id => tableIdSchema.parse(id)))]
+    .sort()
+    .map(id => ({ key: `${tx.schema}/${id}`, seed: 7701, shared: !exclusive }));
+
+const identityLocks = (
+  tx: GenerationTransaction,
+  identities: { tableId: string; recordId: string }[],
+): AdvisoryLock[] =>
+  [...new Set(identities.map(item => `${tableIdSchema.parse(item.tableId)}/${recordIdSchema.parse(item.recordId)}`))]
+    .sort()
+    .map(key => ({ key: `${tx.schema}/${key}`, seed: 7702 }));
+
+async function waitForLocks(tx: GenerationTransaction, locks: AdvisoryLock[]) {
+  for (const { key, seed, shared } of locks)
+    await tx.client.query(`SELECT pg_advisory_xact_lock${shared ? '_shared' : ''}(hashtextextended($1, ${seed}))`, [
+      key,
+    ]);
 }
 
-export async function lockIdentities(tx: GenerationTransaction, identities: { tableId: string; recordId: string }[]) {
-  const keys = identities.map(item => `${tableIdSchema.parse(item.tableId)}/${recordIdSchema.parse(item.recordId)}`);
-  for (const key of [...new Set(keys)].sort())
-    await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 7702))', [`${tx.schema}/${key}`]);
+export const lockCatalogs = (tx: GenerationTransaction, ids: string[], exclusive = false) =>
+  waitForLocks(tx, catalogLocks(tx, ids, exclusive));
+
+export const lockIdentities = (tx: GenerationTransaction, identities: { tableId: string; recordId: string }[]) =>
+  waitForLocks(tx, identityLocks(tx, identities));
+
+export async function tryLockRows(tx: GenerationTransaction, tableId: string, recordIds: string[]): Promise<boolean> {
+  const identities = recordIds.map(recordId => ({ tableId, recordId }));
+  for (const { key, seed, shared } of [...catalogLocks(tx, [tableId]), ...identityLocks(tx, identities)]) {
+    const { rows } = await tx.client.query(
+      `SELECT pg_try_advisory_xact_lock${shared ? '_shared' : ''}(hashtextextended($1, ${seed})) AS locked`,
+      [key],
+    );
+    if (!rows[0]?.locked) return false;
+  }
+  return true;
 }
 
 export function currentGeneration(row: unknown): Generation {
@@ -760,6 +786,7 @@ type MutationInput = {
   restoration?: Restoration;
   system?: boolean;
   shareWithAssignee?: boolean;
+  direct?: boolean;
 };
 
 export async function persistMutation(tx: GenerationTransaction, input: MutationInput) {
@@ -773,6 +800,7 @@ export async function persistMutation(tx: GenerationTransaction, input: Mutation
     operation: input.operation,
     ...(input.system ? { system: true } : {}),
     ...(input.shareWithAssignee === false ? { shareWithAssignee: false } : {}),
+    ...(input.direct ? { direct: true } : {}),
   };
   const plan = await prepareTaskWrite(tx, write);
   if (plan) input = { ...input, values: plan.values };
@@ -813,6 +841,7 @@ async function detachSubtasks(tx: GenerationTransaction, input: MutationInput) {
       actor: input.actor,
       operation: 'update',
       writtenFieldIds: [taskFields.parent],
+      ...(input.direct ? { direct: true } : {}),
     });
   }
 }
@@ -930,8 +959,9 @@ async function persistMutationUnchecked(tx: GenerationTransaction, input: Mutati
       values === null ||
       !equalValues(input.before[fieldIdSchema.parse(id)], values[fieldIdSchema.parse(id)]),
   );
+  const typed = input.direct && recordsTypedWrites(tx);
   await tx.client.query(
-    `INSERT INTO ${table(tx, 'tf_table_row_history_data')}(id,table_id,row_id,generation_id,token,actor,operation,field_ids,values,before_values) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    `INSERT INTO ${table(tx, 'tf_table_row_history_data')}(id,table_id,row_id,generation_id,token,actor,operation,field_ids,values,before_values${typed ? ',typed' : ''}) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10${typed ? ',true' : ''})`,
     [
       historyId(),
       generation.table_id,
