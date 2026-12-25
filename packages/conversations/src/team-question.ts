@@ -1,6 +1,6 @@
 /* oxlint-disable tulipfarm/product-copy -- Patterns that match questions the model writes, not application copy. */
 const which = String.raw`(?:which|what)(?:\s+one)?(?:\s+of\s+(?:these|those|the|your)(?:\s+(?:two|three|\d))?\s+teams|\s+teams?)?`;
-const agentName = String.raw`(?:the|this|your)\s+(?:(?!(?:an?|the|this|that|these|those|your|my|our|who|whom|which|whose)\s)[^\s?,;.]{1,40}\s+){0,6}agent`;
+const agentName = String.raw`(?:the|this|your)\s+(?:new\s+)?agent`;
 const agent = String.raw`(?:it|${agentName})`;
 const agents = String.raw`(?:its|the|${agentName}['’]s)`;
 const access = String.raw`(?:(?:table|row|data|full|read(?:[- ]only)?)\s+){0,2}access`;
