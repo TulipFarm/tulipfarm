@@ -857,35 +857,49 @@ export function waitingCardCount(items: readonly LoopItem[], counted = 0) {
   return Math.max(counted, refused ? 1 : 0);
 }
 
-export const earlierReviewCards = (prior: readonly { call: unknown; output: unknown }[] = []) => [
-  ...new Set(
-    prior.flatMap(({ call, output }) => {
-      const tool = z.object({ tool: z.string() }).safeParse(call);
-      const saved = z.object({ result: z.unknown() }).safeParse(output);
-      const id =
-        tool.success &&
-        reviewCardReceipt(nativeToolName(tool.data.tool), saved.success ? saved.data.result : output)?.id;
-      return id ? [id] : [];
-    }),
-  ),
-];
+export function earlierReviewCards(prior: readonly { call: unknown; output: unknown }[] = []) {
+  const ids = new Set<string>();
+  let untracked = 0;
+  for (const { call, output } of prior) {
+    const tool = z.object({ tool: z.string() }).safeParse(call);
+    const saved = z.object({ result: z.unknown() }).safeParse(output);
+    const receipt = tool.success
+      ? reviewCardReceipt(nativeToolName(tool.data.tool), saved.success ? saved.data.result : output)
+      : undefined;
+    if (receipt?.id && !receipt.installsItself) ids.add(receipt.id);
+    else if (receipt) untracked++;
+  }
+  return { ids: [...ids], untracked, made: ids.size + untracked };
+}
 
-const decidedCard =
-  /\b(?:approved|declined|dismissed|rejected|decided|applied|archived|restored|completed?|finished|done|went through|gone through)\b/i;
+const decided = 'approved|declined|dismissed|rejected|decided|applied|archived|restored|completed?|finished|done';
+const decidedCard = new RegExp(String.raw`\b(?:${decided}|went through|gone through)\b`, 'i');
+const undecided =
+  /\b(?:will|would|can|could|should|to (?:get|have|be|finish|complete|archive|restore|approve|apply))\b|(?:'|’)ll\b|\b(?:once|when|after|if|until|as soon as) (?:you|it|they|that|this|the \w+) (?:\w+ )?(?:approve|confirm|accept|decide|review|is|are)\b/i;
 const freshCard = /\b(?:new|just|also|another|now)\b/i;
 const asksForDecision =
   /^(?:please |you can |you(?:'|’)ll need to |go )?(?:review|approve|open|see|check|click|use|press|tap|confirm|find)\b|\b(?:for your (?:review|approval)|needs? (?:your )?approval)\b/i;
 const refersBack = /^(?:both|all|each|they|it|you|that|those|these|the cards?)\b/i;
+const decidedByReader =
+  /\byou(?:(?:'|’)ve| have)?(?: \w+)? (?:approved|declined|dismissed|rejected)(?: (?:it|them|both|all|each|that|those|these|the (?:cards?|two|changes?))\b|\s*[.!,;]|\s*$)/i;
+const decidedReference = new RegExp(
+  String.raw`\b(?:both|all|each|they|it|these|those|which|that|the cards?)\b[^.,;]*\b(?:${decided})\b|^[\s,]*(?:(?:and|then) )?(?:(?:was|were) )?(?:${decided})\b`,
+  'i',
+);
 
 function describesDecidedCard(text: string, claim: string) {
-  if (readyState.test(claim) || asksForDecision.test(claim) || (newCardClaim.test(claim) && freshCard.test(claim)))
-    return false;
-  if (decidedCard.test(claim)) return true;
   const sentences = text.split(/(?<=[.!?])\s+|\n+/);
   const at = sentences.findIndex(sentence => sentence.includes(claim));
-  if (at < 0) return false;
+  const sentence = sentences[at];
+  if (!sentence || undecided.test(sentence) || readyState.test(claim) || asksForDecision.test(claim)) return false;
+  const created = newCardClaim.test(claim);
+  if (created && freshCard.test(claim)) return false;
+  if (!created && decidedCard.test(claim)) return true;
   const next = sentences[at + 1] ?? '';
-  return decidedCard.test(sentences[at]!) || (refersBack.test(next) && decidedCard.test(next));
+  return [
+    sentence.slice(sentence.indexOf(claim) + claim.length),
+    refersBack.test(next) && !undecided.test(next) ? next : '',
+  ].some(rest => decidedByReader.test(rest) || decidedReference.test(rest));
 }
 
 export type EarlierCards = { made: number; open: number };
@@ -938,10 +952,16 @@ export function presentsBrowserHandoff(candidate: string, items: readonly LoopIt
   );
 }
 
-export function noCardReply(waiting = 0, card?: { table: string; summary: string }, earlierCards = 0) {
-  if (earlierCards && !waiting)
+export function noCardReply(
+  waiting = 0,
+  card?: { table: string; summary: string },
+  earlier = { made: 0, untracked: 0 },
+) {
+  if (earlier.untracked && !waiting)
+    return 'Anything you approved earlier in this request still applies. Check the cards in this chat for anything still open.';
+  if (earlier.made && !waiting)
     return 'Nothing in this chat is waiting for your approval. Anything you approved earlier in this request still applies.';
-  if (earlierCards)
+  if (earlier.made)
     return `${waiting === 1 ? 'A card' : `${waiting} cards`} in this chat ${waiting === 1 ? 'is' : 'are'} still waiting for your approval. Approve or dismiss ${waiting === 1 ? 'it' : 'them'} there.`;
   if (card && waiting)
     return `No new approval card was made. An earlier card to ${card.summary} "${card.table.slice(0, 80)}" is still waiting for your approval in this chat. Approve or dismiss it there.`;

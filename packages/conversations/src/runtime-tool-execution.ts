@@ -6,7 +6,12 @@ import { createConversationRequests } from './requests.ts';
 import { presentChoiceSchema } from './request-contracts.ts';
 import { z } from 'zod';
 import { defaultCallTimeoutMs } from '@tulipfarm/config/timeouts';
-import { privateQuestionActivity, storedToolPresentation, teamChoiceActivity } from './tool-activity-history.ts';
+import {
+  privateQuestionActivity,
+  storedToolPresentation,
+  tableProposalSupersededCondition,
+  teamChoiceActivity,
+} from './tool-activity-history.ts';
 import { toolOutcomeStatus, toolPresentation } from './tool-activity.ts';
 import {
   AccessDenied,
@@ -153,12 +158,13 @@ export function createTurnToolExecutor(deps: {
           (SELECT count(*)::int FROM ${table(tx, 'tf_table_proposals')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
             AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposal_decisions')} c WHERE c.proposal_id=p.id)
             AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposal_controls')} c WHERE c.proposal_id=p.id AND c.operation='cancel')
-            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposals')} n WHERE n.conversation_id=p.conversation_id AND n.manifest->>'revises'=p.id::text))
+            AND NOT ${tableProposalSupersededCondition(name => table(tx, name))})
           +(SELECT count(*)::int FROM ${table(tx, 'tf_google_proposals')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
             AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_google_decisions')} c WHERE c.proposal_id=p.id))
           +(SELECT count(*)::int FROM ${table(tx, 'tf_github_batches')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
             AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_github_batch_decisions')} c WHERE c.batch_id=p.id))
-          +(SELECT count(*)::int FROM ${table(tx, 'tf_api_calls')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.status='awaiting-approval' AND p.expires_at>clock_timestamp()) AS uncounted`,
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_api_calls')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.status='awaiting-approval' AND p.expires_at>clock_timestamp())
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_skill_imports')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.status IN ('pending-review','reviewing','ready') AND p.expires_at>clock_timestamp()) AS uncounted`,
           [ids.filter(id => uuidSchema.safeParse(id).success), source.requester.membershipId],
         )
       ).rows[0]!;

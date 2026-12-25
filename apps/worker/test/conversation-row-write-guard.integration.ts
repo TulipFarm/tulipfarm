@@ -233,18 +233,31 @@ test('chat writes at most five requested rows directly to a named table and send
     ).rows[0];
     const client = f.db.databaseAdmin;
     const digest = 'a'.repeat(64);
-    const insert = async (kind, { membership = turn.membership, expired = false } = {}) => {
+    const insert = async (
+      kind,
+      { membership = turn.membership, expired = false, label = randomUUID(), age = 120_000 } = {},
+    ) => {
       const card = randomUUID();
       const expires = new Date(Date.now() + (expired ? -60_000 : 600_000));
-      const created = new Date(Date.now() - 120_000);
+      const created = new Date(Date.now() - age);
 
       try {
         await client.query('BEGIN');
         await client.query("SET LOCAL session_replication_role='replica'");
         if (kind === 'table')
           await client.query(
-            `INSERT INTO ${f.table('tf_table_proposals')} (id,conversation_id,turn_id,membership_id,user_id,input_digest,digest,manifest,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$6,'{"plans":[{}]}',$7,$8)`,
-            [card, id, turn.id, membership, w.userId, digest, expires, created],
+            `INSERT INTO ${f.table('tf_table_proposals')} (id,conversation_id,turn_id,membership_id,user_id,input_digest,digest,manifest,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$6,$9,$7,$8)`,
+            [
+              card,
+              id,
+              turn.id,
+              membership,
+              w.userId,
+              digest,
+              expires,
+              created,
+              { plans: [{ input: { kind: 'schema' }, before: null, after: { label } }] },
+            ],
           );
         if (kind === 'google')
           await client.query(
@@ -255,6 +268,11 @@ test('chat writes at most five requested rows directly to a named table and send
           await client.query(
             `INSERT INTO ${f.table('tf_github_batches')} (id,membership_id,command_id,account_id,conversation_id,snapshot,digest,expires_at) VALUES ($1,$2,$3,$3,$4,'{}',$5,$6)`,
             [card, membership, randomUUID(), id, digest, expires],
+          );
+        if (kind === 'skill')
+          await client.query(
+            `INSERT INTO ${f.table('tf_skill_imports')} (id,membership_id,input,sources,status,expires_at) VALUES ($1,$2,'{}','[]','ready',$3)`,
+            [card, membership, expires],
           );
         if (kind === 'api')
           await client.query(
@@ -268,14 +286,14 @@ test('chat writes at most five requested rows directly to a named table and send
       }
       return card;
     };
-    const decide = async (kind, card) => {
+    const decide = async (kind, card, decision = 'approve') => {
       try {
         await client.query('BEGIN');
         await client.query("SET LOCAL session_replication_role='replica'");
         if (kind === 'table')
           await client.query(
-            `INSERT INTO ${f.table('tf_table_proposal_decisions')} (proposal_id,digest,membership_id,command_id,decision) VALUES ($1,$2,$3,$4,'approve')`,
-            [card, digest, turn.membership, randomUUID()],
+            `INSERT INTO ${f.table('tf_table_proposal_decisions')} (proposal_id,digest,membership_id,command_id,decision) VALUES ($1,$2,$3,$4,$5)`,
+            [card, digest, turn.membership, randomUUID(), decision],
           );
         if (kind === 'google')
           await client.query(
@@ -287,6 +305,8 @@ test('chat writes at most five requested rows directly to a named table and send
             `INSERT INTO ${f.table('tf_github_batch_decisions')} (batch_id,membership_id,digest,decision) VALUES ($1,$2,$3,'approve')`,
             [card, turn.membership, digest],
           );
+        if (kind === 'skill')
+          await client.query(`UPDATE ${f.table('tf_skill_imports')} SET status='installed' WHERE id=$1`, [card]);
         if (kind === 'api')
           await client.query(`UPDATE ${f.table('tf_api_calls')} SET status='rejected' WHERE id=$1`, [card]);
         await client.query('COMMIT');
@@ -295,7 +315,7 @@ test('chat writes at most five requested rows directly to a named table and send
         throw error;
       }
     };
-    for (const kind of ['table', 'google', 'github', 'api']) {
+    for (const kind of ['table', 'google', 'github', 'api', 'skill']) {
       const card = await insert(kind);
       assert.deepEqual(await requestCards([card]), { open: 1, uncounted: 1 }, kind);
       await decide(kind, card);
@@ -303,6 +323,15 @@ test('chat writes at most five requested rows directly to a named table and send
       const hidden = [await insert(kind, { membership: randomUUID() }), await insert(kind, { expired: true })];
       assert.deepEqual(await requestCards(hidden), { open: 0, uncounted: 0 }, `${kind} hidden or expired`);
     }
+    const label = 'Replaced table';
+    const first = await insert('table', { label });
+    const second = await insert('table', { label, age: 60_000 });
+    assert.deepEqual(await requestCards([first, second]), { open: 1, uncounted: 1 });
+    await decide('table', second, 'reject');
+    assert.deepEqual(await requestCards([first, second]), { open: 1, uncounted: 1 });
+    const third = await insert('table', { label, age: 30_000 });
+    await decide('table', third);
+    assert.deepEqual(await requestCards([first, second, third]), { open: 0, uncounted: 0 });
   });
 
   await t.test('a reply cannot split a large request into single-row writes', async () => {

@@ -541,9 +541,9 @@ export async function inferWithTools(
   const countCards = async () => {
     const [waiting, request] = [
       (await tools?.waitingCards?.()) ?? 0,
-      earlierCards.length ? await tools?.requestCards?.(earlierCards) : undefined,
+      earlierCards.ids.length ? await tools?.requestCards?.(earlierCards.ids) : undefined,
     ];
-    return { waiting: waiting + (request?.uncounted ?? 0), open: request?.open ?? 0 };
+    return { waiting: waiting + (request?.uncounted ?? 0), open: (request?.open ?? 0) + earlierCards.untracked };
   };
   let workToolUsed = calls > 0 || Boolean(tools?.priorToolCalls?.length);
   let planCreationAttempted = false;
@@ -948,7 +948,7 @@ export async function inferWithTools(
     if (!waiting && planCompleted(items)) return 'The plan is complete. All tasks have been verified.';
     if (!waiting && draftPlanSaved(items))
       return 'The plan is saved. Nothing in this chat is waiting for your approval yet.';
-    return noCardReply(waiting, card, earlierCards.length);
+    return noCardReply(waiting, card, earlierCards);
   };
   const finish = async (
     text: string,
@@ -969,7 +969,7 @@ export async function inferWithTools(
           : written
             ? otherCard
               ? `${written} That change has no review card. ${otherCardKept}`
-              : `${written} ${noCardReply((await countCards()).waiting, undefined, earlierCards.length)}`
+              : `${written} ${noCardReply((await countCards()).waiting, undefined, earlierCards)}`
             : fieldCard
               ? rowsUnpreparedBesideFieldCard
               : otherCard
@@ -2694,7 +2694,7 @@ export async function inferWithTools(
       const unbacked = otherTableSkipped
         ? undefined
         : (importUnbacked ??
-          unbackedCardClaim(candidate, items, waiting, { made: earlierCards.length, open: counted.open }));
+          unbackedCardClaim(candidate, items, waiting, { made: earlierCards.made, open: counted.open }));
       const claimChecked = !(otherTableSkipped || tools?.priorCalls || tools?.priorToolCalls?.length);
       const dataUnbacked = claimChecked
         ? unbackedWriteClaim(candidate, wroteInReply(items), !fileCheckNeeded)
@@ -3176,7 +3176,7 @@ export async function inferWithTools(
         if (
           !otherTableSkipped &&
           (unbacked ||
-            (cardClaimed && waiting && !earlierCards.length && !cardInReply(items)) ||
+            (cardClaimed && waiting && !earlierCards.made && !cardInReply(items)) ||
             (misdescribed && waiting))
         )
           return finish(

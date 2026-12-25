@@ -386,7 +386,15 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
   const report = { planId: plan, attemptId: member, report: { outcome: 'passed', summary: 'Done.', checks: [] } };
   const resume = async (
     texts: string[],
-    { status = 'completed', waiting = 0, open = 0, planned = false, earlier = true, verdict = '' } = {},
+    {
+      status = 'completed',
+      waiting = 0,
+      open = 0,
+      planned = false,
+      earlier = true,
+      verdict = '',
+      untracked = false,
+    } = {},
   ) => {
     const seen = await replay(
       t,
@@ -409,6 +417,9 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
                   call: archive,
                   output: { result: { status: 'review-required', draftId: member, agentIds: [member] } },
                 },
+                ...(untracked
+                  ? [{ call: { tool: 'integrations.connect' }, output: { result: { status: 'connect-card' } } }]
+                  : []),
               ],
             }
           : {}),
@@ -432,6 +443,8 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
     'I prepared an approval card for each agent, and both are now archived.',
     'I sent two approval cards. Both were approved.',
     'I prepared an approval card for Helper, but you declined it.',
+    'Both archive cards were created and approved.',
+    'Helper was archived after you approved its review card.',
   ])
     assert.equal(await resume([text, 'Rewritten.', 'Rewritten.']), text);
 
@@ -450,6 +463,12 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
     'I also added an approval card for Ledger.',
     'I created a new approval card for the change you approved.',
     'I prepared an approval card for Ledger. Helper was approved.',
+    'I prepared an approval card for Ledger, and you approved Helper.',
+    'I created an approval card for Ledger. It will be archived after you approve it.',
+    'I prepared an approval card for Ledger. You can approve it there and it will be archived.',
+    'Ledger will be archived when you approve the review card.',
+    'Here is the approval card to get Ledger archived.',
+    'Helper is archived, and I prepared an approval card for Ledger.',
   ]) {
     const corrected = await resume(Array(3).fill(text));
     assert.doesNotMatch(corrected, denied);
@@ -464,6 +483,9 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
 
   const unrelated = await resume(Array(3).fill('I prepared a new approval card for Ledger.'), { waiting: 1 });
   assert.match(unrelated, /^A card in this chat is still waiting for your approval\./);
+
+  const connect = 'The connection card is ready for you.';
+  assert.equal(await resume([connect, 'Rewritten.', 'Rewritten.'], { untracked: true }), connect);
 
   const invented = await resume(Array(3).fill('The approval card is ready for you.'), { earlier: false });
   assert.match(invented, denied);
