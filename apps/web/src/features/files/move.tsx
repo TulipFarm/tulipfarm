@@ -54,6 +54,7 @@ function keepsAccess(preview: MovePreview) {
       .sort()
       .join();
   return (
+    !preview.teamAccessChanges &&
     preview.subtree.some(entry => entry.item.kind === 'readable' && entry.item.id === preview.source.id) &&
     preview.subtree.every(entry => roles(entry.before.audience) === roles(entry.after.audience))
   );
@@ -377,6 +378,7 @@ export function AudienceChange({ preview, names }: { preview: MovePreview; names
     lost.length ? `Loses access: ${who(lost)}` : null,
     ...changed.map(([id, role]) => `${names.person(id) ?? 'One person'} changes to ${roleLabels[role].toLowerCase()}`),
     inside ? `Access also changes for ${plural(inside, 'item')} inside` : null,
+    preview.teamAccessChanges ? 'Team access changes, including for people who join a team later' : null,
   ].filter(line => line !== null);
   if (!lines.length) return <p className="text-sm text-muted-foreground">Who can open it stays the same.</p>;
   return (

@@ -83,7 +83,7 @@ export async function invokeAtlassianTool(
             workspaceId,
             actor,
             input,
-            context.task ? 'person' : 'confirmed',
+            context.task ? 'auto' : 'confirmed',
           );
           return { ...executed, preApproved: true };
         } catch (error) {

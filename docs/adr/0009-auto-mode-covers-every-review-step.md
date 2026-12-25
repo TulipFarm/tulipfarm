@@ -22,9 +22,9 @@ Status: accepted
 - A prepared or edited social post is scheduled at once. Its decision has no approver, because policy approved it. It still waits when a person must fill in the channel's own choices, when its sources block it, or when the approval step fails. Sending the same request again never approves a later edit.
 - Assigning a private task to someone without access shares it with them, and a preference Bud suggests is saved with Undo. Moving a chat to a project states who can read it instead of asking for a tick.
 - A saved agent that runs in the background writes to Jira, Confluence and Trello without a card, as it does in Google.
-- Undoing a table's last schema change is approved for the person who asked. It still waits when the undo removes a field or drops the times from dates.
+- Undoing a table's last schema change is approved for the person who asked. It still waits when the undo removes a field or turns times into dates.
 - Activating or publishing an operation is one press, and its drafts arrive as assigned work instead of approvals. It still shows the review when its rules overlap other rules.
-- Moving or restoring a file is one press when nobody gains, loses or changes access. Otherwise the person sees the change first.
+- Moving or restoring a file is one press when nobody gains, loses or changes access, and no team does either, even one without members. Otherwise the person sees the change first.
 - Improved agent instructions replace the draft text, with Undo.
 - The public MCP server tells the client not to ask for confirmation again.
 - Saved agents and workflow steps receive `permissionMode` too.
@@ -39,4 +39,4 @@ Status: accepted
 
 ## Consequences
 
-Work without a decision row, or with a null approver, was done by Auto.
+Work without a decision row, or with a null approver, was done by Auto. An undone schema change is the exception: its decision names the person who asked for it.

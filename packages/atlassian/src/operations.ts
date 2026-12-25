@@ -329,7 +329,7 @@ export function createAtlassianOperations(options: {
       return runProposal(workspaceId, userId, proposalId, 'recorded');
     },
     async executeForPerson(workspaceId: string, userId: string | HumanActor, proposalId: string) {
-      return runProposal(workspaceId, userId, proposalId, 'person');
+      return runProposal(workspaceId, userId, proposalId, 'auto');
     },
     async executeConfirmed(workspaceId: string, userId: string | HumanActor, proposalId: string) {
       return runProposal(workspaceId, userId, proposalId, 'confirmed');
@@ -338,7 +338,7 @@ export function createAtlassianOperations(options: {
       workspaceId: string,
       userId: string | HumanActor,
       input: unknown,
-      approval: 'confirmed' | 'person' = 'confirmed',
+      approval: 'confirmed' | 'auto' = 'confirmed',
     ) {
       const proposed = await operations.propose(workspaceId, userId, input);
       await runProposal(workspaceId, userId, proposed.id, approval);
@@ -349,12 +349,12 @@ export function createAtlassianOperations(options: {
     workspaceId: string,
     userId: string | HumanActor,
     proposalId: string,
-    approval: 'recorded' | 'confirmed' | 'person',
+    approval: 'recorded' | 'confirmed' | 'auto',
   ) {
     denyMcpEgress();
     const permitted = async (tx: Parameters<typeof isAutoMode>[0], recorded: Awaited<ReturnType<typeof decision>>) =>
       recorded === 'approve' ||
-      (recorded !== 'reject' && (approval === 'confirmed' || (approval === 'person' && (await isAutoMode(tx)))));
+      (recorded !== 'reject' && (approval === 'confirmed' || (approval === 'auto' && (await isAutoMode(tx)))));
     const prepared = await access(workspaceId, userId, async (tx, actor) => {
       const row = await loadProposal(tx, actor, proposalId);
       const { source } = await loadSource(tx, actor, row.source_id);

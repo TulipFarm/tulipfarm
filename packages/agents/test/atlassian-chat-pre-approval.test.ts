@@ -260,5 +260,5 @@ for (const policy of ['auto', 'ask'] as const)
     const executed = run({ tool: 'atlassian.execute', proposalId });
     if (policy === 'auto') await executed;
     else await assert.rejects(executed, { code: 'operation-approval-required' });
-    assert.deepEqual(calls, policy === 'auto' ? ['executePreApproved:person', 'executeForPerson'] : ['propose']);
+    assert.deepEqual(calls, policy === 'auto' ? ['executePreApproved:auto', 'executeForPerson'] : ['propose']);
   });

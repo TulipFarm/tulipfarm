@@ -104,7 +104,7 @@ test('a removed field returns with its identity', () => {
   assert.deepEqual(revert.returned, [{ fieldId: removed.id, label: 'Notes' }]);
 });
 
-test('a revert loses data when it removes a field or drops times from edited rows', () => {
+test('a revert loses data when it removes a field or turns times into dates', () => {
   const day = { id: randomUUID(), label: 'Day', kind: 'date', required: false };
   const moment = { id: day.id, label: 'Day', kind: 'timestamp', required: false, timezone: 'UTC' };
   const extra = { id: randomUUID(), label: 'Extra', kind: 'text', required: false, maxLength: 1000 };
@@ -116,6 +116,6 @@ test('a revert loses data when it removes a field or drops times from edited row
   assert.equal(loses([day], [{ ...day, label: 'Date' }]), false);
   assert.equal(loses([day, extra], [day]), false);
   assert.equal(loses([day], [day, extra]), true);
-  assert.equal(loses([day], [moment], { [day.id]: { kind: 'date', value: '2024-03-01' } }), false);
+  assert.equal(loses([day], [moment], { [day.id]: { kind: 'date', value: '2024-03-01' } }), true);
   assert.equal(loses([day], [moment]), true);
 });

@@ -109,7 +109,7 @@ export function schemaRevertBuilder(input: {
           .filter(field => !afterFields.has(field.id))
           .map(field => ({ fieldId: field.id, label: field.label })),
         removed,
-        losesData: removed.length > 0 || targets.some(target => target.dropsTime && target.kept > 0),
+        losesData: removed.length > 0 || targets.some(target => target.dropsTime),
       };
     },
   };

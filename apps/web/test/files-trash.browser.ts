@@ -395,6 +395,27 @@ test(
       await text('Moved “Summer budget.csv” to “Budget plans”.').waitFor();
       assert.equal((await summary(budget)).parentId, plans);
       await plansFor(null);
+      const team = randomUUID();
+      await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Reviewers')`, [team]);
+      const teamAccess = async role =>
+        assert.equal(
+          (
+            await f.call(`${base}/${plans}/sharing`, {
+              method: 'PUT',
+              body: { subject: { kind: 'team', id: team }, role },
+            })
+          ).status,
+          200,
+        );
+      await teamAccess('viewer');
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Move to My files', exact: true }).click();
+      await move.getByText('Team access changes, including for people who join a team later.').waitFor();
+      assert.equal((await summary(budget)).parentId, plans, 'Auto still asks when only a team without members changes');
+      await settledShot('file-page-move-team-auto-1280');
+      await move.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await teamAccess(null);
       await page.unroute('**/settings/action-review', auto);
       await page.reload();
       await heading('Summer budget.csv').waitFor();

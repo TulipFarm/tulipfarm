@@ -268,6 +268,20 @@ for (const mode of ['auto', 'ask']) {
         async () => (await instructions.inputValue()) === 'Answer people questions.',
         'the earlier instructions are back',
       );
+      let release;
+      const held = new Promise(resolve => (release = resolve));
+      const hold = async route => {
+        await held;
+        await route.fallback();
+      };
+      await page.route('**/v1/**/improve*', hold);
+      await page.getByRole('button', { name: 'Improve instructions', exact: true }).click();
+      await page.getByRole('button', { name: 'Cancel request', exact: true }).waitFor();
+      await instructions.fill('Answer people questions in Spanish.');
+      release();
+      await apply.waitFor();
+      assert.equal(await instructions.inputValue(), 'Answer people questions in Spanish.', 'Newer typing is kept');
+      await capture(page, 'improve-auto-typed');
     }
     assert.deepEqual(errors, []);
     await close();
