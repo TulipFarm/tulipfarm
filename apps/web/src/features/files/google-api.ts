@@ -115,6 +115,7 @@ export type ListQuery = {
   name?: string;
   pageToken?: string;
   pageSize?: number;
+  orderBy?: 'recency desc';
 };
 
 const sheetTabsSchema = z.object({

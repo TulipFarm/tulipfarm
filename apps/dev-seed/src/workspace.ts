@@ -16,6 +16,14 @@ import { stableId } from './random.ts';
 export const seedSlugPrefix = 'seed-';
 export const seedEmailDomain = 'tulipfarm.test';
 
+const photos: Record<string, string> = {
+  [`dev@${seedEmailDomain}`]: 'photo-1543132220-3ec99c6094dc',
+  [`alex.admin@${seedEmailDomain}`]: 'photo-1628726987013-db899232027c',
+  [`tom.manager@${seedEmailDomain}`]: 'photo-1579983926774-399a9cb765c3',
+  [`mia.member@${seedEmailDomain}`]: 'photo-1668049221651-28a3fb151f19',
+  [`vic.viewer@${seedEmailDomain}`]: 'photo-1573497491765-dccce02b29df',
+};
+
 export function signInUrl(email: string, redirect = '/') {
   const url = new URL('/v1/dev/session', apiOrigin());
   url.search = new URLSearchParams({ email, redirect }).toString();
@@ -35,6 +43,12 @@ export async function ensureUser(context: SeedContext, email: string, name: stri
       existing.id,
       name,
     ]);
+  const photo = photos[address];
+  if (photo)
+    await context.identity.query(
+      'UPDATE app.users SET image = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND image IS NULL',
+      [id, `https://images.unsplash.com/${photo}?crop=faces&fit=crop&w=128&h=128&q=85&fm=jpg`],
+    );
   const user = { id: id!, email: address, name: existing?.name.trim() || name, signInUrl: signInUrl(address) };
   context.manifest.users[address] = user;
   return user;

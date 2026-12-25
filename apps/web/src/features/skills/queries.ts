@@ -1,5 +1,13 @@
 import { useMemo } from 'react';
-import { editListedIn, useFeatureChanges, useFeatureRead, useOptimisticUpdate } from '@/lib/query';
+import {
+  editListedIn,
+  featureKey,
+  featureReadOptions,
+  useFeatureChanges,
+  useFeatureRead,
+  useOptimisticUpdate,
+} from '@/lib/query';
+import { useFeatureContext } from '@/lib/query/provider';
 import { skillApi, type SkillLifecycleCommand, type SkillListView } from './api';
 import { useAgentAccessChanges } from '@/features/agents/queries';
 
@@ -11,6 +19,8 @@ export const skillKeys = {
     ['skills', 'list', { after: after ?? null, search, view }] as const,
   reviewed: (after?: string, search = '') =>
     ['skills', 'list', { after: after ?? null, search, view: 'reviewed' }] as const,
+  suggestions: (search: string, limit: number) =>
+    ['skills', 'list', { after: null, search, view: 'reviewed', limit }] as const,
   detail: (id: string) => ['skills', 'detail', id] as const,
   deletion: (id: string) => ['skills', 'deletion', id] as const,
 };
@@ -33,6 +43,37 @@ export function useSkills(api: Api, after?: string, search = '', view: SkillList
 }
 export function useReviewedSkills(api: Api, after?: string, search = '') {
   return useFeatureRead(skillReads.reviewed(api, after, search));
+}
+export function useSkillSuggestions(api: Api, limit: number) {
+  const { runtime, scope, current } = useFeatureContext();
+  return useMemo(() => {
+    const read = (search: string) =>
+      current()
+        ? runtime.client.getQueryData<Awaited<ReturnType<Api['reviewed']>>>(
+            featureKey(scope, skillKeys.suggestions(search, limit)),
+          )?.workspace
+        : undefined;
+    return {
+      remembered: (search: string) =>
+        read(search) ?? read('')?.filter(skill => skill.name.toLowerCase().includes(search.toLowerCase())) ?? [],
+      load: async (search: string) => {
+        const page = await runtime.client.fetchQuery(
+          featureReadOptions(
+            runtime,
+            scope,
+            {
+              key: skillKeys.suggestions(search, limit),
+              load: signal => api.reviewed(signal, undefined, search, limit),
+              staleTime: 0,
+              retry: () => false,
+            },
+            current,
+          ),
+        );
+        return page.workspace;
+      },
+    };
+  }, [runtime, scope, current, api, limit]);
 }
 export function useSkillDetail(api: Api, id: string, enabled = true) {
   return useFeatureRead({ ...skillReads.detail(api, id), enabled });

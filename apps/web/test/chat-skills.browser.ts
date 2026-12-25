@@ -291,6 +291,39 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
           'retrying keeps focus in the message field',
         );
 
+        await message.press('Escape');
+        await skillList.waitFor({ state: 'detached' });
+        await clearEditor(message);
+        skillGate = Promise.withResolvers();
+        const pendingSkills = searched('?view=reviewed&limit=12');
+        await message.pressSequentially('/');
+        await skillList.getByRole('option', { name: /^File/ }).waitFor();
+        const fileHint = await skillList.getByText('Upload files from your device').boundingBox();
+        assert.equal(fileHint.width > 1, !mobile, 'command descriptions show only on wide screens');
+        await message.press('ArrowDown');
+        const highlighted = await skillList.locator('[aria-selected="true"]').innerText();
+        assert.match(highlighted, /^Plan/);
+        assert.equal(await skillList.getByRole('option', { name: /Workspace skill/ }).count(), 0);
+        assert.equal(await page.getByText('Loading commands…').count(), 0, 'commands do not wait for skills');
+        skillGate.resolve();
+        await pendingSkills;
+        await skillList.getByRole('option', { name: /^Qualify lead/ }).waitFor();
+        assert.equal(
+          await skillList.locator('[aria-selected="true"]').innerText(),
+          highlighted,
+          'skills arriving keep the highlighted command',
+        );
+        await clearEditor(message);
+        await skillList.waitFor({ state: 'detached' });
+        skillGate = Promise.withResolvers();
+        const refreshedSkills = searched('?view=reviewed&limit=12');
+        await message.pressSequentially('/');
+        await skillList.getByRole('option', { name: /^Qualify lead/ }).waitFor();
+        assert.equal(await skillList.getByRole('option', { name: /Workspace skill/ }).count(), 2);
+        skillGate.resolve();
+        skillGate = null;
+        await refreshedSkills;
+
         skills = 'none';
         await message.press('Escape');
         await skillList.waitFor({ state: 'detached' });
@@ -446,8 +479,8 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         assert.equal(await longChip.count(), 0, 'an accepted send clears the staged skill');
 
         await message.click();
-        await message.pressSequentially('Compare @q');
-        const fileList = page.getByRole('listbox', { name: 'Files, agents, and members' });
+        await message.pressSequentially('Compare #q');
+        const fileList = page.getByRole('listbox', { name: 'Files', exact: true });
         await fileList.getByRole('option', { name: /Q3 revenue summary\.pdf/ }).waitFor();
         await message.pressSequentially(' /qual');
         await skillList.waitFor();
