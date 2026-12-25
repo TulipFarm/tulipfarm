@@ -487,6 +487,15 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
   const connect = 'The connection card is ready for you.';
   assert.equal(await resume([connect, 'Rewritten.', 'Rewritten.'], { untracked: true }), connect);
 
+  for (const text of [
+    'I prepared an approval card for Ledger. Approve it to create the agent.',
+    'The approval card is ready for you.',
+  ])
+    assert.equal(
+      await resume(Array(3).fill(text), { untracked: true }),
+      'Anything you approved earlier in this request still applies. Check the cards in this chat for anything still open.',
+    );
+
   const invented = await resume(Array(3).fill('The approval card is ready for you.'), { earlier: false });
   assert.match(invented, denied);
 });

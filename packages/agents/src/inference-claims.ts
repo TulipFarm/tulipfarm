@@ -902,25 +902,30 @@ function describesDecidedCard(text: string, claim: string) {
   ].some(rest => decidedByReader.test(rest) || decidedReference.test(rest));
 }
 
-export type EarlierCards = { made: number; open: number };
+const untrackedCard = /\b(?:(?:dis)?connect\w*|sign[- ]?in|install\w*)\b/i;
+
+export type EarlierCards = { made: number; untracked: number; open: number };
 
 export function unbackedCardClaim(
   candidate: string,
   items: readonly LoopItem[],
   counted = 0,
-  earlier: EarlierCards = { made: 0, open: 0 },
+  earlier: EarlierCards = { made: 0, untracked: 0, open: 0 },
 ) {
   if (earlier.open) return undefined;
   const waiting = waitingCardCount(items, counted);
   const claims = claimedCards(candidate, items).filter(
-    claim => (!waiting || newCardClaim.test(claim)) && !(earlier.made && describesDecidedCard(candidate, claim)),
+    claim =>
+      (!waiting || newCardClaim.test(claim)) &&
+      !(earlier.untracked && untrackedCard.test(claim) && !/\bapproval\b/i.test(claim)) &&
+      !(earlier.made && describesDecidedCard(candidate, claim)),
   );
   if (!claims.length) return undefined;
   const quoted = `"${claims[0]!.slice(0, 80)}"`;
   return {
     status: 'continue' as const,
     reason: (earlier.made
-      ? `The reply says a review or approval card is open (${quoted}), but no card this request made is still open. State the recorded outcome, or make any further change with a tool that returns a review.`
+      ? `The reply says a review or approval card is open (${quoted}), but no card this request made is known to be open. State the recorded outcome, or make any further change with a tool that returns a review.`
       : waiting
         ? `The reply says this reply made a new card (${quoted}), but no tool call in this reply made one. A card from earlier in this chat is still waiting for approval: point the person to that card, or make the change with a tool that returns a review.`
         : `The reply says a review or approval card exists (${quoted}), but no tool call in this reply created one. Make the change with a tool that returns a review, or say plainly that no card was created and why.`

@@ -543,7 +543,7 @@ export async function inferWithTools(
       (await tools?.waitingCards?.()) ?? 0,
       earlierCards.ids.length ? await tools?.requestCards?.(earlierCards.ids) : undefined,
     ];
-    return { waiting: waiting + (request?.uncounted ?? 0), open: (request?.open ?? 0) + earlierCards.untracked };
+    return { waiting: waiting + (request?.uncounted ?? 0), open: request?.open ?? 0 };
   };
   let workToolUsed = calls > 0 || Boolean(tools?.priorToolCalls?.length);
   let planCreationAttempted = false;
@@ -2693,8 +2693,7 @@ export async function inferWithTools(
       const otherTableSkipped = rowCards.length ? undefined : rowRequestSkipped(items, request, rowCards, waitingRows);
       const unbacked = otherTableSkipped
         ? undefined
-        : (importUnbacked ??
-          unbackedCardClaim(candidate, items, waiting, { made: earlierCards.made, open: counted.open }));
+        : (importUnbacked ?? unbackedCardClaim(candidate, items, waiting, { ...earlierCards, open: counted.open }));
       const claimChecked = !(otherTableSkipped || tools?.priorCalls || tools?.priorToolCalls?.length);
       const dataUnbacked = claimChecked
         ? unbackedWriteClaim(candidate, wroteInReply(items), !fileCheckNeeded)
