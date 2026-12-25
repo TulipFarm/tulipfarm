@@ -1,5 +1,7 @@
 use super::{Check, Revoked, Unavailable, Worker};
+use reqwest::Url;
 use serde_json::{Value, json};
+use std::{collections::HashSet, time::Duration};
 use tulipfarm_workspaces::history_sources::{ProjectIdentity, Proof, Read};
 
 fn owner_matches(value: &Value, owner: &str, kind: &str, id: &str) -> bool {
@@ -179,7 +181,184 @@ fn check_run(n: &Value) -> bool {
                     })
         })
 }
+fn target_confirmed(original: &Read, op: &Read, target: &Value) -> bool {
+    let named = |value: &Value, owner: &str, repo: &str| {
+        value["nameWithOwner"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&format!("{owner}/{repo}")))
+    };
+    let item = &target["item"];
+    match op {
+        Read::Repository { owner, repo } => named(target, owner, repo),
+        Read::File { owner, repo, .. } => named(target, owner, repo) && item.is_object(),
+        Read::Issue {
+            owner,
+            repo,
+            number,
+        }
+        | Read::Pull {
+            owner,
+            repo,
+            number,
+        } => {
+            named(target, owner, repo)
+                && item["number"] == *number
+                && named(&item["repository"], owner, repo)
+                && (matches!(op, Read::Pull { .. })
+                    || !matches!(original, Read::PullSearch { .. })
+                    || item["__typename"] == "PullRequest")
+        }
+        _ => false,
+    }
+}
 impl Worker {
+    pub(super) async fn confirmed(
+        &self,
+        original: &Read,
+        targets: &[(&Read, Url)],
+        token: &str,
+    ) -> HashSet<usize> {
+        let mut declarations = Vec::new();
+        let mut selections = Vec::new();
+        let mut variables = serde_json::Map::new();
+        for (index, (op, _)) in targets.iter().enumerate() {
+            let (owner, repo, item) = match op {
+                Read::Repository { owner, repo } => (owner, repo, None),
+                Read::Issue {
+                    owner,
+                    repo,
+                    number,
+                } => (
+                    owner,
+                    repo,
+                    Some((
+                        "Int!",
+                        json!(number),
+                        format!(
+                            "issueOrPullRequest(number:$value{index}){{__typename ... on Issue{{number repository{{nameWithOwner}}}} ... on PullRequest{{number repository{{nameWithOwner}}}}}}"
+                        ),
+                    )),
+                ),
+                Read::Pull {
+                    owner,
+                    repo,
+                    number,
+                } => (
+                    owner,
+                    repo,
+                    Some((
+                        "Int!",
+                        json!(number),
+                        format!(
+                            "pullRequest(number:$value{index}){{number repository{{nameWithOwner}}}}"
+                        ),
+                    )),
+                ),
+                Read::File {
+                    owner,
+                    repo,
+                    path,
+                    reference,
+                } => (
+                    owner,
+                    repo,
+                    Some((
+                        "String!",
+                        json!(format!("{}:{path}", reference.as_deref().unwrap_or("HEAD"))),
+                        format!("object(expression:$value{index}){{__typename}}"),
+                    )),
+                ),
+                _ => continue,
+            };
+            declarations.push(format!("$owner{index}:String!,$repo{index}:String!"));
+            variables.insert(format!("owner{index}"), json!(owner));
+            variables.insert(format!("repo{index}"), json!(repo));
+            let mut selection = "nameWithOwner".to_owned();
+            if let Some((kind, value, select)) = item {
+                declarations.push(format!("$value{index}:{kind}"));
+                variables.insert(format!("value{index}"), value);
+                selection.push_str(&format!(" item:{select}"));
+            }
+            selections.push(format!(
+                "target{index}:repository(owner:$owner{index},name:$repo{index}){{{selection}}}"
+            ));
+        }
+        if selections.len() < 2 {
+            return HashSet::new();
+        }
+        let query = format!(
+            "query({}){{{}}}",
+            declarations.join(","),
+            selections.join(" ")
+        );
+        let Ok(url) = self.provider.base.join("graphql") else {
+            return HashSet::new();
+        };
+        let request = self
+            .client
+            .post(url)
+            .timeout(Duration::from_secs(3))
+            .json(&json!({"query":query,"variables":variables}));
+        let Ok(response) = self.send(request, token).await else {
+            return HashSet::new();
+        };
+        targets
+            .iter()
+            .enumerate()
+            .filter(|(index, (op, _))| {
+                target_confirmed(original, op, &response["data"][format!("target{index}")])
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+    pub(super) async fn discussion_list(&self, op: &Read, token: &str) -> Check<()> {
+        let (owner, repo, per_page, after, field) = match op {
+            Read::Discussions {
+                owner,
+                repo,
+                per_page,
+                after,
+            } => (
+                owner,
+                repo,
+                per_page,
+                after,
+                "discussions(first:$perPage,after:$after,orderBy:{field:UPDATED_AT,direction:DESC})",
+            ),
+            Read::DiscussionCategories {
+                owner,
+                repo,
+                per_page,
+                after,
+            } => (
+                owner,
+                repo,
+                per_page,
+                after,
+                "discussionCategories(first:$perPage,after:$after)",
+            ),
+            _ => return Err(Unavailable),
+        };
+        let query = format!(
+            "query($owner:String!,$repo:String!,$perPage:Int!,$after:String){{target:repository(owner:$owner,name:$repo){{result:{field}{{nodes{{id}} pageInfo{{hasNextPage endCursor}}}}}}}}"
+        );
+        let data = self
+            .graphql(
+                &query,
+                json!({"owner":owner,"repo":repo,"perPage":per_page,"after":after}),
+                token,
+            )
+            .await?;
+        if !page(
+            &data["target"]["result"],
+            usize::from(*per_page),
+            true,
+            Value::is_object,
+        ) {
+            return Err(Revoked);
+        }
+        Ok(())
+    }
     pub(super) async fn discussion_page(&self, proof: &Proof, token: &str) -> Check<()> {
         let (parent, result, limit) = match &proof.operation {
             Read::DiscussionComments {

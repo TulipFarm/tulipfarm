@@ -5,6 +5,7 @@ import { reconcileLiveTools } from './live-tools.ts';
 
 type ReplyCheck = { key: string | null; progress: ReadonlyMap<string, number>; recovery: boolean };
 const recoveryDelays = [1000, 2000, 5000];
+const failedReadLimit = 3;
 const statusPosition = { thinking: 0, tool: 1, finishing: 2, done: 3 };
 
 export function createReplyResync(refresh: () => Promise<boolean | void>) {
@@ -12,6 +13,7 @@ export function createReplyResync(refresh: () => Promise<boolean | void>) {
   const observed = new Map<string, number>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let checks = 0;
+  let failedReads = 0;
   let confirmed = false;
   let progressed = 0;
   let checking = false;
@@ -55,16 +57,19 @@ export function createReplyResync(refresh: () => Promise<boolean | void>) {
     checking = true;
     if (input.recovery) checks++;
     const since = progressed;
-    let succeeded = false;
+    let result: boolean | void = false;
     try {
-      succeeded = (await refresh()) === true;
+      result = await refresh();
     } catch {
     } finally {
+      const succeeded = result === true;
+      if (result !== false) failedReads = 0;
+      else if (!input.recovery && since === progressed) failedReads++;
       confirmed = succeeded && since === progressed;
       if (confirmed) {
         checks = 0;
         publish(false);
-      }
+      } else if (failedReads >= failedReadLimit) publish(true);
       checking = false;
       schedule();
     }
@@ -89,13 +94,14 @@ export function createReplyResync(refresh: () => Promise<boolean | void>) {
       if (!newAttempt && !advanced && next.recovery === input.recovery) return;
       if (newAttempt || advanced) {
         checks = 0;
+        failedReads = 0;
         confirmed = false;
         progressed++;
         publish(false);
       }
       input = next;
       clear();
-      if (!input.key || !input.recovery) publish(false);
+      if (!input.key || !input.recovery) publish(!!input.key && failedReads >= failedReadLimit);
       schedule();
     },
     setVisible(next: boolean) {
@@ -115,6 +121,7 @@ export function createReplyResync(refresh: () => Promise<boolean | void>) {
     },
     retry() {
       checks = 0;
+      failedReads = 0;
       confirmed = false;
       progressed++;
       clear();

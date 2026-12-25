@@ -12,6 +12,7 @@ workspace = true
 anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 indexmap.workspace = true
 jsonschema.workspace = true
 regex.workspace = true

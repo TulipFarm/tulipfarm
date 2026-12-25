@@ -6,12 +6,13 @@ mod search;
 
 use Decision::{Changed, Granted, Revoked, Unavailable};
 use anyhow::{Result, ensure};
-use reqwest::{Client, Url, redirect};
+use futures_util::TryStreamExt;
+use reqwest::{Client, Response, Url, redirect};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -28,6 +29,9 @@ use tulipfarm_workspaces::{
     },
 };
 use uuid::Uuid;
+
+const CONCURRENT_TARGETS: usize = 8;
+const CONCURRENT_CHECKS: usize = 16;
 
 struct Provider {
     base: Url,
@@ -401,178 +405,219 @@ impl Worker {
             .as_deref()
             .filter(|v| !v.is_empty())
             .unwrap_or(std::slice::from_ref(fallback.as_ref().unwrap_or(original)));
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let routes = reads
             .iter()
             .filter(|op| seen.insert(*op))
             .map(|op| self.route(op, scope).map(|url| (op, url)))
             .collect::<Check<Vec<_>>>()?;
-        for (op, url) in routes {
-            if matches!(
-                op,
-                Read::IssueSearch { .. }
-                    | Read::PullSearch { .. }
-                    | Read::FileSearch { .. }
-                    | Read::RepositorySearch { .. }
-                    | Read::RepositoryList { .. }
-            ) {
-                let Binding::Personal { proof, .. } = &request.binding else {
-                    return Err(Unavailable);
-                };
-                let (bytes, next) = self.response(self.client.get(url), &token).await?;
-                search::verify(proof, &bytes, next, &token)?;
-                continue;
-            }
-            if matches!(
-                op,
-                Read::Shipping { .. } | Read::Threads { .. } | Read::ThreadComments { .. }
-            ) {
-                self.pull_graph(op, &token).await?;
-                continue;
-            }
-            if matches!(
-                op,
-                Read::DiscussionComments { .. } | Read::DiscussionReplies { .. }
-            ) {
-                let Binding::Personal { proof, .. } = &request.binding else {
-                    return Err(Unavailable);
-                };
-                self.discussion_page(proof, &token).await?;
-                continue;
-            }
-            if scope.is_some()
-                && let Read::Comments {
-                    owner,
-                    repo,
-                    number,
-                    ..
-                } = op
+        let confirmed = match &request.binding {
+            Binding::Personal { proof, .. }
+                if proof.access_targets.is_some() && self.provider.repository.is_none() =>
             {
-                let parent = self
-                    .provider
-                    .base
-                    .join(&format!("repos/{owner}/{repo}/issues/{number}"))
-                    .map_err(|_| Revoked)?;
-                issue(&self.get(parent, &token).await?, *number)?;
+                self.confirmed(original, &routes, &token).await
             }
-            let body = if let Read::Discussion {
+            _ => HashSet::new(),
+        };
+        let token = token.as_str();
+        futures_util::stream::iter(
+            routes
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| !confirmed.contains(index))
+                .map(|(_, target)| Ok(target)),
+        )
+        .try_for_each_concurrent(CONCURRENT_TARGETS, |(op, url)| {
+            self.target(request, original, op, url, scope.is_some(), download, token)
+        })
+        .await?;
+        self.snapshot(request).await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn target(
+        &self,
+        request: &GitHubCheck,
+        original: &Read,
+        op: &Read,
+        url: Url,
+        scoped: bool,
+        download: Option<(&DownloadOperation, &String)>,
+        token: &str,
+    ) -> Check<()> {
+        if op.access_only() {
+            return self.access(op, url, token).await;
+        }
+        if matches!(
+            op,
+            Read::Discussions { .. } | Read::DiscussionCategories { .. }
+        ) {
+            return self.discussion_list(op, token).await;
+        }
+        if matches!(
+            op,
+            Read::IssueSearch { .. }
+                | Read::PullSearch { .. }
+                | Read::FileSearch { .. }
+                | Read::RepositorySearch { .. }
+                | Read::RepositoryList { .. }
+        ) {
+            let Binding::Personal { proof, .. } = &request.binding else {
+                return Err(Unavailable);
+            };
+            let (bytes, next) = self.response(self.client.get(url), token).await?;
+            search::verify(proof, &bytes, next, token)?;
+            return Ok(());
+        }
+        if matches!(
+            op,
+            Read::Shipping { .. } | Read::Threads { .. } | Read::ThreadComments { .. }
+        ) {
+            self.pull_graph(op, token).await?;
+            return Ok(());
+        }
+        if matches!(
+            op,
+            Read::DiscussionComments { .. } | Read::DiscussionReplies { .. }
+        ) {
+            let Binding::Personal { proof, .. } = &request.binding else {
+                return Err(Unavailable);
+            };
+            self.discussion_page(proof, token).await?;
+            return Ok(());
+        }
+        if scoped
+            && let Read::Comments {
                 owner,
                 repo,
                 number,
+                ..
             } = op
+        {
+            let parent = self
+                .provider
+                .base
+                .join(&format!("repos/{owner}/{repo}/issues/{number}"))
+                .map_err(|_| Revoked)?;
+            issue(&self.get(parent, token).await?, *number)?;
+        }
+        let body = if let Read::Discussion {
+            owner,
+            repo,
+            number,
+        } = op
+        {
+            let query = "query($owner:String!,$repo:String!,$number:Int!){target:repository(owner:$owner,name:$repo){result:discussion(number:$number){id number title repository{id databaseId owner{id}}}}}";
+            let data = self
+                .graphql(
+                    query,
+                    serde_json::json!({"owner":owner,"repo":repo,"number":number}),
+                    token,
+                )
+                .await?;
+            let result = &data["target"]["result"];
+            if result.is_null() {
+                return Err(Revoked);
+            }
+            if !result["id"].is_string()
+                || !result["title"].is_string()
+                || result["number"] != *number
             {
-                let query = "query($owner:String!,$repo:String!,$number:Int!){target:repository(owner:$owner,name:$repo){result:discussion(number:$number){id number title repository{id databaseId owner{id}}}}}";
-                let data = self
-                    .graphql(
-                        query,
-                        serde_json::json!({"owner":owner,"repo":repo,"number":number}),
-                        &token,
-                    )
-                    .await?;
-                let result = &data["target"]["result"];
-                if result.is_null() {
-                    return Err(Revoked);
-                }
-                if !result["id"].is_string()
-                    || !result["title"].is_string()
-                    || result["number"] != *number
-                {
-                    return Err(Unavailable);
-                }
-                if let Binding::Personal { proof, .. } = &request.binding
-                    && let Some(id) = &proof.discussion_identity
-                    && (id.discussion_id != result["id"]
-                        || id.repository_node_id != result["repository"]["id"]
-                        || id.repository_id != result["repository"]["databaseId"]
-                        || id.owner_node_id != result["repository"]["owner"]["id"])
-                {
-                    return Err(Revoked);
-                }
-                continue;
-            } else {
-                self.get(url, &token).await?
-            };
+                return Err(Unavailable);
+            }
             if let Binding::Personal { proof, .. } = &request.binding
                 && let Some(id) = &proof.discussion_identity
-                && (body["id"] != id.repository_id
-                    || body["node_id"] != id.repository_node_id
-                    || body["owner"]["node_id"] != id.owner_node_id)
+                && (id.discussion_id != result["id"]
+                    || id.repository_node_id != result["repository"]["id"]
+                    || id.repository_id != result["repository"]["databaseId"]
+                    || id.owner_node_id != result["repository"]["owner"]["id"])
             {
                 return Err(Revoked);
             }
-            if let Some((operation, digest)) = download {
-                let identity = download_identity(operation, body)?;
-                if format!("{:x}", Sha256::digest(identity)) != *digest {
-                    return Err(Changed);
+            return Ok(());
+        } else {
+            self.get(url, token).await?
+        };
+        if let Binding::Personal { proof, .. } = &request.binding
+            && let Some(id) = &proof.discussion_identity
+            && (body["id"] != id.repository_id
+                || body["node_id"] != id.repository_node_id
+                || body["owner"]["node_id"] != id.owner_node_id)
+        {
+            return Err(Revoked);
+        }
+        if let Some((operation, digest)) = download {
+            let identity = download_identity(operation, body)?;
+            if format!("{:x}", Sha256::digest(identity)) != *digest {
+                return Err(Changed);
+            }
+        } else {
+            match op {
+                Read::Files { .. }
+                | Read::PullComments { .. }
+                | Read::Reviews { .. }
+                | Read::Commits { .. }
+                | Read::Branches { .. }
+                    if body.is_array() => {}
+                Read::Issue { number, .. } => {
+                    if scoped && !matches!(original, Read::PullSearch { .. }) {
+                        issue(&body, *number)?;
+                    } else if body["number"] != *number
+                        || (matches!(original, Read::PullSearch { .. })
+                            && body.get("pull_request").is_none())
+                    {
+                        return Err(Unavailable);
+                    }
                 }
-            } else {
-                match op {
-                    Read::Files { .. }
-                    | Read::PullComments { .. }
-                    | Read::Reviews { .. }
-                    | Read::Commits { .. }
-                    | Read::Branches { .. }
-                        if body.is_array() => {}
-                    Read::Issue { number, .. } => {
-                        if scope.is_some() && !matches!(original, Read::PullSearch { .. }) {
-                            issue(&body, *number)?;
-                        } else if body["number"] != *number
-                            || (matches!(original, Read::PullSearch { .. })
-                                && body.get("pull_request").is_none())
-                        {
-                            return Err(Unavailable);
-                        }
+                Read::Pull { number, .. } if body["number"] == *number => {}
+                Read::PullChecks {
+                    owner,
+                    repo,
+                    number,
+                    page,
+                    per_page,
+                }
+                | Read::PullStatus {
+                    owner,
+                    repo,
+                    number,
+                    page,
+                    per_page,
+                } => {
+                    let sha = body["head"]["sha"].as_str().ok_or(Unavailable)?;
+                    if body["number"] != *number
+                        || sha.len() != 40
+                        || !sha
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                    {
+                        return Err(Unavailable);
                     }
-                    Read::Pull { number, .. } if body["number"] == *number => {}
-                    Read::PullChecks {
-                        owner,
-                        repo,
-                        number,
-                        page,
-                        per_page,
-                    }
-                    | Read::PullStatus {
-                        owner,
-                        repo,
-                        number,
-                        page,
-                        per_page,
-                    } => {
-                        let sha = body["head"]["sha"].as_str().ok_or(Unavailable)?;
-                        if body["number"] != *number
-                            || sha.len() != 40
-                            || !sha
-                                .bytes()
-                                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-                        {
-                            return Err(Unavailable);
-                        }
-                        let resource = if matches!(op, Read::PullChecks { .. }) {
-                            "check-runs"
-                        } else {
-                            "status"
-                        };
-                        let url = self.provider.base.join(&format!(
+                    let resource = if matches!(op, Read::PullChecks { .. }) {
+                        "check-runs"
+                    } else {
+                        "status"
+                    };
+                    let url = self.provider.base.join(&format!(
                             "repos/{owner}/{repo}/commits/{sha}/{resource}?per_page={per_page}&page={page}"
                         )).map_err(|_| Revoked)?;
-                        self.get(url, &token).await?;
-                    }
-                    Read::Comments { .. } if body.is_array() => {}
-                    Read::Repository { owner, repo }
-                        if body["full_name"].as_str().is_some_and(|name| {
-                            name.eq_ignore_ascii_case(&format!("{owner}/{repo}"))
-                        }) => {}
-                    Read::File { path, .. } | Read::FileContent { path, .. }
-                        if body["path"] == *path && body["type"] == "file" => {}
-                    Read::ReleaseAsset { id, .. }
-                    | Read::Artifact { id, .. }
-                    | Read::Run { id, .. }
-                        if body["id"] == *id => {}
-                    _ => return Err(Unavailable),
+                    self.get(url, token).await?;
                 }
+                Read::Comments { .. } if body.is_array() => {}
+                Read::Repository { owner, repo }
+                    if body["full_name"].as_str().is_some_and(|name| {
+                        name.eq_ignore_ascii_case(&format!("{owner}/{repo}"))
+                    }) => {}
+                Read::File { path, .. } | Read::FileContent { path, .. }
+                    if body["path"] == *path && body["type"] == "file" => {}
+                Read::ReleaseAsset { id, .. }
+                | Read::Artifact { id, .. }
+                | Read::Run { id, .. }
+                    if body["id"] == *id => {}
+                _ => return Err(Unavailable),
             }
         }
-        self.snapshot(request).await?;
         Ok(())
     }
 
@@ -731,6 +776,136 @@ impl Worker {
             }
             Read::Artifact { owner, repo, id } => (owner, repo, format!("/actions/artifacts/{id}")),
             Read::Run { owner, repo, id } => (owner, repo, format!("/actions/runs/{id}")),
+            Read::FileList { owner, repo, .. } => (owner, repo, "/contents".into()),
+            Read::Branch {
+                owner,
+                repo,
+                branch,
+            } => (owner, repo, format!("/branches/{}", encoded(branch))),
+            Read::Diff {
+                owner,
+                repo,
+                number,
+            } => (owner, repo, format!("/pulls/{number}")),
+            Read::PullList {
+                owner,
+                repo,
+                state,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!("/pulls?per_page={per_page}&page={page}&state={state}"),
+            ),
+            Read::ReviewComments {
+                owner,
+                repo,
+                number,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!("/pulls/{number}/comments?per_page={per_page}&page={page}"),
+            ),
+            Read::CommitChecks {
+                owner,
+                repo,
+                reference,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!(
+                    "/commits/{}/check-runs?per_page={per_page}&page={page}",
+                    encoded(reference)
+                ),
+            ),
+            Read::CommitStatus {
+                owner,
+                repo,
+                reference,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!(
+                    "/commits/{}/status?per_page={per_page}&page={page}",
+                    encoded(reference)
+                ),
+            ),
+            Read::Releases {
+                owner,
+                repo,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!("/releases?per_page={per_page}&page={page}"),
+            ),
+            Read::Release { owner, repo, id } => (owner, repo, format!("/releases/{id}")),
+            Read::ReleaseAssets {
+                owner,
+                repo,
+                id,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!("/releases/{id}/assets?per_page={per_page}&page={page}"),
+            ),
+            Read::Runs {
+                owner,
+                repo,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!("/actions/runs?per_page={per_page}&page={page}"),
+            ),
+            Read::Workflows {
+                owner,
+                repo,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!("/actions/workflows?per_page={per_page}&page={page}"),
+            ),
+            Read::Workflow { owner, repo, id } => (owner, repo, format!("/actions/workflows/{id}")),
+            Read::Jobs {
+                owner,
+                repo,
+                id,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!("/actions/runs/{id}/jobs?per_page={per_page}&page={page}"),
+            ),
+            Read::Artifacts {
+                owner,
+                repo,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                format!("/actions/artifacts?per_page={per_page}&page={page}"),
+            ),
+            Read::JobLogs {
+                owner, repo, id, ..
+            } => (owner, repo, format!("/actions/jobs/{id}/logs")),
+            Read::Discussions { owner, repo, .. }
+            | Read::DiscussionCategories { owner, repo, .. } => (owner, repo, String::new()),
             _ => return Err(Unavailable),
         };
         if scope
@@ -743,6 +918,8 @@ impl Worker {
             Read::Discussion { .. }
                 | Read::DiscussionComments { .. }
                 | Read::DiscussionReplies { .. }
+                | Read::Discussions { .. }
+                | Read::DiscussionCategories { .. }
         ) {
             return self.provider.base.join("graphql").map_err(|_| Revoked);
         }
@@ -755,6 +932,9 @@ impl Worker {
             path, reference, ..
         }
         | Read::File {
+            path, reference, ..
+        }
+        | Read::FileList {
             path, reference, ..
         } = op
         {
@@ -792,26 +972,50 @@ impl Worker {
         self.provider_response(builder, token, false).await
     }
 
-    async fn provider_response(
+    async fn execute(
         &self,
         builder: reqwest::RequestBuilder,
+        accept: &str,
         token: &str,
-        write_target: bool,
-    ) -> Check<(Vec<u8>, bool)> {
+    ) -> Check<Response> {
         let request = builder
             .bearer_auth(token)
-            .header("accept", "application/vnd.github+json")
+            .header("accept", accept)
             .header("X-GitHub-Api-Version", "2022-11-28")
             .build()
             .map_err(|_| Unavailable)?;
         if !self.provider.allows(request.url()) {
             return Err(Unavailable);
         }
+        self.client.execute(request).await.map_err(|_| Unavailable)
+    }
+
+    async fn access(&self, op: &Read, url: Url, token: &str) -> Check<()> {
+        let accept = if matches!(op, Read::Diff { .. }) {
+            "application/vnd.github.diff"
+        } else {
+            "application/vnd.github+json"
+        };
+        let logs = matches!(op, Read::JobLogs { .. });
+        let response = self.execute(self.client.get(url), accept, token).await?;
+        match response.status().as_u16() {
+            200 => Ok(()),
+            302 if logs && log_download(&response) => Ok(()),
+            403 => Err(forbidden(response).await),
+            status if refused(status) => Err(Revoked),
+            _ => Err(Unavailable),
+        }
+    }
+
+    async fn provider_response(
+        &self,
+        builder: reqwest::RequestBuilder,
+        token: &str,
+        write_target: bool,
+    ) -> Check<(Vec<u8>, bool)> {
         let mut response = self
-            .client
-            .execute(request)
-            .await
-            .map_err(|_| Unavailable)?;
+            .execute(builder, "application/vnd.github+json", token)
+            .await?;
         let headers = response.headers();
         let next = headers
             .get("link")
@@ -819,38 +1023,14 @@ impl Worker {
             .is_some_and(|s| s.contains("rel=\"next\""));
         let status = response.status().as_u16();
         match status {
-            403 | 404 if write_target => return Err(Unavailable),
-            401 | 404 => return Err(Revoked),
-            403 if headers.contains_key("retry-after")
-                || headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|v| v == "0") =>
-            {
-                return Err(Unavailable);
-            }
-            200 | 403 => {}
+            200 => {}
+            401 => return Err(Revoked),
+            _ if write_target => return Err(Unavailable),
+            403 => return Err(forbidden(response).await),
+            status if refused(status) => return Err(Revoked),
             _ => return Err(Unavailable),
         }
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| Unavailable)? {
-            if chunk.len() + data.len() > 1048576 {
-                return Err(Unavailable);
-            }
-            data.extend_from_slice(&chunk);
-        }
-        if status == 403 {
-            let reason = String::from_utf8_lossy(&data).to_ascii_lowercase();
-            return Err(
-                if ["rate limit", "rate-limit", "abuse detection"]
-                    .iter()
-                    .any(|s| reason.contains(s))
-                {
-                    Unavailable
-                } else {
-                    Revoked
-                },
-            );
-        }
+        let data = bytes(&mut response).await?;
         Ok((data, next))
     }
 
@@ -880,6 +1060,77 @@ impl Worker {
         guard.decision = self.verify(request).await.map_or_else(|d| d, |()| Granted);
         guard.decision
     }
+}
+
+fn refused(status: u16) -> bool {
+    matches!(status, 301 | 401 | 404 | 410 | 422)
+}
+
+fn encoded(reference: &str) -> String {
+    reference.replace('/', "%2F")
+}
+
+async fn bytes(response: &mut Response) -> Check<Vec<u8>> {
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| Unavailable)? {
+        if chunk.len() + data.len() > 1048576 {
+            return Err(Unavailable);
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}
+
+async fn forbidden(mut response: Response) -> Decision {
+    let headers = response.headers();
+    if headers.contains_key("retry-after")
+        || headers
+            .get("x-ratelimit-remaining")
+            .is_some_and(|v| v == "0")
+    {
+        return Unavailable;
+    }
+    let Ok(data) = bytes(&mut response).await else {
+        return Unavailable;
+    };
+    let reason = String::from_utf8_lossy(&data).to_ascii_lowercase();
+    if ["rate limit", "rate-limit", "abuse detection"]
+        .iter()
+        .any(|s| reason.contains(s))
+    {
+        Unavailable
+    } else {
+        Revoked
+    }
+}
+
+fn log_download(response: &Response) -> bool {
+    let Some(url) = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Url::parse(v).ok())
+    else {
+        return false;
+    };
+    let label = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && url.host_str().is_some_and(|host| {
+            host.strip_suffix(".actions.githubusercontent.com")
+                .is_some_and(label)
+                || host
+                    .strip_suffix(".blob.core.windows.net")
+                    .and_then(|s| s.strip_prefix("productionresultssa"))
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 fn issue(body: &Value, number: u64) -> Check<()> {
@@ -1059,23 +1310,24 @@ impl Verifier {
         };
         Ok(Self {
             worker: Arc::new(worker),
-            limit: Arc::new(Semaphore::new(8)),
+            limit: Arc::new(Semaphore::new(CONCURRENT_CHECKS)),
         })
     }
 }
 
 impl Authority for Verifier {
     async fn check(&self, request: &GitHubCheck) -> Decision {
-        let Ok(permit) = self.limit.clone().try_acquire_owned() else {
-            return Unavailable;
-        };
+        let limit = self.limit.clone();
         let worker = self.worker.clone();
         let request = request.clone();
         tokio::spawn(async move {
-            let _permit = permit;
-            timeout(Duration::from_secs(8), worker.check(&request))
-                .await
-                .unwrap_or(Unavailable)
+            timeout(Duration::from_secs(8), async {
+                let _permit = limit.acquire_owned().await.map_err(|_| Unavailable)?;
+                Ok(worker.check(&request).await)
+            })
+            .await
+            .unwrap_or(Err(Unavailable))
+            .unwrap_or_else(|decision| decision)
         })
         .await
         .unwrap_or(Unavailable)

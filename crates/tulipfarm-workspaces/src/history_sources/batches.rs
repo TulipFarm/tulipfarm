@@ -139,16 +139,6 @@ pub struct WriteTarget {
     pub pull: Option<u64>,
 }
 
-impl WriteTarget {
-    pub(super) fn calls(&self) -> usize {
-        1 + usize::from(
-            self.pull.is_some()
-                || self.fork.is_some()
-                || matches!(self.read, Read::Project { .. }) && !self.deleted,
-        ) + usize::from(self.content.is_some())
-    }
-}
-
 pub(super) struct Batch {
     pub targets: Vec<WriteTarget>,
     pub digest: String,
