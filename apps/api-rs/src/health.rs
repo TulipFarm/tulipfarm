@@ -106,7 +106,7 @@ async fn check(seconds: u64, probe: impl Future<Output = Result<()>>) -> Value {
 }
 
 async fn ready(State(state): State<Arc<Health>>) -> impl IntoResponse {
-    let (postgres, temporal, workers, ui, web) = tokio::join!(
+    let (postgres, temporal, workers, ui, web, storage) = tokio::join!(
         check(4, async {
             let pool = state.pool.as_ref().context("database configuration")?;
             let client = timeout(Duration::from_secs(2), pool.get()).await??;
@@ -127,19 +127,18 @@ async fn ready(State(state): State<Arc<Health>>) -> impl IntoResponse {
                 Ok(Some(web)) => Some(check(5, web.probe()).await),
                 Err(_) => Some(check(5, async { anyhow::bail!("public web configuration") }).await),
             }
-        }
-    );
-    let storage = if matches!(state.storage, Ok(false)) {
-        None
-    } else {
-        Some(
-            check(6, async {
+        },
+        async {
+            if matches!(state.storage, Ok(false)) {
+                return None;
+            }
+            let probe = async {
                 ensure!(state.storage.is_ok(), "unsupported storage");
                 state.temporal.storage().await
-            })
-            .await,
-        )
-    };
+            };
+            Some(check(6, probe).await)
+        }
+    );
     readiness(
         &state.version,
         &state.commit,
