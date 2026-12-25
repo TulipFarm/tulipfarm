@@ -77,18 +77,18 @@ async function planSpecification(tx: AgentTransaction, planId: string) {
 
 async function releaseArchived(tx: Transaction, fence: ReplyFence) {
   const plan = await activePlan(tx, fence, true);
-  if (plan?.lifecycle !== 'active') return;
+  if (plan?.lifecycle !== 'active') return false;
   const reviews = await archiveDecisions(tx, fence, plan.id);
   const archived = new Set(reviews.filter(review => review.archived).map(review => review.task));
   for (const review of reviews) if (!review.archived) archived.delete(review.task);
-  if (!archived.size) return;
+  if (!archived.size) return false;
   const actor = await turnRequester(tx, fence.conversationId, fence.turnId);
   const applied = new Set(
     (await settledPlanApprovals(tx, actor, { id: plan.id, chatId: fence.conversationId }))
       .filter(item => archived.has(item.task) && item.applied && !item.declined && !item.failed)
       .map(item => item.task),
   );
-  if (!applied.size) return;
+  if (!applied.size) return false;
   const before = applyPlanningPrerequisites(
     (await loadTasks(tx, plan.id)).map(toNode),
     (await planSpecification(tx, plan.id)) ?? undefined,
@@ -112,6 +112,7 @@ async function releaseArchived(tx: Transaction, fence: ReplyFence) {
     [plan.id, version, JSON.stringify(changes)],
   );
   await notifyPlanChange(tx, fence.workspaceId, { id: plan.id, chatId: fence.conversationId });
+  return true;
 }
 
 export const coordinatorContext: NonNullable<ConversationPlanning['context']> = async (tx, fence) => {
@@ -212,14 +213,13 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
     );
   const budgetSpent = ended === 'plan-budget';
   const mayContinue = !budgetSpent && !state.newer && !state.incomplete;
+  const released = mayContinue && state.waitingApproval && state.slices < 100 && (await releaseArchived(tx, fence));
   const archiveReviews = mayContinue && state.waitingApproval ? await archiveDecisions(tx, fence, plan.id) : [];
   const pendingArchive = archiveReviews.some(review => !review.decided);
   const reviewed = archiveReviews.length > 0 && !pendingArchive;
   if (
-    mayContinue &&
-    (state.ready || (reviewed && state.advanced)) &&
-    state.calls > state.previous &&
-    state.slices < 100
+    released ||
+    (mayContinue && (state.ready || (reviewed && state.advanced)) && state.calls > state.previous && state.slices < 100)
   ) {
     await tx.client.query(
       `UPDATE ${relation(tx, 'tf_conversation_turns')} SET status='queued',generation=generation+1,

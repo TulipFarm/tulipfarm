@@ -926,6 +926,29 @@ test('a live reply releases approved archive steps and keeps undecided or declin
     assert.equal(turn.rows[0].status, 'waiting');
   });
 
+  for (const [name, open] of [
+    ['the last approval', false],
+    ['one approval, with another card open,', true],
+  ] as const)
+    await t.test(`${name} during a running reply releases its step when the reply ends`, async () => {
+      const run = await waitingPlan(['one', 'two']);
+      const [one] = await run.propose('one');
+      const [two] = await run.propose('two');
+      await run.settleSlice();
+      await run.context();
+      await run.decide(one, true);
+      if (!open) await run.decide(two, true);
+      assert.deepEqual(await run.finish(), { kind: 'continue' });
+      assert.deepEqual(await run.states(), {
+        one: 'ready',
+        two: open ? 'waiting-approval' : 'ready',
+        verify: 'pending',
+      });
+      assert.equal((await run.read()).lifecycle, 'active');
+      const turn = await query(`SELECT status FROM ${table('tf_conversation_turns')} WHERE id=$1`, [run.turnId]);
+      assert.equal(turn.rows[0].status, 'queued');
+    });
+
   await t.test('declined and partly decided steps are not released', async () => {
     const run = await waitingPlan(['one', 'two']);
     const [one] = await run.propose('one');
