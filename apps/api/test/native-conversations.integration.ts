@@ -1,3 +1,4 @@
+import { chatDocumentText, type ChatDocument } from '@tulipfarm/conversations/rich-content';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -991,6 +992,65 @@ test('the public listener owns conversation reads and matches Fastify history', 
       chat,
       53,
     ]);
+  }
+  {
+    const text = (value: string, ...marks: object[]) => ({
+      type: 'text',
+      text: value,
+      ...(marks.length ? { marks } : {}),
+    });
+    const paragraph = (...content: object[]) => ({ type: 'paragraph', content });
+    const item = (...content: object[]) => ({ type: 'listItem', content });
+    const link = { type: 'link', attrs: { href: 'https://example.com/a?b=1' } };
+    const blocks = {
+      marks: paragraph(...['bold', 'italic', 'strike', 'code'].map(type => text(type, { type }))),
+      link: paragraph(text('Read '), text('this', { type: 'bold' }, link), { type: 'hardBreak' }, text('now')),
+      files: paragraph(
+        { type: 'fileReference', attrs: { source: 'tulipfarm', id: randomUUID() } },
+        { type: 'fileReference', attrs: { source: 'google', id: 'google_file_reference_1' } },
+      ),
+      empty: { type: 'paragraph' },
+      heading: { type: 'heading', attrs: { level: 2 }, content: [text('Title')] },
+      quote: { type: 'blockquote', content: [paragraph(text('Quoted'))] },
+      bullets: {
+        type: 'bulletList',
+        content: [item(paragraph(text('One')), { type: 'bulletList', content: [item(paragraph(text('Nested')))] })],
+      },
+      ordered: { type: 'orderedList', attrs: { start: 3 }, content: [item(paragraph(text('Three', link)))] },
+      code: { type: 'codeBlock', attrs: { language: 'rust' }, content: [text('fn main() {}')] },
+      'plain code': { type: 'codeBlock', content: [text('ls')] },
+    };
+    const parts = table('tf_conversation_parts');
+    const at = `conversation_id=$1 AND message_id=(SELECT id FROM ${table('tf_conversation_messages')} WHERE conversation_id=$1 AND sequence=50)`;
+    const saved = (await db.platform.query(`SELECT text,rich_content FROM ${parts} WHERE ${at}`, [chat])).rows[0];
+    const store = (value: string, content: object) =>
+      db.platform.query(`UPDATE ${parts} SET text=$2,rich_content=$3 WHERE ${at}`, [
+        chat,
+        value,
+        JSON.stringify(content),
+      ]);
+    const write = async (content: object[], extra = {}) => {
+      const document = { version: 1 as const, doc: { type: 'doc' as const, content }, ...extra };
+      await store(chatDocumentText(document as ChatDocument), document);
+      return document;
+    };
+    const shown = (page: any) => page.messages.find((message: any) => message.sequence === 50).parts[0];
+    for (const [name, block] of Object.entries(blocks)) {
+      const document = await write([paragraph(text('Start')), block]);
+      assert.deepEqual(shown(await compare(messages)).content, document, name);
+    }
+    const everything = await write(Object.values(blocks), { accounts: { github: 'fixture' } });
+    assert.deepEqual(shown(await compare(messages)).content, everything);
+    const native = async () => {
+      const response = await history(messages, { headers: { origin, cookie: member.cookie } });
+      assert.equal(response.status, 200);
+      return shown(await response.json());
+    };
+    const unlabelled = await write([{ type: 'codeBlock', attrs: { language: null }, content: [text('ls')] }]);
+    assert.deepEqual((await native()).content, unlabelled);
+    await store('Still readable', { version: 1, doc: { type: 'doc', content: [{ type: 'unknown' }] } });
+    assert.deepEqual(await native(), { kind: 'text', text: 'Still readable' });
+    await store(saved.text, saved.rich_content);
   }
   for (const before of ['bad', '0', '01', '2147483648', '2&before=3'])
     await compare(`${messages}?before=${before}`, 400);
