@@ -112,6 +112,64 @@ export async function ownerTeamChoices(tx: AuthorizationTransaction, actor: Huma
   if (choices[0]?.label === 'Everyone') choices[0] = { ...choices[0], recommended: true };
   return choices;
 }
+type TeamChoice = { id: string; label: string; recommended?: boolean | undefined };
+
+export async function namedTeamChoices(tx: AuthorizationTransaction, actor: HumanActor, choices: TeamChoice[]) {
+  if (!choices.some(choice => uuidSchema.safeParse(choice.id).success)) return choices;
+  const teams = z
+    .array(z.object({ id: z.uuid(), name: z.string(), member: z.boolean() }))
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT t.id, t.name, EXISTS (SELECT 1 FROM ${table(tx, 'tf_member_teams')} mt WHERE mt.team_id = t.id AND mt.membership_id = $1) AS member
+             FROM ${table(tx, 'tf_teams')} t ORDER BY length(t.name) DESC, t.id`,
+          [actor.membershipId],
+        )
+      ).rows,
+    )
+    .map(team => ({ ...team, label: teamLabel(team.name) }));
+  if (!choices.some(choice => teams.some(team => team.id === choice.id))) return choices;
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const names = (name: string, text: string) =>
+    new RegExp(`(?<![\\p{L}\\p{N}_])${escape(name)}(?![\\p{L}\\p{N}_])`, 'iu').test(text);
+  const described = (label: string) => {
+    for (const team of teams)
+      for (const name of new Set([team.label, team.name])) {
+        const rest = new RegExp(`^(?:the )?${escape(name)}(?: team)?(\\s*[(:,–—-].*)?$`, 'iu').exec(label.trim());
+        if (!rest) continue;
+        const alone = !teams.some(other => other.id !== team.id && names(other.label, rest[1] ?? ''));
+        const detail = rest[1]?.trim() ?? '';
+        const access = !detail || /^\([^()]*\b(?:access|read[- ]only|read)\b[^()]*\)$/i.test(detail);
+        return { team, alone, access, detail, exact: alone && name === team.label };
+      }
+    return;
+  };
+  const corrected = choices.map(choice => {
+    const own = teams.find(team => team.id === choice.id);
+    const meant = described(choice.label);
+    if (!own) return { choice, meant: meant?.alone && meant.access && meant.team.member ? meant : undefined };
+    const { recommended, ...rest } = choice;
+    const label = meant?.exact && meant.team.id === own.id;
+    return {
+      choice: {
+        ...rest,
+        label: label ? choice.label : own.member ? own.label : 'Team (name hidden)',
+        ...(recommended !== undefined && (!recommended || !meant || meant.team.id === own.id) && { recommended }),
+      },
+      detail: label ? meant.detail : '',
+    };
+  });
+  const offered = new Map(
+    corrected.flatMap(({ choice, detail }) => (detail === undefined ? [] : [[choice.id, detail]])),
+  );
+  return corrected.flatMap(({ choice, meant }): TeamChoice[] => {
+    if (!meant) return [choice];
+    const detail = offered.get(meant.team.id);
+    if (detail !== undefined) return detail && meant.detail && detail !== meant.detail ? [choice] : [];
+    offered.set(meant.team.id, meant.detail);
+    return [{ ...choice, id: meant.team.id, label: meant.exact ? choice.label : meant.team.label }];
+  });
+}
 export const modelPartText = `CASE p.kind WHEN 'layout-action' THEN E'\\n\\n[Layout action] The person used a control in your reply instead of typing: ' || (to_jsonb(p)->'layout_action')::text ELSE p.text END`;
 export const failureFallbacks: Readonly<Record<string, string>> = {
   'members.find': 'Point them to the Members and Teams pages instead.',
@@ -639,7 +697,12 @@ export type ConversationSecrets = {
   list(tx: AuthorizationTransaction, membershipId: string, conversationId: string): Promise<unknown>;
 };
 
-export async function readableDrafts(tx: RuntimeTransaction, fence: ReplyFence, actor: HumanActor, turnId?: string) {
+export async function readableDrafts(
+  tx: RuntimeTransaction,
+  fence: ReplyFence,
+  actor: HumanActor,
+  { turnId, closeUnreadable = true }: { turnId?: string; closeUnreadable?: boolean } = {},
+) {
   const rows = z
     .array(
       z.object({
@@ -668,7 +731,7 @@ export async function readableDrafts(tx: RuntimeTransaction, fence: ReplyFence, 
     } catch (error) {
       if (error instanceof SourceAuthorizationUnavailable) throw error;
       if (!(error instanceof AccessDenied)) throw error;
-      await closeUnavailableDraft(tx, { ...fence, turnId: draft.turn_id }, actor, draft.id);
+      if (closeUnreadable) await closeUnavailableDraft(tx, { ...fence, turnId: draft.turn_id }, actor, draft.id);
     }
   return { readable, unavailable: rows.length - readable, agentDraftIds };
 }

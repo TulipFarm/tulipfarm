@@ -11,6 +11,7 @@ import { withHuman } from './saved-policy.ts';
 import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
 import { log } from '@tulipfarm/observability';
+import { teamLabel } from '@tulipfarm/workspace-storage/team-labels';
 import {
   asksForStepCards,
   asksToActivateAgent,
@@ -436,24 +437,87 @@ const teamQuestion = /^(?:which|what)\s+team\b[^?.!]*\?(?: Choose one: .+)?$/i;
 const unsafeAgentIntent =
   /["'`“”‘’>?\n]|\b(?:not|never|no|without|unless|if|or|maybe|instead|except|inactive|disabled|deactivate|draft|later|before|example|quote|say|says|another|second|agents)\b/i;
 
+const tableAccessQuestion =
+  /\benrol|\b(?:table|read(?:[- ]only)?|row|data) access\b|\b(?:supply|provide)\b[^?]*\baccess\b|\baccess\b[^?]*\b(?:from|through|via)\b/i;
+
+const otherTeamPurpose =
+  /\b(?:not|never|lose|losing|remov\w*|revok\w*|without|stop|notif\w*|alert\w*|about|summar\w*|reports?|messag\w*|e-?mail\w*|told|approv\w*|shared?)\b|n['’]t\b/i;
+
+const hasOtherPurpose = (question: string) =>
+  otherTeamPurpose.test(
+    question
+      .replace(/\bto (?:the )?[^?.!]{1,120}? table\b/gi, '')
+      .split(/[.!]\s+(?!Choose one:)/)
+      .at(-1) ?? '',
+  );
+
+function asksForAccessTeam(question: string, offersTeams: boolean) {
+  return (
+    offersTeams && /\bteams?\b/i.test(question) && tableAccessQuestion.test(question) && !hasOtherPurpose(question)
+  );
+}
+
+const withoutAccessPurpose = (text: string) =>
+  text
+    .trim()
+    .replace(
+      /^((?:please )?(?:use|choose|select) .+? team) for (?:the |its )?(?:agent['’]s )?(?:(?:table|read) )?access[.!]?$/i,
+      '$1',
+    );
+
+function teamAnswer(text: string) {
+  const plain = withoutAccessPurpose(text);
+  const answer = /^(?:please )?(?:use|choose|select|enroll|assign)\b/i.test(plain) ? plain : `Use ${plain}`;
+  if (
+    !/^(?:please )?(?:use|choose|select|(?:enroll|assign) (?:it|the agent) (?:in|to|under)) [\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+){0,5}[.!]?$/iu.test(
+      answer,
+    ) ||
+    /\b(?:and|for|then|create|update|change|send|activate|task|workflow)\b/i.test(answer) ||
+    draftDeclinePhrase.test(answer) ||
+    unsafeAgentIntent.test(answer)
+  )
+    return;
+  return answer;
+}
+
 async function selectedTeam(tx: AgentTransaction, origin: NonNullable<Context['origin']>, actor: HumanActor) {
-  const { rows } = await tx.client.query<{ prompt: string; label: string }>(
-    `SELECT r.prompt, option->>'label' AS label
+  const { rows } = await tx.client.query<{
+    prompt: string;
+    label: string | null;
+    team: string | null;
+    typed: string | null;
+    offers_teams: boolean;
+  }>(
+    `SELECT r.prompt, picked.label, picked.team,
+       CASE WHEN a.answer->>'kind'='text' THEN a.answer->>'text' END AS typed,
+       (SELECT count(*) FROM jsonb_array_elements(r.answer_schema->'choices') AS option
+        JOIN ${relation(tx, 'tf_teams')} t ON t.id::text=option->>'id')>1 AS offers_teams
      FROM ${relation(tx, 'tf_conversation_requests')} r
      JOIN ${relation(tx, 'tf_conversation_responses')} a ON a.request_id=r.id AND a.membership_id=r.membership_id AND a.conversation_id=r.conversation_id
-     CROSS JOIN LATERAL jsonb_array_elements(r.answer_schema->'choices') AS option
+     LEFT JOIN LATERAL (
+       SELECT option->>'label' AS label,t.name AS team FROM jsonb_array_elements(r.answer_schema->'choices') AS option
+       LEFT JOIN ${relation(tx, 'tf_teams')} t ON t.id::text=option->>'id'
+       WHERE a.answer->'choiceIds'=jsonb_build_array(option->>'id')) picked ON true
      WHERE r.conversation_id=$1 AND r.turn_id=$2 AND r.membership_id=$3 AND r.internal_id IS NULL
-       AND r.status='answered' AND r.answer_schema->>'kind'='choices' AND a.answer->>'kind'='choices'
-       AND a.answer->'choiceIds'=jsonb_build_array(option->>'id')`,
+       AND r.status='answered' AND r.answer_schema->>'kind'='choices'`,
     [origin.conversationId, origin.turnId, actor.membershipId],
   );
   const selections = rows.filter(
-    row => /\bteams?\b/i.test(row.prompt) && /\b(?:table access|read access|enrolled through)\b/i.test(row.prompt),
+    row =>
+      asksForAccessTeam(row.prompt, row.offers_teams) ||
+      (row.label !== null &&
+        /\bteams?\b/i.test(row.prompt) &&
+        /\b(?:table access|read access|enrolled through)\b/i.test(row.prompt) &&
+        !hasOtherPurpose(row.prompt)),
   );
-  return selections.length === 1
-    ? selections[0]?.label
+  const [selection] = selections;
+  if (!selection || selections.length !== 1) return;
+  if (selection.typed !== null) return teamAnswer(selection.typed);
+  if (selection.team !== null) return `Use ${teamLabel(selection.team)}`;
+  return selection.label
+    ? `Use ${selection.label
         .replace(/ \((?:read[- ]only(?: on [^()]+)?|full access)\)$/i, '')
-        .replace(/^_admin$/i, 'Admin')
+        .replace(/^_admin$/i, 'Admin')}`
     : undefined;
 }
 
@@ -479,7 +543,7 @@ async function agentIntent(
 ) {
   const { conversationId } = origin;
   const none = { activate: false, choice: '' };
-  const current = turn.text.trim().replace(/^(use .+? team) for the (?:agent['’]s )?table access[.!]?$/i, '$1');
+  const current = withoutAccessPurpose(turn.text);
   if (/^(?:please\s+)?(?:(?:create|save)\s+and\s+)?activate\s+(?:it|this agent|the agent)[.!]?$/i.test(current))
     return { activate: chatDraftConfirmation(current, 'activate'), choice: '' };
   if (updating)
@@ -495,7 +559,13 @@ async function agentIntent(
   const schedule = scheduleAnswer.test(current);
   if (schedule || !creating) {
     const name = (s: string) => relation(tx, s);
-    const { rows } = await tx.client.query<{ sequence: number; response: number; text: string; question: string }>(
+    const { rows } = await tx.client.query<{
+      sequence: number;
+      response: number;
+      text: string;
+      question: string;
+      offers_teams: boolean;
+    }>(
       `SELECT m.sequence,r.sequence AS response,
         (SELECT string_agg(p.text,' ' ORDER BY p.ordinal) FROM ${name('tf_conversation_parts')} p
          WHERE p.message_id=m.id AND p.kind='text') AS text,
@@ -504,7 +574,12 @@ async function agentIntent(
             AND q.internal_id IS NULL AND q.status='cancelled' AND q.answer_schema->>'kind'='choices'
           HAVING count(*)=1),
           (SELECT string_agg(p.text,' ' ORDER BY p.ordinal) FROM ${name('tf_conversation_parts')} p
-           WHERE p.message_id=r.id AND p.kind IN ('text','layout'))) AS question
+           WHERE p.message_id=r.id AND p.kind IN ('text','layout'))) AS question,
+        (SELECT count(*) FROM ${name('tf_conversation_requests')} q
+          CROSS JOIN LATERAL jsonb_array_elements(q.answer_schema->'choices') AS option
+          JOIN ${name('tf_teams')} team ON team.id::text=option->>'id'
+          WHERE q.turn_id=t.id AND q.conversation_id=t.conversation_id AND q.membership_id=$2
+            AND q.internal_id IS NULL AND q.status='cancelled' AND q.answer_schema->>'kind'='choices')>1 AS offers_teams
        FROM ${name('tf_conversation_turns')} t
        JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=t.conversation_id
        JOIN ${name('tf_conversation_messages')} r ON r.id=t.response_message_id AND r.conversation_id=t.conversation_id
@@ -520,30 +595,28 @@ async function agentIntent(
       [conversationId, actor.membershipId, turn.sequence],
     );
     const [previous, first] = rows;
+    const askedForTeam = (row: (typeof rows)[number]) => {
+      const question = row.question?.trim() ?? '';
+      return (
+        (teamQuestion.test(question) && !hasOtherPurpose(question)) || asksForAccessTeam(question, row.offers_teams)
+      );
+    };
     if (!previous?.text || previous.response !== turn.sequence - 1) return none;
     if (schedule && !scheduleQuestion.test(previous.question?.trim() ?? '')) return none;
     request = previous.text.trim();
     if (!schedule || !creationRequest(request, 'agent')) {
       const repeated =
         !schedule &&
-        teamQuestion.test(previous.question?.trim() ?? '') &&
+        askedForTeam(previous) &&
         /^(?:use|choose|select)\b/i.test(previous.text.trim()) &&
         !unsafeAgentIntent.test(previous.text);
       const root = schedule || repeated ? first : previous;
       if (root === first && first?.response !== previous.sequence - 1) return none;
-      if (!root?.text || !teamQuestion.test(root.question?.trim() ?? '')) return none;
-      answer = schedule ? request : current;
+      if (!root?.text || !askedForTeam(root)) return none;
+      const answered = teamAnswer(schedule ? request : current);
+      if (!answered) return none;
+      answer = answered;
       request = root.text.trim();
-      if (!/^(?:please )?(?:use|choose|select|enroll|assign)\b/i.test(answer)) answer = `Use ${answer}`;
-      if (
-        !/^(?:please )?(?:use|choose|select|(?:enroll|assign) (?:it|the agent) (?:in|to|under)) [\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+){0,5}[.!]?$/iu.test(
-          answer,
-        ) ||
-        /\b(?:and|for|then|create|update|change|send|activate|task|workflow)\b/i.test(answer) ||
-        draftDeclinePhrase.test(answer) ||
-        unsafeAgentIntent.test(answer)
-      )
-        return none;
     }
   }
   const creation = request.replace(
@@ -551,8 +624,7 @@ async function agentIntent(
     'read only',
   );
   if (!creationRequest(creation, 'agent')) return none;
-  const selected = !answer ? await selectedTeam(tx, origin, actor) : undefined;
-  if (selected) answer = `Use ${selected}`;
+  if (!answer) answer = (await selectedTeam(tx, origin, actor)) ?? '';
   if (previewOnlyPhrase.test(creation) || agentSaveReview(request))
     return { activate: false, choice: answer ? `${request}\n${answer}` : request, review: true };
   const instruction = request

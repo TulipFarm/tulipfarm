@@ -1,6 +1,6 @@
 /* oxlint-disable tulipfarm/product-copy -- Patterns that match what people type, not application copy. */
 const quoted =
-  /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`|(?<![\p{L}\p{N}_'’])['‘](?=\S)(?:[^'’‘\n]|(?<=\p{L})['’](?=\p{L}))*['’](?![\p{L}\p{N}_])/gu;
+  /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`|(?<![\p{L}\p{N}_'’])['‘](?=\S)(?!\d)(?:[^'’‘\n]|(?<=\p{L})['’](?=\p{L}))*['’](?![\p{L}\p{N}_])/gu;
 const clause = String.raw`(?:(?!\bbut\b)[^.!?\n,;])*`;
 const afterColon = new RegExp(
   String.raw`(?<!\b(?:note|important|reminder|ps|fyi|rules?|please|also|clear|want|need|remember|first|wait|careful|one\s+thing))\s*:(?=\s)${clause}`,
@@ -197,16 +197,14 @@ const waitsForPerson = (text: string) => {
   );
 };
 
-const reviewCard = /\breview\s+cards?\b/i;
-const approvalCard =
-  /\b(?:give|giving|show|shown|showing|send|sending|get|getting|see|seen|make|want|need|like|love|require|prepare|provide|use|using|put|with|without|in|for)\s+(?:[\w'’-]+\s+){0,6}?approval\s+cards?\b(?=\s*(?:[.,;:!?)]|$)|\s+(?:for|first|before|to|so|and|please|on|per|when|instead|each)\b)/i;
-const bareApprovalCard =
-  /^\s*(?:please,?\s+)?(?:an?\s+)?(?:separate\s+|individual\s+)?approval\s+cards?\s*(?:please|first)?\s*$/i;
+const requestedCard = /\b(?:review|approval)\s+cards?\b/i;
+const cardAsTopic =
+  /\b(?:how|what|why|about|explain\w*|describ\w*|I(?:['’]ve|\s+have)?\s+(?:already\s+|just\s+)?(?:approved|accepted|clicked|pressed))\b[^.!?\n]*\b(?:review|approval)\s+cards?\b/i;
 const cardForMe =
   /\b(?:(?:give|show|send|get|make)\s+(?:me|us)|I(?:['’]d|\s+would)?\s+(?:want|need|like))\s+(?:(?:an?|one|separate|individual|its\s+own)\s+){0,2}cards?\s+(?:for|per|on)\s+(?:each|every)\b/i;
 const separateCard =
   /\b(?:(?:separate|individual|own)\s+(?:[\w-]+\s+)?(?:approval|review)\s+cards?|(?:approval|review)\s+cards?\s+(?:for|per|on)\s+(?:each|every)|(?:approve|review|confirm)\s+(?:each|every|individual)\s+(?:archive|action|change|step|operation|write))\b/i;
-const refusal = /\b(?:no|not|never|without|instead\s+of|skip(?:ping)?)\b|n['’]t\b/i;
+const refusal = /\b(?:no|not|never|without|instead\s+of|skip(?:ping)?|forget(?:ting)?|omit(?:ting)?)\b|n['’]t\b/i;
 const refusals = new RegExp(refusal.source, 'gi');
 const onlyAfter = /\b(?:until|till|unless|before)\b/i;
 const firstCard = /\bcards?\b/i;
@@ -220,7 +218,7 @@ const describesBuild = (part: string) =>
 const buildDetail =
   /,(?=\s*(?:with|including|that|which|where)\s+(?:[\w'’-]+\s+){0,3}(?:approval|review)\s+cards?\s+for\s+(?!(?:me|us|my|our|it|this|that|them|these|those|both|all|each|every|the\s+(?:agent|workflow|skill|automation|change|archive|step|action|save|setup|creation|activation)s?)\b))/gi;
 
-const cardNotNeeded = /^\s+(?:(?:is|are)\s+not|(?:is|are)n['’]t)\s+(?:needed|necessary|required)\b/i;
+const cardNotNeeded = /^\s+(?:(?:(?:is|are)\s+)?not|(?:is|are)n['’]t)\s+(?:needed|necessary|required)\b/i;
 const refused = (part: string) => {
   const card = firstCard.exec(part);
   const lead = part.slice(0, card?.index);
@@ -235,10 +233,15 @@ const asksInClause = (text: string, ...patterns: RegExp[]) =>
   text
     .replace(buildDetail, ' ')
     .split(clauseBreak)
-    .some(part => patterns.some(pattern => pattern.test(part)) && !describesBuild(part) && !refused(part));
+    .some(
+      part =>
+        patterns.some(pattern => pattern.test(part)) &&
+        !cardAsTopic.test(part) &&
+        !describesBuild(part) &&
+        !refused(part),
+    );
 
-const asksForCard = (text: string) =>
-  asksInClause(withoutBuiltBehavior(instructions(text)), approvalCard, bareApprovalCard, cardForMe);
+const asksForCard = (text: string) => asksInClause(withoutBuiltBehavior(instructions(text)), requestedCard, cardForMe);
 
 const asksAboutEachStep = (sentence: string) =>
   asksInClause(sentence, separateCard, cardForMe) ||
@@ -254,7 +257,7 @@ const asksToSeeFirst = (text: string) => {
   return (
     preview.test(own) ||
     refusesForNow(own, notChanging, /\byet\b/i) ||
-    asksInClause(own, reviewCard) ||
+    asksInClause(own, requestedCard) ||
     asksPersonToCheck(own) ||
     asksToDraftRows(own)
   );

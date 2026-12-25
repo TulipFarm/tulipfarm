@@ -335,6 +335,8 @@ test('unreadable reviews never strand a private chat or remain approval gates', 
         assert.equal(await input.waitingCards(), 0);
         const result = await invoke(input, row);
         assert.equal(result.result.error, undefined);
+        assert.equal(result.result.status, undefined, 'the row is written, not put on another card');
+        assert.ok(result.result.id);
         return { text: 'Added one row.', sources: [] };
       });
       assert.equal(await executor.process(await send(id, 'Add nine rows to review-contacts.')), 'completed');

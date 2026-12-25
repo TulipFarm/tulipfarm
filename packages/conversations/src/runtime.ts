@@ -141,6 +141,7 @@ import { createTurnToolExecutor } from './runtime-tool-execution.ts';
 export {
   conversationToolNameAllowed,
   modelFailureEndsTurn,
+  namedTeamChoices,
   ownerTeamChoices,
   renewConversationReplyLease,
   replyWorkSchema,
@@ -906,7 +907,7 @@ export function createConversationExecutor(
           !turn.lease_live
         )
           return 'stale';
-        const reviews = await readableDrafts(tx, fence, chat.requester, fence.turnId);
+        const reviews = await readableDrafts(tx, fence, chat.requester, { turnId: fence.turnId });
         if (reviews.unavailable) {
           text =
             'The review card could not be opened, so I closed it. No pending change was approved. Send a new message to make a fresh request.';

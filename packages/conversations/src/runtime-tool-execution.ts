@@ -56,6 +56,7 @@ import {
   head,
   inactiveReplyDenial,
   mcpWaitSchema,
+  namedTeamChoices,
   ownerTeamChoices,
   requireProjectAudience,
   protectedOutputSchema,
@@ -478,8 +479,9 @@ export function createTurnToolExecutor(deps: {
         if (!interactiveChat || external) throw new AccessDenied();
         const choice = presentChoiceSchema.parse(call);
         await guarded(async (tx, context) => {
-          const choices = choice.from ? await ownerTeamChoices(tx, context.actor) : choice.choices;
-          if (!choices || choices.length < 2) throw new AccessDenied();
+          const offered = choice.from ? await ownerTeamChoices(tx, context.actor) : choice.choices;
+          if (!offered || offered.length < 2) throw new AccessDenied();
+          const choices = choice.from ? offered : await namedTeamChoices(tx, context.actor, offered);
           if (source.project)
             await requireProjectAudience(tx, source.project.projectId, fence.conversationId, [
               ...context.origin.sources,

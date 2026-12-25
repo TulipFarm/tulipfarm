@@ -666,7 +666,7 @@ export async function loadTurnContext(
           openGoogleProposals,
           pendingAuthoring:
             !chat.slack && !chat.context && !chat.standalone && !agent && messages.length > 1
-              ? await readableDrafts(tx, fence, chat.requester)
+              ? await readableDrafts(tx, fence, chat.requester, { closeUnreadable: false })
               : null,
           tableProposals,
           operation,

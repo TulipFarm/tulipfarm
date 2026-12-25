@@ -19,6 +19,7 @@ import { createAgentAuthoring } from '../src/authoring.ts';
 import { createSavedAgentService } from '../src/saved-service.ts';
 import { AgentError } from '../src/saved-contracts.ts';
 import { createConversations } from '../../conversations/src/index.ts';
+import { createConversationRequests } from '../../conversations/src/requests.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
 import { createChatTools } from '../src/tools.ts';
@@ -1667,6 +1668,150 @@ test('agent intent stays with the human creation request across schedule clarifi
     (await check([['Create and activate an agent using Operations. You have my approval.']])).activate,
     true,
     'Ask mode activates when told to',
+  );
+});
+
+test('a clear team answer counts however the model worded its team question', async t => {
+  const f = await environment(t);
+  const data = await tableSetup(f);
+  const other = randomUUID();
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Support')`, [other]);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id,role) VALUES($1,$2,'manager')`,
+    [f.member, other],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$2,'table.row.read')`,
+    [other, data.customers.tableId],
+  );
+  const chats = createConversations(f.runtime);
+  const requests = createConversationRequests(f.runtime);
+  const teams = [
+    { id: data.teamId, label: 'Operations (read only)', recommended: true },
+    { id: other, label: 'Support (full access)' },
+  ];
+  const asked = "Two teams can supply read access to the Customers table. Which should the agent's access come from?";
+  const create = 'Create an agent named Reader that can only read Customers.';
+  const allowed = async (
+    reply,
+    { prompt = asked, choices = teams, enrollment = data.teamId, request = create } = {},
+  ) => {
+    const conversationId = randomUUID();
+    await chats.create(f.w.id, f.user, { chatId: conversationId, commandId: randomUUID() });
+    const send = text =>
+      chats.send(f.w.id, f.user, conversationId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text }],
+      });
+    let decision;
+    const draft = executeTool =>
+      executeTool('agents.draft', false, ctx =>
+        policyWrite(
+          ctx.runtime,
+          { link: async () => '/test' },
+          ctx,
+          'create-agent',
+          {},
+          async (_, tx, revision, __, choice) => {
+            decision = !(await ambiguousTableEnrollment(tx, ctx.actor, data.scope, [enrollment], choice));
+            return { revision };
+          },
+        ),
+      );
+    const call = { tool: 'present.choice', prompt, choices };
+    const executor = createConversationExecutor(f.runtime, async ({ executeTool, priorToolResults }) => {
+      if (!priorToolResults?.length)
+        await executeTool('present.choice', false, async () => assert.fail('the server asks the question'), [], call);
+      if (typeof reply !== 'string') await draft(executeTool);
+      return { text: 'Done.', sources: [] };
+    });
+    const { turnId } = await send(request);
+    const work = { workspaceId: f.w.id, conversationId, turnId, generation: 0 };
+    await executor.process(work);
+    const { id } = (
+      await f.db.platform.query(`SELECT id FROM ${f.table('tf_conversation_requests')} WHERE turn_id=$1`, [turnId])
+    ).rows[0];
+    const input = { commandId: randomUUID(), expectedRevision: 1 };
+    if (typeof reply === 'string') await requests.cancel(f.w.id, f.user, conversationId, id, input);
+    else await requests.answer(f.w.id, f.user, conversationId, id, randomUUID(), { ...input, answer: reply });
+    const { generation } = (
+      await f.db.platform.query(`SELECT generation FROM ${f.table('tf_conversation_turns')} WHERE id=$1`, [turnId])
+    ).rows[0];
+    await executor.process({ ...work, generation });
+    if (typeof reply === 'string') {
+      const next = await send(reply);
+      await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+        await draft(executeTool);
+        return { text: 'Done.', sources: [] };
+      }).process({ workspaceId: f.w.id, conversationId, turnId: next.turnId, generation: 0 });
+    }
+    assert.notEqual(decision, undefined, 'the draft was checked');
+    return decision;
+  };
+  const sentence = 'Use the Operations team for the table access.';
+  const typed = text => ({ kind: 'text', text });
+  const picked = id => ({ kind: 'choices', choiceIds: [id] });
+  const enrolled =
+    'Two teams can supply read access to the Customers table. Which should the agent be enrolled through?';
+
+  assert.equal(await allowed(sentence), true);
+  assert.equal(await allowed(sentence, { prompt: enrolled }), true);
+  assert.equal(await allowed('Operations'), true);
+  assert.equal(await allowed(typed(sentence)), true, 'an answer typed into the question card counts');
+  assert.equal(await allowed(typed('Operations')), true);
+  assert.equal(await allowed(picked(data.teamId)), true);
+  assert.equal(await allowed(picked(other), { enrollment: other }), true);
+  assert.equal(
+    await allowed(picked(data.teamId), {
+      choices: [
+        { id: data.teamId, label: 'Support (full access)' },
+        { id: other, label: 'Operations' },
+      ],
+    }),
+    true,
+    'the picked id decides the team, not the label the model wrote',
+  );
+
+  assert.equal(await allowed(sentence, { enrollment: other }), false);
+  assert.equal(await allowed(typed(sentence), { enrollment: other }), false);
+  assert.equal(await allowed(picked(data.teamId), { enrollment: other }), false);
+  for (const text of [
+    "Don't use the Operations team for the table access.",
+    'Use the Operations or Support team for the table access.',
+    'Should it use the Operations team?',
+    'Use “Operations” as the title.',
+    'Use the Operations team for another agent.',
+  ]) {
+    assert.equal(await allowed(text), false, text);
+    assert.equal(await allowed(typed(text)), false, `card: ${text}`);
+  }
+  const notify = 'Which of these teams should get the daily summary?';
+  assert.equal(
+    await allowed('Operations', { prompt: notify }),
+    false,
+    'a team named for another purpose is not consent',
+  );
+  assert.equal(await allowed(typed('Operations'), { prompt: notify }), false);
+  assert.equal(await allowed(picked(data.teamId), { prompt: notify }), false);
+  for (const question of [
+    'Which team should get the daily summary?',
+    'Which team should be notified about table access requests?',
+    'Which team should not get table access?',
+    'Which of these teams should lose read access to the Customers table?',
+  ]) {
+    assert.equal(await allowed('Operations', { prompt: question }), false, question);
+    assert.equal(await allowed(typed('Operations'), { prompt: question }), false, `card: ${question}`);
+    assert.equal(await allowed(picked(data.teamId), { prompt: question }), false, `picked: ${question}`);
+  }
+  const roles = [
+    { id: 'lead', label: 'Operations' },
+    { id: 'member', label: 'Something else' },
+  ];
+  assert.equal(
+    await allowed('Operations', { prompt: 'Who on the team should have access?', choices: roles }),
+    false,
+    'the question must offer real teams',
   );
 });
 
