@@ -1,16 +1,21 @@
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
 use std::error::Error;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio_postgres::{Client, Config, NoTls, config::Host};
+use tokio_postgres::{Client, Config, NoTls, Transaction, config::Host};
 use tulipfarm_access::{
     AccessError, AgentPermission, HumanActor, require_agent_grant, require_table_creation,
     require_table_permission, require_table_sources,
 };
+use tulipfarm_db::{DbError, StorageUnavailableCode, WorkspaceRuntime, build_pool};
+use tulipfarm_keyring::{EncryptionKey, Keyring, encrypt_versioned, workspace_credential_aad};
 use tulipfarm_tables::definition::{TableDefinition, TableValues};
 use tulipfarm_tables::proposal_data::{destination_audience, effective_proposal_sources};
 use tulipfarm_tables::store::{
@@ -721,6 +726,16 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             names.uuid,
             &admin_actor,
             team_id,
+        )
+        .await?;
+        workspace_runtime_edges(
+            &platform,
+            &platform_url,
+            &format!(
+                "postgresql://{}:{}@{endpoint}",
+                names.runtime, passwords.runtime
+            ),
+            names.uuid,
         )
         .await?;
         database_diagnostics(&mut platform, schema).await?;
@@ -3157,6 +3172,163 @@ async fn publish(
     )
     .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+async fn runtime_settings(tx: &Transaction<'_>) -> Result<Vec<String>, DbError> {
+    let row = tx
+        .query_one(
+            "SELECT ARRAY[current_setting('search_path'), current_setting('statement_timeout'),
+                    current_setting('lock_timeout'),
+                    current_setting('idle_in_transaction_session_timeout'),
+                    coalesce(current_setting('test.leak', true), '')]",
+            &[],
+        )
+        .await?;
+    Ok(row.try_get(0)?)
+}
+
+async fn assert_clean_transaction(
+    runtime: &WorkspaceRuntime,
+    workspace: Uuid,
+) -> Result<i32, DbError> {
+    let (backend, inside, outside) = runtime
+        .transaction(workspace, |w| {
+            Box::pin(async move {
+                let backend: i32 =
+                    w.tx.query_one("SELECT pg_backend_pid()", &[])
+                        .await?
+                        .try_get(0)?;
+                let inside = runtime_settings(w.tx).await?;
+                w.tx.batch_execute("ROLLBACK").await?;
+                Ok((backend, inside, runtime_settings(w.tx).await?))
+            })
+        })
+        .await?;
+    assert_eq!(inside, ["pg_catalog", "30s", "5s", "30s", ""]);
+    assert_eq!(outside[2..], ["0", "0", ""]);
+    Ok(backend)
+}
+
+async fn workspace_runtime_edges(
+    platform: &Client,
+    platform_url: &str,
+    runtime_url: &str,
+    workspace: Uuid,
+) -> TestResult {
+    let key = EncryptionKey {
+        key_id: "test".into(),
+        key: [7; 32],
+    };
+    let aad = workspace_credential_aad(&workspace.to_string(), "runtime", 1, "test")?;
+    let credential = serde_json::to_value(encrypt_versioned(runtime_url, &key, &aad)?)?;
+    platform
+        .execute(
+            "UPDATE app.workspace_storage SET stage='ready', runtime_credential=$2,
+                    migration_credential='{}', confirmation_credential='{}'
+             WHERE workspace_id=$1",
+            &[&workspace, &credential],
+        )
+        .await?;
+    let runtime = WorkspaceRuntime::new(
+        build_pool(platform_url, 1, Some("pg_catalog"))?,
+        Keyring {
+            current: key,
+            previous: HashMap::new(),
+        },
+        1,
+        1,
+        1,
+    );
+    let backend = assert_clean_transaction(&runtime, workspace).await?;
+    assert_eq!(
+        assert_clean_transaction(&runtime, workspace).await?,
+        backend
+    );
+
+    let failed: Result<(), DbError> = runtime
+        .transaction(workspace, |w| {
+            Box::pin(async move {
+                w.tx.batch_execute("SET LOCAL lock_timeout='1s'; SET LOCAL test.leak='leaked'")
+                    .await?;
+                Err(DbError::Config("stop".into()))
+            })
+        })
+        .await;
+    assert!(matches!(failed, Err(DbError::Config(message)) if message == "stop"));
+    assert_eq!(
+        assert_clean_transaction(&runtime, workspace).await?,
+        backend
+    );
+
+    platform.batch_execute("BEGIN").await?;
+    platform
+        .execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 740))",
+            &[&workspace],
+        )
+        .await?;
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(300),
+        assert_clean_transaction(&runtime, workspace),
+    )
+    .await;
+    platform.batch_execute("ROLLBACK").await?;
+    assert!(cancelled.is_err(), "setup must wait for the access lock");
+    assert_eq!(
+        assert_clean_transaction(&runtime, workspace).await?,
+        backend
+    );
+
+    platform
+        .batch_execute("ALTER FUNCTION app.workspace_access(uuid, boolean) RENAME TO hidden_access")
+        .await?;
+    let missing = assert_clean_transaction(&runtime, workspace).await;
+    assert!(
+        matches!(missing, Err(DbError::Postgres(error)) if error.code().is_some_and(|c| c.code() == "42883"))
+    );
+    assert_eq!(
+        assert_clean_transaction(&runtime, workspace).await?,
+        backend
+    );
+    platform
+        .batch_execute("ALTER FUNCTION app.hidden_access(uuid, boolean) RENAME TO workspace_access")
+        .await?;
+    assert_clean_transaction(&runtime, workspace).await?;
+
+    platform.batch_execute("BEGIN").await?;
+    platform
+        .execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 740))",
+            &[&workspace],
+        )
+        .await?;
+    let ran = Arc::new(AtomicBool::new(false));
+    let action = ran.clone();
+    let pending = runtime.transaction(workspace, move |_| {
+        Box::pin(async move {
+            action.store(true, Ordering::Relaxed);
+            Ok(())
+        })
+    });
+    let disable = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        platform
+            .execute(
+                "UPDATE app.workspace_storage SET stage='unavailable', disabled_at=now(),
+                        disabled_operation_id=gen_random_uuid() WHERE workspace_id=$1",
+                &[&workspace],
+            )
+            .await?;
+        platform.batch_execute("COMMIT").await
+    };
+    let (denied, disabled) = tokio::join!(pending, disable);
+    disabled?;
+    assert!(matches!(
+        denied,
+        Err(DbError::Unavailable(StorageUnavailableCode::Disabled))
+    ));
+    assert!(!ran.load(Ordering::Relaxed));
     Ok(())
 }
 

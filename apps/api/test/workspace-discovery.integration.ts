@@ -146,6 +146,80 @@ for (const count of [8, 200])
         [revoked.id, credential(revoked, 3)],
       );
       assert.deepEqual(await list(), visible);
+      if (count === 8) {
+        const [blocked, ...others] = db.workspaces;
+        const rotated = db.workspaces.find(row => row.id === visible.at(-1).id);
+        const extra = [];
+        for (const item of others.filter(row => !visible.some(({ id }) => id === row.id) && row.id !== revoked.id)) {
+          await db.platform.query(
+            `INSERT INTO ${qualified(item.names.schema, 'tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`,
+            [randomUUID(), user],
+          );
+          extra.push(item.id);
+        }
+        const before = await list();
+        assert.equal(before.length, visible.length + extra.length);
+        const blockedRole = escapeLiteral(blocked.names.runtime);
+        const waiting = async () => {
+          for (let attempt = 0; attempt < 200; attempt++) {
+            const { rows } = await db.databaseAdmin.query(
+              `SELECT 1 FROM pg_stat_activity WHERE usename=${blockedRole} AND wait_event_type='Lock'`,
+            );
+            if (rows.length) return;
+            await new Promise(resolve => setTimeout(resolve, 5));
+          }
+          assert.fail('list never waited for the access lock');
+        };
+        const holdAccess = async action => {
+          await db.platform.query('BEGIN');
+          try {
+            await db.platform.query('SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 740))', [
+              blocked.id,
+            ]);
+            await action();
+          } finally {
+            await db.platform.query('ROLLBACK');
+          }
+        };
+        let pending;
+        await holdAccess(async () => {
+          pending = list();
+          await waiting();
+          rotated.passwords.runtime = randomBytes(32).toString('hex');
+          await db.databaseAdmin.query(
+            `ALTER ROLE ${escapeIdentifier(rotated.names.runtime)} PASSWORD ${escapeLiteral(rotated.passwords.runtime)}`,
+          );
+          await db.databaseAdmin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=$1', [
+            rotated.names.runtime,
+          ]);
+          await db.databaseAdmin.query(
+            'UPDATE app.workspace_storage SET generation=generation+1,runtime_credential=$2 WHERE workspace_id=$1',
+            [rotated.id, credential(rotated, 2)],
+          );
+        });
+        assert.deepEqual(await pending, before);
+        await holdAccess(async () => {
+          const controller = new AbortController();
+          const cancelled = fetch(`${front.address}/v1/workspaces`, {
+            headers: { 'x-test-user': user },
+            signal: controller.signal,
+          });
+          await waiting();
+          controller.abort();
+          await assert.rejects(cancelled, { name: 'AbortError' });
+        });
+        assert.deepEqual(await list(), before);
+        const { rows: open } = await db.databaseAdmin.query(
+          `SELECT 1 FROM pg_stat_activity WHERE usename=${blockedRole} AND xact_start IS NOT NULL`,
+        );
+        assert.equal(open.length, 0);
+        for (const id of extra)
+          await db.platform.query(
+            `UPDATE ${qualified(db.workspaces.find(row => row.id === id).names.schema, 'tf_memberships')} SET removed_at=now() WHERE user_id=$1`,
+            [user],
+          );
+        assert.deepEqual(await list(), visible);
+      }
       const disabled = visible[0].id;
       await db.platform.query(
         "UPDATE app.workspace_storage SET stage='unavailable', disabled_at=now(), disabled_operation_id=$2 WHERE workspace_id=$1",

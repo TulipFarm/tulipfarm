@@ -4,6 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub use deadpool_postgres::Pool;
@@ -374,6 +375,41 @@ impl Drop for PoolLease {
     }
 }
 
+const STORED_CREDENTIAL_AGE: Duration = Duration::from_secs(1);
+
+pub struct StoredCredential {
+    generation: i64,
+    value: serde_json::Value,
+    stage: String,
+    read_at: Instant,
+}
+
+impl StoredCredential {
+    pub fn from_row(row: &tokio_postgres::Row, read_at: Instant) -> Result<Self, DbError> {
+        Ok(Self {
+            generation: i64::from(row.try_get::<_, i32>("generation")?),
+            value: row.try_get("runtime_credential")?,
+            stage: row.try_get("stage")?,
+            read_at,
+        })
+    }
+}
+
+fn replaced_credential(error: &DbError) -> bool {
+    let refused = |error: &tokio_postgres::Error| {
+        matches!(
+            error.code(),
+            Some(&SqlState::INVALID_PASSWORD | &SqlState::INVALID_AUTHORIZATION_SPECIFICATION)
+        )
+    };
+    match error {
+        DbError::Unavailable(StorageUnavailableCode::StaleCredential) => true,
+        DbError::Postgres(error) => refused(error),
+        DbError::Pool(deadpool_postgres::PoolError::Backend(error)) => refused(error),
+        _ => false,
+    }
+}
+
 #[derive(Clone)]
 pub struct WorkspaceRuntime {
     platform_pool: Pool,
@@ -383,6 +419,7 @@ pub struct WorkspaceRuntime {
     max_pools: usize,
     connections_per_pool: usize,
     wait_timeout: Duration,
+    fenced: Arc<AtomicBool>,
 }
 
 impl WorkspaceRuntime {
@@ -401,26 +438,64 @@ impl WorkspaceRuntime {
             max_pools: max_pools.max(1),
             connections_per_pool: connections_per_pool.max(1),
             wait_timeout: Duration::from_secs(5),
+            fenced: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    async fn resolve_pool(&self, workspace_id: Uuid) -> Result<PoolLease, DbError> {
+    async fn stored_credential(&self, workspace_id: Uuid) -> Result<StoredCredential, DbError> {
         let client = self.platform_pool.get().await?;
+        let read_at = Instant::now();
         let row = client
             .query_typed_opt(
                 "SELECT generation, runtime_credential, stage FROM app.workspace_storage WHERE workspace_id = $1",
                 &[(&workspace_id, tokio_postgres::types::Type::UUID)],
             )
             .await?;
-        let Some(row) = row else {
-            return Err(DbError::Unavailable(StorageUnavailableCode::Disabled));
-        };
-        let stage: String = row.try_get("stage")?;
+        row.as_ref()
+            .map(|row| StoredCredential::from_row(row, read_at))
+            .transpose()?
+            .ok_or(DbError::Unavailable(StorageUnavailableCode::Disabled))
+    }
+
+    async fn connect(
+        &self,
+        workspace_id: Uuid,
+        stored: Option<StoredCredential>,
+    ) -> Result<(PoolLease, deadpool_postgres::Object), DbError> {
+        if let Some(stored) = stored.filter(|s| s.read_at.elapsed() < STORED_CREDENTIAL_AGE) {
+            match self.open(workspace_id, stored).await {
+                Err(error) if replaced_credential(&error) => {}
+                result => return result,
+            }
+        }
+        let stored = self.stored_credential(workspace_id).await?;
+        self.open(workspace_id, stored).await
+    }
+
+    async fn open(
+        &self,
+        workspace_id: Uuid,
+        stored: StoredCredential,
+    ) -> Result<(PoolLease, deadpool_postgres::Object), DbError> {
+        let lease = self.resolve_pool(workspace_id, stored).await?;
+        let client = lease.pool.get().await?;
+        Ok((lease, client))
+    }
+
+    async fn resolve_pool(
+        &self,
+        workspace_id: Uuid,
+        stored: StoredCredential,
+    ) -> Result<PoolLease, DbError> {
+        let StoredCredential {
+            generation,
+            value: credential_value,
+            stage,
+            ..
+        } = stored;
         if stage != "ready" {
             return Err(DbError::Unavailable(StorageUnavailableCode::Disabled));
         }
-        let generation: i64 = i64::from(row.try_get::<_, i32>("generation")?);
-        let credential_value: serde_json::Value = row.try_get("runtime_credential")?;
         let envelope_json = serde_json::to_string(&credential_value)
             .map_err(|e| DbError::Config(format!("invalid credential json: {e}")))?;
 
@@ -568,16 +643,32 @@ impl WorkspaceRuntime {
         )
             -> std::pin::Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'tx>>,
     {
+        self.transaction_with_credential(workspace_id, None, f)
+            .await
+    }
+
+    pub async fn transaction_with_credential<F, T, E>(
+        &self,
+        workspace_id: Uuid,
+        stored: Option<StoredCredential>,
+        f: F,
+    ) -> Result<T, E>
+    where
+        E: From<DbError>,
+        F: for<'tx> FnOnce(
+            WorkspaceTx<'tx>,
+        )
+            -> std::pin::Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'tx>>,
+    {
         let _permit = tokio::time::timeout(self.wait_timeout, self.permits.acquire())
             .await
             .map_err(|_| DbError::Unavailable(StorageUnavailableCode::WaitTimeout))?
             .map_err(|_| DbError::Unavailable(StorageUnavailableCode::Closed))?;
 
-        let lease = self.resolve_pool(workspace_id).await?;
-        let mut client = lease.pool.get().await.map_err(DbError::from)?;
+        let (_lease, mut client) = self.connect(workspace_id, stored).await?;
         let tx = client.transaction().await.map_err(DbError::from)?;
         let schema = workspace_schema(workspace_id);
-        let version = Self::prepare_workspace(&tx, workspace_id, &schema).await?;
+        let version = self.prepare_workspace(&tx, workspace_id, &schema).await?;
         let result = f(WorkspaceTx {
             tx: &tx,
             schema: &schema,
@@ -589,55 +680,55 @@ impl WorkspaceRuntime {
     }
 
     async fn prepare_workspace(
+        &self,
         tx: &deadpool_postgres::Transaction<'_>,
         workspace_id: Uuid,
         schema: &str,
     ) -> Result<i32, DbError> {
         let expected_role = workspace_runtime_role(workspace_id);
-        let fence_row = tx
-            .query_typed_one(
-                "SELECT pg_catalog.set_config('search_path', 'pg_catalog', true), \
-                        pg_catalog.set_config('statement_timeout', '30000', true), \
-                        pg_catalog.set_config('lock_timeout', '5000', true), \
-                        pg_catalog.set_config('idle_in_transaction_session_timeout', '30000', true), \
-                        session_user::text AS session_user, current_user::text AS current_user, \
-                        EXISTS ( \
-                            SELECT 1 FROM pg_catalog.pg_proc p \
-                            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
-                            WHERE n.nspname = 'app' AND p.proname = 'workspace_access' \
-                        ) AS fenced",
-                &[],
-            )
-            .await?;
-        let session_user: String = fence_row.try_get("session_user")?;
-        let current_user: String = fence_row.try_get("current_user")?;
-        let fenced: bool = fence_row.try_get("fenced")?;
-        if session_user != expected_role || current_user != expected_role {
-            return Err(DbError::Config(format!(
-                "workspace role mismatch: session={session_user}, current={current_user}, expected={expected_role}"
-            )));
-        }
-        if fenced {
-            let access_row = tx
-                .query_typed_one(
-                    "SELECT app.workspace_access($1::uuid, false) AS allowed",
-                    &[(&workspace_id, tokio_postgres::types::Type::UUID)],
-                )
-                .await?;
-            let allowed: bool = access_row.try_get("allowed")?;
-            if !allowed {
-                return Err(DbError::Unavailable(StorageUnavailableCode::Disabled));
+        let identity_sql = format!("SELECT {TRANSACTION_IDENTITY}");
+        let access_params = [(
+            &workspace_id as &(dyn tokio_postgres::types::ToSql + Sync),
+            tokio_postgres::types::Type::UUID,
+        )];
+        let access = tx.query_typed_one(
+            "SELECT app.workspace_access($1::uuid, false) AS allowed",
+            &access_params,
+        );
+        let version_sql = format!(
+            "SELECT count(*)::int AS version FROM {}",
+            qualified_table(schema, "tf_common_migrations")
+        );
+        let version = tx.query_typed_one(&version_sql, &[]);
+
+        let version = if self.fenced.load(Ordering::Relaxed) {
+            let (identity, access, version) = tokio::join!(
+                biased;
+                tx.query_typed_one(&identity_sql, &[]),
+                access,
+                version,
+            );
+            require_identity(&identity?, &expected_role)?;
+            if access
+                .as_ref()
+                .is_err_and(|error| error.code() == Some(&SqlState::UNDEFINED_FUNCTION))
+            {
+                self.fenced.store(false, Ordering::Relaxed);
             }
-        }
-
-        let migrations_table = qualified_table(schema, "tf_common_migrations");
-
-        let version: i32 = tx
-            .query_typed_one(
-                &format!("SELECT count(*)::int AS version FROM {migrations_table}"),
-                &[],
-            )
-            .await
+            require_access(&access?)?;
+            version
+        } else {
+            let identity = tx
+                .query_typed_one(&format!("{identity_sql}, {FENCE_INSTALLED}"), &[])
+                .await?;
+            require_identity(&identity, &expected_role)?;
+            if identity.try_get("fenced")? {
+                require_access(&access.await?)?;
+                self.fenced.store(true, Ordering::Relaxed);
+            }
+            version.await
+        };
+        let version: i32 = version
             .map_err(|error| match error.code() {
                 Some(&SqlState::UNDEFINED_TABLE | &SqlState::UNDEFINED_COLUMN) => {
                     DbError::Unavailable(StorageUnavailableCode::Updating)
@@ -652,6 +743,37 @@ impl WorkspaceRuntime {
         }
 
         Ok(version)
+    }
+}
+
+const TRANSACTION_IDENTITY: &str = "pg_catalog.set_config('search_path', 'pg_catalog', true), \
+    pg_catalog.set_config('statement_timeout', '30000', true), \
+    pg_catalog.set_config('lock_timeout', '5000', true), \
+    pg_catalog.set_config('idle_in_transaction_session_timeout', '30000', true), \
+    session_user::text AS session_user, current_user::text AS current_user";
+
+const FENCE_INSTALLED: &str = "EXISTS ( \
+    SELECT 1 FROM pg_catalog.pg_proc p \
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+    WHERE n.nspname = 'app' AND p.proname = 'workspace_access' \
+    ) AS fenced";
+
+fn require_identity(row: &tokio_postgres::Row, expected_role: &str) -> Result<(), DbError> {
+    let session_user: String = row.try_get("session_user")?;
+    let current_user: String = row.try_get("current_user")?;
+    if session_user != expected_role || current_user != expected_role {
+        return Err(DbError::Config(format!(
+            "workspace role mismatch: session={session_user}, current={current_user}, expected={expected_role}"
+        )));
+    }
+    Ok(())
+}
+
+fn require_access(row: &tokio_postgres::Row) -> Result<(), DbError> {
+    if row.try_get("allowed")? {
+        Ok(())
+    } else {
+        Err(DbError::Unavailable(StorageUnavailableCode::Disabled))
     }
 }
 

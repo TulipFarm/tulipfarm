@@ -134,6 +134,19 @@ pub async fn lock_authorization(
     mode: LockMode,
     retry: bool,
 ) -> Result<(), AccessError> {
+    lock_authorization_then(tx, schema, mode, retry, || async { Ok(()) }).await
+}
+
+async fn lock_authorization_then<T, F>(
+    tx: &Transaction<'_>,
+    schema: &str,
+    mode: LockMode,
+    retry: bool,
+    read: impl Fn() -> F,
+) -> Result<T, AccessError>
+where
+    F: Future<Output = Result<T, tokio_postgres::Error>>,
+{
     let lock_table = qualified(schema, "tf_authorization_lock");
     let (advisory_fn, row_mode) = match mode {
         LockMode::Read => ("pg_advisory_xact_lock_shared", "SHARE"),
@@ -151,7 +164,7 @@ pub async fn lock_authorization(
         if row.is_none() {
             return Err(AccessError::Denied);
         }
-        return Ok(());
+        return Ok(read().await?);
     }
 
     let deadline = Instant::now() + Duration::from_millis(LOCK_BUDGET_MS);
@@ -161,17 +174,19 @@ pub async fn lock_authorization(
             &schema as &(dyn tokio_postgres::types::ToSql + Sync),
             Type::TEXT,
         )];
-        let (save, lock, release) = tokio::join!(
+        let (save, lock, release, value) = tokio::join!(
             biased;
             tx.batch_execute("SAVEPOINT tf_auth_lock"),
             tx.query_typed_opt(&sql, &params),
             tx.batch_execute("RELEASE SAVEPOINT tf_auth_lock"),
+            read(),
         );
         save?;
         match lock {
             Ok(row) => {
                 release?;
-                return row.map(|_| ()).ok_or(AccessError::Denied);
+                row.ok_or(AccessError::Denied)?;
+                return Ok(value?);
             }
             Err(err) => {
                 let retryable = tulipfarm_error::classify_sqlstate(err.code())
@@ -230,17 +245,19 @@ pub async fn lock_and_resolve_member(
     schema: &str,
     user: &str,
 ) -> Result<Member, AccessError> {
-    lock_authorization(tx, schema, LockMode::Read, true).await?;
-    let row = tx
-        .query_typed_opt(
-            &format!(
-                "SELECT id, user_id, role FROM {} WHERE user_id=$1 AND removed_at IS NULL",
-                qualified(schema, "tf_memberships")
-            ),
-            &[(&user, Type::TEXT)],
-        )
-        .await?
-        .ok_or(AccessError::Denied)?;
+    let sql = format!(
+        "SELECT id, user_id, role FROM {} WHERE user_id=$1 AND removed_at IS NULL",
+        qualified(schema, "tf_memberships")
+    );
+    let params = [(
+        &user as &(dyn tokio_postgres::types::ToSql + Sync),
+        Type::TEXT,
+    )];
+    let row = lock_authorization_then(tx, schema, LockMode::Read, true, || {
+        tx.query_typed_opt(&sql, &params)
+    })
+    .await?
+    .ok_or(AccessError::Denied)?;
     decode_member(row)
 }
 
