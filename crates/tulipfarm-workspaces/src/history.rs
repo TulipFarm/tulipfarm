@@ -91,12 +91,12 @@ struct Document {
 struct DocumentRoot {
     #[serde(rename = "type")]
     kind: String,
-    content: Vec<Block>,
+    content: Vec<DocumentNode>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
-enum Block {
+enum DocumentNode {
     Paragraph {
         #[serde(skip_serializing_if = "Option::is_none")]
         content: Option<Vec<Inline>>,
@@ -107,7 +107,7 @@ enum Block {
         content: Option<Vec<Inline>>,
     },
     Blockquote {
-        content: Vec<Block>,
+        content: Vec<DocumentNode>,
     },
     BulletList {
         content: Vec<ListItem>,
@@ -146,7 +146,7 @@ struct CodeAttrs {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum ListItem {
-    ListItem { content: Vec<Block> },
+    ListItem { content: Vec<DocumentNode> },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -762,8 +762,10 @@ impl HistoryPage {
                 row.parts
                     .iter()
                     .map(|p| {
-                        part(p, row.author == "assistant")
-                            .ok_or_else(|| stored_data_error("message.part"))
+                        part(p, row.author == "assistant").ok_or_else(|| {
+                            tracing::error!(kind = p["kind"].as_str(), "unreadable message part");
+                            stored_data_error("message.part")
+                        })
                     })
                     .collect::<Result<_, _>>()?
             };
