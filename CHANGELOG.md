@@ -167,6 +167,17 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- When you ask Bud to change a table's fields and show you the change first,
+  such as making a field unique, the card for that change or a question about
+  the field now counts as the answer. The chat used to end by saying no review
+  card could be prepared and no rows were changed. If the request also adds or
+  changes rows, those rows still need their own card, and Bud says when they
+  are not prepared yet.
+- When you ask Bud to draft rows or records, such as "Draft three rows in
+  Customers", it now makes a card in Auto mode too, and nothing is saved until
+  you approve it. Asking for rows "for me to review", "for me to check" or "for
+  me to approve" does the same. Auto mode did not count these as a request to
+  wait, so Bud could add the rows directly or say it couldn't make a card.
 - Agent runs started by a trigger or a workflow no longer show the internal
   prompt as their title. The Agent runs list, the run's page, recent items and
   the calendar show one title: the trigger's label, else the agent's name, or
