@@ -24,6 +24,7 @@ export type PinnedRequestInit = {
   signal?: AbortSignal | null;
 };
 export type PinnedRequestPolicy = {
+  authorizeSend?: () => Promise<void>;
   maximumBytes?: number;
   redirects?: 'deny' | 'manual';
   timeoutMs?: number;
@@ -94,6 +95,10 @@ export async function pinnedRequest(
     headers.set('accept-encoding', 'identity');
     const method = init.method ?? 'GET';
     const send = url.protocol === 'http:' ? (dependencies.httpRequest ?? httpRequest) : dependencies.request;
+    if (policy.authorizeSend) {
+      beforeSend();
+      await policy.authorizeSend();
+    }
     return await new Promise<PinnedResponse>((resolve, reject) => {
       beforeSend();
       const req = send(

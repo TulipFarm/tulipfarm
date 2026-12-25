@@ -57,6 +57,7 @@ pub async fn run_with_hooks(hooks: Arc<dyn ProvisionHooks>) -> Result<()> {
         config.migration_keyring.clone(),
         config.table_cleanup_batch_rows,
     );
+    let audit_handle = tokio::spawn(maintenance.clone().run_audit_purge(shutdown_rx.clone()));
     let sweep_handle = tokio::spawn(sweeps.run_loop(shutdown_rx));
 
     let run_result = run_temporal_worker(
@@ -68,6 +69,7 @@ pub async fn run_with_hooks(hooks: Arc<dyn ProvisionHooks>) -> Result<()> {
     .await;
 
     let _ = shutdown_tx.send(true);
+    let _ = audit_handle.await;
     let _ = sweep_handle.await;
     if let Some(reporter) = telemetry {
         reporter.flush().await;
