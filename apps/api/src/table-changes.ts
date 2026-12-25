@@ -132,7 +132,7 @@ export function registerTableChanges(
     };
   }
   const schemaHistory = createTableSchemaHistory(dependencies);
-  const schemaRevert = createTableSchemaRevert(dependencies);
+  const schemaRevert = createTableSchemaRevert({ ...dependencies, decide: decisions.decide });
   const params = z.object({ workspaceId: z.uuid(), chatId: z.uuid(), proposalId: z.uuid() });
   const validation = routeValidation({
     missing: 'Missing table proposal validator',

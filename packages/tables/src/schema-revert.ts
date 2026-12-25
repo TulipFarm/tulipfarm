@@ -18,6 +18,7 @@ export type SchemaRevert = {
   fields: SchemaRevertField[];
   returned: { fieldId: string; label: string }[];
   removed: { fieldId: string; label: string }[];
+  losesData: boolean;
 };
 
 function baseExpression(before: TableField, after: TableField): TransformExpression {
@@ -51,6 +52,7 @@ export function schemaRevertBuilder(input: {
       {
         field,
         base: baseExpression(field, after),
+        dropsTime: field.kind === 'date' && after.kind === 'timestamp',
         cases: [] as { recordId: string; to: TableValue }[],
         restored: 0,
         kept: 0,
@@ -90,6 +92,9 @@ export function schemaRevertBuilder(input: {
         kept: target.kept,
       }));
       const beforeIds = new Set(input.before.fields.map(field => field.id));
+      const removed = input.after.fields
+        .filter(field => !beforeIds.has(field.id))
+        .map(field => ({ fieldId: field.id, label: field.label }));
       return {
         plan: {
           kind: 'schema',
@@ -103,9 +108,8 @@ export function schemaRevertBuilder(input: {
         returned: input.before.fields
           .filter(field => !afterFields.has(field.id))
           .map(field => ({ fieldId: field.id, label: field.label })),
-        removed: input.after.fields
-          .filter(field => !beforeIds.has(field.id))
-          .map(field => ({ fieldId: field.id, label: field.label })),
+        removed,
+        losesData: removed.length > 0 || targets.some(target => target.dropsTime && target.kept > 0),
       };
     },
   };

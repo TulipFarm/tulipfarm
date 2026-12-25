@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
 import { taskFields } from '@tulipfarm/tables/tasks-table';
+import { controlCommandSchema } from '@tulipfarm/workspaces/operation-controls';
 import { chromium } from 'playwright';
 import { agentBuilderFixture } from './agent-builder.fixture.ts';
 import { startBuiltApp } from './built-app.fixture.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 import { credits, governance, membership } from './chat-query.fixture.ts';
+import { createWorkspaceFixture, serveWorkspaceShellEvent, workspaceShellReads } from './workspace.fixture.ts';
 import { shellRead } from './shell-reads.ts';
 import { base, keyOf, rowId, tableId, tasksApi, teammate, until, workspace } from './tasks.fixture.ts';
 
@@ -234,6 +236,166 @@ for (const mode of ['auto', 'ask']) {
     assert.deepEqual(errors, []);
     await close();
   });
+
+  test(`improving agent instructions in ${mode} mode`, { timeout: 60000 }, async () => {
+    const fixture = agentBuilderFixture();
+    const agentId = randomUUID();
+    fixture.setups.set(agentId, savedSetup(fixture, agentId));
+    const { page, errors, close } = await open(mode, page =>
+      page.route('**/v1/**', route =>
+        route.fulfill(fixture.respond(route.request().method(), route.request().url(), route.request().postDataJSON())),
+      ),
+    );
+    await page.goto(`${server.origin}/${fixture.workspace.slug}/agents/new?setupAgentId=${agentId}`);
+    const instructions = page.getByRole('textbox', { name: 'Instructions', exact: true });
+    const improved = 'Help teammates find handbook policies. Cite the source and ask when information is missing.';
+    await until(async () => (await instructions.inputValue()) === 'Answer people questions.', 'the draft is loaded');
+    await page.getByRole('button', { name: 'Improve instructions', exact: true }).click();
+    const apply = page.getByRole('button', { name: 'Apply suggestion', exact: true });
+    if (mode === 'ask') {
+      await apply.waitFor();
+      await capture(page, 'improve-ask');
+      assert.equal(await instructions.inputValue(), 'Answer people questions.');
+      await apply.click();
+      await until(async () => (await instructions.inputValue()) === improved, 'the suggestion is applied');
+    } else {
+      await page.getByText('Instructions improved.', { exact: true }).waitFor();
+      assert.equal(await instructions.inputValue(), improved);
+      assert.equal(await apply.count(), 0);
+      await capture(page, 'improve-auto');
+      await page.getByRole('button', { name: 'Undo', exact: true }).click();
+      await until(
+        async () => (await instructions.inputValue()) === 'Answer people questions.',
+        'the earlier instructions are back',
+      );
+    }
+    assert.deepEqual(errors, []);
+    await close();
+  });
+
+  for (const overlap of [false, true])
+    test(
+      `activating an operation ${overlap ? 'that replaces rules ' : ''}in ${mode} mode`,
+      { timeout: 60000 },
+      async () => {
+        const { workspace, session } = createWorkspaceFixture({ slug: 'acme' });
+        const id = randomUUID();
+        const fields = [
+          { id: 'name', name: 'Name', kind: 'text' },
+          { id: 'size', name: 'Team size', kind: 'numeric' },
+        ];
+        const definition = {
+          kind: 'leads',
+          title: 'Qualify new leads',
+          metric: 'Team size',
+          threshold: 20,
+          action: 'Draft a reply',
+        };
+        const sample = { record: 'Harbor Bakery', outcome: 'Draft a reply', explanation: 'Team size is 24.' };
+        const controls = {
+          generation: 1,
+          published: 0,
+          state: 'draft',
+          projectId: null,
+          shared: false,
+          policy: null,
+          projects: [],
+          sources: [{ id: 'leads', name: 'Leads', packageName: null, fields }],
+          destinations: [{ id: workspace.id, name: 'Ada', kind: 'member' }],
+        };
+        const commands = [];
+        const reads = new Map([
+          ...workspaceShellReads(workspace.id),
+          ['/v1/auth/get-session', session],
+          ['/v1/workspaces', [workspace]],
+          ['/v1/workspaces/acme', workspace],
+          [`/v1/workspaces/${workspace.id}/governance/me`, membership],
+          [
+            '/v1/workspaces/acme/operation-drafts',
+            {
+              drafts: [
+                {
+                  id,
+                  revision: 1,
+                  definition,
+                  preview: { definition, cases: [sample, sample] },
+                  previousPreview: null,
+                },
+              ],
+              remaining: 2,
+              approvalRequired: false,
+            },
+          ],
+        ]);
+        const { page, errors, close } = await open(mode, page =>
+          page.route('**/v1/**', async route => {
+            if (await serveWorkspaceShellEvent(route, workspace)) return;
+            const url = new URL(route.request().url());
+            if (url.pathname === '/v1/workspaces/acme/operation-controls') {
+              if (route.request().method() === 'GET')
+                return route.fulfill({
+                  json: url.searchParams.has('id') ? controls : { work: [], shared: [], requests: [] },
+                });
+              const body = controlCommandSchema.parse(route.request().postDataJSON());
+              commands.push(body);
+              if (body.action === 'inspect')
+                return route.fulfill({
+                  json: {
+                    review: 'checked-1',
+                    proposals: [{ record: 'Harbor Bakery', outcome: 'Draft a reply', reason: 'Team size is 24.' }],
+                    conflicts: overlap ? ['Lead follow-up'] : [],
+                    external: [],
+                    needsPermission: false,
+                    requested: false,
+                  },
+                });
+              Object.assign(controls, {
+                generation: 2,
+                published: 1,
+                state: 'active',
+                policy: { definition, mapping: body.mapping },
+              });
+              return route.fulfill({ json: {} });
+            }
+            return reads.has(url.pathname)
+              ? route.fulfill({ json: reads.get(url.pathname) })
+              : route.fulfill({ status: 404 });
+          }),
+        );
+        await page.goto(`${server.origin}/acme/operations/${id}`);
+        await page.getByRole('button', { name: 'Choose a table and destination' }).click();
+        await page.getByRole('combobox', { name: 'Route work to' }).click();
+        await page.getByRole('option', { name: 'Ada · member' }).click();
+        const start = page.getByRole('button', {
+          name: mode === 'auto' ? 'Activate operation' : 'Try with real data',
+          exact: true,
+        });
+        await start.click();
+        if (mode === 'ask' || overlap) {
+          await page.getByRole('heading', { name: '1 proposed actions · Read only' }).waitFor();
+          await capture(page, `operation-${overlap ? 'overlap-' : ''}${mode}`);
+          assert.deepEqual(
+            commands.map(command => command.action),
+            ['inspect'],
+          );
+          await page
+            .getByRole('button', { name: overlap ? 'Replace rules and publish' : 'Activate operation', exact: true })
+            .last()
+            .click();
+        }
+        await page.getByRole('button', { name: 'Edit live rules' }).waitFor();
+        if (mode === 'auto') await capture(page, `operation-${overlap ? 'overlap-' : ''}active-auto`);
+        assert.deepEqual(
+          commands.map(command => [command.action, command.replace]),
+          [
+            ['inspect', undefined],
+            ['publish', overlap],
+          ],
+        );
+        assert.deepEqual(errors, []);
+        await close();
+      },
+    );
 }
 
 function savedSetup(fixture, agentId) {

@@ -334,9 +334,14 @@ export function createAtlassianOperations(options: {
     async executeConfirmed(workspaceId: string, userId: string | HumanActor, proposalId: string) {
       return runProposal(workspaceId, userId, proposalId, 'confirmed');
     },
-    async executePreApproved(workspaceId: string, userId: string | HumanActor, input: unknown) {
+    async executePreApproved(
+      workspaceId: string,
+      userId: string | HumanActor,
+      input: unknown,
+      approval: 'confirmed' | 'person' = 'confirmed',
+    ) {
       const proposed = await operations.propose(workspaceId, userId, input);
-      await runProposal(workspaceId, userId, proposed.id, 'confirmed');
+      await runProposal(workspaceId, userId, proposed.id, approval);
       return operations.proposal(workspaceId, userId, proposed.id);
     },
   };

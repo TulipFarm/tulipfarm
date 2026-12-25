@@ -359,6 +359,46 @@ test(
       await heading('Summer budget.csv').waitFor();
       assert.equal((await summary(budget)).parentId, plans);
 
+      const plansFor = async role =>
+        assert.equal(
+          (
+            await f.call(`${base}/${plans}/sharing`, {
+              method: 'PUT',
+              body: { subject: { kind: 'individual', id: f.adminMembership }, role },
+            })
+          ).status,
+          200,
+        );
+      const auto = route =>
+        route.fulfill({
+          json: { mode: 'auto', revision: 2, rule: null, interpretation: null, actions: [], canManage: true },
+          headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
+        });
+      await page.route('**/settings/action-review', auto);
+      await page.reload();
+      await heading('Summer budget.csv').waitFor();
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Move to My files', exact: true }).click();
+      await text('Moved “Summer budget.csv” to My files.').waitFor();
+      assert.equal((await summary(budget)).parentId, null, 'Auto moves at once when nobody gains or loses access');
+      await settledShot('file-page-moved-auto-1280');
+      await plansFor('viewer');
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Budget plans', exact: true }).click();
+      await move.getByRole('button', { name: 'Move to “Budget plans”', exact: true }).click();
+      await move.getByText('Gains access: Ada Admin.').waitFor();
+      assert.equal((await summary(budget)).parentId, null, 'Auto still asks when the move changes access');
+      await settledShot('file-page-move-access-auto-1280');
+      await move.getByRole('button', { name: 'Move 1 item' }).click();
+      await text('Moved “Summer budget.csv” to “Budget plans”.').waitFor();
+      assert.equal((await summary(budget)).parentId, plans);
+      await plansFor(null);
+      await page.unroute('**/settings/action-review', auto);
+      await page.reload();
+      await heading('Summer budget.csv').waitFor();
+
       const filePage = page.url();
       faults.add(`PUT /${budget}/trash`);
       await menu.click();

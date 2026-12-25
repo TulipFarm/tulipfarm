@@ -81,6 +81,7 @@ export type ChatToolInvokeContext = {
   workspaceId: string;
   actor: HumanActor;
   callId: string;
+  task?: boolean;
   agentId?: string;
   deadlineAt?: number;
   signal?: AbortSignal;

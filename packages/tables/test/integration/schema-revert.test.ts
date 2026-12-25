@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { fixture, loadPlatformBaseline } from '../../../workspace-storage/test/integration/fixture.ts';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '../../../workspaces/src/table-migrations.ts';
+import { TableProposalError } from '@tulipfarm/tables/proposal-contracts';
 import { createTableProposals, createTableProposalDecisions } from '../../../tables/dist/proposals.js';
 import {
   createTableExecution,
@@ -312,6 +313,89 @@ test(
       const reverted = (await entries()).find(entry => entry.reverts === conversion.id);
       assert.deepEqual(reverted.revertedChanges, ['Amount: text to number', 'Recomputed values of Amount']);
     });
+
+    await t.test(
+      'Auto approves a revert that keeps every value and still asks before one that loses values',
+      async () => {
+        const automatic = createTableSchemaRevert({ ...options, decide: decisions.decide });
+        const mode = value =>
+          db.platform.query(
+            `UPDATE ${s}.tf_action_review SET mode=$1,rule=$2,interpretation=$2,actions=$3 WHERE id=1`,
+            [value, value === 'ask' ? 'Ask before creating tables' : null, value === 'ask' ? ['create-table'] : []],
+          );
+        const start = async (executionId, reverter = automatic) => {
+          const chatId = randomUUID();
+          await reverter.propose(ws.id, ws.userId, tasks.id, executionId, chatId);
+          const proposal = (
+            await db.platform.query(
+              `SELECT p.id,p.digest,d.decision,(SELECT string_agg(text,'' ORDER BY ordinal) FROM ${s}.tf_conversation_parts r JOIN ${s}.tf_conversation_messages m ON m.id=r.message_id WHERE m.conversation_id=$1 AND m.sequence=2) AS reply
+            FROM ${s}.tf_conversation_execution_steps x JOIN ${s}.tf_conversation_turns t ON t.id=x.turn_id
+            JOIN ${s}.tf_table_proposals p ON p.id=x.call_id LEFT JOIN ${s}.tf_table_proposal_decisions d ON d.proposal_id=p.id
+            WHERE t.conversation_id=$1`,
+              [chatId],
+            )
+          ).rows[0];
+          return { chatId, proposal };
+        };
+        const active = (await latest()).definition;
+        const renamed = {
+          ...active,
+          fields: active.fields.map((field, index) => (index ? field : { ...field, label: 'Subject' })),
+        };
+        assert.equal(await change(renamed), 'completed');
+        const rename = await latest();
+        await mode('ask');
+        const asked = await start(rename.id);
+        assert.equal(asked.proposal.decision, null);
+        assert.match(asked.proposal.reply, /Nothing changes until you approve it/);
+        await mode('auto');
+        const refused = await start(
+          rename.id,
+          createTableSchemaRevert({
+            ...options,
+            decide: async () => {
+              throw new TableProposalError('proposal-stale');
+            },
+          }),
+        );
+        assert.equal(refused.proposal.decision, null);
+        assert.match(refused.proposal.reply, /Nothing changes until you approve it/);
+        const retried = randomUUID();
+        let transactions = 0;
+        const interrupted = createTableSchemaRevert({
+          ...options,
+          runtime: {
+            transaction: (...args) => {
+              if (++transactions > 1) throw new Error('interrupted');
+              return options.runtime.transaction(...args);
+            },
+          },
+        });
+        await assert.rejects(interrupted.propose(ws.id, ws.userId, tasks.id, rename.id, retried), /interrupted/);
+        await automatic.propose(ws.id, ws.userId, tasks.id, randomUUID(), retried);
+        assert.match(
+          (
+            await db.platform.query(
+              `SELECT text FROM ${s}.tf_conversation_parts r JOIN ${s}.tf_conversation_messages m ON m.id=r.message_id WHERE m.conversation_id=$1 AND m.sequence=2`,
+              [retried],
+            )
+          ).rows[0].text,
+          /could not be prepared/,
+        );
+        const applied = await start(rename.id);
+        assert.equal(applied.proposal.decision, 'approve');
+        assert.match(applied.proposal.reply, /approved without asking/);
+        await automatic.propose(ws.id, ws.userId, tasks.id, rename.id, applied.chatId);
+        assert.equal(await finish(applied.chatId, applied.proposal), 'completed');
+        assert.equal((await latest()).definition.fields[0].label, active.fields[0].label);
+        const note = { id: randomUUID(), label: 'Note', kind: 'text', required: false, maxLength: 1000 };
+        assert.equal(await change({ ...active, fields: [...active.fields, note] }), 'completed');
+        const removal = await start((await latest()).id);
+        assert.equal(removal.proposal.decision, null, 'Removing a field with its values still asks');
+        assert.match(removal.proposal.reply, /Nothing changes until you approve it/);
+        await mode('ask');
+      },
+    );
 
     await t.test('revert is offered only on the latest change, to schema managers, on active tables', async () => {
       const all = await entries();

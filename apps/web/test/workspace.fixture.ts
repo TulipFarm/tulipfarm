@@ -39,6 +39,10 @@ export function workspaceShellReads(workspaceId) {
     [`${base}/workflows`, []],
     [`${base}/inbox`, { items: [], open: 0 }],
     [
+      `${base}/settings/action-review`,
+      { mode: 'ask', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
+    ],
+    [
       `${base}/bud`,
       {
         conversationId: null,
