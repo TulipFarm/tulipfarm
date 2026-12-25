@@ -1,6 +1,6 @@
-ALTER TABLE {{schema}}.tf_table_row_history_data ADD COLUMN typed boolean;
-ALTER TABLE {{schema}}.tf_row_thread_items ADD COLUMN typed boolean;
-ALTER TABLE {{schema}}.tf_row_attachments ADD COLUMN typed boolean;
+ALTER TABLE {{schema}}.tf_table_row_history_data ADD COLUMN IF NOT EXISTS typed boolean;
+ALTER TABLE {{schema}}.tf_row_thread_items ADD COLUMN IF NOT EXISTS typed boolean;
+ALTER TABLE {{schema}}.tf_row_attachments ADD COLUMN IF NOT EXISTS typed boolean;
 CREATE OR REPLACE VIEW {{schema}}.tf_table_row_history AS
   SELECT h.id,h.table_id,h.row_id,h.generation_id,h.token,h.actor,h.operation,h.field_ids,h.outcome,
     CASE WHEN h.operation='transform' THEN g.activated_at ELSE h.created_at END AS created_at,

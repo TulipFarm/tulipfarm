@@ -8,7 +8,15 @@ import {
   requireTablePermission,
   runnableAgentPredicate,
 } from '@tulipfarm/access';
-import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
+import {
+  activeGeneration,
+  lockCatalogs,
+  lockIdentities,
+  readRecord,
+  tryLockRows,
+  writeRunState,
+} from '@tulipfarm/tables/store';
+import { recordsTypedWrites } from '@tulipfarm/tables/typed-writes';
 import { formatTaskKey, taskKeysReady, taskNumberOf } from '@tulipfarm/tables/task-keys';
 import { taskFields, type RunState } from '@tulipfarm/tables/tasks-table';
 import { canWriteTask, resolveTaskResponders } from '@tulipfarm/tables/task-privacy';
@@ -436,7 +444,7 @@ async function notifyDelegatorAgent(
     body,
     [],
   );
-  if (delivered) return true;
+  if (delivered === 'sent') return true;
   return wakeRow(tx, assignment.table_id, parentRowId);
 }
 
@@ -550,9 +558,8 @@ export async function releaseHeldRow(
 ) {
   if (!row.completion_hold) return false;
   const gate = await completionGate(tx, row);
-  if (gate.next === null || (gate.next === 'agent' && row.completion_hold !== 'agent'))
-    return wakeRow(tx, row.table_id, row.row_id);
-  return false;
+  if (gate.next !== null && (gate.next !== 'agent' || row.completion_hold === 'agent')) return false;
+  return (await tryLockRows(tx, row.table_id, [row.row_id])) && wakeRow(tx, row.table_id, row.row_id);
 }
 
 async function markPrerequisiteHold(tx: AgentTransaction, row: { table_id: string; row_id: string }) {
@@ -581,15 +588,17 @@ export async function coordinate(tx: AgentTransaction, target?: { tableId: strin
       row_id: row.row_id,
       generation: Number(row.generation),
     });
+    const changes = !reason ? row.run_state === 'waiting' : row.run_state !== 'waiting' || row.reason !== reason;
+    if (changes && !(await tryLockRows(tx, row.table_id, [row.row_id]))) continue;
     await tx.client.query(
       `UPDATE ${assignments} SET hold_checked_at=clock_timestamp(),
       prerequisite_hold=CASE WHEN $3::text IS NULL THEN NULL ELSE generation END
       WHERE table_id=$1 AND row_id=$2`,
       [row.table_id, row.row_id, reason],
     );
-    if (!reason) {
-      if (row.run_state === 'waiting') await wakeRow(tx, row.table_id, row.row_id);
-    } else if (row.run_state !== 'waiting' || row.reason !== reason) {
+    if (!changes) continue;
+    if (!reason) await wakeRow(tx, row.table_id, row.row_id);
+    else {
       await tx.client.query(
         `UPDATE ${assignments} SET run_state='waiting',reason=$3,pending_wakes=0,wake_at=NULL,
         updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
@@ -1022,6 +1031,7 @@ export function createRowAssignments(options: {
       }[] = [];
       const startedToday = new Map<string, number>();
       const hold = async (row: (typeof queued)[number], state: 'queued' | 'waiting', reason: string) => {
+        if (state === 'waiting' && !(await tryLockRows(tx, row.table_id, [row.row_id]))) return false;
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state=$3,reason=$4,pending_wakes=CASE WHEN $3='waiting' THEN 0 ELSE pending_wakes END,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
           [row.table_id, row.row_id, state, reason],
@@ -1030,12 +1040,12 @@ export function createRowAssignments(options: {
           await syncRunState(tx, row.table_id, row.row_id, 'waiting');
           await notifySponsor(tx, row, 'waiting', randomUUID(), reason);
         }
+        return true;
       };
       for (const row of queued) {
         const prerequisite = await prerequisiteHold(tx, row);
         if (prerequisite) {
-          await markPrerequisiteHold(tx, row);
-          await hold(row, 'waiting', prerequisite);
+          if (await hold(row, 'waiting', prerequisite)) await markPrerequisiteHold(tx, row);
           continue;
         }
         const blocked = row.sponsor_user ? await blocker(tx, row) : 'Needs reassignment';
@@ -1067,6 +1077,7 @@ export function createRowAssignments(options: {
           await hold(row, 'queued', 'Waiting: the workspace limit on working rows is reached');
           continue;
         }
+        if (!(await tryLockRows(tx, row.table_id, [row.row_id]))) continue;
         const brief = await runBrief(tx, row.table_id, row.row_id, row.agent_name, row.agent_id, row.generation);
         if (!brief) {
           await hold(row, 'waiting', 'Row unavailable');
@@ -1104,19 +1115,29 @@ export function createRowAssignments(options: {
     claimed: Awaited<ReturnType<typeof claim>>[number],
     taskId: string | null,
     failure?: string,
-  ) {
-    await runtime.transaction(workspaceId, agentCompatibility, async tx => {
-      const current = assignmentSchema
-        .optional()
+  ): Promise<void> {
+    const recorded = await runtime.transaction(workspaceId, agentCompatibility, async tx => {
+      const row = { table_id: claimed.tableId, row_id: claimed.rowId };
+      const parentRowId = taskId ? null : await parentRowOf(tx, row);
+      const rowIds = [claimed.rowId, ...(parentRowId ? [parentRowId] : [])];
+      await lockCatalogs(tx, [claimed.tableId]);
+      await lockIdentities(
+        tx,
+        rowIds.map(recordId => ({ tableId: claimed.tableId, recordId })),
+      );
+      if (!taskId && (await parentRowOf(tx, row)) !== parentRowId) return false;
+      const current = z
+        .array(assignmentSchema)
         .parse(
           (
             await tx.client.query(
-              `SELECT * FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 FOR UPDATE`,
-              [claimed.tableId, claimed.rowId],
+              `SELECT * FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=ANY($2::uuid[]) ORDER BY table_id,row_id FOR UPDATE`,
+              [claimed.tableId, rowIds],
             )
-          ).rows[0],
-        );
-      if (!current) return;
+          ).rows,
+        )
+        .find(assignment => assignment.row_id === claimed.rowId);
+      if (!current) return true;
       if (taskId) {
         await tx.client.query(
           `INSERT INTO ${relation(tx, 'tf_row_assignment_runs')}(task_id,table_id,row_id,agent_id,generation) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
@@ -1133,9 +1154,9 @@ export function createRowAssignments(options: {
           sourceId: taskId,
           summary: 'Started working',
         });
-        return;
+        return true;
       }
-      if (current.generation !== claimed.generation || current.run_state !== 'working') return;
+      if (current.generation !== claimed.generation || current.run_state !== 'working') return true;
       const failureId = randomUUID();
       await tx.client.query(
         `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='waiting',reason=$3,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
@@ -1149,7 +1170,7 @@ export function createRowAssignments(options: {
         'waiting',
         failureId,
         failureSummary,
-        await parentRowOf(tx, current),
+        parentRowId,
         null,
       );
       if (!wokeDelegator) await notifySponsor(tx, current, 'waiting', failureId, failureSummary);
@@ -1160,7 +1181,9 @@ export function createRowAssignments(options: {
         sourceId: failureId,
         summary: failureSummary,
       });
+      return true;
     });
+    if (!recorded) await record(workspaceId, claimed, taskId, failure);
   }
 
   async function step(workspaceId: string) {
@@ -1246,11 +1269,22 @@ export async function deliverComment(
   const text = `New comment on the row from ${authorLabel}:\n${body.slice(0, 20000)}${attachmentIds.length ? `\n[files: ${attachmentIds.join(', ')}, attached to this message]` : ''}`;
   const writer = authorAgentId
     ? { agentId: authorAgentId }
-    : author.typed
+    : author.typed && (await areFilesTypedBy(tx, author.membershipId, attachmentIds))
       ? { membershipId: author.membershipId }
       : 'unknown';
-  if (await sendToWorkingTask(tx, tableId, rowId, writer, text, attachmentIds)) return true;
+  if ((await sendToWorkingTask(tx, tableId, rowId, writer, text, attachmentIds)) === 'sent') return true;
   return wakeRow(tx, tableId, rowId);
+}
+
+async function areFilesTypedBy(tx: AgentTransaction, membershipId: string, attachmentIds: readonly string[]) {
+  const ids = [...new Set(attachmentIds)];
+  if (!ids.length) return true;
+  if (!recordsTypedWrites(tx)) return false;
+  const typed = await tx.client.query(
+    `SELECT 1 FROM ${relation(tx, 'tf_row_attachments')} WHERE id=ANY($1::uuid[]) AND creator_membership_id=$2 AND typed`,
+    [ids, membershipId],
+  );
+  return typed.rowCount === ids.length;
 }
 
 export async function deliverRowFiles(
@@ -1261,14 +1295,15 @@ export async function deliverRowFiles(
   attachmentIds: readonly string[],
 ) {
   if (!attachmentIds.length) return false;
-  return sendToWorkingTask(
+  const delivery = await sendToWorkingTask(
     tx,
     tableId,
     rowId,
-    typed ? { membershipId } : 'unknown',
+    typed && (await areFilesTypedBy(tx, membershipId, attachmentIds)) ? { membershipId } : 'unknown',
     `Member ${membershipId} added files to the row.\n[files: ${attachmentIds.join(', ')}, attached to this message]`,
     attachmentIds,
   );
+  return delivery === 'refused' ? wakeRow(tx, tableId, rowId) : delivery === 'sent';
 }
 
 type TextAuthor = { membershipId: string } | { agentId: string } | 'unknown';
@@ -1280,7 +1315,7 @@ async function sendToWorkingTask(
   author: TextAuthor,
   text: string,
   attachmentIds: readonly string[],
-) {
+): Promise<'sent' | 'refused' | 'not-running'> {
   const working = z
     .object({ current_task_id: z.uuid() })
     .optional()
@@ -1292,7 +1327,7 @@ async function sendToWorkingTask(
         )
       ).rows[0],
     );
-  if (!working) return false;
+  if (!working) return 'not-running';
   await lockTask(tx, working.current_task_id);
   const task = z
     .object({ generation: z.number(), owner_membership_id: z.uuid() })
@@ -1305,9 +1340,9 @@ async function sendToWorkingTask(
         )
       ).rows[0],
     );
-  if (!task) return false;
+  if (!task) return 'not-running';
   const byOwner = author !== 'unknown' && 'membershipId' in author && author.membershipId === task.owner_membership_id;
-  if (!byOwner && (await isRoundTypedByOwner(tx, working.current_task_id))) return false;
+  if (!byOwner && (await isRoundTypedByOwner(tx, working.current_task_id))) return 'refused';
   await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_agent_task_messages')}(task_id,sequence,generation,role,text,sources)
     SELECT $1,COALESCE(max(sequence)+1,0),$2,'owner',$3,$4 FROM ${relation(tx, 'tf_agent_task_messages')} WHERE task_id=$1`,
@@ -1318,5 +1353,5 @@ async function sendToWorkingTask(
       JSON.stringify(attachmentIds.map(attachmentId => ({ kind: 'row-attachment', tableId, attachmentId }))),
     ],
   );
-  return true;
+  return 'sent';
 }

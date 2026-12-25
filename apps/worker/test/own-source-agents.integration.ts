@@ -5,16 +5,16 @@ import { Client } from 'pg';
 import { AccessDenied, deferRemoteSourceChecks } from '@tulipfarm/access';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { chatSkills, ownerSentTurn } from '@tulipfarm/agents/chat-skills';
-import { createAgentStore } from '../../../packages/agents/src/store.ts';
+import { createAgentStore } from '@tulipfarm/agents';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { createAuthoringDrafts } from '@tulipfarm/agents/drafts';
 import { createChatTools } from '@tulipfarm/agents/tools';
-import { createWorkspaceSkills, resolveRunProcedures } from '../../../packages/agents/src/workspace-skills.ts';
-import { requireTaskDefinitionSources, requireTaskResultSources } from '../../../packages/agents/src/draft-sources.ts';
+import { createWorkspaceSkills, resolveRunProcedures } from '@tulipfarm/agents/workspace-skills';
+import { requireTaskDefinitionSources, requireTaskResultSources } from '@tulipfarm/agents/draft-sources';
 import { grantAgentManager, savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
 import { createRowAssignments, deliverComment } from '@tulipfarm/agents/row-assignments';
 import { formatTaskKey } from '@tulipfarm/tables/task-keys';
-import { ownerAssignedRow } from '../../../packages/agents/src/owner-started.ts';
+import { ownerAssignedRow } from '@tulipfarm/agents/owner-started';
 import { activeGeneration, lockCatalogs, lockIdentities } from '@tulipfarm/tables/store';
 import { createRowWork } from '@tulipfarm/agents/row-work';
 import { attachChatFiles, createRowAttachments } from '@tulipfarm/agents/row-attachments';
@@ -501,14 +501,59 @@ async function ownBoard(t) {
   const { revision } = await transaction(tx => activeGeneration(tx, tableId));
   const board = createRecordRequests(f.runtime, { direct: true });
   const woken = [];
-  const stepWith = runtime =>
+  const stepWith = (runtime, start = (...input) => tasks.startForAssignment(...input)) =>
     createRowAssignments({
       runtime,
-      start: (...input) => tasks.startForAssignment(...input),
+      start,
       pause: async () => {},
       wake: async (_workspaceId, taskId) => woken.push(taskId),
     }).step(f.one.id);
   const step = () => stepWith(f.runtime);
+  const stepDuringChange = async (row, name) => {
+    let stepping;
+    await transaction(async tx => {
+      await lockCatalogs(tx, [tableId]);
+      await lockIdentities(tx, [{ tableId, recordId: row.id }]);
+      let ended = false;
+      stepping = step().finally(() => (ended = true));
+      stepping.catch(() => {});
+      for (let attempt = 0; attempt < 100 && !ended; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+      assert.equal(ended, true, `${name}: the step waited for the change`);
+      await tx.client.query(
+        `UPDATE ${f.table('tf_row_assignments')} SET updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
+        [tableId, row.id],
+      );
+    });
+    await stepping;
+  };
+  const beforeRowLock = change => {
+    let changed = false;
+    return {
+      ...f.runtime,
+      transaction: (id, range, work) =>
+        f.runtime.transaction(id, range, tx =>
+          work({
+            ...tx,
+            client: new Proxy(tx.client, {
+              get(client, key) {
+                if (key !== 'query') return Reflect.get(client, key);
+                return async (...input) => {
+                  if (
+                    !changed &&
+                    /advisory_xact_lock/.test(String(input[0])) &&
+                    JSON.stringify(input[1]).includes(tableId)
+                  ) {
+                    changed = true;
+                    await change();
+                  }
+                  return client.query(...input);
+                };
+              },
+            }),
+          }),
+        ),
+    };
+  };
   const write = (requests, user, mutation) =>
     requests.mutate(f.one.id, user, { requestId: randomUUID(), mutation: { tableId, revision, ...mutation } });
   const values = (assignee, title = 'Report this bug', parent) => ({
@@ -552,11 +597,13 @@ async function ownBoard(t) {
     );
   const web = createRowWork(f.runtime, commonCompatibility, { direct: true });
   const objects = new Map();
-  const uploads = createRowAttachments(f.runtime, commonCompatibility, {
-    putIfAbsent: async (key, body) => void objects.set(key, Buffer.from(body)),
-    read: async key => objects.get(key),
-    remove: async key => void objects.delete(key),
-  });
+  const uploadsWith = runtime =>
+    createRowAttachments(runtime, commonCompatibility, {
+      putIfAbsent: async (key, body) => void objects.set(key, Buffer.from(body)),
+      read: async key => objects.get(key),
+      remove: async key => void objects.delete(key),
+    });
+  const uploads = uploadsWith(f.runtime);
   const say = (row, body = 'Look at this') =>
     web.comment(f.one.id, f.owner.userId, tableId, row.id, { body, mentions: [], attachmentIds: [] });
   const upload = async row => {
@@ -758,6 +805,10 @@ async function ownBoard(t) {
     delivered,
     say,
     upload,
+    uploadsWith,
+    web,
+    stepDuringChange,
+    beforeRowLock,
     chatFile,
     chatWrite,
     eraseChat,
@@ -1248,7 +1299,7 @@ test('text with no record of who typed it is refused', { timeout }, async t => {
 
 test('settling a subtask never waits for someone changing the task or its parent', { timeout }, async t => {
   const b = await ownBoard(t);
-  const { f, agent, tableId, transaction, query } = b;
+  const { f, agent, tableId, query } = b;
   const parentAgent = await f.agent();
   await parentAgent.activate(f.owner);
   const current = async row =>
@@ -1270,22 +1321,7 @@ test('settling a subtask never waits for someone changing the task or its parent
     for (const changed of ['parent', 'child']) {
       const name = `${visibility} ${changed}`;
       const rows = await family(visibility);
-      let settling;
-      await transaction(async tx => {
-        await lockCatalogs(tx, [tableId]);
-        await lockIdentities(tx, [{ tableId, recordId: rows[changed].id }]);
-        let settled = false;
-        settling = b.step().finally(() => (settled = true));
-        settling.catch(() => {});
-        for (let attempt = 0; attempt < 100 && !settled; attempt++)
-          await new Promise(resolve => setTimeout(resolve, 50));
-        assert.equal(settled, true, `${name}: settling waited for the change`);
-        await tx.client.query(
-          `UPDATE ${f.table('tf_row_assignments')} SET updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
-          [tableId, rows[changed].id],
-        );
-      });
-      await settling;
+      await b.stepDuringChange(rows[changed], name);
       assert.equal(await current(rows.child), rows.task.id, `${name}: the next step settles it`);
       await b.step();
       assert.match(await b.thread(rows.child), /note is ready/, name);
@@ -1301,33 +1337,10 @@ test('settling a subtask never waits for someone changing the task or its parent
     [tableId, other.id, parentAgent.agentId, f.owner.membershipId],
   );
   let moved = false;
-  const racing = {
-    ...f.runtime,
-    transaction: (id, range, work) =>
-      f.runtime.transaction(id, range, tx =>
-        work({
-          ...tx,
-          client: new Proxy(tx.client, {
-            get(client, key) {
-              if (key !== 'query') return Reflect.get(client, key);
-              return async (...input) => {
-                if (
-                  !moved &&
-                  /advisory_xact_lock/.test(String(input[0])) &&
-                  JSON.stringify(input[1]).includes(tableId)
-                ) {
-                  moved = true;
-                  await b.update(child, {
-                    [taskFields.parent]: { kind: 'relationship', tableId, recordIds: [other.id] },
-                  });
-                }
-                return client.query(...input);
-              };
-            },
-          }),
-        }),
-      ),
-  };
+  const racing = b.beforeRowLock(async () => {
+    moved = true;
+    await b.update(child, { [taskFields.parent]: { kind: 'relationship', tableId, recordIds: [other.id] } });
+  });
   await b.stepWith(racing);
   assert.equal(moved, true);
   assert.equal(await current(child), task.id, 'a subtask that moved settles on the next step');
@@ -1335,4 +1348,163 @@ test('settling a subtask never waits for someone changing the task or its parent
   await b.step();
   assert.doesNotMatch(await b.thread(parent), /Subtask/, 'the old parent is not told');
   assert.match(await b.thread(other), /Subtask .* finished/);
+});
+
+test('background steps never wait for a task someone is changing', { timeout }, async t => {
+  const b = await ownBoard(t);
+  const { f, agent, query } = b;
+  const set = (row, changes) =>
+    query(`UPDATE ${f.table('tf_row_assignments')} SET ${changes} WHERE row_id=$1`, [row.id]);
+  const state = async row =>
+    (await query(`SELECT run_state,reason FROM ${f.table('tf_row_assignments')} WHERE row_id=$1`, [row.id]))[0];
+  for (const [name, changes] of Object.entries({
+    'a queued task': "run_state='queued'",
+    'a task held for evidence': "run_state='waiting',pending_wakes=0,completion_hold='person'",
+    'a task held for a prerequisite': "run_state='waiting',pending_wakes=0,prerequisite_hold=generation",
+  })) {
+    const row = await b.assigned();
+    await set(row, changes);
+    const before = await state(row);
+    await b.stepDuringChange(row, name);
+    assert.deepEqual(await state(row), before, name);
+    await b.started(row);
+    await b.step();
+  }
+  const row = await b.assigned();
+  await query(`UPDATE ${f.table('tf_agents')} SET enabled=false WHERE id=$1`, [agent.agentId]);
+  await b.stepDuringChange(row, 'a task whose agent is off');
+  assert.equal((await state(row)).run_state, 'queued');
+  await b.step();
+  assert.deepEqual(await state(row), { run_state: 'waiting', reason: 'Agent unavailable' });
+});
+
+test('a run that can’t start is recorded while someone changes the task or its parent', { timeout }, async t => {
+  const b = await ownBoard(t);
+  const { f, agent, tableId, transaction, query } = b;
+  const parentAgent = await f.agent();
+  await parentAgent.activate(f.owner);
+  const waitingParent = async title => {
+    const row = await b.create(b.values(undefined, title));
+    await query(
+      `INSERT INTO ${f.table('tf_row_assignments')} (table_id,row_id,agent_id,sponsor_membership_id,generation,run_state) VALUES ($1,$2,$3,$4,1,'waiting')`,
+      [tableId, row.id, parentAgent.agentId, f.owner.membershipId],
+    );
+    return row;
+  };
+  const family = async () => {
+    const parent = await waitingParent('Plan the launch');
+    return { parent, child: await b.create(b.values(agent.agentId, 'Write the note', parent.id)) };
+  };
+  const state = async row =>
+    (await query(`SELECT run_state FROM ${f.table('tf_row_assignments')} WHERE row_id=$1`, [row.id]))[0].run_state;
+  const blocked = async () => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const waiting = await query(
+        `SELECT 1 FROM pg_locks WHERE NOT granted AND locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`,
+      );
+      if (waiting.length) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail('the record step never reached the lock');
+  };
+
+  for (const changed of ['child', 'parent']) {
+    const rows = await family();
+    let changing;
+    await b.stepWith(f.runtime, async () => {
+      await new Promise((locked, failed) => {
+        changing = transaction(async tx => {
+          await lockCatalogs(tx, [tableId]);
+          await lockIdentities(tx, [{ tableId, recordId: rows[changed].id }]);
+          locked();
+          await blocked();
+          await tx.client.query(
+            `UPDATE ${f.table('tf_row_assignments')} SET updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
+            [tableId, rows[changed].id],
+          );
+        });
+        changing.catch(failed);
+      });
+      throw new AccessDenied('agent');
+    });
+    await changing;
+    assert.equal(await state(rows.child), 'waiting', changed);
+    assert.equal(await state(rows.parent), 'queued', changed);
+    assert.match(await b.thread(rows.parent), /Subtask .* needs input/, changed);
+    await b.stop(rows.parent);
+  }
+
+  const { parent, child } = await family();
+  const other = await waitingParent('Plan the party');
+  let failing = false;
+  let moved = false;
+  const reparent = b.beforeRowLock(async () => {
+    moved = true;
+    await b.update(child, { [taskFields.parent]: { kind: 'relationship', tableId, recordIds: [other.id] } });
+  });
+  await b.stepWith(
+    {
+      ...f.runtime,
+      transaction: (...input) => (failing ? reparent : f.runtime).transaction(...input),
+    },
+    async () => {
+      failing = true;
+      throw new AccessDenied('agent');
+    },
+  );
+  assert.equal(moved, true);
+  assert.equal(await state(child), 'waiting');
+  assert.doesNotMatch(await b.thread(parent), /Subtask/, 'the old parent is not told');
+  assert.match(await b.thread(other), /Subtask .* needs input/);
+});
+
+test('a file with no record of who added it never reaches a run as the owner’s words', { timeout }, async t => {
+  const b = await ownBoard(t);
+  const { f, query, tableId, activationId } = b;
+  const old = {
+    ...f.runtime,
+    transaction: (id, range, work) => f.runtime.transaction(id, range, tx => work({ ...tx, commonVersion: 188 })),
+  };
+  const uploadWith = async runtime =>
+    (
+      await b.uploadsWith(runtime).upload(f.one.id, f.owner.userId, tableId, {
+        filename: 'note.txt',
+        content: Buffer.from('My note'),
+      })
+    ).id;
+  const attach = (row, ids) => b.web.setAttachments(f.one.id, f.owner.userId, tableId, row.id, { add: ids });
+  const comment = (row, ids) =>
+    b.web.comment(f.one.id, f.owner.userId, tableId, row.id, { body: 'See this', mentions: [], attachmentIds: ids });
+  const wakes = async row =>
+    (await query(`SELECT pending_wakes FROM ${f.table('tf_row_assignments')} WHERE row_id=$1`, [row.id]))[0]
+      .pending_wakes;
+  const received = async (task, id) =>
+    (
+      await query(
+        `SELECT 1 FROM ${f.table('tf_agent_task_messages')} WHERE task_id=$1 AND strpos(text||sources::text,$2)>0`,
+        [task.id, id],
+      )
+    ).length;
+
+  for (const [name, add] of Object.entries({ task: attach, comment })) {
+    const row = await b.assigned();
+    const task = await b.working();
+    const typed = await uploadWith(f.runtime);
+    await add(row, [typed]);
+    assert.equal(await received(task, typed), 1, name);
+    assert.equal(await wakes(row), 0, name);
+    const [unmarked, mixed] = [await uploadWith(old), await uploadWith(f.runtime)];
+    await add(row, [unmarked, mixed]);
+    assert.equal(await received(task, unmarked), 0, name);
+    assert.equal(await received(task, mixed), 0, name);
+    assert.equal(await wakes(row), 1, `${name}: the row runs again for the file`);
+    await f.run(task, activationId);
+    await b.stop(row);
+    await b.step();
+  }
+
+  const idle = await b.assigned();
+  await b.finish(await b.working(), 'Done.\nSTATUS: done');
+  await attach(idle, [await uploadWith(old)]);
+  assert.equal(await wakes(idle), 0, 'a file added while nothing runs starts nothing');
 });

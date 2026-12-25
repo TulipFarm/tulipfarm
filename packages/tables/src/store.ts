@@ -97,36 +97,44 @@ export function historyId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export async function lockCatalogs(tx: GenerationTransaction, ids: string[], exclusive = false) {
-  for (const id of [...new Set(ids.map(id => tableIdSchema.parse(id)))].sort()) {
-    await tx.client.query(
-      'SELECT pg_advisory_xact_lock' + (exclusive ? '' : '_shared') + '(hashtextextended($1, 7701))',
-      [`${tx.schema}/${id}`],
-    );
-  }
+type AdvisoryLock = { key: string; seed: number; shared?: boolean };
+
+const catalogLocks = (tx: GenerationTransaction, ids: string[], exclusive = false): AdvisoryLock[] =>
+  [...new Set(ids.map(id => tableIdSchema.parse(id)))]
+    .sort()
+    .map(id => ({ key: `${tx.schema}/${id}`, seed: 7701, shared: !exclusive }));
+
+const identityLocks = (
+  tx: GenerationTransaction,
+  identities: { tableId: string; recordId: string }[],
+): AdvisoryLock[] =>
+  [...new Set(identities.map(item => `${tableIdSchema.parse(item.tableId)}/${recordIdSchema.parse(item.recordId)}`))]
+    .sort()
+    .map(key => ({ key: `${tx.schema}/${key}`, seed: 7702 }));
+
+async function waitForLocks(tx: GenerationTransaction, locks: AdvisoryLock[]) {
+  for (const { key, seed, shared } of locks)
+    await tx.client.query(`SELECT pg_advisory_xact_lock${shared ? '_shared' : ''}(hashtextextended($1, ${seed}))`, [
+      key,
+    ]);
 }
 
+export const lockCatalogs = (tx: GenerationTransaction, ids: string[], exclusive = false) =>
+  waitForLocks(tx, catalogLocks(tx, ids, exclusive));
+
+export const lockIdentities = (tx: GenerationTransaction, identities: { tableId: string; recordId: string }[]) =>
+  waitForLocks(tx, identityLocks(tx, identities));
+
 export async function tryLockRows(tx: GenerationTransaction, tableId: string, recordIds: string[]): Promise<boolean> {
-  const locks: [string, number, string][] = [
-    ['_shared', 7701, `${tx.schema}/${tableIdSchema.parse(tableId)}`],
-    ...[...new Set(recordIds.map(id => recordIdSchema.parse(id)))]
-      .sort()
-      .map((id): [string, number, string] => ['', 7702, `${tx.schema}/${tableIdSchema.parse(tableId)}/${id}`]),
-  ];
-  for (const [mode, seed, key] of locks) {
+  const identities = recordIds.map(recordId => ({ tableId, recordId }));
+  for (const { key, seed, shared } of [...catalogLocks(tx, [tableId]), ...identityLocks(tx, identities)]) {
     const { rows } = await tx.client.query(
-      `SELECT pg_try_advisory_xact_lock${mode}(hashtextextended($1, ${seed})) AS locked`,
+      `SELECT pg_try_advisory_xact_lock${shared ? '_shared' : ''}(hashtextextended($1, ${seed})) AS locked`,
       [key],
     );
     if (!rows[0]?.locked) return false;
   }
   return true;
-}
-
-export async function lockIdentities(tx: GenerationTransaction, identities: { tableId: string; recordId: string }[]) {
-  const keys = identities.map(item => `${tableIdSchema.parse(item.tableId)}/${recordIdSchema.parse(item.recordId)}`);
-  for (const key of [...new Set(keys)].sort())
-    await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 7702))', [`${tx.schema}/${key}`]);
 }
 
 export function currentGeneration(row: unknown): Generation {
