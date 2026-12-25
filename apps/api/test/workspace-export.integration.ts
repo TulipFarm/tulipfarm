@@ -9,6 +9,7 @@ import { createWorkflows } from '@tulipfarm/workflows';
 import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { createTableWithRows, tableDefinition, textField, text } from '../../../packages/tables/test/fixture.ts';
 import { savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
+import { origin } from './audit-fixture.ts';
 import { createWorkspaceExports, registerWorkspaceExports } from '../src/workspace-export.ts';
 
 test(
@@ -133,11 +134,14 @@ test(
     };
     const service = createWorkspaceExports({ runtime, files, workflows, archives });
     registerWorkspaceExports(app, { service, auth: { api: { getSession: async () => ({ user: { id: viewer } }) } } });
-    const call = (path = '', method = 'GET', payload = undefined) =>
-      app.inject({ url: `/workspaces/${w.id}/exports${path}`, method, payload });
+    const call = (path = '', method = 'GET', payload = undefined, headers = { origin }) =>
+      app.inject({ url: `/workspaces/${w.id}/exports${path}`, method, payload, headers });
     assert.equal((await call('', 'POST', {})).statusCode, 404);
     viewer = w.userId;
     assert.equal((await call('', 'POST', { includeAudit: 'true' })).statusCode, 400);
+    for (const headers of [{}, { origin: 'https://other.example.test' }])
+      assert.equal((await call('', 'POST', {}, headers)).statusCode, 403);
+    assert.equal((await call()).json().latest, null);
     async function build(payload) {
       const started = await call('', 'POST', payload);
       assert.equal(started.statusCode, 202, started.body);

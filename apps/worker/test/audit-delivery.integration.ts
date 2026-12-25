@@ -7,7 +7,7 @@ import { CreateBucketCommand, GetObjectCommand, ListObjectsV2Command, S3Client }
 import { pinnedRequest } from '@tulipfarm/workspace-mcp-transport';
 import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { connect, fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
-import { auditFixture } from '../../api/test/audit-fixture.ts';
+import { auditFixture, origin } from '../../api/test/audit-fixture.ts';
 import { createAuditDeliverySweep } from '../src/audit-delivery.ts';
 
 async function setup(t) {
@@ -57,7 +57,7 @@ async function setup(t) {
   const apiEnvironment = { ...env };
   app = auditFixture(runtime, () => viewer, apiEnvironment);
   const call = (method, path, payload, workspace = w.id) =>
-    app.inject({ method, url: `/workspaces/${workspace}/audit/${path}`, payload });
+    app.inject({ method, url: `/workspaces/${workspace}/audit/${path}`, payload, headers: { origin } });
   const settings = async () => (await call('GET', 'delivery')).json();
   const destination = { endpoint: 'https://audit.example.test', region: 'us-east-1', bucket, prefix: 'first' };
   const create = async spec => {

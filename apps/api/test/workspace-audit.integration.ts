@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
+import { origin } from './audit-fixture.ts';
 import { registerWorkspaceAudit } from '../src/workspace-audit.ts';
 
 test('audit access is scoped, revocable, and irreversible expiry survives retention increases', async () => {
@@ -30,9 +31,12 @@ test('audit access is scoped, revocable, and irreversible expiry survives retent
     });
     let viewer = w.userId;
     registerWorkspaceAudit(app, { runtime, auth: { api: { getSession: async () => ({ user: { id: viewer } }) } } });
-    const call = (path = '', method = 'GET', payload = undefined, id = w.id) =>
-      app.inject({ url: `/workspaces/${id}/audit${path}`, method, payload });
+    const call = (path = '', method = 'GET', payload = undefined, id = w.id, headers = { origin }) =>
+      app.inject({ url: `/workspaces/${id}/audit${path}`, method, payload, headers });
     const grant = `/auditors/${member}`;
+    for (const headers of [{}, { origin: 'https://other.example.test' }])
+      assert.equal((await call(grant, 'PUT', undefined, w.id, headers)).statusCode, 403);
+    assert.deepEqual((await call('/settings')).json().auditors, []);
     assert.equal((await call('/settings')).json().retentionDays, 90);
     viewer = user;
     assert.equal((await call(grant, 'PUT')).statusCode, 404);

@@ -6,8 +6,8 @@ import { z } from 'zod';
 import { AccessDenied, currentMember, lockAndResolveHuman, WorkspaceMembershipDenied } from '@tulipfarm/access';
 import { qualified, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { errorAttributes } from '@tulipfarm/observability';
-import type { registerAuth } from './auth.ts';
-import { requestSession } from './request-session.ts';
+import { authConfig, type registerAuth } from './auth.ts';
+import { authenticateRoutes } from './authenticated-routes.ts';
 import { backgroundSweep, readyWorkspaces } from './background-sweep.ts';
 import { requireAuditReader } from './workspace-audit.ts';
 import {
@@ -31,7 +31,8 @@ const exportJob = z.object({
   expiresAt: z.iso.datetime(),
 });
 const json = (value: z.ZodType) => z.toJSONSchema(value, { target: 'draft-7' });
-const errors = { '4xx': json(z.object({ error: z.string() })), '5xx': json(z.object({ error: z.string() })) };
+const error = json(z.object({ error: z.string() }));
+const errors = { 401: error, 404: error, 503: error };
 const archive = { type: 'string', format: 'binary' };
 const params = z.object({ workspaceId: z.uuid(), id: z.uuid().optional() });
 
@@ -238,51 +239,51 @@ export function registerWorkspaceExports(
   app: FastifyInstance,
   { service, auth }: { service: Service; auth: ReturnType<typeof registerAuth>['auth'] },
 ) {
-  for (const [method, path, operationId, response] of [
-    ['POST', '', 'requestWorkspaceExportV1', { 202: json(exportJob) }],
-    ['GET', '', 'latestWorkspaceExportV1', { 200: json(z.object({ latest: exportJob.nullable() })) }],
-    ['GET', '/:id/download', 'downloadWorkspaceExportV1', { 200: archive }],
-    ['HEAD', '/:id/download', 'checkWorkspaceExportV1', { 200: archive }],
-  ] as const) {
-    app.route({
-      method,
-      exposeHeadRoute: false,
-      url: `/workspaces/:workspaceId/exports${path}`,
-      schema: {
-        operationId,
-        tags: ['Workspace settings'],
-        params: json(path ? params.required() : params.omit({ id: true })),
-        response: { ...response, ...errors },
-      },
-      async handler(request, reply) {
-        reply.header('Cache-Control', 'no-store');
-        const session = await requestSession(request, auth);
-        if (!session) return reply.code(401).send({ error: 'sign-in-required' });
-        const { workspaceId, id } = params.parse(request.params);
-        try {
-          if (method === 'POST') {
-            const parsed = input.safeParse(request.body ?? {});
-            if (!parsed.success) return reply.code(400).send({ error: 'invalid-export' });
-            const job = await service.start(workspaceId, session.user.id, parsed.data.includeAudit);
-            if (!job) return reply.code(409).send({ error: 'export-active' });
-            return reply.code(202).send(job);
+  app.register(async routes => {
+    const user = authenticateRoutes(routes, auth, { origin: () => authConfig().webOrigin });
+    for (const [method, path, operationId, response] of [
+      ['POST', '', 'requestWorkspaceExportV1', { 202: json(exportJob), 400: error, 403: error, 409: error }],
+      ['GET', '', 'latestWorkspaceExportV1', { 200: json(z.object({ latest: exportJob.nullable() })) }],
+      ['GET', '/:id/download', 'downloadWorkspaceExportV1', { 200: archive }],
+      ['HEAD', '/:id/download', 'checkWorkspaceExportV1', { 200: archive }],
+    ] as const) {
+      routes.route({
+        method,
+        exposeHeadRoute: false,
+        url: `/workspaces/:workspaceId/exports${path}`,
+        schema: {
+          operationId,
+          tags: ['Workspace settings'],
+          params: json(path ? params.required() : params.omit({ id: true })),
+          response: { ...response, ...errors },
+        },
+        async handler(request, reply) {
+          const { workspaceId, id } = params.parse(request.params);
+          try {
+            if (method === 'POST') {
+              const parsed = input.safeParse(request.body ?? {});
+              if (!parsed.success) return reply.code(400).send({ error: 'invalid-export' });
+              const job = await service.start(workspaceId, user(request), parsed.data.includeAudit);
+              if (!job) return reply.code(409).send({ error: 'export-active' });
+              return reply.code(202).send(job);
+            }
+            if (!id) return await service.latest(workspaceId, user(request));
+            const { body, size } = await service.download(workspaceId, user(request), id, method === 'HEAD');
+            return reply
+              .header('Content-Length', size)
+              .header('Content-Disposition', `attachment; filename="workspace-${id}.zip"`)
+              .header('X-Content-Type-Options', 'nosniff')
+              .type('application/zip')
+              .send(method === 'HEAD' ? undefined : body);
+          } catch (error) {
+            if (error instanceof AccessDenied || error instanceof WorkspaceMembershipDenied)
+              return reply.code(404).send({ error: 'not-found' });
+            if (!(error instanceof StorageUnavailableError))
+              app.log.error(errorAttributes(error), 'Workspace export unavailable');
+            return reply.code(503).send({ error: 'export-unavailable' });
           }
-          if (!id) return await service.latest(workspaceId, session.user.id);
-          const { body, size } = await service.download(workspaceId, session.user.id, id, method === 'HEAD');
-          return reply
-            .header('Content-Length', size)
-            .header('Content-Disposition', `attachment; filename="workspace-${id}.zip"`)
-            .header('X-Content-Type-Options', 'nosniff')
-            .type('application/zip')
-            .send(method === 'HEAD' ? undefined : body);
-        } catch (error) {
-          if (error instanceof AccessDenied || error instanceof WorkspaceMembershipDenied)
-            return reply.code(404).send({ error: 'not-found' });
-          if (!(error instanceof StorageUnavailableError))
-            app.log.error(errorAttributes(error), 'Workspace export unavailable');
-          return reply.code(503).send({ error: 'export-unavailable' });
-        }
-      },
-    });
-  }
+        },
+      });
+    }
+  });
 }
