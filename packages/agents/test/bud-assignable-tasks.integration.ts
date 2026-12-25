@@ -301,6 +301,81 @@ test('an assigned Bud task runs to completion with only the access of the member
   );
 });
 
+test('Bud answers a task whose table it cannot open instead of losing the whole task', async t => {
+  const { runtime, workspace, tableId, tableRevision, tables, query, s } = await setup(t);
+  const agentTasks = createAgentTasks(runtime);
+  const woken: string[] = [];
+  const assignments = createRowAssignments({
+    runtime,
+    start: (wsId, userId, input) => agentTasks.startForWorkflow(wsId, userId, input),
+    pause: async () => {},
+    wake: async (_wsId, taskId) => {
+      woken.push(taskId);
+    },
+  });
+  const assign = async () => {
+    const recordId = randomUUID();
+    await tables.mutate(workspace.id, workspace.userId, {
+      tableId,
+      revision: tableRevision,
+      kind: 'create',
+      recordId,
+      values: {
+        [taskFields.title]: { kind: 'text', value: 'Say hello' },
+        [taskFields.description]: { kind: 'text', value: 'Reply with one friendly sentence.' },
+        [taskFields.assignee]: { kind: 'actor', actor: budAgentActor },
+      },
+    });
+    woken.length = 0;
+    await assignments.step(workspace.id);
+    assert.equal(woken.length, 1);
+    return { taskId: woken[0]!, recordId };
+  };
+  const statusOf = async (taskId: string) =>
+    (await query(`SELECT status,failure_reason FROM ${s}.tf_agent_tasks WHERE id=$1`, [taskId]))[0]!;
+
+  for (const parallel of [false, true]) {
+    const { taskId, recordId } = await assign();
+    const [first] = await query(
+      `SELECT text FROM ${s}.tf_agent_task_messages WHERE task_id=$1 ORDER BY sequence LIMIT 1`,
+      [taskId],
+    );
+    assert.match(String(first?.text), /You cannot open this table/);
+    const prompts: { rejectedSteps?: { reasons: string[] } }[] = [];
+    const read = { tool: 'rows.get', tableId, expectedAppliedRevision: tableRevision, recordId };
+    const engine = createTaskRuntime(
+      runtime,
+      syntheticContinuity(async (input: { prompt: string }) => {
+        prompts.push(JSON.parse(input.prompt));
+        if (prompts.length > 1) return { kind: 'answer', text: 'Hello there!' };
+        return parallel
+          ? {
+              kind: 'tools',
+              text: 'Reading the row.',
+              calls: [
+                { activity: 'Listing tables', call: { tool: 'tables.list' } },
+                { activity: 'Reading the row', call: read },
+              ],
+            }
+          : { kind: 'tool', text: 'Reading the row.', call: read };
+      }),
+    );
+    await engine.process(workspace.id, taskId);
+    assert.deepEqual(await statusOf(taskId), { status: 'pending', failure_reason: null });
+    assert.deepEqual(
+      await query(
+        `SELECT c.id FROM ${s}.tf_agent_tool_calls c JOIN ${s}.tf_agent_task_runs b ON b.run_id=c.run_id WHERE b.task_id=$1`,
+        [taskId],
+      ),
+      [],
+      'the refused read never ran',
+    );
+    await engine.process(workspace.id, taskId);
+    assert.match(prompts[1]?.rejectedSteps?.reasons[0] ?? '', /table this task cannot open/);
+    assert.deepEqual(await statusOf(taskId), { status: 'completed', failure_reason: null });
+  }
+});
+
 test('private tasks are visible only to their creator across tables, task tools, and row work', async t => {
   const { runtime, workspace, otherUserId, tableId, tableRevision, tables } = await setup(t);
   const privateId = randomUUID();

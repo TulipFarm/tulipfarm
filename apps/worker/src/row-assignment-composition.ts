@@ -27,7 +27,8 @@ export function createRowAssignmentComposition(options: {
   let replay: Promise<void> | undefined;
   const engine = createRowAssignments({
     runtime: options.runtime,
-    start: (workspaceId, user, value, tableId) => agentTasks.startForAssignment(workspaceId, user, value, tableId),
+    start: (workspaceId, user, value, tableId, rowId) =>
+      agentTasks.startForAssignment(workspaceId, user, value, tableId, rowId),
     pause: async (workspaceId, user, id) => {
       const task = await agentTasks.read(workspaceId, user, id);
       return agentTasks.pause(workspaceId, user, id, { expectedGeneration: task.generation });

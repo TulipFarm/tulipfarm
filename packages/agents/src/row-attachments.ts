@@ -11,6 +11,7 @@ import { chargedBytes } from '@tulipfarm/files';
 import { sniffMediaType } from '@tulipfarm/media';
 import { activeGeneration } from '@tulipfarm/tables/store';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { recordsTypedWrites } from '@tulipfarm/tables/typed-writes';
 import { deliverRowFiles, rowExists } from './row-assignments.ts';
 import type { AgentTransaction } from './store.ts';
 
@@ -216,9 +217,10 @@ export function createRowAttachments(
           ).rows[0];
           if (pending >= 100 || (await chargedBytes(tx)) + input.size > quota)
             throw new AttachmentError('attachment-quota');
+          const typed = recordsTypedWrites(tx);
           await tx.client.query(
             `INSERT INTO ${relation(tx, 'tf_row_attachments')}
-             (id,table_id,object_key,filename,media_type,size,sha256,creator_membership_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+             (id,table_id,object_key,filename,media_type,size,sha256,creator_membership_id${typed ? ',typed' : ''}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8${typed ? ',true' : ''})`,
             [id, tableId, objectKey, input.filename, input.mediaType, input.size, input.sha256, actor.membershipId],
           );
           return { id, filename: input.filename, mediaType: input.mediaType, size: input.size };
@@ -328,5 +330,5 @@ export async function attachChatFiles(
   if (!missing.length) return;
   const borrowed = await borrowChatAttachments(tx, actor, conversationId, target.tableId, missing);
   const { added } = await changeRowAttachments(tx, actor.membershipId, { ...target, itemId: null }, { add: borrowed });
-  await deliverRowFiles(tx, target.tableId, target.rowId, actor.membershipId, added);
+  await deliverRowFiles(tx, target.tableId, target.rowId, { membershipId: actor.membershipId, typed: false }, added);
 }
