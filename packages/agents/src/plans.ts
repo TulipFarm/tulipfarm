@@ -210,7 +210,9 @@ export async function wakePlanWait(tx: AgentTransaction, plan: { id: string; cha
     [plan.chatId, plan.id],
   );
 }
-export async function activeChatPlans(runtime: AgentStorage, workspaceId: string, chatId: string) {
+export type PlanChat = { chatId: string } | { google: string } | { atlassian: string };
+export async function activeChatPlans(runtime: AgentStorage, workspaceId: string, chat: PlanChat) {
+  const id = uuidSchema.parse(Object.values(chat)[0]);
   return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx =>
     tx.commonVersion < planCompatibility.minimum
       ? []
@@ -219,8 +221,13 @@ export async function activeChatPlans(runtime: AgentStorage, workspaceId: string
           .parse(
             (
               await tx.client.query(
-                `SELECT id FROM ${relation(tx, 'tf_agent_plans')} WHERE conversation_id=$1 AND lifecycle='active' ORDER BY id`,
-                [uuidSchema.parse(chatId)],
+                `SELECT id FROM ${relation(tx, 'tf_agent_plans')} WHERE conversation_id=${
+                  'chatId' in chat
+                    ? '$1'
+                    : `(SELECT c.conversation_id FROM ${relation(tx, 'google' in chat ? 'tf_google_proposals' : 'tf_atlassian_proposals')} p
+                        JOIN ${relation(tx, 'tf_conversation_tool_calls')} c ON c.id=p.command_id WHERE p.id=$1)`
+                } AND lifecycle='active' ORDER BY id`,
+                [id],
               )
             ).rows,
           )

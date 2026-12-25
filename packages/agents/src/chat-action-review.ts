@@ -22,6 +22,7 @@ import {
   asksToHoldPlan,
   conditionalApprovalPhrase,
   withAgentNames,
+  switchedOn,
 } from './hold-phrases.ts';
 import { draftFirstRequest } from './row-review-request.ts';
 
@@ -127,8 +128,6 @@ const saveDraftOnlyPhrase =
 
 const newAutomationRequest =
   /\b(?:create|build|make|set\s+up|add|want|need)\s+(?:me\s+)?(?:an?|another|one\s+more)\s+(?:[\w-]+\s+){0,6}(?:agent|workflow|automation)\b/i;
-
-const switchedOn = /\b(?:turn|switch)\s+(?:[\w'’-]+\s+){0,4}on\b/i;
 
 const explicitSaveVerb = /\bsave\b/i;
 const explicitActivateVerb = /\b(?:activate|enable|turn\s+(?:it\s+)?on|publish)\b/i;

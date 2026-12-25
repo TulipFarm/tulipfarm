@@ -9,6 +9,7 @@ import {
   asksToHoldPlan,
   asksToHoldSend,
   asksToKeepInactive,
+  asksToSwitchOn,
 } from '../src/hold-phrases.ts';
 
 test('a request to wait is a hold wherever the person puts it', () => {
@@ -279,6 +280,26 @@ test('asking for something to be left off is understood however the person says 
     'Do not keep it off, I need it today.',
   ])
     assert.equal(asksToKeepInactive(text), false, text);
+});
+
+test('only switching something on ends an earlier request to keep it off', () => {
+  for (const text of [
+    'Turn it on.',
+    'Turn on the workflow',
+    'OK, switch the daily report on now please.',
+    'Turn qa-delta on',
+    'You can turn it on and tell me when it runs.',
+  ])
+    assert.equal(asksToSwitchOn(text), true, text);
+  for (const text of [
+    'Switch the report to post on Mondays.',
+    'Turn it off on weekends.',
+    'Turn off alerts on Sundays.',
+    'Switch it to run on the first of the month.',
+    'Switch the summary on Mondays to a table.',
+    "Don't turn it on.",
+  ])
+    assert.equal(asksToSwitchOn(text), false, text);
 });
 
 test('an activation request counts only when it is about this agent', () => {

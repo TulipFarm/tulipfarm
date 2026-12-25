@@ -101,7 +101,7 @@ export function registerAuthoringDrafts(
       async request => {
         const p = params.parse(request.params);
         const outcome = await service.decide(p.workspaceId, user(request), p.chatId, p.draftId, request.body);
-        await dependencies.wakePlans?.(p.workspaceId, p.chatId);
+        await dependencies.wakePlans?.(p.workspaceId, { chatId: p.chatId });
         return outcome;
       },
     );

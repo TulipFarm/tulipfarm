@@ -26,6 +26,7 @@ import {
   advancePlan,
   awaitsSkippedRepair,
   applyPlanningPrerequisites,
+  neededPrerequisites,
   planBudgetSchema,
   planLifecycleSchema,
   planSpecificationSchema,
@@ -629,7 +630,7 @@ export function createPlanRuntime(
       }
       const actor = lifecycle === 'active' ? await starter(tx, plan) : null;
       if (actor)
-        for (const check of plan.planning?.prerequisites ?? []) {
+        for (const check of plan.planning ? neededPrerequisites([...nodes.values()], plan.planning) : []) {
           if (check.status !== 'verified' || check.optional) continue;
           try {
             await requirePlanEvidence(tx, actor, plan, check.evidence);
@@ -1135,7 +1136,7 @@ export function createPlanRuntime(
           )
         )
           throw new PlanGraphError('invalid-transition', command.task);
-        for (const check of plan.planning.prerequisites)
+        for (const check of neededPrerequisites(nodes, plan.planning))
           if (check.tasks.includes(task.key) && !check.optional)
             await requirePlanEvidence(tx, actor, plan, check.evidence);
         const attempts = await loadAttempts(tx, plan.id, false);
@@ -1239,7 +1240,7 @@ export function createPlanRuntime(
             })),
           );
         if (command.report.outcome === 'passed')
-          for (const check of plan.planning.prerequisites) {
+          for (const check of neededPrerequisites(nodes, plan.planning)) {
             if (task.key === plan.planning.verificationTask || check.tasks.includes(task.key))
               await requirePlanEvidence(tx, actor, plan, check.evidence);
           }

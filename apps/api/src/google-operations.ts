@@ -29,6 +29,7 @@ import { authConfig, type registerAuth } from './auth.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import type { ChatPlanWake } from './task-dispatch.ts';
 import { requestSession } from './request-session.ts';
 
 const workspace = z.strictObject({ workspaceId: z.uuid() });
@@ -41,6 +42,7 @@ export function registerGoogleOperations(
     runtime: Parameters<typeof createGoogleOperations>[0]['runtime'];
     operations: ReturnType<typeof createGoogleOperations>;
     approve: ReturnType<typeof createGoogleApproval>;
+    wakePlans?: ChatPlanWake | undefined;
   },
 ) {
   app.register(async routes => {
@@ -289,9 +291,14 @@ export function registerGoogleOperations(
       { logLevel: 'silent', bodyLimit: 1024, schema: schema('decideGoogleProposalV1', proposal, decision) },
       async request => {
         const p = proposal.parse(request.params);
-        return z
-          .json()
-          .parse(await dependencies.approve(p.workspaceId, user(request), p.proposalId, decision.parse(request.body)));
+        const decided = await dependencies.approve(
+          p.workspaceId,
+          user(request),
+          p.proposalId,
+          decision.parse(request.body),
+        );
+        await dependencies.wakePlans?.(p.workspaceId, { google: p.proposalId });
+        return z.json().parse(decided);
       },
     );
     routes.post(
@@ -303,9 +310,13 @@ export function registerGoogleOperations(
       async request => {
         if (request.body !== undefined) z.never().parse(request.body);
         const p = proposal.parse(request.params);
-        return z
-          .json()
-          .parse(await dependencies.operations.executeForPerson(p.workspaceId, user(request), p.proposalId));
+        try {
+          return z
+            .json()
+            .parse(await dependencies.operations.executeForPerson(p.workspaceId, user(request), p.proposalId));
+        } finally {
+          await dependencies.wakePlans?.(p.workspaceId, { google: p.proposalId });
+        }
       },
     );
   });

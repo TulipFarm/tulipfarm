@@ -1025,7 +1025,9 @@ export function createConversationActivities(
       await finishAppTurn(storage, { apps }, parsed);
       if (wakePlan)
         try {
-          for (const planId of await activeChatPlans(storage, parsed.workspaceId, parsed.conversationId))
+          for (const planId of await activeChatPlans(storage, parsed.workspaceId, {
+            chatId: parsed.conversationId,
+          }))
             await wakePlan(parsed.workspaceId, planId);
         } catch (error) {
           log('warn', 'activity', 'dispatch_failed', {

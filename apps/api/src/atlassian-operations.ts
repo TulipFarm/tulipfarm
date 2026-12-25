@@ -18,6 +18,7 @@ import type { createAtlassianApproval } from '@tulipfarm/atlassian/operation-app
 import { authConfig, type registerAuth } from './auth.ts';
 import { routeValidation } from './route-validation.ts';
 import { workspaceUpdatingError } from './security.ts';
+import type { ChatPlanWake } from './task-dispatch.ts';
 import { requestSession } from './request-session.ts';
 
 const errorSchema = {
@@ -61,6 +62,7 @@ export function registerAtlassianOperations(
   auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>,
   operations: ReturnType<typeof createAtlassianOperations> | null,
   approve: ReturnType<typeof createAtlassianApproval> | null,
+  wakePlans?: ChatPlanWake,
 ) {
   app.register(async routes => {
     validation.install(routes, true);
@@ -198,11 +200,13 @@ export function registerAtlassianOperations(
           body: json(approvalDecisionSchema),
         },
       },
-      request => {
+      async request => {
         const { userId } = context(request);
         if (!approve) throw new OperationError('operation-disabled');
         const { workspaceId, proposalId } = proposalParams.parse(request.params);
-        return approve(workspaceId, userId, proposalId, request.body);
+        const decided = await approve(workspaceId, userId, proposalId, request.body);
+        await wakePlans?.(workspaceId, { atlassian: proposalId });
+        return decided;
       },
     );
     routes.post(
@@ -211,11 +215,15 @@ export function registerAtlassianOperations(
         logLevel: 'silent',
         schema: { ...schema('executeAtlassianProposalV1', receiptSchema.nullable()), params: json(proposalParams) },
       },
-      request => {
+      async request => {
         if (request.body !== undefined) z.never().parse(request.body);
         const { userId, operations } = context(request);
         const { workspaceId, proposalId } = proposalParams.parse(request.params);
-        return operations.executeForPerson(workspaceId, userId, proposalId);
+        try {
+          return await operations.executeForPerson(workspaceId, userId, proposalId);
+        } finally {
+          await wakePlans?.(workspaceId, { atlassian: proposalId });
+        }
       },
     );
   });

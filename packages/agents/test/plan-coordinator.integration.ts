@@ -776,7 +776,7 @@ test('a live reply releases approved archive steps and keeps undecided or declin
   const plans = createAgentPlans(runtime);
   const coordinator = createPlanRuntime(runtime);
 
-  async function waitingPlan(keys) {
+  async function waitingPlan(keys, prerequisites = []) {
     const chatId = randomUUID();
     await conversations.create(w.id, w.userId, { chatId, commandId: randomUUID() });
     const { turnId } = await conversations.send(w.id, w.userId, chatId, {
@@ -799,7 +799,7 @@ test('a live reply releases approved archive steps and keeps undecided or declin
         budget: { toolCalls: 100, activeMilliseconds: 60000, credits: 10 },
         planning: {
           requirements: [{ key: 'archived', description: 'Agents archived', tasks: keys }],
-          prerequisites: [],
+          prerequisites,
           verificationTask: 'verify',
         },
         tasks: [...keys.map(task), { ...task('verify'), dependsOn: keys }],
@@ -956,6 +956,28 @@ test('a live reply releases approved archive steps and keeps undecided or declin
     const done = await run.read();
     assert.equal(done.lifecycle, 'completed');
     assert.equal(done.counts.cancelled, 1);
+  });
+
+  await t.test('a plan finishes without a skipped step whose prerequisite was never met', async () => {
+    const run = await waitingPlan(
+      ['one', 'two'],
+      [
+        {
+          key: 'token',
+          title: 'Report token',
+          status: 'blocked',
+          reason: 'No token was given.',
+          evidence: [],
+          tasks: ['two', 'verify'],
+        },
+      ],
+    );
+    await run.report((await run.claim('one')).attemptId, 'passed');
+    assert.deepEqual(await run.states(), { one: 'completed', two: 'blocked', verify: 'blocked' });
+    await run.update([{ op: 'cancel', key: 'two', reason: 'The person chose to finish without it.' }]);
+    await run.step();
+    await run.report((await run.claim('verify')).attemptId, 'passed', 'blocked');
+    assert.equal((await run.read()).lifecycle, 'completed');
   });
 
   await t.test('skipping a running step closes its claim without stopping the reply', async () => {

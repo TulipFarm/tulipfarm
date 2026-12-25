@@ -338,7 +338,7 @@ export function registerTableChanges(
       async request => {
         const p = params.parse(request.params);
         const status = await decisions.decide(p.workspaceId, user(request), p.chatId, p.proposalId, request.body);
-        await dependencies.wakePlans?.(p.workspaceId, p.chatId);
+        await dependencies.wakePlans?.(p.workspaceId, { chatId: p.chatId });
         return status;
       },
     );
@@ -356,7 +356,7 @@ export function registerTableChanges(
       async request => {
         const p = params.parse(request.params);
         const status = await decisions.control(p.workspaceId, user(request), p.chatId, p.proposalId, request.body);
-        await dependencies.wakePlans?.(p.workspaceId, p.chatId);
+        await dependencies.wakePlans?.(p.workspaceId, { chatId: p.chatId });
         return status;
       },
     );

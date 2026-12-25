@@ -1125,12 +1125,19 @@ export function validatePlanning(
   }
 }
 
+export function neededPrerequisites(nodes: readonly PlanNode[], specification: PlanSpecification) {
+  const skipped = new Set(nodes.filter(node => node.state === 'cancelled').map(node => node.key));
+  return specification.prerequisites.filter(check => {
+    const work = check.tasks.filter(key => key !== specification.verificationTask);
+    return !work.length || work.some(key => !skipped.has(key));
+  });
+}
 export function applyPlanningPrerequisites(nodes: readonly PlanNode[], specification?: PlanSpecification): PlanNode[] {
+  const needed = specification ? neededPrerequisites(nodes, specification) : [];
   return nodes.map(node => {
-    const unresolved =
-      specification?.prerequisites.filter(
-        check => check.status !== 'verified' && !check.optional && check.tasks.includes(node.key),
-      ) ?? [];
+    const unresolved = needed.filter(
+      check => check.status !== 'verified' && !check.optional && check.tasks.includes(node.key),
+    );
     const prerequisiteBlock = unresolved.length
       ? unresolved.map(check => (check.reason ? `${check.title}: ${check.reason}` : check.title)).join('; ')
       : null;
@@ -1172,7 +1179,7 @@ export function validatePlanReport(
   if (
     others.some(task => !settledStates.has(task.state)) ||
     !others.some(task => task.state === 'completed') ||
-    specification.prerequisites.some(check => check.status !== 'verified' && !check.optional)
+    neededPrerequisites(nodes, specification).some(check => check.status !== 'verified' && !check.optional)
   )
     throw new PlanGraphError('planning-verification', node.key);
   const verified = new Map(report.requirements.map(requirement => [requirement.key, requirement]));

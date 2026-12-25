@@ -292,6 +292,7 @@ export function registerStorageComposition(
     dependencies.auth,
     accounts ? createAtlassianOperations({ runtime, accounts, bindings: trustedOperationBindings() }) : null,
     confirmation.atlassian,
+    wakePlans,
   );
   const events = createConversationEventHub({
     log: message => app.log.warn(message),
@@ -421,6 +422,7 @@ export function registerStorageComposition(
     runtime,
     operations: google,
     approve: googleApproval.approve,
+    wakePlans,
   });
   if (files) registerFilesGoogleCopy(app, { auth: dependencies.auth, files, google });
   return { runtime, files: files ?? null, wakeTask, claimMcpSelection: mcp.claimTaskSelection, workflows };

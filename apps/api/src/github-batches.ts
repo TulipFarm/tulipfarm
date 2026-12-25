@@ -141,7 +141,7 @@ export function registerGitHubBatches(
             }
             return await options.batches[action](p.workspaceId, userId, p.conversationId, p.batchId);
           } finally {
-            await options.wakePlans?.(p.workspaceId, p.conversationId);
+            await options.wakePlans?.(p.workspaceId, { chatId: p.conversationId });
           }
         },
       );

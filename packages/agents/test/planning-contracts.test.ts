@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   advancePlan,
+  applyPlanningPrerequisites,
   buildInitialPlan,
   createPlanSchema,
   parsePlanWorkerReport,
@@ -487,4 +488,33 @@ test('the final check cannot report a skipped requirement as met or leave it out
       }),
     unproven,
   );
+});
+
+test('a prerequisite needed only by skipped steps no longer blocks the final check', () => {
+  const { planning, nodes } = skippedPlan();
+  const token = { key: 'token', title: 'Report token', status: 'blocked', reason: 'No token was given.', evidence: [] };
+  const report = planReportSchema.parse({
+    outcome: 'passed',
+    summary: 'Checked the remaining work.',
+    checks: [{ criterion: 0, outcome: 'passed', evidence }],
+    requirements: [
+      { key: 'triage', outcome: 'passed', evidence },
+      { key: 'report', outcome: 'blocked', evidence: [] },
+    ],
+  });
+  for (const [tasks, needed] of [
+    [['report'], false],
+    [['report', 'verify'], false],
+    [['report', 'agent'], true],
+    [['verify'], true],
+  ]) {
+    const specification = { ...planning, prerequisites: [{ ...token, tasks }] };
+    const state = withStates(nodes, { agent: 'completed', report: 'cancelled', verify: 'pending' });
+    const ready = applyPlanningPrerequisites(state, specification);
+    const verify = ready.find(node => node.key === 'verify');
+    const check = () => validatePlanReport({ ...verify, state: 'running' }, specification, report, ready);
+    assert.equal(!!verify.prerequisiteBlock, tasks.includes('verify') && needed, tasks.join());
+    if (needed) assert.throws(check, { code: 'planning-verification' }, tasks.join());
+    else assert.doesNotThrow(check, tasks.join());
+  }
 });

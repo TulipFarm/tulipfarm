@@ -306,6 +306,10 @@ export const asksToHoldSend = (text: string) => {
   return waitsForPerson(text) || holdSend.test(own) || refusesForNow(own, notSending, notNow) || draftsMessageOnly(own);
 };
 
+export const switchedOn =
+  /(?<!(?:n['’]t|\bnot|\bnever)\s+)\b(?:turn|switch)\s+(?:on\b|(?:(?!(?:off|on|to|from)\b)[\w'’-]+\s+){1,4}on(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|please|again|and|for|so|then|today|too|with|immediately|when|once)\b))/i;
+export const asksToSwitchOn = (text: string) => switchedOn.test(instructions(text));
+
 export const asksToKeepInactive = (text: string) => inactive.test(instructions(text));
 
 const wordEdge = String.raw`(?<![\p{L}\p{N}_])`;
