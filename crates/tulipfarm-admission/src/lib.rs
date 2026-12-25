@@ -11,6 +11,7 @@ use percent_encoding::percent_decode_str;
 use serde_json::json;
 use sha2::Sha256;
 use std::net::IpAddr;
+use tokio_postgres::types::Type;
 use tulipfarm_db::{DbError, Pool};
 use uuid::Uuid;
 
@@ -47,6 +48,34 @@ impl IntoResponse for Denial {
         };
         (status, Json(json!({"error":message}))).into_response()
     }
+}
+
+struct Limit {
+    budget: &'static str,
+    key: String,
+    max: i32,
+}
+
+impl Limit {
+    fn check(&self, hits: i32, retry: i32) -> Result<(), Denial> {
+        if hits > self.max {
+            tracing::warn!(event = "api_rate_limited", budget = self.budget, retry);
+            return Err(Denial::Limited(retry));
+        }
+        Ok(())
+    }
+}
+
+const CHARGED: &str = "hits,GREATEST(1,CEIL(EXTRACT(EPOCH FROM (expires_at-statement_timestamp()))))::integer AS retry";
+
+fn spend(before: &str, after: &str, max: &str) -> String {
+    format!(
+        "INSERT INTO app.api_rate_limits AS limits (key,hits,expires_at)
+         {before}statement_timestamp()+interval '60 seconds'{after}
+         ON CONFLICT (key) DO UPDATE SET
+           hits=CASE WHEN limits.expires_at<=statement_timestamp() THEN 1 ELSE LEAST(limits.hits+1,{max}+1) END,
+           expires_at=CASE WHEN limits.expires_at<=statement_timestamp() THEN EXCLUDED.expires_at ELSE limits.expires_at END"
+    )
 }
 
 pub struct Admission {
@@ -111,7 +140,7 @@ impl Admission {
         let remember = self.signed(headers, "better-auth.dont_remember").is_none();
         let db = self.db.get().await?;
         let row = db
-            .query_opt(
+            .query_typed_opt(
                 "WITH current_session AS (
                SELECT s.id, s.user_id, s.expires_at,
                       s.expires_at < now() AS expired,
@@ -128,41 +157,86 @@ impl Admission {
              )
              SELECT id,user_id FROM current_session
              WHERE NOT expired AND (NOT due OR EXISTS(SELECT FROM renewed))",
-                &[&token, &remember],
+                &[(&token, Type::TEXT), (&remember, Type::BOOL)],
             )
             .await?;
         row.map(|r| Ok((r.try_get(0)?, r.try_get(1)?))).transpose()
     }
 
-    async fn charge(
+    fn limit(
         &self,
         budget: &'static str,
-        identity: String,
+        identity: &str,
         multiplier: usize,
-    ) -> Result<(), Denial> {
+    ) -> Result<Limit, Denial> {
         let max = i32::try_from(self.max.checked_mul(multiplier).ok_or(Denial::Internal)?)
             .map_err(|_| Denial::Internal)?;
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).map_err(|_| Denial::Internal)?;
         mac.update(format!("admission-{budget}:{identity}").as_bytes());
-        let key = hex::encode(mac.finalize().into_bytes());
-        let result: Result<(i32,i32),DbError> = async {
-            let row = self.db.get().await?.query_one(
-                "INSERT INTO app.api_rate_limits AS limits (key,hits,expires_at)
-                 VALUES ($1,1,statement_timestamp()+interval '60 seconds')
-                 ON CONFLICT (key) DO UPDATE SET
-                   hits=CASE WHEN limits.expires_at<=statement_timestamp() THEN 1 ELSE LEAST(limits.hits+1,$2+1) END,
-                   expires_at=CASE WHEN limits.expires_at<=statement_timestamp() THEN EXCLUDED.expires_at ELSE limits.expires_at END
-                 RETURNING hits,GREATEST(1,CEIL(EXTRACT(EPOCH FROM (expires_at-statement_timestamp()))))::integer",
-                &[&key,&max],
-            ).await?;
-            Ok((row.try_get(0)?,row.try_get(1)?))
-        }.await;
-        let (hits, retry) = result.map_err(database_failure)?;
-        if hits > max {
-            tracing::warn!(event = "api_rate_limited", budget, retry);
-            return Err(Denial::Limited(retry));
+        Ok(Limit {
+            budget,
+            key: hex::encode(mac.finalize().into_bytes()),
+            max,
+        })
+    }
+
+    async fn charge(&self, limit: Limit) -> Result<(), Denial> {
+        let result: Result<_, DbError> = async {
+            let row = self
+                .db
+                .get()
+                .await?
+                .query_typed_one(
+                    &format!("{} RETURNING {CHARGED}", spend("VALUES ($1,1,", ")", "$2")),
+                    &[(&limit.key, Type::TEXT), (&limit.max, Type::INT4)],
+                )
+                .await?;
+            Ok((row.try_get(0)?, row.try_get(1)?))
         }
-        Ok(())
+        .await;
+        let (hits, retry) = result.map_err(database_failure)?;
+        limit.check(hits, retry)
+    }
+
+    async fn charge_in_order(&self, first: Limit, second: Limit) -> Result<(), Denial> {
+        let result: Result<_, DbError> = async {
+            let sql = format!(
+                "WITH first AS ({} RETURNING {CHARGED}),
+                 second AS ({} RETURNING {CHARGED})
+                 SELECT first.hits,first.retry,second.hits,second.retry
+                 FROM first LEFT JOIN second ON true",
+                spend("VALUES ($1,1,", ")", "$2"),
+                spend("SELECT $3,1,", " FROM first WHERE first.hits<=$2", "$4"),
+            );
+            let row = self
+                .db
+                .get()
+                .await?
+                .query_typed_one(
+                    &sql,
+                    &[
+                        (&first.key, Type::TEXT),
+                        (&first.max, Type::INT4),
+                        (&second.key, Type::TEXT),
+                        (&second.max, Type::INT4),
+                    ],
+                )
+                .await?;
+            Ok((
+                (row.try_get(0)?, row.try_get(1)?),
+                (
+                    row.try_get::<_, Option<i32>>(2)?,
+                    row.try_get::<_, Option<i32>>(3)?,
+                ),
+            ))
+        }
+        .await;
+        let ((hits, retry), next) = result.map_err(database_failure)?;
+        first.check(hits, retry)?;
+        let (Some(hits), Some(retry)) = next else {
+            return Err(Denial::Internal);
+        };
+        second.check(hits, retry)
     }
 
     pub async fn workspace_session(
@@ -175,7 +249,7 @@ impl Admission {
         let is_write = !matches!(*method, Method::GET | Method::HEAD);
         let lane = if is_write { "write" } else { "read" };
         let ip = network(peer);
-        self.charge("workspace-address", format!("{lane}:{ip}"), 10)
+        self.charge(self.limit("workspace-address", &format!("{lane}:{ip}"), 10)?)
             .await?;
         let session = self.session(headers).await.map_err(database_failure)?;
         let expected = headers.get_all("x-tulipfarm-expected-session");
@@ -188,15 +262,18 @@ impl Admission {
             {
                 return Err(Denial::Changed);
             }
-            self.charge("account", format!("{lane}:{user}"), 2).await?;
-            self.charge(
-                "account-workspace",
-                format!("{lane}:{user}:{}", workspace.to_ascii_lowercase()),
-                1,
+            self.charge_in_order(
+                self.limit("account", &format!("{lane}:{user}"), 2)?,
+                self.limit(
+                    "account-workspace",
+                    &format!("{lane}:{user}:{}", workspace.to_ascii_lowercase()),
+                    1,
+                )?,
             )
             .await?;
         } else {
-            self.charge("address", ip.to_string(), 1).await?;
+            self.charge(self.limit("address", &ip.to_string(), 1)?)
+                .await?;
             if expected.iter().next().is_some() {
                 return Err(Denial::Anonymous);
             }
