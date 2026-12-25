@@ -260,7 +260,7 @@ test(
         attemptId: claimed.attemptId,
         report: report(unclaimed),
       }),
-      { code: 'claim-required', instruction: /plans\.claim/ },
+      { code: 'claim-required', instruction: /already finished, do not claim or report it.*plans\.claim/ },
     );
     assert.equal(
       (await plans.read(w.id, w.userId, created.id)).tasks.find(task => task.key === 'setup').state,

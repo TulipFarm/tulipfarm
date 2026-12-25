@@ -1,7 +1,13 @@
 /* oxlint-disable tulipfarm/product-copy -- Phrases that people type, not application copy. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { asksForPreview, asksToActivateAgent, asksToEditAgent, asksToHoldSend } from '../src/hold-phrases.ts';
+import {
+  asksForPreview,
+  asksForStepCards,
+  asksToActivateAgent,
+  asksToEditAgent,
+  asksToHoldSend,
+} from '../src/hold-phrases.ts';
 
 test('a request to wait is a hold wherever the person puts it', () => {
   for (const text of [
@@ -65,6 +71,49 @@ test('a request to wait is a hold wherever the person puts it', () => {
     'Let me check the email first.',
   ])
     assert.equal(asksToHoldSend(text), true, text);
+});
+
+test('asking for approval cards holds the change, and asking for none does not', () => {
+  for (const text of [
+    'Trash the old export. Give me an approval card.',
+    'Archive both agents. Show me separate approval cards.',
+    'Archive both agents with a separate approval card for each.',
+    'Share the file with Mia, and send me an approval card first.',
+    'Archive both agents. I want individual approval cards.',
+    'Archive the agents and put each one in its own approval card.',
+    'Archive both agents, but let me approve each change.',
+    "Don't archive anything without an approval card.",
+    "Don't archive them yet, and give me approval cards.",
+  ])
+    assert.equal(asksForPreview(text), true, text);
+  for (const text of [
+    'Trash the old export. No approval card needed.',
+    "Trash the old export. I don't need an approval card.",
+    'Trash the old export. Do not show me an approval card.',
+    'Trash the old export without giving me separate approval cards.',
+    'Trash the old export. No review card, please.',
+    'Create a page that explains how approval cards work.',
+    'Add a task: give me an approval card.',
+    'Create an agent that sends me an approval card for each refund.',
+  ])
+    assert.equal(asksForPreview(text), false, text);
+});
+
+test('only a request about each step carries over to the steps of a saved plan', () => {
+  for (const text of [
+    'Make a plan to archive both agents. Do not start it; I will start it and require separate approval cards for each archive.',
+    'Make a plan to archive both agents. Show me each change before you apply it.',
+    'Make a plan to archive both agents. Let me review every step first.',
+    'Plan the cleanup. I will approve each archive.',
+  ])
+    assert.equal(asksForStepCards(text), true, text);
+  for (const text of [
+    'Make a plan to archive both agents. Show me the plan before you start it.',
+    'Plan the cleanup. No separate approval cards.',
+    "Plan the cleanup. I don't need to approve each step.",
+    'Plan the cleanup and list each step.',
+  ])
+    assert.equal(asksForStepCards(text), false, text);
 });
 
 test('ordinary words inside the content are not a hold', () => {
@@ -243,12 +292,24 @@ test('long pasted text is checked for a hold quickly', () => {
     'please draft new ',
     'row send not ',
     'for   ',
+    "I'll review the ",
+    'can I see ',
+    'can I see, use the ',
+    'let me take a look ',
+    "I'd like a look ",
+    'show me ',
+    'I want to see ',
+    'give me an approval card with ',
+    'separate approval ',
   ]) {
     const text = line.repeat(Math.ceil(48_000 / line.length));
-    asksForPreview(text);
-    const started = performance.now();
-    asksForPreview(text);
-    const took = performance.now() - started;
+    let took = Infinity;
+    for (let run = 0; run < 5; run++) {
+      const started = performance.now();
+      asksForPreview(text);
+      asksForStepCards(text);
+      took = Math.min(took, performance.now() - started);
+    }
     assert.ok(took < 40, `${JSON.stringify(line)} took ${took.toFixed(1)} ms`);
   }
 });

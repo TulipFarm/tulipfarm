@@ -434,7 +434,7 @@ const instructions: Record<PlanGraphErrorCode, string> = {
   'outside-scope': 'Change only tasks under your assigned task. Ask the coordinator for other changes.',
   'invalid-transition': 'Read the plan again; this task is not in a state that allows the change.',
   'claim-required':
-    'You hold no open claim, because the earlier claim on this task has closed. Claim the task with plans.claim using the current plan version, verify it with a fresh read, then call plans.report with the new attempt ID and the new receipts. Do not repeat the change itself.',
+    'You hold no open claim, because the earlier claim on this task has closed. Read the plan with plans.read. If the task is already finished, do not claim or report it again; continue with the next task that is ready. Otherwise claim it with plans.claim using the current plan version, verify it with a fresh read, then call plans.report with the new attempt ID and the new receipts. Do not repeat the change itself.',
   'planning-required':
     'Read the Planning skill and provide the original requirements, prerequisite checks, and final verification task.',
   'planning-coverage': 'Keep each original requirement and map every deliverable to the requirement it satisfies.',

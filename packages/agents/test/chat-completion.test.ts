@@ -2758,6 +2758,8 @@ test('a saved plan may describe approval cards its steps will need later', () =>
     'If you decide to run the plan, the approval cards will be ready for your approval.',
     'The approval cards appear once you start the plan.',
     'You will get an approval card for each agent after you start the plan.',
+    'You’ll get an approval card for each step.',
+    'You will receive a separate approval card for every archive.',
   ]) {
     assert.equal(unbackedCardClaim(text, saved), undefined, text);
   }
@@ -2798,6 +2800,10 @@ test('a saved plan does not back a claim that approval cards exist now', () => {
     'Both archives are waiting for your approval.',
     'Please approve the card below.',
     'Both archives were submitted for your approval.',
+    'I issued two approval cards that will need your approval.',
+    'I’ve posted an approval card for each step that will need your approval.',
+    'I opened two approval cards that will need your approval.',
+    'You will find an approval card for each step in this chat.',
   ])
     assert.equal(unbackedCardClaim(text, saved)?.status, 'continue', text);
 });

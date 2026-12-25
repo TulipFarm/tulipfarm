@@ -41,19 +41,44 @@ const waived = String.raw`\b(?:no\s+need(?:\s+for\s+you)?\s+to|needn['’]t|(?:d
 const joinedAsk = String.raw`(?:[,;]\s*|\b(?:and|but)\s+)(?:please\s+)?ask\s+before\s+`;
 const outsideWork = String.raw`(?:send(?:ing)?|repl(?:y|ying)|respond(?:ing)?|post(?:ing)?|email(?:ing)?|messag(?:e|ing)|contact(?:ing)?|notify(?:ing)?|forward(?:ing)?|tweet(?:ing)?|pay(?:ing)?|buy(?:ing)?|purchas(?:e|ing)|refund(?:ing)?|spend(?:ing)?|book(?:ing)?|escalat(?:e|ing))\b(?!\s+(?:it|this|that|the\s+(?:agent|workflow|skill|table|app))\b)`;
 const askBeforeAnyChange = new RegExp(String.raw`${joinedAsk}(?:you\b|\w+ing\b)`, 'i');
-const newInstruction = String.raw`,\s*(?:(?:and|then|so|but)\s+)?(?:put|place|use|add|make|keep|set|list|sort|order|start|create|include|give|with)\s+(?:the|an?|it|this|that|them|my|our)\b`;
+const newInstruction = String.raw`,(?=\s*(?:(?:and|then|so|but)\s+)?(?:put|place|use|add|make|keep|set|list|sort|order|start|create|include|give|with)\s+(?:the|an?|it|this|that|them|my|our)\b)`;
+
+const askedToShow = new RegExp(
+  [
+    String.raw`\blet\s+(?:me|us)\s+${aLook}\b`,
+    String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like)\s+(?:to\s+)?${aLook}\b`,
+    String.raw`\b(?:show|send|give|tell)\s+(?:me|us|it\s+to\s+me)\b`,
+    String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like|have)\s+to\s+(?:see|review|check|read|look|approve|confirm)\b`,
+  ].join('|'),
+  'i',
+);
+const willLook = new RegExp(String.raw`\b(?:I(?:['’]ll|\s+will)|(?:can|could|may)\s+(?:I|we))\s+${inspect}\b`, 'i');
+const instructionBreak = new RegExp(String.raw`;|${newInstruction}`, 'i');
+const firstOfAllWord = new RegExp(String.raw`\b${firstOfAll}`, 'i');
+const beforeChangeWord = new RegExp(String.raw`\b${beforeChange}`, 'i');
+const beforeActingWord = new RegExp(String.raw`\b${beforeActing}`, 'i');
+
+const followedBy = (text: string, lead: RegExp, after: RegExp) => {
+  const match = lead.exec(text);
+  return !!match && after.test(text.slice(match.index + match[0].length));
+};
+
+const looksBeforeActing = (text: string) =>
+  text
+    .split(/[.!?\n]+/)
+    .some(
+      sentence =>
+        followedBy(sentence, askedToShow, beforeActingWord) ||
+        followedBy(sentence, willLook, beforeChangeWord) ||
+        sentence.split(instructionBreak).some(part => followedBy(part, willLook, firstOfAllWord)),
+    );
 
 const waitForPerson = new RegExp(
   [
-    String.raw`\blet\s+(?:me|us)\s+${aLook}\b[^.!?\n]*\b${beforeActing}`,
-    String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like)\s+(?:to\s+)?${aLook}\b[^.!?\n]*\b${beforeActing}`,
-    String.raw`\b(?:I(?:['’]ll|\s+will)|(?:can|could|may)\s+(?:I|we))\s+${inspect}\b(?:(?:(?!${newInstruction})[^.!?\n;])*\b${firstOfAll}|[^.!?\n]*\b${beforeChange})`,
     String.raw`(?<!${waived})\brun\s+(?:it|this|that|them|the\s+[\w-]+)\s+(?:by|past)\s+(?:me|us)\b`,
     String.raw`(?:^|[.!?\n]\s*)(?:please\s+)?ask\s+before\s+(?:you\b|\w+ing\b)`,
     String.raw`${joinedAsk}(?!(?:you\s+)?${outsideWork})(?:you\b|\w+ing\b)`,
     String.raw`\b(?:let\s+(?:me|us)\s+(?:see|review|check|read|look|approve|confirm)|(?:wait|hold)\s+for\s+(?:me|my)|(?:check|confirm)\s+with\s+(?:me|us)|ask\s+(?:me|us)\s+(?:first|before)|for\s+(?:my|our)\s+(?:review|approval|confirmation))\b`,
-    String.raw`\b(?:show|send|give|tell)\s+(?:me|us|it\s+to\s+me)\b[^.!?\n]*\b${beforeActing}`,
-    String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like|have)\s+to\s+(?:see|review|check|read|look|approve|confirm)\b[^.!?\n]*\b${beforeActing}`,
     String.raw`\b(?:draft|preview)\s+only\b|\b(?:just|only)\s+(?:a\s+)?(?:draft|preview|proposal)\b`,
   ].join('|'),
   'i',
@@ -99,7 +124,7 @@ const preview = new RegExp(
   [
     String.raw`(?:^|[.!?\n]\s*)(?:please\s+)?(?:preview|dry[\s-]run)\b`,
     String.raw`\bpreview\s+(?:${pronoun}|first|before)\b|\b(?:show|give|see|want|need)\s+(?:me\s+)?(?:a|the)\s+preview\b`,
-    String.raw`\b(?:do|as|with)\s+a\s+dry[\s-]run\b|\bdry[\s-]run\s+(?:it|this|first|only)\b|\bwould\s+look\s+like\b|\breview\s+card\b`,
+    String.raw`\b(?:do|as|with)\s+a\s+dry[\s-]run\b|\bdry[\s-]run\s+(?:it|this|first|only)\b|\bwould\s+look\s+like\b`,
     String.raw`\b${negated}(?:sav|creat|publish|apply|commit|persist|add|insert)(?:e|ing)?\s+${pronoun}${clauseEnd}`,
     String.raw`\b(?:don['’]t|do\s+not)\s+(?:save|create|publish|apply|commit|persist)(?=\s*(?:[.,;!]|$)|\s+yet\b)`,
     String.raw`\b(?:don['’]t|do\s+not)\s+(?:save|create|publish|apply|commit|persist|add|insert|update|change|delete|build|make)\b[^.!?\n,]*\byet\b`,
@@ -150,6 +175,7 @@ const waitsForPerson = (text: string) => {
   const own = withoutBuiltBehavior(spoken(text));
   return (
     waitForPerson.test(own) ||
+    looksBeforeActing(own) ||
     (!builtKind.test(text) && askBeforeAnyChange.test(own)) ||
     conditionalApprovalPhrase.test(
       own
@@ -159,11 +185,39 @@ const waitsForPerson = (text: string) => {
   );
 };
 
-export const asksForPreview = (text: string) => {
+const reviewCard = /\breview\s+cards?\b/i;
+const approvalCard =
+  /\b(?:give|giving|show|showing|send|sending|get|make|want|need|require|prepare|use|using|put|with|without|in)\s+(?:[\w'’-]+\s+){0,6}?approval\s+cards?\b(?=\s*(?:[.,;:!?)]|$)|\s+(?:for|first|before|to|so|and|please|on|per|when|instead|each)\b)/i;
+const separateCard =
+  /\b(?:(?:separate|individual|own)\s+(?:[\w-]+\s+)?approval\s+cards?|approval\s+cards?\s+(?:for|per|on)\s+(?:each|every)|(?:approve|review|confirm)\s+(?:each|every|individual)\s+(?:archive|action|change|step|operation|write))\b/i;
+const refusal = /\b(?:no|not|never|without|instead\s+of|skip(?:ping)?)\b|n['’]t\b/gi;
+const clauseBreak = /[.!?\n,;:]+|\s[-–—]+\s|\b(?:and|but|then|so)\b/i;
+
+const buildsKind = /\b(?:creat|build|mak|design|writ|set\s+up)\w*\b/i;
+const describesBuild = (part: string) => buildsKind.test(part) && builtKind.test(part) && describedPart.test(part);
+
+const asksInClause = (text: string, pattern: RegExp) =>
+  text.split(clauseBreak).some(part => pattern.test(part) && !describesBuild(part) && !refused(part));
+
+const refused = (part: string) => (part.match(refusal)?.length ?? 0) % 2 === 1;
+
+const asksForCard = (text: string) => asksInClause(withoutBuiltBehavior(instructions(text)), approvalCard);
+
+export const asksForStepCards = (text: string) => {
+  const own = instructions(text);
+  return (
+    asksInClause(own, separateCard) ||
+    own.split(/[.!?\n;]+/).some(sentence => /\b(?:each|every|individual)\b/i.test(sentence) && waitsForPerson(sentence))
+  );
+};
+
+export const asksToWait = (text: string) => {
   if (waitsForPerson(text)) return true;
   const own = withoutBuiltBehavior(instructions(text));
-  return preview.test(own) || asksPersonToCheck(own) || asksToDraftRows(own);
+  return preview.test(own) || asksInClause(own, reviewCard) || asksPersonToCheck(own) || asksToDraftRows(own);
 };
+
+export const asksForPreview = (text: string) => asksToWait(text) || asksForCard(text);
 
 export const asksToHoldSend = (text: string) => waitsForPerson(text) || holdSend.test(instructions(text));
 

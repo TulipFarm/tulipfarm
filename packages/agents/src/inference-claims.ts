@@ -83,10 +83,15 @@ const stopSentences = {
 };
 export const workedEarlier = (prior: readonly { call: unknown; output: unknown }[] = []) =>
   prior.some(({ call, output }) => {
-    const parsed = z.object({ tool: z.string() }).safeParse(call);
-    if (!parsed.success || parsed.data.tool.startsWith('plans.')) return false;
-    const name = nativeToolName(parsed.data.tool);
-    return isWorkTool(name) && !readOnlyNativeTools.has(name) && !toolErrorCode(JSON.stringify(output) ?? '');
+    const parsed = z.object({ tool: z.string(), method: z.string().optional() }).safeParse(call);
+    if (!parsed.success || parsed.data.tool.startsWith('plans.') || readOnlyCall(parsed.data)) return false;
+    const failed = z.object({ status: z.enum(['failed', 'cancelled']) });
+    return (
+      isWorkTool(nativeToolName(parsed.data.tool)) &&
+      !toolErrorCode(JSON.stringify(output) ?? '') &&
+      !failed.safeParse(output).success &&
+      !z.object({ result: failed }).safeParse(output).success
+    );
   });
 export function unfinishedReplyFor(
   items: readonly LoopItem[],
@@ -169,7 +174,7 @@ export function unfinishedReplyFor(
         : changed
           ? 'Some changes were saved before I stopped.'
           : earlierWork
-            ? 'Changes that were approved or saved earlier in this request still apply.'
+            ? 'Anything approved or saved earlier in this request still applies.'
             : 'Nothing was changed.',
     codes.has('internal-error')
       ? 'Please try again. If it fails again, contact TulipFarm support.'
@@ -621,8 +626,7 @@ const claimNegated =
   /\b(?:no|not|never|nothing|none|cannot|unable|without|instead of)\b|n['’]t\b|\b(?:can|could|would|did|was|is|are|were|has|have|will)not\b/i;
 const earlierCard = /\b(?:earlier|previous(?:ly)?|last (?:reply|message|turn)|before this)\b/i;
 
-const createdVerb =
-  '(?:just |already |also |now )?(?:prepared|created|made|generated|drafted|sent|submitted|raised|put together|set up)';
+const createdVerb = '(?:just |already |also |now )?(?:[a-z]+ed|made|sent|put|set|left|shown|given)';
 const createdCard = new RegExp(
   `\\b(?:(?:i|we)(?:['’]ve| have)?|have|has|were|was) ${createdVerb}\\b(?:(?!\\b(?:plans?|steps?)\\b(?!['’]|\\s+(?:approval|review|cards?)\\b)).)*\\b(?:cards?|reviews?|approvals?)\\b|\\bcards? (?:that |which )?(?:i|we)(?:['’]ve| have)? ${createdVerb}\\b`,
   'i',
@@ -631,7 +635,8 @@ const presentCard = /\b(?:now|already|above|below|here|remain|stay|still|open un
 const readyState = /\b(?:ready|waiting|awaiting|pending)\b/i;
 const futureCard =
   /\b(?:will|would|needs?|requires?|asks?)\b|['’]ll\b|\beach\b.*\b(?:with|has|gets)\b.*\b(?:own|separate|individual)\b/i;
-const readerActs = /\byou(?:['’]ll| will| would| need| can)\b.*\bcards?\b/i;
+const readerActs =
+  /\byou(?:['’]ll| will| would| need| can)\b(?! (?:then |also |each )?(?:get|receive|be (?:asked|shown|given|sent))\b).*\bcards?\b/i;
 const draftReview = /^\s*(?:(?:the|your|this|a)\s+)?(?:(?:saved|draft|new)\s+)*(?:plan|draft)\s+is\b/i;
 const startsPlan = String.raw`[^,;:]*\b(?:start|run|begin|reach|proceed|resume|approve)`;
 const planStartBefore = new RegExp(String.raw`\b(?:when|once|after|if|until|unless|as soon as)\b${startsPlan}`, 'i');

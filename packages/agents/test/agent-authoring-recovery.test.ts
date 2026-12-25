@@ -359,11 +359,13 @@ test('a failure after an approved change does not say nothing was changed', asyn
     [{ call: archive, output: { result: { status: 'review-required', draftId: member, agentIds: [member] } } }],
   );
   assert.match(applied.result.text, /failed because of an error in TulipFarm/);
-  assert.match(applied.result.text, /earlier in this request/);
+  assert.match(applied.result.text, /Anything approved or saved earlier in this request still applies/);
   assert.doesNotMatch(applied.result.text, /Nothing was changed/);
   for (const [call, output] of [
     [list, { agents: [] }],
     [archive, { result: { error: 'access-denied' } }],
+    [archive, { result: { status: 'failed' } }],
+    [{ tool: 'api.request', method: 'GET', url: 'https://example.com' }, { status: 200 }],
   ]) {
     const untouched = await resume([call], [{ call, output }]);
     assert.match(untouched.result.text, /Nothing was changed/);

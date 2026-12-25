@@ -12,11 +12,12 @@ import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
 import { log } from '@tulipfarm/observability';
 import {
-  asksForPreview,
+  asksForStepCards,
   asksToActivateAgent,
   asksToEditAgent,
   asksToHoldSend,
   asksToKeepInactive,
+  asksToWait,
   conditionalApprovalPhrase,
   withAgentNames,
 } from './hold-phrases.ts';
@@ -382,7 +383,7 @@ export async function planReviewRequested(
   actor: HumanActor,
 ) {
   const turn = await activeAuthoringTurn(tx, conversationId, turnId, actor, true);
-  if (await isAutoMode(tx)) return !!turn?.text && (asksForPreview(turn.text) || holdsPlan.test(turn.text));
+  if (await isAutoMode(tx)) return !!turn?.text && (asksToWait(turn.text) || holdsPlan.test(turn.text));
   return (
     !!turn?.text &&
     (explicitPreviewOptOut.test(turn.text) ||
@@ -711,7 +712,11 @@ export async function policyWrite(
         : { activate: false, choice: turn.text };
     const refusal = await options?.validate?.(tx, intent, turn.text);
     if (refusal) return { result: refusal };
-    if (old || (policy.mode !== 'auto' && 'review' in intent && intent.review) || individualReview(turn.planRequest))
+    if (
+      old ||
+      (policy.mode !== 'auto' && 'review' in intent && intent.review) ||
+      asksForStepCards(turn.planRequest ?? '')
+    )
       return { review: true };
     if (!approvedPlan && !chatPreApproved && policy.mode === 'legacy') return null;
     if (!approvedPlan && !chatPreApproved && shouldAsk(policy, action)) return { review: true };
@@ -771,15 +776,6 @@ export async function policyWrite(
   });
 }
 
-function individualReview(text: string | null) {
-  return (
-    !!text &&
-    /\b(?:(?:approve|review|confirm)\s+(?:each|every|individual)\s+(?:archive|action|change|step|operation|write)|(?:separate|individual)\s+(?:archive\s+)?approval\s+cards?|(?:each|every)\s+archive\s+in\s+its\s+own\s+approval\s+card)\b/i.test(
-      text,
-    )
-  );
-}
-
 export async function autoPolicyWrite<T extends Record<string, unknown>>(
   runtime: AgentStorage,
   privateBud: PrivateBudReview | undefined,
@@ -794,7 +790,7 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
     if (
       !turn ||
-      individualReview(turn.planRequest) ||
+      asksForStepCards(turn.planRequest ?? '') ||
       (await asksForReview(tx, policy.mode, origin.conversationId, turn))
     )
       return null;
