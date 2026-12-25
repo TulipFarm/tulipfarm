@@ -1829,6 +1829,8 @@ test('a clear team answer counts however the model worded its team question', as
     'Which team should handle table access requests?',
     'Which team should be blocked from table access?',
     'Which team should provide read access to Mia?',
+    'Which team should the person reviewing Mia’s agent use for table access?',
+    'Which team should the reports agent use for table access?',
     'Which team should the agent use? It will post the daily digest there.',
   ]) {
     assert.equal(await allowed('Operations', { prompt: question }), false, question);
@@ -1836,7 +1838,7 @@ test('a clear team answer counts however the model worded its team question', as
     assert.equal(await allowed(picked(data.teamId), { prompt: question }), false, `picked: ${question}`);
   }
   for (const question of [
-    'Which team should the reports agent use for table access?',
+    'Which team should the new agent use for table access?',
     'Which team should provide read access to Customers?',
   ]) {
     assert.equal(await allowed('Operations', { prompt: question }), true, question);
