@@ -11,8 +11,9 @@ import { commonCompatibility } from '@tulipfarm/workspaces/storage';
 import { createWorkflows } from '@tulipfarm/workflows';
 import type { SeedContext } from './context.ts';
 import { ensureDefaultKnowledge } from './default-knowledge.ts';
+import { seedFiles, seedGoogleDrive } from './files.ts';
 import { recordEntity } from './manifest.ts';
-import { number, primaryTeam, unavailable, type Generator, type Target } from './options.ts';
+import { number, primaryTeam, type Generator, type Target } from './options.ts';
 import { stableId, topics } from './random.ts';
 import { workspaceUrl } from './workspace.ts';
 
@@ -460,17 +461,16 @@ export const extraGenerators: Generator[] = [
   },
   {
     name: 'files',
-    description:
-      'Files need the CHAT_R2_* object store, which local development does not configure; recorded as unavailable.',
+    description: 'Upload sample documents, sheets, notes, and images to the local object store.',
     requires: ['workspace'],
     options: {},
-    async run(context, target) {
-      unavailable(
-        context,
-        target,
-        'files',
-        'Files need the CHAT_R2_* object store; the local API hides Files without it, and seeding never writes to remote storage.',
-      );
-    },
+    run: seedFiles,
+  },
+  {
+    name: 'google-drive',
+    description: 'Connect a made-up Google account with sample Drive files. Local dev servers answer for Google.',
+    requires: ['workspace'],
+    options: {},
+    run: seedGoogleDrive,
   },
 ];

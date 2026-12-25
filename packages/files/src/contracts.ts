@@ -163,10 +163,13 @@ export type LibraryPage = z.infer<typeof libraryPageSchema>;
 export const fileSuggestionsQuerySchema = z.strictObject({
   query: z.string().max(255),
   after: uuidSchema.optional(),
+  recent: z.literal('activity').optional(),
 });
 export type FileSuggestionsQuery = z.infer<typeof fileSuggestionsQuerySchema>;
+export const fileSuggestionSchema = fileSummarySchema.extend({ activeAt: z.iso.datetime().nullable().default(null) });
+export type FileSuggestion = z.infer<typeof fileSuggestionSchema>;
 export const fileSuggestionsPageSchema = z.object({
-  items: z.array(fileSummarySchema),
+  items: z.array(fileSuggestionSchema),
   next: uuidSchema.nullable(),
 });
 export type FileSuggestionsPage = z.infer<typeof fileSuggestionsPageSchema>;

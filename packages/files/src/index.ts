@@ -1162,11 +1162,21 @@ export function createFiles(
   ): Promise<FileSuggestionsPage> {
     const input = parseToolInput(fileSuggestionsQuerySchema, value);
     return transaction(workspaceId, userId, false, async (tx, actor) => {
-      const limit = recent ? 3 : input.query === '' ? 5 : 8;
-      const rows = z.array(itemSchema.extend({ level: z.number().int(), used_at: z.date().nullable() })).parse(
-        (
-          await tx.client.query(
-            `WITH RECURSIVE ancestry AS (
+      const activity = !recent && input.recent === 'activity' && input.query === '';
+      const limit = recent ? 3 : activity ? 10 : input.query === '' ? 5 : 8;
+      const rows = z
+        .array(
+          itemSchema.extend({
+            level: z.number().int(),
+            used_at: z.date().nullable(),
+            own: z.boolean(),
+            active_at: z.date(),
+          }),
+        )
+        .parse(
+          (
+            await tx.client.query(
+              `WITH RECURSIVE ancestry AS (
         SELECT id AS item_id, id AS ancestor_id, parent_id FROM ${table(tx, 'tf_files')}
         UNION SELECT a.item_id, p.id, p.parent_id FROM ancestry a JOIN ${table(tx, 'tf_files')} p ON p.id = a.parent_id
       ), authority AS (
@@ -1180,34 +1190,44 @@ export function createFiles(
              JOIN ${table(tx, 'tf_teams')} t ON t.id = mt.team_id WHERE mt.membership_id = $1 AND mt.team_id = g.subject_id)))
         GROUP BY a.item_id
       ), candidates AS (
-        SELECT f.*, a.level, u.used_at FROM ${table(tx, 'tf_files')} f
+        SELECT f.*, a.level, u.used_at,
+          u.file_id IS NOT NULL OR f.creator_membership_id = $1 AS own,
+          COALESCE(
+            GREATEST(u.used_at, CASE WHEN f.creator_membership_id = $1 THEN COALESCE(f.modified_at, f.created_at) END),
+            f.created_at
+          ) AS active_at
+        FROM ${table(tx, 'tf_files')} f
         JOIN authority a ON a.item_id = f.id
         LEFT JOIN ${table(tx, 'tf_file_usage')} u ON u.file_id = f.id AND u.membership_id = $1
         WHERE f.kind = 'file' AND a.visible AND a.level >= 1
-          AND CASE WHEN $5 THEN true WHEN $2 = '' THEN u.file_id IS NOT NULL ELSE position(lower($2) in lower(f.name)) > 0 END
+          AND CASE WHEN $5 OR $6 THEN true WHEN $2 = '' THEN u.file_id IS NOT NULL ELSE position(lower($2) in lower(f.name)) > 0 END
       ), cursor AS (
         SELECT * FROM candidates WHERE id = $3
       )
       SELECT c.* FROM candidates c
       WHERE $3::uuid IS NULL OR CASE WHEN $5
         THEN (COALESCE(c.modified_at,c.created_at),c.id)<(SELECT COALESCE(modified_at,created_at),id FROM cursor)
+        WHEN $6
+        THEN (c.own, c.active_at, c.id) < (SELECT own, active_at, id FROM cursor)
         WHEN $2 = ''
         THEN (c.used_at, c.id) < (SELECT used_at, id FROM cursor)
         ELSE (lower(c.name) COLLATE "und-x-icu", c.id) > (SELECT lower(name) COLLATE "und-x-icu", id FROM cursor) END
       ORDER BY CASE WHEN $5 THEN COALESCE(c.modified_at,c.created_at) END DESC,
+        CASE WHEN $6 THEN c.own END DESC, CASE WHEN $6 THEN c.active_at END DESC,
         CASE WHEN NOT $5 AND $2 = '' THEN c.used_at END DESC,
         CASE WHEN $2 <> '' THEN lower(c.name) COLLATE "und-x-icu" END ASC,
         CASE WHEN $2 = '' THEN c.id END DESC, CASE WHEN $2 <> '' THEN c.id END ASC
       LIMIT $4`,
-            [actor.membershipId, input.query, input.after ?? null, limit + 1, recent],
-          )
-        ).rows,
-      );
+              [actor.membershipId, input.query, input.after ?? null, limit + 1, recent, activity],
+            )
+          ).rows,
+        );
       const page = rows.slice(0, limit);
       return {
-        items: (await visibleSkillFiles(tx, actor, page, requireReadableFile)).map(item =>
-          metadata(item, item.level === 3 ? 'manager' : item.level === 2 ? 'editor' : 'viewer'),
-        ),
+        items: (await visibleSkillFiles(tx, actor, page, requireReadableFile)).map(item => ({
+          ...metadata(item, item.level === 3 ? 'manager' : item.level === 2 ? 'editor' : 'viewer'),
+          activeAt: item.own ? item.active_at.toISOString() : null,
+        })),
         next: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
       };
     });

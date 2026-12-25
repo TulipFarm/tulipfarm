@@ -43,7 +43,9 @@ test(
         .getByRole('region', { name: 'Personal conversations' })
         .getByRole('textbox', { name: 'Message' });
       await composer
-        .locator('[data-placeholder="What would you like to get done? / for commands, @ for files, agents, or people"]')
+        .locator(
+          '[data-placeholder="What would you like to get done? / for commands, # for files, @ for agents or people"]',
+        )
         .waitFor();
       assert.equal(
         await page.getByRole('button', { name: 'Start this chat in: Personal chats', exact: true }).innerText(),

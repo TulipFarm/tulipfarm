@@ -304,6 +304,37 @@ test('explicit file use drives membership-isolated recent file suggestions witho
   }
 });
 
+test('recent activity lists the member’s last ten used or uploaded files before other readable files', async () => {
+  const f = await setup();
+  try {
+    const files = [];
+    for (let index = 1; index <= 12; index++) files.push(await f.upload(`File ${String(index).padStart(2, '0')}.txt`));
+    const activity = async (userId, after) =>
+      f.files.suggestions(f.w.id, userId, { query: '', recent: 'activity', ...(after ? { after } : {}) });
+    const names = page => page.items.map(item => item.name);
+
+    const uploaded = await activity(f.w.userId);
+    assert.deepEqual(
+      names(uploaded),
+      ['12', '11', '10', '09', '08', '07', '06', '05', '04', '03'].map(index => `File ${index}.txt`),
+    );
+    assert.deepEqual(names(await activity(f.w.userId, uploaded.next)), ['File 02.txt', 'File 01.txt']);
+
+    await f.files.recordRecentUse(f.w.id, f.w.userId, files[0].id);
+    assert.deepEqual(names(await activity(f.w.userId)).slice(0, 2), ['File 01.txt', 'File 12.txt']);
+
+    assert.deepEqual(await activity('viewer'), { items: [], next: null });
+    for (const index of [0, 1, 2]) await f.grant(files[index].id, 'viewer', 'viewer');
+    await f.files.recordRecentUse(f.w.id, 'viewer', files[0].id);
+    assert.deepEqual(names(await activity('viewer')), ['File 01.txt', 'File 03.txt', 'File 02.txt']);
+
+    await f.files.trash(f.w.id, f.w.userId, files[11].id, true);
+    assert.equal(names(await activity(f.w.userId)).includes('File 12.txt'), false);
+  } finally {
+    await f.close();
+  }
+});
+
 test('typed suggestions search every readable file, exclude folders, and page eight stable filename matches', async () => {
   const f = await setup();
   try {

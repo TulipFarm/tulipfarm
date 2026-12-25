@@ -276,7 +276,7 @@ export function Composer({
                         : ((mode ? activeChatModeSpec(mode.value)?.placeholder : undefined) ??
                           (persona?.value?.kind === 'agent'
                             ? `Ask ${persona.value.agent.label} anything…`
-                            : (placeholder ?? 'Ask anything — / for commands, @ for files, agents, or people')))
+                            : (placeholder ?? 'Ask anything — / for commands, # for files, @ for agents or people')))
                   }
                   value={editorValue}
                   disabled={disabled || sending}
@@ -530,7 +530,7 @@ function AddMenu({ disabled, upload }: { disabled: boolean; upload: () => void }
       <DropdownMenuContent size="menu" side="top" align="start">
         <DropdownMenuItem onClick={upload}>
           <PaperclipIcon size="md" aria-hidden="true" />
-          Upload from computer
+          Upload from device
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

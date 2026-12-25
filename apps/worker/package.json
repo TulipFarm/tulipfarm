@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --env-file-if-exists=.env.local src/worker.ts",
+    "dev": "node --import ../dev-seed/src/fake-google-preload.ts --env-file-if-exists=.env.local src/worker.ts",
     "support:local": "node scripts/support-local.ts",
     "support:worker": "node --env-file=.env.local scripts/support-worker.ts",
     "employee:worker": "node --env-file=.env.local scripts/employee-worker.ts",

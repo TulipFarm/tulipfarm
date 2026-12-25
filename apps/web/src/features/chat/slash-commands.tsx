@@ -3,8 +3,8 @@ import type { Editor, Range } from '@tiptap/core';
 import { ArrowLeftIcon, BookOpenIcon, CheckIcon, CpuIcon, MinimizeIcon, PaperclipIcon } from '@tulipfarm/icons';
 import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import type { RichTextEditorHandle } from '@tulipfarm/sprout/rich-text-editor';
-import { requestSignal } from '@/lib/http';
 import { skillApi } from '@/features/skills/api';
+import { useSkillSuggestions } from '@/features/skills/queries';
 import { chatModeToneClass, matchingActiveChatModes } from './chat-modes';
 import { compactCommandName } from './compaction-copy';
 import type { ChatMode, ComposerModel } from './composer';
@@ -132,8 +132,9 @@ export function useSlashCommandPicker(options: SlashCommandPickerOptions) {
   const pendingChipRef = useRef<SkillReference | null>(null);
   const stagedRef = useRef(staged);
   stagedRef.current = staged;
-  const current = useRef({ ...options, api });
-  current.current = { ...options, api };
+  const suggestions = useSkillSuggestions(api, resultLimit);
+  const current = useRef({ ...options, suggestions });
+  current.current = { ...options, suggestions };
 
   useEffect(() => {
     const editor = options.input.current?.editor();
@@ -151,129 +152,136 @@ export function useSlashCommandPicker(options: SlashCommandPickerOptions) {
     }
   }, [options.content, options.input, staged]);
 
-  const extension = useMemo(
-    () =>
-      suggestionExtension({
-        key: 'slash',
-        char: '/',
-        label: 'Slash commands',
-        allowSpaces: true,
-        debounce: 150,
-        allow: query => current.current.enabled && skillAt(`/${query}`, query.length + 1) !== null,
-        items: async (query, signal, editor) => {
-          const state = current.current;
-          const trimmedStart = query.trimStart();
-          const lowered = trimmedStart.toLowerCase();
-          const leading = editor.getText().trimStart().startsWith(`/${query}`);
-          const typingCompact =
-            leading && (lowered === `${compactCommandName} ` || lowered.startsWith(`${compactCommandName} `));
-          setCommand(typingCompact);
-          if (typingCompact) return [];
+  const extension = useMemo(() => {
+    const commandItems = (query: string, editor: Editor): { items: EditorSuggestionItem[]; filter: string | null } => {
+      const state = current.current;
+      const trimmedStart = query.trimStart();
+      const lowered = trimmedStart.toLowerCase();
+      const leading = editor.getText().trimStart().startsWith(`/${query}`);
+      const typingCompact =
+        leading && (lowered === `${compactCommandName} ` || lowered.startsWith(`${compactCommandName} `));
+      setCommand(typingCompact);
+      if (typingCompact) return { items: [], filter: null };
 
-          if (lowered === 'model' && query.endsWith(' ')) {
-            return buildModelItems(state, '');
-          }
-          if (lowered.startsWith('model ')) {
-            return buildModelItems(state, trimmedStart.slice(6).trim());
-          }
+      if (lowered === 'model' && query.endsWith(' ')) {
+        return { items: buildModelItems(state, ''), filter: null };
+      }
+      if (lowered.startsWith('model ')) {
+        return { items: buildModelItems(state, trimmedStart.slice(6).trim()), filter: null };
+      }
 
-          const filter = trimmedStart.trim();
-          const builtIns: EditorSuggestionItem[] = [];
+      const filter = trimmedStart.trim();
+      const builtIns: EditorSuggestionItem[] = [];
 
-          if (matchesQuery(filter, 'file', 'upload', 'attach')) {
-            builtIns.push({
-              id: 'add:file',
-              group: 'Add',
-              title: 'File',
-              description: 'Upload files from your computer',
-              media: <PaperclipIcon size="md" aria-hidden="true" />,
-              apply: (target, range) => {
-                target.chain().focus().deleteRange(range).run();
-                state.onUploadFile();
-              },
-            });
-          }
+      if (matchesQuery(filter, 'file', 'upload', 'attach')) {
+        builtIns.push({
+          id: 'add:file',
+          group: 'Add',
+          title: 'File',
+          description: 'Upload files from your device',
+          media: <PaperclipIcon size="md" aria-hidden="true" />,
+          apply: (target, range) => {
+            target.chain().focus().deleteRange(range).run();
+            state.onUploadFile();
+          },
+        });
+      }
 
-          if (state.mode) {
-            for (const spec of matchingActiveChatModes(filter)) {
-              const active = state.mode.value === spec.id;
-              const Icon = spec.icon;
-              builtIns.push({
-                id: `add:${spec.id}`,
-                group: 'Add',
-                title: spec.label,
-                description: active ? spec.slashActiveDescription : spec.slashDescription,
-                media: (
-                  <span className={chatModeToneClass[spec.tone]}>
-                    <Icon size="md" aria-hidden="true" />
-                  </span>
-                ),
-                apply: (target, range) => {
-                  target.chain().focus().deleteRange(range).run();
-                  state.mode?.onChange(active ? 'normal' : spec.id);
-                },
-              });
-            }
-          }
+      if (state.mode) {
+        for (const spec of matchingActiveChatModes(filter)) {
+          const active = state.mode.value === spec.id;
+          const Icon = spec.icon;
+          builtIns.push({
+            id: `add:${spec.id}`,
+            group: 'Add',
+            title: spec.label,
+            description: active ? spec.slashActiveDescription : spec.slashDescription,
+            media: (
+              <span className={chatModeToneClass[spec.tone]}>
+                <Icon size="md" aria-hidden="true" />
+              </span>
+            ),
+            apply: (target, range) => {
+              target.chain().focus().deleteRange(range).run();
+              state.mode?.onChange(active ? 'normal' : spec.id);
+            },
+          });
+        }
+      }
 
-          if (state.canCompact && !stagedRef.current && leading && matchesQuery(filter, compactCommandName)) {
-            builtIns.push({
-              id: 'command:compact',
-              group: 'Commands',
-              title: 'Compact',
-              description: 'Compact older conversation history',
-              media: <MinimizeIcon size="md" aria-hidden="true" />,
-              apply: (target, range) => {
-                target.chain().focus().deleteRange(range).run();
-                state.onCompact();
-              },
-            });
-          }
+      if (state.canCompact && !stagedRef.current && leading && matchesQuery(filter, compactCommandName)) {
+        builtIns.push({
+          id: 'command:compact',
+          group: 'Commands',
+          title: 'Compact',
+          description: 'Compact older conversation history',
+          media: <MinimizeIcon size="md" aria-hidden="true" />,
+          apply: (target, range) => {
+            target.chain().focus().deleteRange(range).run();
+            state.onCompact();
+          },
+        });
+      }
 
-          if (state.models.length > 0 && matchesQuery(filter, 'model')) {
-            builtIns.push({
-              id: 'command:model',
-              group: 'Commands',
-              title: 'Model',
-              description: state.model
-                ? `Select the model for this conversation · ${state.model.label}`
-                : 'Select the model for this conversation',
-              media: <CpuIcon size="md" aria-hidden="true" />,
-              apply: (target, range) => {
-                target.chain().focus().deleteRange(range).insertContent('/model ').run();
-              },
-            });
-          }
+      if (state.models.length > 0 && matchesQuery(filter, 'model')) {
+        builtIns.push({
+          id: 'command:model',
+          group: 'Commands',
+          title: 'Model',
+          description: state.model
+            ? `Select the model for this conversation · ${state.model.label}`
+            : 'Select the model for this conversation',
+          media: <CpuIcon size="md" aria-hidden="true" />,
+          apply: (target, range) => {
+            target.chain().focus().deleteRange(range).insertContent('/model ').run();
+          },
+        });
+      }
 
-          if (!state.skillsEnabled) return builtIns;
-
-          try {
-            const page = await state.api.reviewed(requestSignal(signal), undefined, filter, resultLimit);
-            const skills = [...page.workspace]
-              .sort((left: ReviewedSkill, right: ReviewedSkill) => left.name.localeCompare(right.name))
-              .map((item): EditorSuggestionItem => ({
-                id: `skill:${item.id}:${item.revision}`,
-                group: 'Skills',
-                title: item.name,
-                description: item.description.trim() || `Workspace skill · ${version(item.revision)}`,
-                media: <BookOpenIcon size="md" aria-hidden="true" />,
-                apply: (target, range) => {
-                  const nextSkill: SkillReference = { skillId: item.id, revision: item.revision, name: item.name };
-                  pendingChipRef.current = null;
-                  setStaged(nextSkill);
-                  insertSkillChip(target, nextSkill, range);
-                },
-              }));
-            return [...builtIns, ...skills];
-          } catch (error) {
-            if (builtIns.length > 0) return builtIns;
-            throw error;
-          }
-        },
-        onState: setSuggestion,
-      }),
-    [],
-  );
+      return { items: builtIns, filter: state.skillsEnabled ? filter : null };
+    };
+    const skillItems = (skills: readonly ReviewedSkill[]) =>
+      [...skills]
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map((item): EditorSuggestionItem => ({
+          id: `skill:${item.id}:${item.revision}`,
+          group: 'Skills',
+          title: item.name,
+          description: item.description.trim() || `Workspace skill · ${version(item.revision)}`,
+          media: <BookOpenIcon size="md" aria-hidden="true" />,
+          apply: (target, range) => {
+            const nextSkill: SkillReference = { skillId: item.id, revision: item.revision, name: item.name };
+            pendingChipRef.current = null;
+            setStaged(nextSkill);
+            insertSkillChip(target, nextSkill, range);
+          },
+        }));
+    const initial = (query: string, editor: Editor) => {
+      const { items, filter } = commandItems(query, editor);
+      return filter === null ? items : [...items, ...skillItems(current.current.suggestions.remembered(filter))];
+    };
+    return suggestionExtension({
+      key: 'slash',
+      char: '/',
+      label: 'Slash commands',
+      allowSpaces: true,
+      debounce: 150,
+      allow: query => current.current.enabled && skillAt(`/${query}`, query.length + 1) !== null,
+      initial,
+      items: async (query, _signal, editor) => {
+        const { items, filter } = commandItems(query, editor);
+        if (filter === null) return items;
+        try {
+          return [...items, ...skillItems(await current.current.suggestions.load(filter))];
+        } catch (error) {
+          const known = initial(query, editor);
+          if (known.length > 0) return known;
+          throw error;
+        }
+      },
+      onState: setSuggestion,
+    });
+  }, []);
 
   const inModelSubmenu = !!suggestion && suggestion.query.trimStart().toLowerCase().startsWith('model ');
 
@@ -364,7 +372,7 @@ function buildModelItems(state: SlashCommandPickerOptions, filter: string): Edit
       id: `model:${candidate.id}`,
       group: 'Models',
       title: candidate.label,
-      ...(desc ? { description: desc } : {}),
+      ...(desc ? { description: desc, keepDescription: true } : {}),
       media: modelMedia(candidate, active),
       apply: (target, range) => {
         if (candidate.disabled) return;

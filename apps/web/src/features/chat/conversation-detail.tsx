@@ -512,7 +512,11 @@ export function ConversationDetail({
   const picker = skills.suggestion
     ? { id: 'slash-suggestions', activeId: `slash-option-${skills.suggestion.active}`, panel: skills.panel }
     : mentions.suggestion
-      ? { id: 'file-suggestions', activeId: `file-option-${mentions.suggestion.active}`, panel: mentions.panel }
+      ? {
+          id: `${mentions.suggestion.key}-suggestions`,
+          activeId: `${mentions.suggestion.key}-option-${mentions.suggestion.active}`,
+          panel: mentions.panel,
+        }
       : undefined;
   const [editing, setEditing] = useState<Pick<Chat, 'title' | 'titleRevision'> | null>(null);
   const [refreshed, setRefreshed] = useState(false);
@@ -1112,10 +1116,10 @@ export function ConversationDetail({
                     ? 'Ask anything…'
                     : isMobile
                       ? 'What would you like to get done?'
-                      : 'What would you like to get done? / for commands, @ for files, agents, or people'))
+                      : 'What would you like to get done? / for commands, # for files, @ for agents or people'))
                 : isMobile
                   ? 'Reply…'
-                  : 'Reply — / for commands, @ for files, agents, or people'
+                  : 'Reply — / for commands, # for files, @ for agents or people'
           }
           mode={!sharedChat && !compact ? { value: mode, onChange: handleModeChange } : undefined}
           onOpenCommands={!compact ? skills.toggle : undefined}

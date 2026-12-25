@@ -105,6 +105,7 @@ export function ProjectScopeSelect({
             type="button"
             variant={privateBadge ? 'ghost' : badge ? 'scope' : 'outline'}
             size={badge ? 'sm' : 'md'}
+            data-composer-scope={badge || undefined}
             aria-label={`${label}: ${name}`}
             title={
               privateBadge ? 'Personal chat, separate from your earlier chats. Choose a project to share it.' : name
