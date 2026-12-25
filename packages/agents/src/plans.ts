@@ -211,7 +211,12 @@ export async function wakePlanWait(tx: AgentTransaction, plan: { id: string; cha
   );
 }
 export type PlanChat = { chatId: string } | { google: string } | { atlassian: string };
-export async function activeChatPlans(runtime: AgentStorage, workspaceId: string, chat: PlanChat) {
+export async function activeChatPlans(
+  runtime: AgentStorage,
+  workspaceId: string,
+  chat: PlanChat,
+  { idle = false }: { idle?: boolean } = {},
+) {
   const id = uuidSchema.parse(Object.values(chat)[0]);
   return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx =>
     tx.commonVersion < planCompatibility.minimum
@@ -221,13 +226,15 @@ export async function activeChatPlans(runtime: AgentStorage, workspaceId: string
           .parse(
             (
               await tx.client.query(
-                `SELECT id FROM ${relation(tx, 'tf_agent_plans')} WHERE conversation_id=${
+                `SELECT plan.id FROM ${relation(tx, 'tf_agent_plans')} plan WHERE plan.conversation_id=${
                   'chatId' in chat
                     ? '$1'
                     : `(SELECT c.conversation_id FROM ${relation(tx, 'google' in chat ? 'tf_google_proposals' : 'tf_atlassian_proposals')} p
                         JOIN ${relation(tx, 'tf_conversation_tool_calls')} c ON c.id=p.command_id WHERE p.id=$1)`
-                } AND lifecycle='active' ORDER BY id`,
-                [id],
+                } AND plan.lifecycle='active' AND NOT ($2 AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_turns')} t
+                  WHERE t.conversation_id=plan.conversation_id AND t.status IN ('queued','processing','waiting','reconciling')))
+                ORDER BY plan.id`,
+                [id, idle],
               )
             ).rows,
           )

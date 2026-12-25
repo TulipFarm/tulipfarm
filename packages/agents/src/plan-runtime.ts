@@ -815,9 +815,13 @@ export function createPlanRuntime(
         await notifyPlanChange(tx, workspaceId, plan);
       }
       const remaining = await loadAttempts(tx, plan.id, true);
+      const workNodes = finalNodes.filter(node => node.kind === 'work');
+      const awaitsOnlyCards =
+        workNodes.some(node => node.assignee?.kind === 'coordinator' && node.state === 'waiting-approval') &&
+        !workNodes.some(node => node.assignee?.kind !== 'coordinator' && node.state === 'failed');
       if (
         lifecycle !== 'active' ||
-        remaining.length === 0 ||
+        (remaining.length === 0 && !awaitsOnlyCards) ||
         finalNodes.some(
           node =>
             node.kind === 'work' &&

@@ -7,7 +7,7 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { settleCredits } from '@tulipfarm/workspace-storage/credits';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { createConversations } from '@tulipfarm/conversations';
-import { createAgentPlans, resumeOwnerEndedPlans } from '../src/plans.ts';
+import { activeChatPlans, createAgentPlans, resumeOwnerEndedPlans, wakePlanWait } from '../src/plans.ts';
 import { conversationPlanning } from '../src/tools-catalog.ts';
 import {
   coordinatorAdmission,
@@ -924,7 +924,21 @@ test('a live reply releases approved archive steps and keeps undecided or declin
     const lifecycle = value =>
       query(`UPDATE ${table('tf_agent_plans')} SET lifecycle=$2 WHERE id=$1`, [plan.id, value]);
     const step = () => coordinator.step(w.id, plan.id);
+    const turn = async () =>
+      (
+        await query(
+          `SELECT t.status,t.generation,(SELECT count(*)::integer FROM ${table('tf_conversation_outbox')} o WHERE o.turn_id=t.id AND o.generation>0) AS replays FROM ${table('tf_conversation_turns')} t WHERE t.id=$1`,
+          [turnId],
+        )
+      ).rows[0];
+    const wakeable = idle => activeChatPlans(runtime, w.id, { chatId }, { idle });
+    const wait = () =>
+      runtime.transaction(w.id, coordinator.compatibility, tx => wakePlanWait(tx, { id: plan.id, chatId }));
     return {
+      planId: plan.id,
+      turn,
+      wakeable,
+      wait,
       propose,
       decide,
       context,
@@ -1105,6 +1119,45 @@ test('a live reply releases approved archive steps and keeps undecided or declin
       const turn = await query(`SELECT status FROM ${table('tf_conversation_turns')} WHERE id=$1`, [run.turnId]);
       assert.equal(turn.rows[0].status, 'queued');
     });
+
+  await t.test('a reply parked on open cards stays parked until a card is decided', async () => {
+    const run = await waitingPlan(['one', 'two']);
+    const [one] = await run.propose('one');
+    await run.propose('two');
+    assert.deepEqual(await run.finish(), { kind: 'continue' });
+    const parked = { status: 'waiting', generation: 0, replays: 0 };
+    assert.deepEqual(await run.turn(), parked);
+    assert.deepEqual(await run.wakeable(true), []);
+    assert.deepEqual(await run.wakeable(false), [run.planId]);
+    await run.step();
+    await run.step();
+    assert.deepEqual(await run.turn(), parked);
+    assert.equal((await run.read()).lifecycle, 'active');
+    await run.decide(one, false);
+    await run.wait();
+    assert.deepEqual(await run.turn(), { status: 'queued', generation: 1, replays: 1 });
+  });
+
+  await t.test('a failed worker step still wakes a reply that also has an open card', async () => {
+    const run = await waitingPlan(['one', 'two']);
+    await run.propose('one');
+    assert.deepEqual(await run.finish(), { kind: 'continue' });
+    await query(
+      `UPDATE ${table('tf_agent_plan_tasks')} SET coordinator=false,state='failed' WHERE plan_id=$1 AND key='two'`,
+      [run.planId],
+    );
+    await run.step();
+    assert.equal((await run.turn()).status, 'queued');
+  });
+
+  await t.test('a finished reply leaves its active plan ready to wake', async () => {
+    const run = await waitingPlan(['one']);
+    await run.propose('one');
+    await query(`UPDATE ${table('tf_conversation_turns')} SET status='cancelled',lease_until=NULL WHERE id=$1`, [
+      run.turnId,
+    ]);
+    assert.deepEqual(await run.wakeable(true), [run.planId]);
+  });
 
   await t.test('declined and partly decided steps are not released', async () => {
     const run = await waitingPlan(['one', 'two']);
