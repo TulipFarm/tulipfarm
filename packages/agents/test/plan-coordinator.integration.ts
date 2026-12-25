@@ -758,6 +758,200 @@ test('archive continuation retires a failed read only with a matching durable de
   }
 });
 
+test('a live reply releases approved archive steps and keeps undecided or declined ones waiting', async t => {
+  const db = await fixture();
+  t.after(() => db.close());
+  await loadPlatformBaseline(db.platform);
+  const w = await db.create(await workspaceTableMigrations());
+  const runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async () => ({ workspaceId: w.id, generation: 1, connectionString: db.login(w) }),
+  });
+  t.after(() => runtime.close());
+  const table = name => `"${w.names.schema}".${name}`;
+  const query = (sql, args) => db.platform.query(sql, args);
+  const conversations = createConversations(runtime);
+  const plans = createAgentPlans(runtime);
+  const coordinator = createPlanRuntime(runtime);
+
+  async function waitingPlan(keys) {
+    const chatId = randomUUID();
+    await conversations.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const { turnId } = await conversations.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Archive the agents after review.' }],
+    });
+    await query(
+      `UPDATE ${table('tf_conversation_turns')} SET status='processing',attempt_epoch=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
+      [turnId],
+    );
+    const step = key => ({ key, title: `Step ${key}`, criteria: ['Archived'], assignee: { kind: 'coordinator' } });
+    const plan = await plans.create(
+      w.id,
+      w.userId,
+      chatId,
+      randomUUID(),
+      {
+        title: 'Archive agents',
+        budget: { toolCalls: 100, activeMilliseconds: 60000, credits: 10 },
+        planning: {
+          requirements: [{ key: 'archived', description: 'Agents archived', tasks: keys }],
+          prerequisites: [],
+          verificationTask: 'verify',
+        },
+        tasks: [...keys.map(step), { ...step('verify'), dependsOn: keys }],
+      },
+      turnId,
+    );
+    let sequence = 0;
+    const fence = { workspaceId: w.id, conversationId: chatId, turnId, generation: 0, epoch: 1 };
+    const record = async tool => {
+      const callId = randomUUID();
+      await query(
+        `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,$4,$5,'completed')`,
+        [callId, chatId, turnId, ++sequence, tool],
+      );
+      await query(
+        `INSERT INTO ${table('tf_conversation_execution_steps')} (call_id,turn_id,call,sources,output) VALUES ($1,$2,$3,'[]',$4)`,
+        [callId, turnId, { tool }, { result: { status: 'review-required' }, sources: [] }],
+      );
+      return { conversationId: chatId, turnId, generation: 0, epoch: 1, callId };
+    };
+    const read = () => plans.read(w.id, w.userId, plan.id);
+    const card = async attemptId => {
+      const { callId } = await record('agents.archive');
+      const agentId = randomUUID();
+      await query(`UPDATE ${table('tf_conversation_execution_steps')} SET plan_attempt_id=$2 WHERE call_id=$1`, [
+        callId,
+        attemptId,
+      ]);
+      await query(
+        `INSERT INTO ${table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,$6,$7,'[]')`,
+        [
+          callId,
+          chatId,
+          turnId,
+          w.membershipId,
+          w.userId,
+          { kind: 'agent-archive', targetId: callId, input: { agents: [{ id: agentId, name: 'Helper' }] } },
+          'a'.repeat(64),
+        ],
+      );
+      return { callId, agentId };
+    };
+    const propose = async (key, cards = 1) => {
+      const claim = await coordinator.claimCoordinator(w.id, w.userId, await record('plans.claim'), {
+        planId: plan.id,
+        task: key,
+        expectedVersion: (await read()).version,
+      });
+      const made = [];
+      for (let index = 0; index < cards; index += 1) made.push(await card(claim.attemptId));
+      await coordinator.reportCoordinator(w.id, w.userId, await record('plans.report'), {
+        planId: plan.id,
+        attemptId: claim.attemptId,
+        report: {
+          outcome: 'waiting-approval',
+          summary: 'Waiting for archive approval.',
+          checks: [
+            {
+              criterion: 0,
+              outcome: 'waiting-approval',
+              evidence: made.map(({ callId }) => ({ callId, summary: 'Pending archive.' })),
+            },
+          ],
+        },
+      });
+      return made;
+    };
+    const decide = ({ callId, agentId }, approved) =>
+      query(
+        `INSERT INTO ${table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,'{}',$4)`,
+        [
+          callId,
+          w.membershipId,
+          randomUUID(),
+          approved ? { kind: 'agent-archive', agentIds: [agentId] } : { kind: 'dismissed' },
+        ],
+      );
+    const context = () => runtime.transaction(w.id, coordinator.compatibility, tx => coordinatorContext(tx, fence));
+    const finish = () => runtime.transaction(w.id, coordinator.compatibility, tx => continueCoordinator(tx, fence));
+    const settleSlice = () =>
+      query(`UPDATE ${table('tf_conversation_turns')} SET planning_sequence=$2 WHERE id=$1`, [turnId, sequence]);
+    const states = async () => Object.fromEntries((await read()).tasks.map(task => [task.key, task.state]));
+    return { propose, decide, context, finish, settleSlice, states, read, record, turnId };
+  }
+
+  await t.test('approved steps become ready, and a reply that only reads them continues', async () => {
+    const run = await waitingPlan(['one', 'two']);
+    const [one] = await run.propose('one');
+    const [two] = await run.propose('two');
+    await run.settleSlice();
+    await run.context();
+    assert.deepEqual(await run.states(), {
+      one: 'waiting-approval',
+      two: 'waiting-approval',
+      verify: 'pending',
+    });
+    await run.decide(one, true);
+    await run.decide(two, true);
+    const before = (await run.read()).version;
+    const note = await run.context();
+    assert.deepEqual(await run.states(), { one: 'ready', two: 'ready', verify: 'pending' });
+    assert.match(note, new RegExp(one.agentId));
+    assert.match(note, new RegExp(two.agentId));
+    assert.match(note, /Never archive again/);
+    assert.match(note, new RegExp(`"version":${before + 1}\\b`));
+    assert.match(await run.context(), new RegExp(one.agentId));
+    assert.equal((await run.read()).version, before + 1);
+    await run.record('agents.list');
+    assert.deepEqual(await run.finish(), { kind: 'continue' });
+    assert.equal((await run.read()).lifecycle, 'active');
+  });
+
+  await t.test('one approved step continues while another card is still open', async () => {
+    const run = await waitingPlan(['one', 'two']);
+    const [one] = await run.propose('one');
+    await run.propose('two');
+    await run.settleSlice();
+    await run.decide(one, true);
+    await run.context();
+    assert.deepEqual(await run.states(), { one: 'ready', two: 'waiting-approval', verify: 'pending' });
+    assert.deepEqual(await run.finish(), { kind: 'continue' });
+    assert.equal((await run.read()).lifecycle, 'active');
+    const turn = await query(`SELECT status FROM ${table('tf_conversation_turns')} WHERE id=$1`, [run.turnId]);
+    assert.equal(turn.rows[0].status, 'waiting');
+  });
+
+  await t.test('declined and partly decided steps are not released', async () => {
+    const run = await waitingPlan(['one', 'two']);
+    const [one] = await run.propose('one');
+    const [first] = await run.propose('two', 2);
+    await run.settleSlice();
+    await run.decide(one, false);
+    await run.decide(first, true);
+    await run.context();
+    assert.deepEqual(await run.states(), {
+      one: 'waiting-approval',
+      two: 'waiting-approval',
+      verify: 'pending',
+    });
+  });
+
+  await t.test('an old approval does not release a step that is waiting on a newer card', async () => {
+    const run = await waitingPlan(['one']);
+    const [old] = await run.propose('one');
+    await run.decide(old, true);
+    await run.propose('one');
+    await run.settleSlice();
+    await run.context();
+    assert.equal((await run.states()).one, 'waiting-approval');
+  });
+});
+
 async function archiveScenario(scenario: string, db, w, runtime) {
   const table = name => `"${w.names.schema}".${name}`;
   const conversations = createConversations(runtime);
