@@ -463,15 +463,17 @@ function teamAnswer(text: string) {
 async function asksForAccessTeam(tx: AgentTransaction, prompt: string, offersTeams = true) {
   const question = accessTeamQuestion(prompt);
   if (!question || (!offersTeams && !question.explicit)) return false;
-  if (!question.target) return true;
-  const [whole = '', ...parts] = question.target.map(name => name.toLowerCase());
+  if (!question.targets.length) return true;
   const { rows } = await tx.client.query<{ name: string }>(
     `SELECT DISTINCT lower(display_name) AS name FROM ${relation(tx, 'tf_table_catalog')}
      WHERE archived_at IS NULL AND lower(display_name)=ANY($1::text[])`,
-    [[whole, ...parts]],
+    [question.targets.flat().map(name => name.toLowerCase())],
   );
   const known = new Set(rows.map(row => row.name));
-  return known.has(whole) || (parts.length > 0 && parts.every(name => known.has(name)));
+  const isKnown = (name: string) => known.has(name.toLowerCase());
+  return question.targets.every(
+    ([whole = '', ...parts]) => isKnown(whole) || (parts.length > 0 && parts.every(isKnown)),
+  );
 }
 
 async function selectedTeam(tx: AgentTransaction, origin: NonNullable<Context['origin']>, actor: HumanActor) {

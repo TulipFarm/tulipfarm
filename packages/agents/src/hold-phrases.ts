@@ -201,7 +201,7 @@ const requestedCard = /\b(?:review|approval)\s+cards?\b/i;
 const theCard = String.raw`(?:(?:an?|the|these|those|this|that|your|my|last|first|separate|individual)\s+){0,2}(?:review|approval)\s+cards?\b`;
 const cardAsTopic = new RegExp(
   [
-    String.raw`(?<!\b(?:how|what)\s)\babout\s+${theCard}`,
+    String.raw`(?<!\b(?:how|what)\s+)\babout\s+${theCard}`,
     String.raw`\b(?:explain\w*|describ\w*)\s+${theCard}`,
     String.raw`\b(?:how|what|why)\s+(?:(?:is|are|do|does|did|can)\s+|to\s+(?:use|read|handle)\s+)?${theCard}`,
     String.raw`\bwhy\s+(?:did|do|does)\s+(?:you|it)\s+(?:give|show|send|need|want)\s+(?:(?:me|us)\s+)?${theCard}`,

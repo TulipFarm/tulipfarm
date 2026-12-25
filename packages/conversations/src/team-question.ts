@@ -25,13 +25,32 @@ const ownTeamQuestion = new RegExp(
   `^(?:which\\s+(?:team|one)|${which}\\s+${wanted}\\s+use|${which}\\s+should\\s+own\\s+${agent})$`,
   'i',
 );
-const agentWord = /\b(?:agent|its?)\b/i;
-const aboutAccess =
-  /\b(?:provides?|suppl(?:y|ies)|gives?|grants?|have|has|offers?|carr(?:y|ies)|allows?)\b.*\b(?:access|read(?:[- ]only)?|rights|permissions?)\b|\benroll?/i;
+const right = String.raw`(?:(?:table|row|data|full|broader|wider|read(?:[- ]only)?)\s+){0,2}(?:access|rights|permissions?)`;
+const reach = String.raw`(?:${right}|read(?:[- ]only)?)`;
+const covering = String.raw`(?:\s+(?:to|for|on)\s+(?<target>[^?;,]{1,200}))?`;
+const supplies = String.raw`(?:provides?|suppl(?:y|ies)|gives?|grants?|has|have|offers?|carr(?:y|ies)|allows?)`;
+const named = String.raw`(?:the\s+)?[\p{Lu}_][\p{L}\p{N}_&'’-]*(?:\s+[\p{Lu}\p{N}&][\p{L}\p{N}_&'’-]*){0,4}(?:\s+team)?`;
+const best = String.raw`(?:\s*,?\s+(?:so|and)\s+(?:it|that)\s+(?:fits|suits)(?:\s+(?:an?|the|this|your))?(?:\s+(?:read[- ]only|reports?))?(?:\s+agent)?\s+best)?`;
+
+const accessStatements = [
+  new RegExp(
+    `^(?:two|three|four|five|several|both|these|those|\\d{1,3}|more\\s+than\\s+one)(?:\\s+of\\s+your)?\\s+teams?\\s+(?:(?:can|could)\\s+)?${supplies}\\s+(?:${agent}\\s+|${agents}\\s+)?${reach}${covering}$`,
+    'i',
+  ),
+  new RegExp(`^${named}\\s+(?:only\\s+)?${supplies}\\s+(?:only\\s+)?${reach}${covering}${best}$`, 'u'),
+  new RegExp(`^${named}\\s+is\\s+(?:recommended|(?:the\\s+)?best(?:\\s+fit)?)$`, 'u'),
+  new RegExp(`^I\\s+(?:recommend|suggest)\\s+${named}$`, 'u'),
+  /^(?:please\s+)?(?:pick|choose|select)\s+(?:one|a\s+team)(?:\s+below)?$/i,
+  /^no\s+(?:agent|review\s+card|agent\s+or\s+review\s+card)\s+has\s+been\s+(?:created|saved)(?:\s+yet)?$/i,
+];
 const listedNames = /(?:,|\band\b|\bor\b)(?!\s*(?:and |or )?(?:the )?["“'‘`_\p{Lu}\d])/u;
 const longestQuestion = 2_000;
 
-const sentences = (text: string) => text.split(/[.!:]\s+|\n+/).filter(part => part.trim());
+const sentences = (text: string) =>
+  text
+    .split(/[.!:;]\s+|\n+/)
+    .map(part => part.trim().replace(/[.!]$/, ''))
+    .filter(Boolean);
 const tableName = (text: string) =>
   text
     .trim()
@@ -39,16 +58,19 @@ const tableName = (text: string) =>
     .replace(/\s+tables?$/i, '')
     .replace(/^["“'‘`]|["”'’`]$/g, '');
 
-function namedTables(text: string) {
+const unnamed = /^(?:(?:the|this|that|these|those|your)\s+)?(?:agent|tables?|data|rows|it|them)$/i;
+
+function namedTables(text: string | undefined) {
+  if (!text || unnamed.test(text.trim())) return [];
   const whole = tableName(text);
   const parts = whole
     .split(/,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+/)
     .map(tableName)
     .filter(Boolean);
-  return parts.length > 1 ? [whole, ...parts] : [whole];
+  return [parts.length > 1 ? [whole, ...parts] : [whole]];
 }
 
-export function accessTeamQuestion(prompt: string): { explicit: boolean; target?: string[] } | undefined {
+export function accessTeamQuestion(prompt: string): { explicit: boolean; targets: string[][] } | undefined {
   if (prompt.length > longestQuestion) return;
   const parts = prompt
     .replace(/\*\*/g, '')
@@ -56,24 +78,20 @@ export function accessTeamQuestion(prompt: string): { explicit: boolean; target?
     .trim()
     .split('?');
   if (parts.length > 2) return;
-  const asked = sentences((parts[0] ?? '').replace(/\.\s*$/, ''));
-  const question = asked.at(-1)?.trim() ?? '';
+  const asked = sentences(parts[0] ?? '');
+  const question = asked.pop() ?? '';
   for (const pattern of accessQuestions) {
     const match = pattern.exec(question);
     if (!match) continue;
-    const about = match.groups?.['target'];
-    if (!about) return { explicit: true };
-    if (listedNames.test(about)) return;
-    const namesAgent = agentWord.test(question.replace(about, '')) || agentWord.test(about);
-    return namesAgent ? { explicit: true } : { explicit: true, target: namedTables(about) };
+    const target = match.groups?.['target'];
+    return target && listedNames.test(target) ? undefined : { explicit: true, targets: namedTables(target) };
   }
-  const before = asked.at(-2);
-  const after = sentences(parts[1] ?? '');
-  if (
-    ownTeamQuestion.test(question) &&
-    (!before || aboutAccess.test(before)) &&
-    after.every(part => aboutAccess.test(part))
-  )
-    return { explicit: false };
-  return;
+  if (!ownTeamQuestion.test(question)) return;
+  const targets: string[][] = [];
+  for (const statement of [...asked, ...sentences(parts[1] ?? '')]) {
+    const match = accessStatements.map(pattern => pattern.exec(statement)).find(Boolean);
+    if (!match) return;
+    targets.push(...namedTables(match.groups?.['target']));
+  }
+  return { explicit: false, targets };
 }

@@ -25,6 +25,11 @@ test('a question about where the agent gets its access is recognised however it 
     "Which team should the agent's access to Orders come from?",
     `${suppliers} Which should the agent use? Operations only grants read, so it fits best.`,
     'Which team’s access should the agent use?',
+    'Which team should the agent use? Pick one below.',
+    'Which team should the agent use? Operations is recommended.',
+    'Two teams can supply read access to Orders. I recommend Operations. Which should the agent use?',
+    'Two teams can supply read access to Orders. Which should the agent be enrolled through? Operations gives read-only; _admin carries broader rights.',
+    'No agent has been created yet. Two teams can supply read access to Orders. Which should the agent use?',
     'Which of these teams should supply the agent’s read access?',
     'Choose the team that should provide the agent’s table access.',
     "Which team should provide the agent's table access? Choose one: Operations, Support",
@@ -43,6 +48,11 @@ test('a plain question about the agent’s own team counts only when nothing els
   for (const question of [
     'The daily digest goes to one team. Which should the agent use?',
     'The daily digest goes to one team. Which team?',
+    'Everyone has to read the daily digest. Which team should the agent use?',
+    'Which team should the agent use? It will give that team access to the daily digest.',
+    'The agent has read access to Orders, and the daily digest goes to one team. Which team should the agent use?',
+    `The daily digest goes to one team. ${suppliers} Which should the agent use?`,
+    `${suppliers} Which should the agent use? Operations grants read access, and the digest goes there.`,
     'Which team should the agent use? It will post the daily digest there.',
     'The agent has access to Orders. The daily digest goes to one team. Which should the agent use?',
     `${suppliers} Which should the agent use? Operations only grants read. The digest goes there too.`,
@@ -77,30 +87,47 @@ test('a question about a team for any other purpose is not consent to enroll the
     assert.equal(asksForAccessTeam(question), false, question);
 });
 
-test('a question that names no agent reports whose access it is about, so it can be checked against real tables', () => {
-  for (const [question, tables] of [
-    ['Which team should provide read access to Email Reports?', ['Email Reports']],
+test('everything the question says access is for is reported, so it can be checked against real tables', () => {
+  for (const [question, targets] of [
+    ['Which team should provide read access to Email Reports?', [['Email Reports']]],
     [
       'Which team should provide read access to the Orders and Refunds tables?',
-      ['Orders and Refunds', 'Orders', 'Refunds'],
+      [['Orders and Refunds', 'Orders', 'Refunds']],
     ],
-    ['Which team should give access to Mia?', ['Mia']],
-    ['Which team should provide access to new members?', ['new members']],
-    ['Which team should provide the access to Mia?', ['Mia']],
-    ['Which team should provide table access?', undefined],
-    ["Which team should provide the agent's read access to Orders?", undefined],
-    ['Which team should give the agent read access to Orders?', undefined],
-    ['Which team should provide access to the agent?', undefined],
+    ['Which team should give access to Mia?', [['Mia']]],
+    ['Which team should provide access to new members?', [['new members']]],
+    ['Which team should provide the access to Mia?', [['Mia']]],
+    ["Which team should provide the agent's read access to Orders?", [['Orders']]],
+    ['Which team should the agent use to access Slack?', [['Slack']]],
+    ['Which team should the agent use to read emails?', [['emails']]],
+    ['Which team should provide access to Mia for the agent pilot?', [['Mia for the agent pilot']]],
+    ['Which team should provide access to the agent builders?', [['agent builders']]],
+    ['Two teams can supply access to Slack. Which should the agent use?', [['Slack']]],
+    [
+      `${suppliers} Which should the agent use? Operations only grants read on Refunds, so it fits best.`,
+      [['Orders'], ['Refunds']],
+    ],
+    ['Which team should provide table access?', []],
+    ['Which team should provide access to the agent?', []],
+    ['Which team should provide the agent’s access to this table?', []],
   ] as const) {
     const asked = accessTeamQuestion(question);
     assert.ok(asked, question);
-    assert.deepEqual(asked.target, tables, question);
+    assert.deepEqual(asked.targets, targets, question);
   }
 });
 
 test('long team questions are read quickly', () => {
-  for (const part of ['which team should the agent ', 'the agent ', 'access to ', 'team. ', ' '])
-    for (const text of [part.repeat(20_000), `Which team should provide ${part.repeat(20_000)}?`]) {
+  for (const part of [
+    'which team should the agent ',
+    'the agent ',
+    'access to ',
+    'team. ',
+    'Operations grants read on ',
+    'I recommend ',
+    ' ',
+  ])
+    for (const text of [part.repeat(20_000), `Which team should provide ${part.repeat(20_000)}?`, part.repeat(60)]) {
       const started = performance.now();
       asksForAccessTeam(text);
       assert.ok(performance.now() - started < 250, part);
