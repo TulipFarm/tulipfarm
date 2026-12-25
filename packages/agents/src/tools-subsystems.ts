@@ -898,7 +898,7 @@ export function createChatToolSubsystems(deps: {
                     task.tableId,
                     task.rowId,
                     { body: call.body, mentions: call.mentions ?? [], attachmentIds },
-                    { agentId: context.agentId ?? null, agentWritten: true },
+                    { agentId: context.agentId ?? null, typed: false },
                     context.callId,
                   );
                 }

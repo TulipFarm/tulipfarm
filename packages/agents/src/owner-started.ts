@@ -1,5 +1,6 @@
 import type { HumanActor } from '@tulipfarm/access';
-import { lockCatalogs, lockIdentities } from '@tulipfarm/tables/store';
+import { tryLockRows } from '@tulipfarm/tables/store';
+import { recordsTypedWrites } from '@tulipfarm/tables/typed-writes';
 import { hasAssignmentEvidence, relation, type AgentTransaction } from './store.ts';
 
 const compatibility = { minimum: 105 };
@@ -54,12 +55,8 @@ export async function isRowPrivateToOwner(
 }
 
 export async function lockRowSharing(tx: AgentTransaction, tableId: string, rowIds: string[]): Promise<boolean> {
+  if (!(await tryLockRows(tx, tableId, rowIds))) return false;
   if (!supportsAssignments(tx)) return true;
-  await lockCatalogs(tx, [tableId]);
-  await lockIdentities(
-    tx,
-    rowIds.map(recordId => ({ tableId, recordId })),
-  );
   const rows = `FROM ${relation(tx, 'tf_task_access')} WHERE table_id=$1 AND row_id=ANY($2::uuid[])`;
   const locked = await tx.client.query(`SELECT 1 ${rows} ORDER BY row_id FOR UPDATE SKIP LOCKED`, [tableId, rowIds]);
   const present = await tx.client.query(`SELECT 1 ${rows}`, [tableId, rowIds]);
@@ -81,7 +78,7 @@ export async function ownerAssignedRow(
   actor: HumanActor,
   row: { tableId: string; rowId: string; agentId: string },
 ): Promise<boolean> {
-  if (!supportsAssignments(tx)) return false;
+  if (!supportsAssignments(tx) || !recordsTypedWrites(tx)) return false;
   return !!(
     await tx.client.query(
       `WITH assigned AS (
@@ -97,12 +94,11 @@ export async function ownerAssignedRow(
         AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_row_thread_items')} i
           LEFT JOIN ${relation(tx, 'tf_agent_tasks')} t ON t.id=i.agent_task_id
           WHERE i.table_id=$1 AND i.row_id=$2
-            AND ((i.author_membership_id=$4
+            AND ((i.author_membership_id=$4 AND (i.kind='event' OR i.typed)
                 OR (i.author_agent_id=$3 AND (t.owner_membership_id=$4 OR (i.agent_task_id IS NULL AND i.kind='event')))) IS NOT TRUE
-              OR i.event->>'untrusted'='true'
-              OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_tool_calls')} c WHERE c.id=i.id)))
+              OR i.event->>'untrusted'='true'))
         AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_row_attachments')} f
-          WHERE f.table_id=$1 AND f.row_id=$2 AND f.creator_membership_id IS DISTINCT FROM $4)
+          WHERE f.table_id=$1 AND f.row_id=$2 AND (f.creator_membership_id=$4 AND f.typed) IS NOT TRUE)
         ${
           hasAssignmentEvidence(tx)
             ? `AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_row_assignment_requirements')} q
@@ -113,9 +109,9 @@ export async function ownerAssignedRow(
           WHERE h.table_id=$1 AND h.row_id=$2 AND h.operation='create')
         AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_table_row_history')} h
           LEFT JOIN ${relation(tx, 'tf_agent_runs')} r ON h.actor->>'kind'='agent' AND r.id::text=h.actor->>'runId'
-          WHERE h.table_id=$1 AND h.row_id=$2 AND h.operation<>'transform'
+          WHERE h.table_id=$1 AND h.row_id=$2
             AND ((h.actor->>'kind'='system' AND h.actor->>'operation' IN ('row-assignment','welcome-task'))
-              OR (h.actor->>'kind'='human' AND h.actor->>'membershipId'=$4::text)
+              OR (h.actor->>'kind'='human' AND h.actor->>'membershipId'=$4::text AND h.typed)
               OR (r.agent_id=$3 AND r.membership_id=$4)) IS NOT TRUE)`,
       [row.tableId, row.rowId, row.agentId, actor.membershipId],
     )

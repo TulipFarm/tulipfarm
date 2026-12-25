@@ -1156,7 +1156,7 @@ export function createAuthoringDrafts(
             tableId,
             rowId,
             { body, mentions, attachmentIds },
-            { agentId: null, agentWritten: true },
+            { agentId: null, typed: false },
             id,
           );
           outcome = { kind: 'task-comment', itemId: id };

@@ -175,8 +175,10 @@ One version identifies all apps and images of a release.
   you assign it a task on the board. Before, only tasks started from chat or
   the agent's page ran. This does not cover a task that is shared, or that
   another person or agent wrote, assigned, changed, commented on or added a file
-  to. A comment an agent posts for you from a chat counts as the agent's, even
-  if you approved it. If you share the task while the agent works, the agent
+  to. A task Bud creates, edits, comments on or adds a file to from a chat isn't
+  covered either, even if you approved it. Neither is any task created, edited,
+  commented on or given a file before this update; create it again on the board
+  to use such an agent on it. If you share the task while the agent works, the agent
   stops using your private content and its reply is not posted to the shared
   task.
 - You can open the result of your own run when the agent carries your memory

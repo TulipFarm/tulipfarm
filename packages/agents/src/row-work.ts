@@ -23,6 +23,7 @@ import {
   runnableAgentPredicate,
 } from '@tulipfarm/access';
 import { creditPricing } from '@tulipfarm/extensions';
+import { recordsTypedWrites } from '@tulipfarm/tables/typed-writes';
 import { valuesSchema } from '@tulipfarm/tables/definition';
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
 import {
@@ -656,8 +657,12 @@ type Runtime = {
 export function createRowWork(
   runtime: Runtime,
   compatibility: unknown,
-  options: { removeObjects?: (workspaceId: string, objectKeys: readonly string[]) => Promise<void> } = {},
+  options: {
+    removeObjects?: (workspaceId: string, objectKeys: readonly string[]) => Promise<void>;
+    direct?: boolean;
+  } = {},
 ) {
+  const direct = options.direct ?? false;
   const as = <T>(
     workspaceId: string,
     userId: string,
@@ -885,7 +890,7 @@ export function createRowWork(
             tableId,
             rowId,
             commentInputSchema.parse(value),
-            { agentId: agentCall?.agentId ?? null, agentWritten: Boolean(agentCall) },
+            { agentId: agentCall?.agentId ?? null, typed: direct && !agentCall },
             agentCall?.id,
           );
         return readThread(tx, actor, tableId, rowId);
@@ -910,7 +915,7 @@ export function createRowWork(
             remove: current.map(file => file.id).filter(id => !input.attachmentIds!.includes(id)),
           });
           removed.push(...change.removed);
-          await deliverRowFiles(tx, tableId, rowId, actor.membershipId, change.added);
+          await deliverRowFiles(tx, tableId, rowId, { membershipId: actor.membershipId, typed: direct }, change.added);
         }
         const mentions = await rowReaders(tx, tableId, rowId, input.mentions);
         const previous: string[] = (
@@ -960,7 +965,7 @@ export function createRowWork(
         await requireTablePermission(tx, actor, tableId, 'table.row.update');
         const change = await changeRowAttachments(tx, actor.membershipId, { tableId, rowId, itemId: null }, input);
         removed.push(...change.removed);
-        await deliverRowFiles(tx, tableId, rowId, actor.membershipId, change.added);
+        await deliverRowFiles(tx, tableId, rowId, { membershipId: actor.membershipId, typed: direct }, change.added);
         return rowAttachmentsSchema.parse({ attachments: (await listRowAttachments(tx, tableId, rowId)).description });
       }),
 
@@ -1522,13 +1527,14 @@ export async function postComment(
   tableId: string,
   rowId: string,
   input: z.infer<typeof commentInputSchema>,
-  { agentId, agentWritten }: { agentId: string | null; agentWritten: boolean },
+  { agentId, typed }: { agentId: string | null; typed: boolean },
   id: string = randomUUID(),
 ) {
   await requireRowWrite(tx, actor, tableId, rowId);
   const mentions = await rowReaders(tx, tableId, rowId, input.mentions);
+  const marked = typed && recordsTypedWrites(tx);
   await tx.client.query(
-    `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_membership_id,author_agent_id,body,mentions) VALUES($1,$2,$3,'comment',$4,$5,$6,$7)`,
+    `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_membership_id,author_agent_id,body,mentions${marked ? ',typed' : ''}) VALUES($1,$2,$3,'comment',$4,$5,$6,$7${marked ? ',true' : ''})`,
     [id, tableId, rowId, agentId ? null : actor.membershipId, agentId, input.body, mentions],
   );
   if (!agentId) await autoWatchTask(tx, tableId, rowId, actor.membershipId, 'commented');
@@ -1538,7 +1544,7 @@ export async function postComment(
     tx,
     tableId,
     rowId,
-    { membershipId: actor.membershipId, agentId, agentWritten },
+    { membershipId: actor.membershipId, agentId, typed },
     input.body,
     input.attachmentIds,
   );

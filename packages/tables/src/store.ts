@@ -30,6 +30,7 @@ import type { ProposalData } from './proposal-data.ts';
 import { finishTaskWrite, prepareTaskWrite, tasksTable } from './task-mutations.ts';
 import { taskKeysReady, welcomeTaskNumber } from './task-keys.ts';
 import { requireTasksDefinition, runStateOptions, taskFields, type RunState } from './tasks-table.ts';
+import { recordsTypedWrites } from './typed-writes.ts';
 import { recordTableRecommendationChange } from './recommendations.ts';
 import { nonTableAssetIds } from './identities.ts';
 import {
@@ -103,6 +104,23 @@ export async function lockCatalogs(tx: GenerationTransaction, ids: string[], exc
       [`${tx.schema}/${id}`],
     );
   }
+}
+
+export async function tryLockRows(tx: GenerationTransaction, tableId: string, recordIds: string[]): Promise<boolean> {
+  const locks: [string, number, string][] = [
+    ['_shared', 7701, `${tx.schema}/${tableIdSchema.parse(tableId)}`],
+    ...[...new Set(recordIds.map(id => recordIdSchema.parse(id)))]
+      .sort()
+      .map((id): [string, number, string] => ['', 7702, `${tx.schema}/${tableIdSchema.parse(tableId)}/${id}`]),
+  ];
+  for (const [mode, seed, key] of locks) {
+    const { rows } = await tx.client.query(
+      `SELECT pg_try_advisory_xact_lock${mode}(hashtextextended($1, ${seed})) AS locked`,
+      [key],
+    );
+    if (!rows[0]?.locked) return false;
+  }
+  return true;
 }
 
 export async function lockIdentities(tx: GenerationTransaction, identities: { tableId: string; recordId: string }[]) {
@@ -815,6 +833,7 @@ async function detachSubtasks(tx: GenerationTransaction, input: MutationInput) {
       actor: input.actor,
       operation: 'update',
       writtenFieldIds: [taskFields.parent],
+      ...(input.direct ? { direct: true } : {}),
     });
   }
 }
@@ -932,8 +951,9 @@ async function persistMutationUnchecked(tx: GenerationTransaction, input: Mutati
       values === null ||
       !equalValues(input.before[fieldIdSchema.parse(id)], values[fieldIdSchema.parse(id)]),
   );
+  const typed = input.direct && recordsTypedWrites(tx);
   await tx.client.query(
-    `INSERT INTO ${table(tx, 'tf_table_row_history_data')}(id,table_id,row_id,generation_id,token,actor,operation,field_ids,values,before_values) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    `INSERT INTO ${table(tx, 'tf_table_row_history_data')}(id,table_id,row_id,generation_id,token,actor,operation,field_ids,values,before_values${typed ? ',typed' : ''}) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10${typed ? ',true' : ''})`,
     [
       historyId(),
       generation.table_id,

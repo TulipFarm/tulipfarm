@@ -13,11 +13,15 @@ import { createWorkspaceSkills, resolveRunProcedures } from '../../../packages/a
 import { requireTaskDefinitionSources, requireTaskResultSources } from '../../../packages/agents/src/draft-sources.ts';
 import { grantAgentManager, savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
 import { createRowAssignments, deliverComment } from '@tulipfarm/agents/row-assignments';
-import { activeGeneration } from '@tulipfarm/tables/store';
 import { formatTaskKey } from '@tulipfarm/tables/task-keys';
+import { ownerAssignedRow } from '../../../packages/agents/src/owner-started.ts';
+import { activeGeneration, lockCatalogs, lockIdentities } from '@tulipfarm/tables/store';
+import { createRowWork } from '@tulipfarm/agents/row-work';
+import { attachChatFiles, createRowAttachments } from '@tulipfarm/agents/row-attachments';
+import { createTaskClarifications } from '@tulipfarm/agents/task-clarifications';
 import { taskFields } from '@tulipfarm/tables/tasks-table';
 import { grantTaskMemberAccess, setTaskSharing, shareTaskWithAssignee } from '@tulipfarm/tables/task-privacy';
-import { createRecordRequests } from '../../api/dist/table-record-requests.js';
+import { createRecordRequests } from '../../api/src/table-record-requests.ts';
 import { githubChatFixture } from './github-read-fixture.ts';
 
 const timeout = 300_000;
@@ -497,13 +501,14 @@ async function ownBoard(t) {
   const { revision } = await transaction(tx => activeGeneration(tx, tableId));
   const board = createRecordRequests(f.runtime, { direct: true });
   const woken = [];
-  const assignments = createRowAssignments({
-    runtime: f.runtime,
-    start: (...input) => tasks.startForAssignment(...input),
-    pause: async () => {},
-    wake: async (_workspaceId, taskId) => woken.push(taskId),
-  });
-  const step = () => assignments.step(f.one.id);
+  const stepWith = runtime =>
+    createRowAssignments({
+      runtime,
+      start: (...input) => tasks.startForAssignment(...input),
+      pause: async () => {},
+      wake: async (_workspaceId, taskId) => woken.push(taskId),
+    }).step(f.one.id);
+  const step = () => stepWith(f.runtime);
   const write = (requests, user, mutation) =>
     requests.mutate(f.one.id, user, { requestId: randomUUID(), mutation: { tableId, revision, ...mutation } });
   const values = (assignee, title = 'Report this bug', parent) => ({
@@ -545,6 +550,37 @@ async function ownBoard(t) {
         grants: [],
       }),
     );
+  const web = createRowWork(f.runtime, commonCompatibility, { direct: true });
+  const objects = new Map();
+  const uploads = createRowAttachments(f.runtime, commonCompatibility, {
+    putIfAbsent: async (key, body) => void objects.set(key, Buffer.from(body)),
+    read: async key => objects.get(key),
+    remove: async key => void objects.delete(key),
+  });
+  const say = (row, body = 'Look at this') =>
+    web.comment(f.one.id, f.owner.userId, tableId, row.id, { body, mentions: [], attachmentIds: [] });
+  const upload = async row => {
+    const { id } = await uploads.upload(f.one.id, f.owner.userId, tableId, {
+      filename: 'note.txt',
+      content: Buffer.from('My note'),
+    });
+    await web.setAttachments(f.one.id, f.owner.userId, tableId, row.id, { add: [id] });
+  };
+  const chatFile = async row => {
+    const id = randomUUID();
+    await f.unchecked(async client => {
+      await client.query(
+        `INSERT INTO ${f.table('tf_conversation_attachments')} (id,conversation_id,membership_id,object_key,filename,media_type,size,sha256,state,message_id) SELECT $1,$2,$3,$4,'page.txt','text/plain',1,$5,'bound',source_message_id FROM ${f.table('tf_conversation_turns')} WHERE id=$6`,
+        [id, f.chatId, f.owner.membershipId, randomUUID(), 'a'.repeat(64), f.turnId],
+      );
+      await client.query(
+        `INSERT INTO ${f.table('tf_conversation_parts')} (conversation_id,message_id,ordinal,kind,attachment_id) SELECT p.conversation_id,p.message_id,max(p.ordinal)+1,'attachment',$1 FROM ${f.table('tf_conversation_parts')} p JOIN ${f.table('tf_conversation_turns')} t ON t.source_message_id=p.message_id WHERE t.id=$2 GROUP BY p.conversation_id,p.message_id`,
+        [id, f.turnId],
+      );
+    });
+    await transaction(tx => attachChatFiles(tx, f.owner, f.chatId, { tableId, rowId: row.id }, [id]));
+    return id;
+  };
   const item = (row, author, { event, taskId } = {}) =>
     query(
       `INSERT INTO ${f.table('tf_row_thread_items')} (id,table_id,row_id,kind,author_membership_id,author_agent_id,body,event,agent_task_id) VALUES ($1,$2,$3,$4,$5,$6,'Look at this',$7,$8)`,
@@ -602,6 +638,62 @@ async function ownBoard(t) {
     );
     assert.equal(posted.result.posted, true, JSON.stringify(posted.result));
   };
+  const [{ revision: chatRevision }] = await query(
+    `SELECT applied_revision AS revision FROM ${f.table('tf_table_catalog')} WHERE id=$1`,
+    [tableId],
+  );
+  const chatWrite = async (row, title, approved) => {
+    const id = await toolCall();
+    const origin = { conversationId: f.chatId, turnId: f.turnId, sources: [] };
+    if (approved) {
+      const [identity] = row
+        ? await query(`SELECT token FROM ${f.table('tf_table_identities')} WHERE row_id=$1`, [row.id])
+        : [];
+      const input = {
+        tool: row ? 'rows.update' : 'rows.create',
+        tableId,
+        expectedAppliedRevision: chatRevision,
+        values: values(undefined, title),
+        ...(row && { recordId: row.id, expectedToken: identity.token }),
+      };
+      const drafts = createAuthoringDrafts(f.runtime);
+      const draft = await drafts.propose(f.one.id, f.owner, id, origin, { kind: 'row', input });
+      await drafts.decide(f.one.id, f.owner.userId, f.chatId, id, {
+        commandId: randomUUID(),
+        digest: draft.digest,
+        decision: 'save',
+      });
+    } else {
+      const [key] = row
+        ? await query(`SELECT number FROM ${f.table('tf_task_keys')} WHERE table_id=$1 AND row_id=$2`, [
+            tableId,
+            row.id,
+          ])
+        : [];
+      await f.unchecked(client =>
+        client.query(
+          `UPDATE ${f.table('tf_conversation_parts')} SET text='Write it in the Tasks table' WHERE kind='text' AND message_id=(SELECT source_message_id FROM ${f.table('tf_conversation_turns')} WHERE id=$1)`,
+          [f.turnId],
+        ),
+      );
+      const { result } = await createChatTools(f.runtime).invokeWithSources(
+        { workspaceId: f.one.id, actor: f.owner, callId: id, origin },
+        row ? { tool: 'tasks.update', key: formatTaskKey(key.number), title } : { tool: 'tasks.create', title },
+      );
+      assert.equal(result.error ?? result.status, undefined, JSON.stringify(result));
+    }
+    const [written] = await query(
+      `SELECT row_id AS id,actor FROM ${f.table('tf_table_row_history_data')} ORDER BY created_at DESC,id DESC LIMIT 1`,
+    );
+    assert.equal(written.actor.membershipId, f.owner.membershipId);
+    if (row) assert.equal(written.id, row.id);
+    else await share(written, 'restricted');
+    return { id: written.id };
+  };
+  const eraseChat = () =>
+    f.unchecked(client =>
+      client.query(`DELETE FROM ${f.table('tf_conversation_tool_calls')} WHERE tool='tasks.comment'`),
+    );
   const approvedComment = async (row, body) => {
     const id = await toolCall();
     const digest = 'b'.repeat(64);
@@ -656,22 +748,29 @@ async function ownBoard(t) {
     item,
     file,
     step,
+    stepWith,
+    write: (mutation, requests = board) => write(requests, f.owner.userId, mutation),
     complete,
     finish,
     thread,
     approvedComment,
     chatComment,
     delivered,
+    say,
+    upload,
+    chatFile,
+    chatWrite,
+    eraseChat,
   };
 }
 
 test('a task the owner assigns on their own board counts as started by the owner', { timeout }, async t => {
   const b = await ownBoard(t);
-  const { f, agent, activationId, tasks, query, tableId, board, assigned, started, share, item, file } = b;
+  const { f, agent, activationId, tasks, query, tableId, board, assigned, started, share, item, file, say, upload } = b;
 
   const mine = await assigned();
-  await item(mine, f.owner);
-  await file(mine, f.owner);
+  await say(mine);
+  await upload(mine);
   const task = await started(mine);
   await f.run(task, activationId);
   await share(mine, 'workspace');
@@ -680,12 +779,12 @@ test('a task the owner assigns on their own board counts as started by the owner
   await assert.rejects(tasks.read(f.one.id, f.admin.userId, task.id), AccessDenied);
 
   const later = await b.create(b.values());
-  await item(later, f.owner);
+  await say(later);
   await b.update(later, b.values(agent.agentId));
   const first = await b.working();
   await f.run(first, activationId);
   await b.finish(first, 'Filed it.\nSTATUS: waiting for a name');
-  await item(later, f.owner);
+  await say(later);
   await query(
     `UPDATE ${f.table('tf_row_assignments')} SET run_state='queued',pending_wakes=1,queued_at=clock_timestamp() WHERE row_id=$1`,
     [later.id],
@@ -867,11 +966,20 @@ test('only the owner’s words reach a run the owner started', { timeout }, asyn
   assert.ok(wakes > 0);
 
   const comment = (author, body) =>
-    transaction(tx => deliverComment(tx, tableId, parent.id, { agentId: null, agentWritten: false, ...author }, body));
+    transaction(tx => deliverComment(tx, tableId, parent.id, { agentId: null, typed: true, ...author }, body));
   await b.approvedComment(parent, 'Quoted from a web page');
   assert.equal(await b.delivered(task, 'Quoted from a web page'), false, 'an agent wrote the comment');
   await b.chatComment(parent, 'Quoted from another page');
   assert.equal(await b.delivered(task, 'Quoted from another page'), false, 'an agent posted the comment');
+  await comment({ membershipId: f.owner.membershipId, typed: false }, 'Unknown words');
+  assert.equal(await b.delivered(task, 'Unknown words'), false);
+  const chatFile = await b.chatFile(parent);
+  assert.ok(chatFile);
+  assert.equal(await b.delivered(task, 'added files'), false, 'an agent added the file');
+  await b.upload(parent);
+  assert.equal(await b.delivered(task, 'added files'), true);
+  await b.say(parent, 'Typed words');
+  assert.equal(await b.delivered(task, 'Typed words'), true);
   await comment({ membershipId: f.owner.membershipId }, 'Owner words');
   await comment({ membershipId: f.admin.membershipId }, 'Admin words');
   await comment({ membershipId: f.owner.membershipId, agentId: helper.agentId }, 'Helper words');
@@ -1021,4 +1129,210 @@ test('a finished task reopened after it was shared answers only on the owner’s
   assert.doesNotMatch(everywhere, /secret plan/);
   assert.match(JSON.stringify(await typed.history(f.one.id, f.owner.userId, task.id)), /secret plan/);
   await assert.rejects(typed.read(f.one.id, f.admin.userId, task.id), AccessDenied);
+});
+
+test('what an agent wrote on a task from chat never counts as the owner’s words', { timeout }, async t => {
+  const b = await ownBoard(t);
+  const { f, agent, activationId, query, tableId, transaction } = b;
+  const refused = async (row, name) => {
+    await assert.rejects(f.run(await b.started(row), activationId), AccessDenied, name);
+    const target = { tableId, rowId: row.id, agentId: agent.agentId };
+    await f.unchecked(async client => {
+      for (const relation of ['tf_table_row_history_data', 'tf_row_thread_items', 'tf_row_attachments'])
+        await client.query(`UPDATE ${f.table(relation)} SET typed=true WHERE row_id=$1`, [row.id]);
+    });
+    assert.equal(await transaction(tx => ownerAssignedRow(tx, f.owner, target)), true, `${name}: only the marker`);
+  };
+  const assign = row => b.update(row, b.values(agent.agentId));
+  const mine = () => b.create(b.values());
+
+  for (const approved of [false, true]) {
+    const how = approved ? 'the owner approved' : 'written directly';
+    const created = await b.chatWrite(null, 'Report this bug', approved);
+    await assign(created);
+    await refused(created, `a task ${how}`);
+    const edited = await mine();
+    await b.chatWrite(edited, 'Quoted from a web page', approved);
+    await assign(edited);
+    await refused(edited, `an edit ${how}`);
+  }
+  const withFile = await mine();
+  await b.chatFile(withFile);
+  await assign(withFile);
+  await refused(withFile, 'a file added from chat');
+
+  const commented = await mine();
+  await b.chatComment(commented, 'Quoted from a web page');
+  const approved = await mine();
+  await b.approvedComment(approved, 'Quoted from a web page');
+  await b.eraseChat();
+  for (const row of [commented, approved]) {
+    await assign(row);
+    await refused(row, 'a comment whose chat was erased');
+  }
+
+  const typed = await mine();
+  await b.update(typed, b.values(undefined, 'Report this other bug'));
+  await b.say(typed);
+  await b.upload(typed);
+  await assign(typed);
+  await f.run(await b.started(typed), activationId);
+
+  const parent = await mine();
+  const child = await b.create(b.values(undefined, 'Write the note', parent.id));
+  const [{ token }] = await query(`SELECT token FROM ${f.table('tf_table_identities')} WHERE row_id=$1`, [parent.id]);
+  await b.write({ kind: 'delete', recordId: parent.id, expectedToken: token });
+  await assign(child);
+  await f.run(await b.started(child), activationId);
+});
+
+test('text with no record of who typed it is refused', { timeout }, async t => {
+  const b = await ownBoard(t);
+  const { f, agent, activationId, query, tableId, transaction } = b;
+  const refused = async (row, name) => assert.rejects(f.run(await b.started(row), activationId), AccessDenied, name);
+  const old = {
+    ...f.runtime,
+    transaction: (id, range, work) => f.runtime.transaction(id, range, tx => work({ ...tx, commonVersion: 188 })),
+  };
+  const oldBoard = createRecordRequests(old, { direct: true });
+  const row = await b.create(b.values(), oldBoard);
+  await b.update(row, b.values(agent.agentId));
+  await refused(row, 'a task written before the upgrade');
+
+  for (const [name, write] of Object.entries({
+    comment: row =>
+      createRowWork(old, commonCompatibility, { direct: true }).comment(f.one.id, f.owner.userId, tableId, row.id, {
+        body: 'Look at this',
+      }),
+    'comment outside the web app': row =>
+      createRowWork(f.runtime, commonCompatibility).comment(f.one.id, f.owner.userId, tableId, row.id, {
+        body: 'Look at this',
+      }),
+    file: row => b.file(row, f.owner),
+  })) {
+    const row = await b.create(b.values());
+    await write(row);
+    await b.update(row, b.values(agent.agentId));
+    await refused(row, name);
+  }
+
+  const current = await b.assigned();
+  const target = { tableId, rowId: current.id, agentId: agent.agentId };
+  assert.equal(await transaction(tx => ownerAssignedRow(tx, f.owner, target)), true);
+  assert.equal(
+    await transaction(tx => ownerAssignedRow({ ...tx, commonVersion: 188 }, f.owner, target)),
+    false,
+    'a workspace not yet upgraded',
+  );
+  await assert.rejects(
+    transaction(tx => tx.client.query(`UPDATE ${f.table('tf_row_thread_items')} SET typed=true`)),
+    'the marker can’t be changed later',
+  );
+  await b.stop(current);
+  await b.step();
+
+  const question =
+    'CLARIFICATION:\n```json\n{"title":"Which one?","summary":"Which one?","fields":[{"id":"a","kind":"text","label":"Which one?","required":true}]}\n```\nSTATUS: waiting on you';
+  const clarifications = createTaskClarifications({ runtime: f.runtime });
+  for (const via of ['web', 'slack']) {
+    const asked = await b.assigned();
+    const task = await b.working();
+    await f.run(task, activationId);
+    await b.finish(task, question);
+    const [form] = await query(`SELECT id FROM ${f.table('tf_row_clarifications')} WHERE row_id=$1`, [asked.id]);
+    await clarifications.answer(f.one.id, f.owner, form.id, { answers: { a: 'The second one' } }, via);
+    if (via === 'web') await f.run(await b.started(asked), activationId);
+    else await refused(asked, 'an answer from Slack');
+  }
+});
+
+test('settling a subtask never waits for someone changing the task or its parent', { timeout }, async t => {
+  const b = await ownBoard(t);
+  const { f, agent, tableId, transaction, query } = b;
+  const parentAgent = await f.agent();
+  await parentAgent.activate(f.owner);
+  const current = async row =>
+    (await query(`SELECT current_task_id AS id FROM ${f.table('tf_row_assignments')} WHERE row_id=$1`, [row.id]))[0].id;
+  const family = async (visibility = 'restricted') => {
+    const start = async (assignee, title, parentId) => {
+      const row = await b.create(b.values(undefined, title, parentId));
+      if (visibility !== 'restricted') await b.share(row, visibility);
+      await b.update(row, b.values(assignee.agentId, title, parentId));
+      return { row, task: await b.working() };
+    };
+    const { row: parent } = await start(parentAgent, 'Plan the launch');
+    const { row: child, task } = await start(agent, 'Write the note', parent.id);
+    await b.complete(task, 'The note is ready.\nSTATUS: done');
+    return { parent, child, task };
+  };
+
+  for (const visibility of ['restricted', 'workspace'])
+    for (const changed of ['parent', 'child']) {
+      const name = `${visibility} ${changed}`;
+      const rows = await family(visibility);
+      let settling;
+      await transaction(async tx => {
+        await lockCatalogs(tx, [tableId]);
+        await lockIdentities(tx, [{ tableId, recordId: rows[changed].id }]);
+        let settled = false;
+        settling = b.step().finally(() => (settled = true));
+        settling.catch(() => {});
+        for (let attempt = 0; attempt < 100 && !settled; attempt++)
+          await new Promise(resolve => setTimeout(resolve, 50));
+        assert.equal(settled, true, `${name}: settling waited for the change`);
+        await tx.client.query(
+          `UPDATE ${f.table('tf_row_assignments')} SET updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
+          [tableId, rows[changed].id],
+        );
+      });
+      await settling;
+      assert.equal(await current(rows.child), rows.task.id, `${name}: the next step settles it`);
+      await b.step();
+      assert.match(await b.thread(rows.child), /note is ready/, name);
+      assert.match(await b.thread(rows.parent), /Subtask .* finished/, name);
+      await b.stop(rows.parent);
+      await b.step();
+    }
+
+  const { parent, child, task } = await family();
+  const other = await b.create(b.values(undefined, 'Plan the party'));
+  await query(
+    `INSERT INTO ${f.table('tf_row_assignments')} (table_id,row_id,agent_id,sponsor_membership_id,generation,run_state) VALUES ($1,$2,$3,$4,1,'waiting')`,
+    [tableId, other.id, parentAgent.agentId, f.owner.membershipId],
+  );
+  let moved = false;
+  const racing = {
+    ...f.runtime,
+    transaction: (id, range, work) =>
+      f.runtime.transaction(id, range, tx =>
+        work({
+          ...tx,
+          client: new Proxy(tx.client, {
+            get(client, key) {
+              if (key !== 'query') return Reflect.get(client, key);
+              return async (...input) => {
+                if (
+                  !moved &&
+                  /advisory_xact_lock/.test(String(input[0])) &&
+                  JSON.stringify(input[1]).includes(tableId)
+                ) {
+                  moved = true;
+                  await b.update(child, {
+                    [taskFields.parent]: { kind: 'relationship', tableId, recordIds: [other.id] },
+                  });
+                }
+                return client.query(...input);
+              };
+            },
+          }),
+        }),
+      ),
+  };
+  await b.stepWith(racing);
+  assert.equal(moved, true);
+  assert.equal(await current(child), task.id, 'a subtask that moved settles on the next step');
+  assert.doesNotMatch(await b.thread(parent), /Subtask/, 'the old parent is not told');
+  await b.step();
+  assert.doesNotMatch(await b.thread(parent), /Subtask/, 'the old parent is not told');
+  assert.match(await b.thread(other), /Subtask .* finished/);
 });

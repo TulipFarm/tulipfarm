@@ -70,7 +70,7 @@ export async function routeOriginReply(
     tx,
     target.tableId,
     target.rowId,
-    { membershipId: actor.membershipId, agentId: null, agentWritten: false },
+    { membershipId: actor.membershipId, agentId: null, typed: false },
     body,
   );
   return { routed: true, tableId: target.tableId, rowId: target.rowId, key: target.key };
