@@ -17,6 +17,7 @@ import {
   advancePlan,
   applyPlanningPrerequisites,
   planLifecycleSchema,
+  neededPrerequisites,
   planSpecificationSchema,
 } from './plan-contracts.ts';
 import { boundRuntime } from './task-approval-gate.ts';
@@ -143,7 +144,8 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
   const attemptNote = attempt
     ? ' You hold an open claim. Submit plans.report for it before you reply, with the honest outcome.'
     : '';
-  const answerNote = view.planning?.prerequisites.some(check => check.userInput && check.status !== 'verified')
+  const needed = view.planning ? neededPrerequisites(view.tasks, view.planning) : [];
+  const answerNote = needed.some(check => check.userInput && check.status !== 'verified')
     ? ' If this message answers an unresolved userInput check, mark it verified with plans.update, resume with plans.start, and continue the work. Otherwise ask for it.'
     : '';
   return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Use plans.read to review delegated results, never as proof. Verify each result independently after the claim in this turn. If the person chooses to skip or finish without a step, do that in one plans.update: cancel the step and anything that needs it, and revise the final verification so its criteria cover only the remaining work. Then claim and report the final verification with the skipped requirement marked failed, and tell the person what was left out. Never cancel a step on your own to finish sooner. Do not say the request is complete until final verification passes.${autoApplyNote}${attemptNote}${answerNote}\n${JSON.stringify({ plan: view, attempt })}`;
@@ -151,7 +153,9 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
 
 async function unresolvedChecks(tx: Transaction, planId: string) {
   const planning = await planSpecification(tx, planId);
-  const open = (planning?.prerequisites ?? []).filter(check => check.status !== 'verified' && !check.optional);
+  const open = (planning ? neededPrerequisites(await loadTasks(tx, planId), planning) : []).filter(
+    check => check.status !== 'verified' && !check.optional,
+  );
   const list = (checks: typeof open) => checks.map(check => `- ${check.title}: ${check.reason}`).join('\n');
   const questions = open.filter(check => check.userInput);
   const others = open.filter(check => !check.userInput);

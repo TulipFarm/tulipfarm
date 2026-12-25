@@ -1125,7 +1125,10 @@ export function validatePlanning(
   }
 }
 
-export function neededPrerequisites(nodes: readonly PlanNode[], specification: PlanSpecification) {
+export function neededPrerequisites(
+  nodes: readonly Pick<PlanNode, 'key' | 'state'>[],
+  specification: PlanSpecification,
+) {
   const skipped = new Set(nodes.filter(node => node.state === 'cancelled').map(node => node.key));
   return specification.prerequisites.filter(check => {
     const work = check.tasks.filter(key => key !== specification.verificationTask);

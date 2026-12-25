@@ -306,9 +306,26 @@ export const asksToHoldSend = (text: string) => {
   return waitsForPerson(text) || holdSend.test(own) || refusesForNow(own, notSending, notNow) || draftsMessageOnly(own);
 };
 
-export const switchedOn =
-  /(?<!(?:n['’]t|\bnot|\bnever)\s+)\b(?:turn|switch)\s+(?:on\b|(?:(?!(?:off|on|to|from)\b)[\w'’-]+\s+){1,4}on(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|please|again|and|for|so|then|today|too|with|immediately|when|once)\b))/i;
-export const asksToSwitchOn = (text: string) => switchedOn.test(instructions(text));
+const onEnd = String.raw`(?=\s*(?:[,:)]|$)|\s+(?:now|please|again|and|for|so|then|today|too|with|immediately)\b)`;
+const switchOn = new RegExp(
+  String.raw`\b(?:activate|enable|publish|(?:turn|switch)\s+(?:on|(?:(?!(?:off|on|to|from)\b)[\w'’-]+\s+){1,4}on${onEnd}))\b`,
+  'i',
+);
+const notYetAsked =
+  /n['’]t\b|['’]ll\b|\b(?:not|never|cannot|without|will|when|whenever|once|before|after|until|till|if|unless|whether|how|should|did|does|ready|later)\b/i;
+const switchOnDeferred =
+  /^(?:(?!\band\b).)*\b(?:when|whenever|once|after|until|till|if|unless|later|tomorrow|myself)\b/i;
+export const asksToSwitchOn = (text: string) =>
+  instructions(text)
+    .split(/[.!?;\n]|\bbut\b/i)
+    .some(sentence => {
+      const request = switchOn.exec(sentence);
+      return (
+        !!request &&
+        !notYetAsked.test(sentence.slice(0, request.index)) &&
+        !switchOnDeferred.test(sentence.slice(request.index + request[0].length))
+      );
+    });
 
 export const asksToKeepInactive = (text: string) => inactive.test(instructions(text));
 

@@ -22,7 +22,7 @@ import {
   asksToHoldPlan,
   conditionalApprovalPhrase,
   withAgentNames,
-  switchedOn,
+  asksToSwitchOn,
 } from './hold-phrases.ts';
 import { draftFirstRequest } from './row-review-request.ts';
 
@@ -186,7 +186,9 @@ export async function verifyChatPreApproval(
     if (explicitChatPreApproval(turn.text)) return true;
     if (!(tx.commonVersion >= 113) || (await readReviewPolicy(tx)).mode !== 'auto') return false;
     if (await draftAskedFirst(tx, origin.conversationId, turn)) return false;
-    return !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToHoldSend, [holdReleasePhrase]));
+    return !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToHoldSend, text =>
+      holdReleasePhrase.test(text),
+    ));
   });
 }
 
@@ -633,7 +635,7 @@ async function stillDeclined(
   actor: HumanActor,
   turn: { text: string; sequence: number },
   declined: (text: string) => boolean,
-  released: RegExp[],
+  released: (text: string) => boolean,
 ): Promise<boolean> {
   const name = (s: string) => relation(tx, s);
   const { rows } = await tx.client.query<{ text: string | null }>(
@@ -646,7 +648,7 @@ async function stillDeclined(
   );
   for (const text of [turn.text, ...rows.map(row => row.text ?? '')]) {
     if (declined(text)) return true;
-    if (released.some(phrase => phrase.test(text))) return false;
+    if (released(text)) return false;
   }
   return false;
 }
@@ -796,7 +798,7 @@ export async function policyWrite(
         turn,
         text =>
           asksToKeepInactive(text) || (!!named && asksToKeepInactive(withAgentNames(text, named.names, named.others))),
-        [explicitActivateVerb, switchedOn, newAutomationRequest],
+        text => asksToSwitchOn(text) || newAutomationRequest.test(text),
       );
     const asked = options?.activate;
     const startsActive =

@@ -289,6 +289,8 @@ test('only switching something on ends an earlier request to keep it off', () =>
     'OK, switch the daily report on now please.',
     'Turn qa-delta on',
     'You can turn it on and tell me when it runs.',
+    'Save it and activate it.',
+    'Please enable the workflow.',
   ])
     assert.equal(asksToSwitchOn(text), true, text);
   for (const text of [
@@ -298,6 +300,16 @@ test('only switching something on ends an earlier request to keep it off', () =>
     'Switch it to run on the first of the month.',
     'Switch the summary on Mondays to a table.',
     "Don't turn it on.",
+    'Use #ops. I will tell you when to turn the workflow on.',
+    "Use #ops. I'll tell you when to activate it.",
+    'Let me test it before we turn the workflow on.',
+    'I am not ready to turn the workflow on.',
+    "I don't want to turn the workflow on.",
+    'I will switch it on when I am ready.',
+    "I'll check it and turn it on myself.",
+    'Turn on the workflow once I say so.',
+    'Should I turn it on?',
+    "When I'm ready, turn it on.",
   ])
     assert.equal(asksToSwitchOn(text), false, text);
 });

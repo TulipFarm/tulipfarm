@@ -967,6 +967,7 @@ test('a live reply releases approved archive steps and keeps undecided or declin
           title: 'Report token',
           status: 'blocked',
           reason: 'No token was given.',
+          userInput: true,
           evidence: [],
           tasks: ['two', 'verify'],
         },
@@ -974,7 +975,15 @@ test('a live reply releases approved archive steps and keeps undecided or declin
     );
     await run.report((await run.claim('one')).attemptId, 'passed');
     assert.deepEqual(await run.states(), { one: 'completed', two: 'blocked', verify: 'blocked' });
+    await run.lifecycle('paused');
+    assert.match((await run.finish()).text, /Reply in this chat with:\n- Report token/);
+    assert.match(await run.context(), /unresolved userInput check/);
+    await run.lifecycle('active');
     await run.update([{ op: 'cancel', key: 'two', reason: 'The person chose to finish without it.' }]);
+    await run.lifecycle('paused');
+    assert.doesNotMatch((await run.finish()).text, /Report token/);
+    assert.doesNotMatch(await run.context(), /unresolved userInput check/);
+    await run.lifecycle('active');
     await run.step();
     await run.report((await run.claim('verify')).attemptId, 'passed', 'blocked');
     assert.equal((await run.read()).lifecycle, 'completed');
