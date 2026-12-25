@@ -359,6 +359,67 @@ test(
       await heading('Summer budget.csv').waitFor();
       assert.equal((await summary(budget)).parentId, plans);
 
+      const plansFor = async role =>
+        assert.equal(
+          (
+            await f.call(`${base}/${plans}/sharing`, {
+              method: 'PUT',
+              body: { subject: { kind: 'individual', id: f.adminMembership }, role },
+            })
+          ).status,
+          200,
+        );
+      const auto = route =>
+        route.fulfill({
+          json: { mode: 'auto', revision: 2, rule: null, interpretation: null, actions: [], canManage: true },
+          headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
+        });
+      await page.route('**/settings/action-review', auto);
+      await page.reload();
+      await heading('Summer budget.csv').waitFor();
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Move to My files', exact: true }).click();
+      await text('Moved “Summer budget.csv” to My files.').waitFor();
+      assert.equal((await summary(budget)).parentId, null, 'Auto moves at once when nobody gains or loses access');
+      await settledShot('file-page-moved-auto-1280');
+      await plansFor('viewer');
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Budget plans', exact: true }).click();
+      await move.getByRole('button', { name: 'Move to “Budget plans”', exact: true }).click();
+      await move.getByText('Gains access: Ada Admin.').waitFor();
+      assert.equal((await summary(budget)).parentId, null, 'Auto still asks when the move changes access');
+      await settledShot('file-page-move-access-auto-1280');
+      await move.getByRole('button', { name: 'Move 1 item' }).click();
+      await text('Moved “Summer budget.csv” to “Budget plans”.').waitFor();
+      assert.equal((await summary(budget)).parentId, plans);
+      await plansFor(null);
+      const team = randomUUID();
+      await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Reviewers')`, [team]);
+      const teamAccess = async role =>
+        assert.equal(
+          (
+            await f.call(`${base}/${plans}/sharing`, {
+              method: 'PUT',
+              body: { subject: { kind: 'team', id: team }, role },
+            })
+          ).status,
+          200,
+        );
+      await teamAccess('viewer');
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Move to My files', exact: true }).click();
+      await move.getByText('Team access changes, including for people who join a team later.').waitFor();
+      assert.equal((await summary(budget)).parentId, plans, 'Auto still asks when only a team without members changes');
+      await settledShot('file-page-move-team-auto-1280');
+      await move.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await teamAccess(null);
+      await page.unroute('**/settings/action-review', auto);
+      await page.reload();
+      await heading('Summer budget.csv').waitFor();
+
       const filePage = page.url();
       faults.add(`PUT /${budget}/trash`);
       await menu.click();

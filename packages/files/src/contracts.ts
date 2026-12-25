@@ -260,6 +260,7 @@ export const movePreviewSchema = z.object({
     z.object({ kind: z.literal('folder'), item: readableFileReferenceSchema, effectiveRole: fileRoleSchema }),
   ]),
   subtree: z.array(z.object({ item: fileReferenceSchema, before: moveAudienceSchema, after: moveAudienceSchema })),
+  teamAccessChanges: z.boolean().default(true),
   fingerprint: moveFingerprintSchema,
 });
 export type MovePreview = z.infer<typeof movePreviewSchema>;

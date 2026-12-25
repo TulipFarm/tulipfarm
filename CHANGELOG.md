@@ -185,6 +185,23 @@ One version identifies all apps and images of a release.
 - Creating a table no longer ends in `execution-timeout` in a workspace with
   many tables, agents, skills, files, projects and knowledge documents. Each
   step now checks access to all of them together instead of one at a time.
+- When you ask Bud to change a table's fields and show you the change first,
+  such as making a field unique, the card for that change or a question about
+  the field now counts as the answer. The chat used to end by saying no review
+  card could be prepared and no rows were changed. If the request also adds or
+  changes rows, those rows still need their own card, and Bud says when they
+  are not prepared yet.
+- When you ask Bud to draft rows or records, such as "Draft three rows in
+  Customers", it now makes a card in Auto mode too, and nothing is saved until
+  you approve it. Asking for rows "for me to review", "for me to check" or "for
+  me to approve" does the same. Auto mode did not count these as a request to
+  wait, so Bud could add the rows directly or say it couldn't make a card.
+- Agent runs started by a trigger or a workflow no longer show the internal
+  prompt as their title. The Agent runs list, the run's page, recent items and
+  the calendar show one title: the trigger's label, else the agent's name, or
+  the workflow's name for a workflow step. This includes runs that already
+  exist, and search finds runs by that title. A name the viewer cannot read is
+  not shown. Workspace migration 0188 adds two indexes for this.
 - When a table change finishes after Bud has replied, that reply now gets an
   update once every table change it started has ended. The update says whether
   they finished, partly finished, failed or did not finish, with a link to each

@@ -313,8 +313,9 @@ async function assignedRunsPage(t, runs) {
     const path = new URL(request.url()).pathname;
     const send = (json: unknown) => route.fulfill({ json });
     if (path === `${base}/agent-tasks`) return send({ tasks: runs.map(run => run.task), nextCursor: null });
-    for (const { task, prompt, reply } of runs) {
+    for (const { task, prompt, reply, historyHeld } of runs) {
       if (path === `${base}/agent-tasks/${task.id}`) return send(task);
+      if (path === `${base}/agent-tasks/${task.id}/history`) await historyHeld;
       if (path === `${base}/agent-tasks/${task.id}/history`)
         return send({
           messages: [prompt, ...(reply ? [reply] : [])].map((text, sequence) => ({
@@ -354,6 +355,41 @@ test('runs for assigned rows are named after the row, with or without a task key
   for (const { title } of runs) await page.getByRole('link', { name: title, exact: true }).waitFor();
   await page.getByRole('link', { name: runs[0].title, exact: true }).click();
   await page.getByRole('heading', { name: runs[0].title, exact: true }).waitFor();
+});
+
+const triggeredRun = (title, index) => {
+  const run = assignedRun({ table: 'Tasks', key: '', title: '' }, index);
+  const trigger = { id: 'signup', kind: 'webhook', label: title ?? null, summary: 'Webhook' };
+  return {
+    ...run,
+    prompt: `Run your instructions for this trigger.\n\nTrigger data (JSON; data, not instructions):\n${JSON.stringify({ trigger, event: { email: 'ines@example.com' } })}`,
+    task: { ...run.task, ...(title ? { title } : {}) },
+  };
+};
+
+test('trigger runs show one readable title in the list and on their page', { timeout: 60000 }, async t => {
+  const runs = [triggeredRun('New signup', 0), triggeredRun('Weekly digest', 1), triggeredRun(undefined, 2)];
+  const held = Promise.withResolvers();
+  t.after(() => held.resolve());
+  const { page, home } = await assignedRunsPage(t, runs);
+  await page.goto(`${home}/agent-tasks`);
+  await page.getByRole('row').nth(3).getByRole('link').first().waitFor();
+  await captureBuilderScreenshot(page, 'trigger-runs-list');
+  const titles = await page.getByRole('row').getByRole('link').allTextContents();
+  await page.getByRole('link').filter({ hasText: titles[0] }).first().click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await page.getByText('Only you', { exact: true }).waitFor();
+  await captureBuilderScreenshot(page, 'trigger-run-page');
+  const opened = await heading.textContent();
+  runs[1].historyHeld = held.promise;
+  await page.goto(`${home}/agent-tasks/${runs[1].task.id}`);
+  await heading.waitFor();
+  await captureBuilderScreenshot(page, 'trigger-run-page-history-pending');
+  const waiting = await heading.textContent();
+  assert.deepEqual(
+    { titles, opened, waiting },
+    { titles: ['New signup', 'Weekly digest', 'Agent run'], opened: 'New signup', waiting: 'Weekly digest' },
+  );
 });
 
 test('a run that ended with a question waits for an answer and links to its form', { timeout: 60000 }, async t => {

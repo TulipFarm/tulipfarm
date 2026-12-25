@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { HumanActor } from '@tulipfarm/access';
 import { operationRequestSchema } from '@tulipfarm/atlassian/operation-contracts';
 import { OperationError, type createAtlassianOperations } from '@tulipfarm/atlassian/operations';
-import { verifyChatActionConfirmation, verifyChatPreApproval } from './chat-action-review.ts';
+import { isAutoWorkspace, verifyChatActionConfirmation, verifyChatPreApproval } from './chat-action-review.ts';
 import type { AgentStorage } from './store.ts';
 
 export const atlassianCallSchema = z.discriminatedUnion('tool', [
@@ -29,6 +29,7 @@ export type AtlassianTools = Pick<
   | 'execute'
   | 'proposalCreatedAt'
   | 'executeConfirmed'
+  | 'executeForPerson'
   | 'executePreApproved'
 >;
 export const atlassianDescriptions: Record<AtlassianCall['tool'], string> = {
@@ -44,6 +45,9 @@ export const atlassianDescriptions: Record<AtlassianCall['tool'], string> = {
     'Execute exactly the saved payload of a proposal approved in Integrations or explicitly confirmed by the human in a later chat turn; use atlassian.propose for any change. Returns the durable receipt and cannot alter the action. It changes provider data; repeats return that receipt, so do not retry an uncertain write as new work.',
 };
 
+const approvalRequired = (error: unknown) =>
+  error instanceof OperationError && error.code === 'operation-approval-required';
+
 export async function invokeAtlassianTool(
   runtime: AgentStorage,
   service: AtlassianTools | undefined,
@@ -51,6 +55,7 @@ export async function invokeAtlassianTool(
     workspaceId: string;
     actor: HumanActor;
     callId: string;
+    task?: boolean;
     origin?: { conversationId: string; turnId: string } | undefined;
   },
   call: AtlassianCall,
@@ -68,19 +73,24 @@ export async function invokeAtlassianTool(
     case 'atlassian.read':
       return service.read(workspaceId, actor, { sourceId: call.sourceId, operation: call.operation });
     case 'atlassian.propose': {
-      if (await verifyChatPreApproval(runtime, workspaceId, actor, context.origin)) {
-        const executed = await service.executePreApproved(workspaceId, actor, {
-          commandId: callId,
-          sourceId: call.sourceId,
-          operation: call.operation,
-        });
-        return { ...executed, preApproved: true };
+      const input = { commandId: callId, sourceId: call.sourceId, operation: call.operation };
+      const preApproved = context.task
+        ? await isAutoWorkspace(runtime, workspaceId, actor)
+        : await verifyChatPreApproval(runtime, workspaceId, actor, context.origin);
+      if (preApproved) {
+        try {
+          const executed = await service.executePreApproved(
+            workspaceId,
+            actor,
+            input,
+            context.task ? 'auto' : 'confirmed',
+          );
+          return { ...executed, preApproved: true };
+        } catch (error) {
+          if (!context.task || !approvalRequired(error)) throw error;
+        }
       }
-      return service.propose(workspaceId, actor, {
-        commandId: callId,
-        sourceId: call.sourceId,
-        operation: call.operation,
-      });
+      return service.propose(workspaceId, actor, input);
     }
     case 'atlassian.proposal':
       return service.proposal(workspaceId, actor, call.proposalId);
@@ -88,7 +98,9 @@ export async function invokeAtlassianTool(
       try {
         return await service.execute(workspaceId, actor, call.proposalId);
       } catch (error) {
-        if (error instanceof OperationError && error.code === 'operation-approval-required' && context.origin) {
+        if (!approvalRequired(error)) throw error;
+        if (context.task) return service.executeForPerson(workspaceId, actor, call.proposalId);
+        if (context.origin) {
           const createdAt = await service.proposalCreatedAt(
             workspaceId,
             actor,

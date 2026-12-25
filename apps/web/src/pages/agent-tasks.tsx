@@ -14,6 +14,7 @@ import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { AgentTasksSample, StatePanel } from '@tulipfarm/sprout/state-panel';
 import { ReadFeedback, ReadError } from '@/components/read-feedback';
 import { duration } from '@/features/task-board/live';
+import { untitledTask } from '@tulipfarm/agents/task-contracts';
 import { ExecutionStageBar, executionPhaseFromRun, GroupedExecutionSteps } from '@/features/tasks/execution-steps';
 import {
   useTaskApi,
@@ -494,13 +495,13 @@ function taskBadgeVariant(status: TaskSummary['status']): 'success' | 'secondary
 }
 
 function TaskHeading({ workspaceId, task, actions }: { workspaceId: string; task: TaskSummary; actions: ReactNode }) {
-  const identity = useTaskIdentity(workspaceId, task.id, task.agentId, task.agentLifecycle);
+  const identity = useTaskIdentity(workspaceId, task);
   const wait = useTaskWait(workspaceId, task);
   return (
     <header className="space-y-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h1 className="min-w-0 flex-1 break-words text-2xl font-medium">
-          {identity.state.kind === 'ready' ? identity.state.data.title : 'Agent run'}
+          {task.title ?? (identity.state.kind === 'ready' ? identity.state.data.title : untitledTask)}
         </h1>
         {actions && <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>}
       </div>

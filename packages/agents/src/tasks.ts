@@ -58,12 +58,14 @@ import {
   taskSourceSchema,
   taskSourcesSchema,
   taskSummarySchema,
+  untitledTask,
   type OwnerTaskSource,
 } from './task-contracts.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { taskTransition, withTaskTelemetry } from './task-telemetry.ts';
 import { recordsTaskFailure } from './task-pause.ts';
 import { visiblePage } from './visible-page.ts';
+import { indexedTitlesVersion, taskTitle } from './task-title.ts';
 import { delegatedRequestId, subagentLimits } from './subagent-contracts.ts';
 import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
 import { isAuthorizedEscalationResponder } from './escalation-recipients.ts';
@@ -73,7 +75,7 @@ import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-read
 const columns = (tx: AgentTransaction) =>
   `id, agent_id AS "agentId", activation_id AS "activationId", definition_revision AS "definitionRevision", parent_task_id AS "parentTaskId", delegation_depth AS "delegationDepth", delegation_tools AS "delegationTools", skills, scope, limits, flow_id AS "flowId", generation, status, pause_reason AS "pauseReason", ${recordsTaskFailure(tx) ? 'failure_reason' : 'NULL::text'} AS "failureReason", active_milliseconds::text AS "activeMilliseconds", tool_calls AS "toolCalls", created_at::text AS "createdAt", CASE WHEN status='waiting-approval' AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=${relation(tx, 'tf_agent_tasks')}.id AND b.generation=${relation(tx, 'tf_agent_tasks')}.generation AND c.status='waiting' AND c.call->>'tool'='browser.handoff') THEN 'browser' END AS "waitingOn"`;
 const storedSchema = taskSummarySchema
-  .omit({ cost: true, agentLifecycle: true, historyAvailable: true, question: true })
+  .omit({ cost: true, agentLifecycle: true, historyAvailable: true, question: true, title: true })
   .extend({ delegationTools: z.array(toolNameSchema).nullable() });
 type Task = z.infer<typeof storedSchema>;
 type Sources = z.infer<typeof taskSourcesSchema>;
@@ -949,6 +951,8 @@ export function createAgentTasks(
       const task = await owned(tx, actor, id);
       await retainedSources(tx, actor, id);
       const value = await summary(tx, task);
+      const { title } = await identity(tx, actor, task);
+      if (title !== undefined) value.title = title;
       if (tx.commonVersion >= typedVersion) {
         const draft = await matchingProcedure(tx, boundRuntime(tx, workspaceId), workspaceId, actor, id, 'visible');
         if (draft) value.suggestedSkill = { id: draft.id, name: draft.name };
@@ -1081,7 +1085,13 @@ export function createAgentTasks(
               );
             if (!first) continue;
             await sourcesAllowed(tx, actor, first.sources);
-            if (!first.text.toLowerCase().includes(query.search.toLowerCase())) continue;
+            const sought = query.search.toLowerCase();
+            if (
+              !first.text.toLowerCase().includes(sought) &&
+              (tx.commonVersion < indexedTitlesVersion ||
+                !(await localTitle(tx, actor, row, first.text))?.toLowerCase().includes(sought))
+            )
+              continue;
           } catch (error) {
             if (error instanceof AccessDenied) continue;
             throw error;
@@ -1091,10 +1101,8 @@ export function createAgentTasks(
         if (matched.length > query.limit) break;
       }
       const tasks = [];
-      for (const row of matched.slice(0, query.limit)) {
-        const historyAvailable = await historyReadable(tx, actor, row.id);
-        tasks.push({ ...(await summary(tx, row)), ...(historyAvailable === undefined ? {} : { historyAvailable }) });
-      }
+      for (const row of matched.slice(0, query.limit))
+        tasks.push({ ...(await summary(tx, row)), ...(await identity(tx, actor, row)) });
       const last =
         matched.length > query.limit ? matched[query.limit - 1] : rows.length === scanLimit ? rows.at(-1) : null;
       return {
@@ -1118,13 +1126,37 @@ export function createAgentTasks(
       };
     });
   }
-  async function historyReadable(tx: AgentTransaction, actor: HumanActor, id: string) {
+  async function identity(
+    tx: AgentTransaction & { commonVersion: number },
+    actor: HumanActor,
+    task: Pick<Task, 'id' | 'agentId'>,
+  ): Promise<{ historyAvailable?: boolean; title?: string }> {
+    let request: string | undefined;
     try {
-      await withoutRemoteSourceChecks(() => readHistory(tx, actor, id, taskHistoryQuerySchema.parse({})));
-      return true;
+      const { messages } = await withoutRemoteSourceChecks(() =>
+        readHistory(tx, actor, task.id, taskHistoryQuerySchema.parse({})),
+      );
+      request = messages.find(message => message.role === 'owner')?.text ?? '';
+    } catch (error) {
+      if (!(error instanceof AccessDenied)) throw error;
+      if (!(error instanceof SourceAuthorizationUnavailable)) return { historyAvailable: false };
+    }
+    const title = await localTitle(tx, actor, task, request);
+    return {
+      ...(request === undefined ? {} : { historyAvailable: true }),
+      ...(title === undefined ? {} : { title }),
+    };
+  }
+  async function localTitle(
+    tx: AgentTransaction & { commonVersion: number },
+    actor: HumanActor,
+    task: Pick<Task, 'id' | 'agentId'>,
+    request?: string,
+  ) {
+    try {
+      return await withoutRemoteSourceChecks(() => taskTitle(tx, actor, task, request));
     } catch (error) {
       if (error instanceof SourceAuthorizationUnavailable) return undefined;
-      if (error instanceof AccessDenied) return false;
       throw error;
     }
   }
@@ -1159,10 +1191,10 @@ export function createAgentTasks(
       const page = await visiblePage(
         { limit: 3 },
         async (after, limit) =>
-          z.array(z.object({ id: uuidSchema })).parse(
+          z.array(z.object({ id: uuidSchema, agentId: uuidSchema })).parse(
             (
               await tx.client.query(
-                `SELECT id FROM ${tasks} WHERE owner_user_id=$1 AND owner_membership_id=$2
+                `SELECT id,agent_id AS "agentId" FROM ${tasks} WHERE owner_user_id=$1 AND owner_membership_id=$2
          AND ($3::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM ${tasks} WHERE id=$3 AND owner_user_id=$1 AND owner_membership_id=$2))
          ORDER BY created_at DESC,id DESC LIMIT $4`,
                 [actor.userId, actor.membershipId, after ?? null, limit],
@@ -1171,12 +1203,8 @@ export function createAgentTasks(
           ),
         async item => {
           const history = await readHistory(tx, actor, item.id, { after: -1, limit: 25 });
-          const text =
-            history.messages
-              .find(message => message.role === 'owner')
-              ?.text.replace(/\s+/g, ' ')
-              .trim() || 'Private task';
-          titles.set(item.id, text.length > 160 ? `${text.slice(0, 157)}...` : text);
+          const request = history.messages.find(message => message.role === 'owner')?.text ?? '';
+          titles.set(item.id, (await localTitle(tx, actor, item, request)) ?? untitledTask);
         },
       );
       return page.items.map(item => ({ id: item.id, name: z.string().parse(titles.get(item.id)) }));

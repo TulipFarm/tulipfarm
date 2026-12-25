@@ -22,6 +22,7 @@ import {
   type OperationControlState,
   type OperationReview,
 } from '@tulipfarm/workspaces/operation-controls';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { apiOrigin } from '@/lib/auth';
 import { requestJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
@@ -97,7 +98,16 @@ function useCommands(slug: string, refresh: () => Promise<void>) {
   return { act, busy, error };
 }
 
-export function OperationControls({ slug, draft }: { slug: string; draft: OperationDraft }) {
+export function OperationControls({
+  workspaceId,
+  slug,
+  draft,
+}: {
+  workspaceId: string;
+  slug: string;
+  draft: OperationDraft;
+}) {
+  const { auto } = useAutoReview(workspaceId);
   const { state, refresh } = useFeatureRead({
     key: ['operation-controls', slug, draft.id, draft.revision],
     load: async signal =>
@@ -113,6 +123,7 @@ export function OperationControls({ slug, draft }: { slug: string; draft: Operat
   return (
     <Settings
       key={`${draft.revision}-${state.data.generation}`}
+      auto={auto}
       slug={slug}
       draft={draft}
       settings={state.data}
@@ -122,11 +133,13 @@ export function OperationControls({ slug, draft }: { slug: string; draft: Operat
 }
 
 function Settings({
+  auto,
   slug,
   draft,
   settings,
   refresh,
 }: {
+  auto: boolean;
   slug: string;
   draft: OperationDraft;
   settings: OperationControlState;
@@ -194,8 +207,12 @@ function Settings({
   async function handle(action: 'inspect' | 'publish' | 'request') {
     if (!mapping.success) return;
     const input = { ...target, draftRevision: draft.revision, mapping: mapping.data };
-    if (action === 'inspect') setReview(await act({ ...input, action }));
-    else if (review) {
+    if (action === 'inspect') {
+      const checked = await act({ ...input, action });
+      if (auto && checked && !checked.external.length && !checked.conflicts.length && !checked.needsPermission)
+        await act({ ...input, review: checked.review, action: 'publish', replace: false });
+      else setReview(checked);
+    } else if (review) {
       const token = review.review;
       setReview(undefined);
       await act(
@@ -209,6 +226,7 @@ function Settings({
     setFields({ ...fields, [key]: value });
     setReview(undefined);
   };
+  const publishLabel = published ? 'Publish changes' : 'Activate operation';
   const projectName = projects.find(p => p.id === projectId)?.name;
   return (
     <section className="space-y-5 border-t pt-5">
@@ -230,8 +248,8 @@ function Settings({
           </Button>
           {state === 'paused' && (
             <p>
-              Pending approvals are on hold. When you resume, we’ll recheck the records against their original rules.
-              Review missed work separately in Operations.
+              {auto ? 'Assigned work is on hold.' : 'Pending approvals are on hold.'} When you resume, we’ll recheck the
+              records against their original rules. Review missed work separately in Operations.
             </p>
           )}
         </div>
@@ -338,11 +356,13 @@ function Settings({
                           }}
                         />
                         <p>
-                          Recipients need their own record access. Work appears in Operations. A person must review
-                          drafts and handle all sending and financial changes.
+                          Recipients need their own record access. Work appears in Operations.{' '}
+                          {auto
+                            ? 'A person handles all sending and financial changes.'
+                            : 'A person must review drafts and handle all sending and financial changes.'}
                         </p>
                         <Button variant="outline" disabled={!canInspect} onClick={() => void handle('inspect')}>
-                          Try with real data
+                          {auto ? publishLabel : 'Try with real data'}
                         </Button>
                       </>
                     )}
@@ -381,11 +401,7 @@ function Settings({
                               </Button>
                             ) : (
                               <Button disabled={busy} onClick={() => void handle('publish')}>
-                                {review.conflicts.length
-                                  ? 'Replace rules and publish'
-                                  : published
-                                    ? 'Publish changes'
-                                    : 'Activate operation'}
+                                {review.conflicts.length ? 'Replace rules and publish' : publishLabel}
                               </Button>
                             )}
                           </>

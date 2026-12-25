@@ -982,6 +982,7 @@ function Library({
         {dialog?.kind === 'move' && (
           <MoveDialog
             api={api}
+            workspaceId={workspaceId}
             items={dialog.items}
             membershipId={membershipId}
             finalFocus={finalFocus}
@@ -992,6 +993,7 @@ function Library({
           <MoveDialog
             verb="Restore"
             api={api}
+            workspaceId={workspaceId}
             items={[dialog.item]}
             membershipId={membershipId}
             finalFocus={finalFocus}

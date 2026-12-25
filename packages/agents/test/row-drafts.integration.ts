@@ -258,6 +258,23 @@ test('chat row writes after untrusted content become member-approved review draf
       const dismissed = await chatTool(createCall('auto review first'), [], { chatId, message: 'Tidy up Notes.' });
       assert.equal(dismissed.result.error, 'rows-already-added');
     });
+    await t.test('drafted rows are saved only once the person approves', async () => {
+      for (const [key, message] of [
+        [
+          'auto for me to review',
+          'Draft three rows for me to review in Notes: Harbour Foods, Leeds; Pine Bakery, York; Lake Tools, Hull.',
+        ],
+        ['auto plain draft', 'Draft three rows in Notes: Ada, Grace, Lin.'],
+      ] as const) {
+        const before = await live();
+        const { chatId, result } = await chatTool(batch(key, 3), [], { message });
+        assert.equal(result.status, 'review-required', JSON.stringify(result));
+        assert.equal(await cards(chatId), 1);
+        assert.deepEqual(await live(), before);
+        await decide(owner, chatId, result, 'save');
+        assert.equal((await live()).length - before.length, 3);
+      }
+    });
     const askDraftFirst = (reply: string) =>
       chatTool({ tool: 'schema.inspect', tableId: table.tableId }, [], {
         message: 'Add a row for the coffee order, and show me the draft first.',
