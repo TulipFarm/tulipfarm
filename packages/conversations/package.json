@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./team-question": {
+      "types": "./dist/team-question.d.ts",
+      "default": "./dist/team-question.js"
+    },
     "./reply-text": {
       "types": "./dist/reply-text.d.ts",
       "default": "./dist/reply-text.js"

@@ -481,7 +481,7 @@ export function createTurnToolExecutor(deps: {
         await guarded(async (tx, context) => {
           const offered = choice.from ? await ownerTeamChoices(tx, context.actor) : choice.choices;
           if (!offered || offered.length < 2) throw new AccessDenied();
-          const choices = choice.from ? offered : await namedTeamChoices(tx, context.actor, offered);
+          const choices = choice.from ? offered : await namedTeamChoices(tx, context.actor, offered, choice.prompt);
           if (source.project)
             await requireProjectAudience(tx, source.project.projectId, fence.conversationId, [
               ...context.origin.sources,

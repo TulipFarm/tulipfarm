@@ -42,8 +42,8 @@ test('team options always carry the name of the team behind their id', async () 
     const operations = await team('Operations');
     const support = await team('Support');
     const hidden = await team('Acquisition', false);
-    const named = choices =>
-      f.runtime.transaction(w.id, commonCompatibility, tx => namedTeamChoices(tx, actor, choices));
+    const named = (choices, prompt = 'Which should it be?') =>
+      f.runtime.transaction(w.id, commonCompatibility, tx => namedTeamChoices(tx, actor, choices, prompt));
 
     assert.deepEqual(
       await named([
@@ -129,6 +129,25 @@ test('team options always carry the name of the team behind their id', async () 
       { id: 'sales', label: 'Sales' },
     ];
     assert.deepEqual(await named(unrelated), unrelated);
+    const access = 'Two teams can supply read access to the Orders table. Which should the agent be enrolled through?';
+    const invented = [
+      { id: 'operations', label: 'Operations (read-only on Orders)', recommended: true },
+      { id: 'admin', label: '_admin (full access, scope limited to read)' },
+    ];
+    assert.deepEqual(
+      await named(invented, access),
+      [
+        { id: operations, label: 'Operations (read-only on Orders)', recommended: true },
+        { id: admin, label: 'Admin' },
+      ],
+      'a question about the agent’s access offers real teams even when the model made up every id',
+    );
+    assert.deepEqual(await named(invented, 'Which team should get the daily digest?'), invented);
+    const mixed = [
+      { id: 'hidden', label: 'Acquisition' },
+      { id: 'new', label: 'Support - create a new team instead' },
+    ];
+    assert.deepEqual(await named(mixed, access), mixed, 'only a team the person is in is matched by name');
     assert.equal(
       (
         await named([

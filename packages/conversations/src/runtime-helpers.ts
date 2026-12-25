@@ -55,6 +55,7 @@ import {
   type ReplyRenderInput,
 } from './layout-contracts.ts';
 import type { RendererCall } from './events.ts';
+import { accessTeamQuestion } from './team-question.ts';
 
 export type ConversationRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 export type RuntimeTransaction = Parameters<Parameters<ConversationRuntime['transaction']>[2]>[0];
@@ -114,8 +115,14 @@ export async function ownerTeamChoices(tx: AuthorizationTransaction, actor: Huma
 }
 type TeamChoice = { id: string; label: string; recommended?: boolean | undefined };
 
-export async function namedTeamChoices(tx: AuthorizationTransaction, actor: HumanActor, choices: TeamChoice[]) {
-  if (!choices.some(choice => uuidSchema.safeParse(choice.id).success)) return choices;
+export async function namedTeamChoices(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  choices: TeamChoice[],
+  prompt: string,
+) {
+  const asksForTeam = accessTeamQuestion(prompt) !== undefined;
+  if (!asksForTeam && !choices.some(choice => uuidSchema.safeParse(choice.id).success)) return choices;
   const teams = z
     .array(z.object({ id: z.uuid(), name: z.string(), member: z.boolean() }))
     .parse(
@@ -128,7 +135,7 @@ export async function namedTeamChoices(tx: AuthorizationTransaction, actor: Huma
       ).rows,
     )
     .map(team => ({ ...team, label: teamLabel(team.name) }));
-  if (!choices.some(choice => teams.some(team => team.id === choice.id))) return choices;
+  if (!asksForTeam && !choices.some(choice => teams.some(team => team.id === choice.id))) return choices;
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const names = (name: string, text: string) =>
     new RegExp(`(?<![\\p{L}\\p{N}_])${escape(name)}(?![\\p{L}\\p{N}_])`, 'iu').test(text);

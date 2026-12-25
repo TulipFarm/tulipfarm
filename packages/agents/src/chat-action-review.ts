@@ -10,6 +10,7 @@ import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { withHuman } from './saved-policy.ts';
 import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
+import { accessTeamQuestion } from '@tulipfarm/conversations/team-question';
 import { log } from '@tulipfarm/observability';
 import { teamLabel } from '@tulipfarm/workspace-storage/team-labels';
 import {
@@ -23,7 +24,6 @@ import {
   withAgentNames,
 } from './hold-phrases.ts';
 import { draftFirstRequest } from './row-review-request.ts';
-import { asksForAccessTeam } from './team-question.ts';
 
 type Context = {
   workspaceId: string;
@@ -460,6 +460,20 @@ function teamAnswer(text: string) {
   return answer;
 }
 
+async function asksForAccessTeam(tx: AgentTransaction, prompt: string, offersTeams = true) {
+  const question = accessTeamQuestion(prompt);
+  if (!question || (!offersTeams && !question.explicit)) return false;
+  if (!question.target) return true;
+  const [whole = '', ...parts] = question.target.map(name => name.toLowerCase());
+  const { rows } = await tx.client.query<{ name: string }>(
+    `SELECT DISTINCT lower(display_name) AS name FROM ${relation(tx, 'tf_table_catalog')}
+     WHERE archived_at IS NULL AND lower(display_name)=ANY($1::text[])`,
+    [[whole, ...parts]],
+  );
+  const known = new Set(rows.map(row => row.name));
+  return known.has(whole) || (parts.length > 0 && parts.every(name => known.has(name)));
+}
+
 async function selectedTeam(tx: AgentTransaction, origin: NonNullable<Context['origin']>, actor: HumanActor) {
   const { rows } = await tx.client.query<{
     prompt: string;
@@ -482,9 +496,10 @@ async function selectedTeam(tx: AgentTransaction, origin: NonNullable<Context['o
        AND r.status='answered' AND r.answer_schema->>'kind'='choices'`,
     [origin.conversationId, origin.turnId, actor.membershipId],
   );
-  const selections = rows.filter(row =>
-    row.offers_teams ? asksForAccessTeam(row.prompt) : row.label !== null && asksForAccessTeam(row.prompt, true),
-  );
+  const selections: typeof rows = [];
+  for (const row of rows)
+    if ((row.offers_teams || row.label !== null) && (await asksForAccessTeam(tx, row.prompt, row.offers_teams)))
+      selections.push(row);
   const [selection] = selections;
   if (!selection || selections.length !== 1) return;
   if (selection.typed !== null) return teamAnswer(selection.typed);
@@ -564,20 +579,21 @@ async function agentIntent(
       [conversationId, actor.membershipId, turn.sequence],
     );
     const [previous, first] = rows;
-    const askedForTeam = (row: (typeof rows)[number]) => asksForAccessTeam(row.question?.trim() ?? '');
+    const askedForTeam = (row: (typeof rows)[number]) => asksForAccessTeam(tx, row.question?.trim() ?? '');
     if (!previous?.text || previous.response !== turn.sequence - 1) return none;
     if (schedule && !scheduleQuestion.test(previous.question?.trim() ?? '')) return none;
     request = previous.text.trim();
     if (!schedule || !creationRequest(request, 'agent')) {
       const repeated =
         !schedule &&
-        askedForTeam(previous) &&
+        (await askedForTeam(previous)) &&
         /^(?:use|choose|select)\b/i.test(previous.text.trim()) &&
         !unsafeAgentIntent.test(previous.text);
       const root = schedule || repeated ? first : previous;
       if (root === first && first?.response !== previous.sequence - 1) return none;
-      if (!root?.text || !askedForTeam(root)) return none;
-      const answered = teamAnswer(schedule ? request : current);
+      if (!root?.text) return none;
+      const said = teamAnswer(schedule ? request : current);
+      const answered = said && !(await askedForTeam(root)) ? await selectedTeam(tx, origin, actor) : said;
       if (!answered) return none;
       answer = answered;
       request = root.text.trim();

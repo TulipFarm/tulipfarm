@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { asksForAccessTeam } from '../src/team-question.ts';
+import { accessTeamQuestion } from '../src/team-question.ts';
 
+const asksForAccessTeam = (prompt: string) => accessTeamQuestion(prompt) !== undefined;
 const suppliers = 'Two teams can supply read access to the Orders table.';
 
 test('a question about where the agent gets its access is recognised however it is worded', () => {
@@ -18,6 +19,11 @@ test('a question about where the agent gets its access is recognised however it 
     'Which team should provide read access to Orders and Refunds?',
     'Which team should the agent use for read-only access to the Shared Reports table?',
     'Which team should I enroll the agent in?',
+    'Which team do you want the agent to use?',
+    'Which team would you like the agent to be enrolled in?',
+    'Which team should the agent use to read Orders?',
+    "Which team should the agent's access to Orders come from?",
+    `${suppliers} Which should the agent use? Operations only grants read, so it fits best.`,
     'Which team’s access should the agent use?',
     'Which of these teams should supply the agent’s read access?',
     'Choose the team that should provide the agent’s table access.',
@@ -37,6 +43,9 @@ test('a plain question about the agent’s own team counts only when nothing els
   for (const question of [
     'The daily digest goes to one team. Which should the agent use?',
     'The daily digest goes to one team. Which team?',
+    'Which team should the agent use? It will post the daily digest there.',
+    'The agent has access to Orders. The daily digest goes to one team. Which should the agent use?',
+    `${suppliers} Which should the agent use? Operations only grants read. The digest goes there too.`,
   ])
     assert.equal(asksForAccessTeam(question), false, question);
 });
@@ -66,6 +75,27 @@ test('a question about a team for any other purpose is not consent to enroll the
     '',
   ])
     assert.equal(asksForAccessTeam(question), false, question);
+});
+
+test('a question that names no agent reports whose access it is about, so it can be checked against real tables', () => {
+  for (const [question, tables] of [
+    ['Which team should provide read access to Email Reports?', ['Email Reports']],
+    [
+      'Which team should provide read access to the Orders and Refunds tables?',
+      ['Orders and Refunds', 'Orders', 'Refunds'],
+    ],
+    ['Which team should give access to Mia?', ['Mia']],
+    ['Which team should provide access to new members?', ['new members']],
+    ['Which team should provide the access to Mia?', ['Mia']],
+    ['Which team should provide table access?', undefined],
+    ["Which team should provide the agent's read access to Orders?", undefined],
+    ['Which team should give the agent read access to Orders?', undefined],
+    ['Which team should provide access to the agent?', undefined],
+  ] as const) {
+    const asked = accessTeamQuestion(question);
+    assert.ok(asked, question);
+    assert.deepEqual(asked.target, tables, question);
+  }
 });
 
 test('long team questions are read quickly', () => {

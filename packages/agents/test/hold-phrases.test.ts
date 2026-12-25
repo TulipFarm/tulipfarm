@@ -113,6 +113,10 @@ test('asking for approval cards holds the change, and asking for none does not',
     'Archive the rows about billing with an approval card.',
     'Archive what is stale with a review card.',
     'Describe the change in a review card before you apply it.',
+    'How about a review card before you archive these?',
+    'What about an approval card first?',
+    'Archive the old rows. What I would like is an approval card.',
+    'Show me what is changing as a review card.',
   ])
     assert.equal(asksForPreview(text), true, text);
   for (const text of [

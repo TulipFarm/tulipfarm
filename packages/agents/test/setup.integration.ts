@@ -1694,7 +1694,7 @@ test('a clear team answer counts however the model worded its team question', as
   const create = 'Create an agent named Reader that can only read Customers.';
   const allowed = async (
     reply,
-    { prompt = asked, choices = teams, enrollment = data.teamId, request = create } = {},
+    { prompt = asked, choices = teams, enrollment = data.teamId, request = create, card = '' } = {},
   ) => {
     const conversationId = randomUUID();
     await chats.create(f.w.id, f.user, { chatId: conversationId, commandId: randomUUID() });
@@ -1741,10 +1741,35 @@ test('a clear team answer counts however the model worded its team question', as
     await executor.process({ ...work, generation });
     if (typeof reply === 'string') {
       const next = await send(reply);
-      await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      const later = createConversationExecutor(f.runtime, async ({ executeTool, priorToolResults }) => {
+        if (card && !priorToolResults?.length)
+          await executeTool('present.choice', false, async () => assert.fail('the server asks the question'), [], {
+            ...call,
+            prompt: "Which team should provide the agent's table access?",
+          });
         await draft(executeTool);
         return { text: 'Done.', sources: [] };
-      }).process({ workspaceId: f.w.id, conversationId, turnId: next.turnId, generation: 0 });
+      });
+      const following = { ...work, turnId: next.turnId };
+      await later.process(following);
+      if (card) {
+        const waiting = (
+          await f.db.platform.query(`SELECT id FROM ${f.table('tf_conversation_requests')} WHERE turn_id=$1`, [
+            next.turnId,
+          ])
+        ).rows[0];
+        await requests.answer(f.w.id, f.user, conversationId, waiting.id, randomUUID(), {
+          commandId: randomUUID(),
+          expectedRevision: 1,
+          answer: picked(card),
+        });
+        const resumed = (
+          await f.db.platform.query(`SELECT generation FROM ${f.table('tf_conversation_turns')} WHERE id=$1`, [
+            next.turnId,
+          ])
+        ).rows[0];
+        await later.process({ ...following, generation: resumed.generation });
+      }
     }
     assert.notEqual(decision, undefined, 'the draft was checked');
     return decision;
@@ -1803,6 +1828,8 @@ test('a clear team answer counts however the model worded its team question', as
     'Which team should own the Customers table?',
     'Which team should handle table access requests?',
     'Which team should be blocked from table access?',
+    'Which team should provide read access to Mia?',
+    'Which team should the agent use? It will post the daily digest there.',
   ]) {
     assert.equal(await allowed('Operations', { prompt: question }), false, question);
     assert.equal(await allowed(typed('Operations'), { prompt: question }), false, `card: ${question}`);
@@ -1810,12 +1837,20 @@ test('a clear team answer counts however the model worded its team question', as
   }
   for (const question of [
     'Which team should the reports agent use for table access?',
-    'Which team should provide read access to Email Reports?',
+    'Which team should provide read access to Customers?',
   ]) {
     assert.equal(await allowed('Operations', { prompt: question }), true, question);
     assert.equal(await allowed(typed('Operations'), { prompt: question }), true, `card: ${question}`);
     assert.equal(await allowed(picked(data.teamId), { prompt: question }), true, `picked: ${question}`);
   }
+  const unrecognised = 'Which team should Reader use for table access?';
+  assert.equal(await allowed('Operations', { prompt: unrecognised }), false);
+  assert.equal(
+    await allowed('Operations', { prompt: unrecognised, card: data.teamId }),
+    true,
+    'a team picked on the card the server asked next counts',
+  );
+  assert.equal(await allowed('Operations', { prompt: unrecognised, card: other }), false, 'the picked team decides');
   const roles = [
     { id: 'lead', label: 'Operations' },
     { id: 'member', label: 'Something else' },
