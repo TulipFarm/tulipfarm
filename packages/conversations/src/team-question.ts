@@ -1,7 +1,8 @@
 /* oxlint-disable tulipfarm/product-copy -- Patterns that match questions the model writes, not application copy. */
 const which = String.raw`(?:which|what)(?:\s+one)?(?:\s+of\s+(?:these|those|the|your)(?:\s+(?:two|three|\d))?\s+teams|\s+teams?)?`;
-const agent = String.raw`(?:it|(?:the|this|your)\s+(?:[^?,;.]{1,80}?\s+)?agent)`;
-const agents = String.raw`(?:its|the|(?:the|this|your)\s+(?:[^?,;.]{1,80}?\s+)?agent['’]s)`;
+const agentName = String.raw`(?:the|this|your)\s+(?:(?!(?:an?|the|this|that|these|those|your|my|our|who|whom|which|whose)\s)[^\s?,;.]{1,40}\s+){0,6}agent`;
+const agent = String.raw`(?:it|${agentName})`;
+const agents = String.raw`(?:its|the|${agentName}['’]s)`;
 const access = String.raw`(?:(?:table|row|data|full|read(?:[- ]only)?)\s+){0,2}access`;
 const target = String.raw`(?:\s+(?:to|for|on)\s+(?<target>[^?;]{1,200}))?`;
 const supply = String.raw`(?:provide|supply|give|grant)`;
@@ -58,7 +59,9 @@ const tableName = (text: string) =>
     .replace(/\s+tables?$/i, '')
     .replace(/^["“'‘`]|["”'’`]$/g, '');
 
-const unnamed = /^(?:(?:the|this|that|these|those|your)\s+)?(?:agent|tables?|data|rows|it|them)$/i;
+const unnamed = /^(?:(?:the|this|that|these|those|your)\s+)?(?:agent|tables?|data|rows|it)$/i;
+const agentWord = /\b(?:agent|its?)\b/i;
+const theAgent = /^(?:the|this|your)\s+agent$/i;
 
 function namedTables(text: string | undefined) {
   if (!text || unnamed.test(text.trim())) return [];
@@ -80,18 +83,18 @@ export function accessTeamQuestion(prompt: string): { explicit: boolean; targets
   if (parts.length > 2) return;
   const asked = sentences(parts[0] ?? '');
   const question = asked.pop() ?? '';
-  for (const pattern of accessQuestions) {
-    const match = pattern.exec(question);
-    if (!match) continue;
-    const target = match.groups?.['target'];
-    return target && listedNames.test(target) ? undefined : { explicit: true, targets: namedTables(target) };
-  }
-  if (!ownTeamQuestion.test(question)) return;
   const targets: string[][] = [];
+  const match = accessQuestions.map(pattern => pattern.exec(question)).find(Boolean);
+  if (match) {
+    const target = match.groups?.['target']?.trim() ?? '';
+    if (listedNames.test(target)) return;
+    targets.push(...namedTables(target));
+    if (agentWord.test(question.replace(target, '')) || theAgent.test(target)) return { explicit: true, targets };
+  } else if (!ownTeamQuestion.test(question)) return;
   for (const statement of [...asked, ...sentences(parts[1] ?? '')]) {
-    const match = accessStatements.map(pattern => pattern.exec(statement)).find(Boolean);
-    if (!match) return;
-    targets.push(...namedTables(match.groups?.['target']));
+    const shape = accessStatements.map(pattern => pattern.exec(statement)).find(Boolean);
+    if (!shape) return;
+    targets.push(...namedTables(shape.groups?.['target']));
   }
-  return { explicit: false, targets };
+  return { explicit: match !== undefined, targets };
 }
