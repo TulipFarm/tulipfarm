@@ -7,7 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio_postgres::types::Type;
 
 const FOLLOW_UPS: i32 = 27;
@@ -82,6 +82,8 @@ struct Switch {
 struct Document {
     version: u8,
     doc: DocumentRoot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    accounts: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -89,16 +91,62 @@ struct Document {
 struct DocumentRoot {
     #[serde(rename = "type")]
     kind: String,
-    content: Vec<Block>,
+    content: Vec<DocumentNode>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
-enum Block {
+enum DocumentNode {
     Paragraph {
         #[serde(skip_serializing_if = "Option::is_none")]
         content: Option<Vec<Inline>>,
     },
+    Heading {
+        attrs: HeadingAttrs,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        content: Option<Vec<Inline>>,
+    },
+    Blockquote {
+        content: Vec<DocumentNode>,
+    },
+    BulletList {
+        content: Vec<ListItem>,
+    },
+    OrderedList {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attrs: Option<ListAttrs>,
+        content: Vec<ListItem>,
+    },
+    CodeBlock {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attrs: Option<CodeAttrs>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        content: Option<Vec<Inline>>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeadingAttrs {
+    level: u8,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListAttrs {
+    start: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodeAttrs {
+    language: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+enum ListItem {
+    ListItem { content: Vec<DocumentNode> },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -110,6 +158,16 @@ enum Inline {
         marks: Option<Vec<Mark>>,
     },
     HardBreak,
+    FileReference {
+        attrs: FileReference,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileReference {
+    source: String,
+    id: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -119,6 +177,13 @@ enum Mark {
     Italic,
     Strike,
     Code,
+    Link { attrs: LinkAttrs },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkAttrs {
+    href: String,
 }
 
 #[derive(Serialize)]
@@ -208,6 +273,19 @@ fn clean(text: String) -> String {
     text
 }
 
+fn rich_content(stored: &Value) -> Option<Document> {
+    if stored.is_null() {
+        return None;
+    }
+    let document = serde_json::from_value::<Document>(stored.clone())
+        .ok()
+        .filter(|document| document.version == 1 && document.doc.kind == "doc");
+    if document.is_none() {
+        tracing::error!("unreadable rich content, showing plain text");
+    }
+    document
+}
+
 fn part(p: &Value, assistant: bool) -> Option<Part> {
     let text = || p["text"].as_str().map(String::from);
     let id = |k: &str| Uuid::parse_str(p[k].as_str()?).ok();
@@ -216,18 +294,7 @@ fn part(p: &Value, assistant: bool) -> Option<Part> {
     Some(match p["kind"].as_str()? {
         "text" => Part::Text {
             text: if assistant { clean(text()?) } else { text()? },
-            content: if p["rich_content"].is_null() {
-                None
-            } else {
-                let doc: Document = serde_json::from_value(p["rich_content"].clone()).ok()?;
-                if doc.version != 1
-                    || doc.doc.kind != "doc"
-                    || !(1..=128).contains(&doc.doc.content.len())
-                {
-                    return None;
-                }
-                Some(doc)
-            },
+            content: rich_content(&p["rich_content"]),
         },
         "attachment" => Part::Attachment {
             attachment_id: id("attachment_id")?,
@@ -695,8 +762,10 @@ impl HistoryPage {
                 row.parts
                     .iter()
                     .map(|p| {
-                        part(p, row.author == "assistant")
-                            .ok_or_else(|| stored_data_error("message.part"))
+                        part(p, row.author == "assistant").ok_or_else(|| {
+                            tracing::error!(kind = p["kind"].as_str(), "unreadable message part");
+                            stored_data_error("message.part")
+                        })
                     })
                     .collect::<Result<_, _>>()?
             };
