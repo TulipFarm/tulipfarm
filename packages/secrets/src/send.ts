@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { compactEnvelopeSchema, decrypt, parseKeyring } from '@tulipfarm/keyring';
+import { auditBinding, auditSigningKeysSchema, type AuditBinding } from './audit-signing.ts';
 import { AccessDenied, type HumanActor } from '@tulipfarm/access';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import {
@@ -26,6 +28,15 @@ import {
 import { redactUrl } from './placement.ts';
 import type { SecretRequests } from './requests.ts';
 import { table, type Secrets, type SecretTransaction } from './service.ts';
+
+export function resolveAuditSigningKeys(binding: AuditBinding, envelope: unknown, env: NodeJS.ProcessEnv) {
+  const value = decrypt(
+    compactEnvelopeSchema.parse(envelope),
+    parseKeyring(env, 'INTEGRATION_CREDENTIAL'),
+    auditBinding(binding, env),
+  );
+  return auditSigningKeysSchema.parse(JSON.parse(value));
+}
 
 export type SecretHandle =
   | { kind: 'reference'; referenceId: string; origin: SecretOrigin }

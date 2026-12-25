@@ -11,6 +11,16 @@ pnpm --filter @tulipfarm/web typecheck
 pnpm --filter @tulipfarm/web test       # unit tests; *.browser.ts files run individually
 ```
 
+## Audit History
+
+Workspace settings → Audit History (`/$workspaceSlug/settings/audit`) shows events to admins and direct auditors. Apply filters before downloading JSONL. The download follows the export cursor across all matching pages. The Manage tab is admin-only. Signing credentials are write-only: the browser submits them once, then uses workspace secret IDs to configure delivery.
+
+Workspace settings → Workspace export lets admins queue a portable ZIP and check progress. Tables require a separate read grant or a shared system-table policy. Files and saved definitions follow their normal read permissions. Retained audit history is optional and off by default. Events due to expire within 25 hours of the request are left out, so a ZIP never holds an expired event. Only the requesting member can download a ZIP, for 24 hours after completion. A download that detects changed content or access discards the ZIP permanently. Create a new export even if access is restored. Temporary download errors can be retried. The manifest lists checksums, formats, dependencies and exclusions. Reconnect private integrations separately.
+
+Exports require the private files bucket. The browser checks access before starting a native attachment download. The API checks again on GET and streams verified parts, never a public storage URL. Downloads interrupted after transfer starts appear in the browser’s download manager. The jobs process removes expired, invalidated and abandoned parts on subsequent sweeps. ZIP32 limits apply: fewer than 4 GiB per entry and archive, up to 65,533 payload entries, and an 8 MiB manifest entry budget.
+
+Run `SETTINGS_SCENARIO='audit history' pnpm --filter @tulipfarm/web test:settings` after preparing the browser build with `TULIPFARM_BROWSER_TEST_BUILD=1 VITE_API_URL= pnpm --filter @tulipfarm/web build`.
+
 ## Build settings
 
 All are read when the app is built (`import.meta.env`), not at runtime.

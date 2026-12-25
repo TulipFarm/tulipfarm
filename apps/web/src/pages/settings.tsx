@@ -27,6 +27,7 @@ import { AvatarImagePicker } from '@/features/avatar/image-picker';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { KnowledgeSettings } from '@/features/files/knowledge-settings';
 import { ActionReviewSettings } from '@/features/settings/action-review';
+import { WorkspaceExport } from '@/features/settings/workspace-export';
 
 export function SettingsPage() {
   const { workspace, user, membershipId } = workspaceRoute.useRouteContext();
@@ -350,6 +351,7 @@ function GeneralSettings({ workspaceId, slug, userId }: { workspaceId: string; s
               </SettingsRow>
             </SettingsGroup>
             {admin && <KnowledgeSettings workspaceId={workspaceId} />}
+            {admin && !stale && <WorkspaceExport workspaceId={workspaceId} />}
             {admin && (
               <SettingsGroup title="Close workspace" titleId="delete-heading">
                 <SettingsRow

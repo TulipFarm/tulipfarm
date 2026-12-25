@@ -10,6 +10,7 @@ const clientSettings = {
 } as const;
 
 type ChatObjectAdapter = AttachmentBytes & {
+  stream(key: string, maximumBytes: number, signal?: AbortSignal): AsyncGenerator<Uint8Array>;
   retireExecutionChunk(key: string, signal: AbortSignal): Promise<void>;
   close(): void;
 };
@@ -56,7 +57,30 @@ const deadline = (signal?: AbortSignal) =>
   signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
 
 export function createChatObjectAdapter(client: S3Client, Bucket: string): ChatObjectAdapter {
+  async function* stream(Key: string, maximumBytes: number, signal?: AbortSignal) {
+    const result = await client.send(new GetObjectCommand({ Bucket, Key }), { abortSignal: deadline(signal) });
+    if (!result.Body || result.ContentLength !== maximumBytes) {
+      await result.Body?.transformToWebStream().cancel();
+      throw new Error('chat-object-size-mismatch');
+    }
+    const reader = result.Body.transformToWebStream().getReader();
+    let length = 0;
+    try {
+      for (;;) {
+        const item = await reader.read();
+        if (item.done) break;
+        length += item.value.byteLength;
+        if (length > maximumBytes) throw new Error('chat-object-size-mismatch');
+        yield item.value;
+      }
+      if (length !== maximumBytes) throw new Error('chat-object-size-mismatch');
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
+  }
   return {
+    stream,
     async putIfAbsent(Key, Body, signal) {
       try {
         await client.send(
@@ -77,28 +101,9 @@ export function createChatObjectAdapter(client: S3Client, Bucket: string): ChatO
       }
     },
     async read(Key, maximumBytes, signal) {
-      const result = await client.send(new GetObjectCommand({ Bucket, Key }), { abortSignal: deadline(signal) });
-      if (!result.Body || result.ContentLength !== maximumBytes) {
-        await result.Body?.transformToWebStream().cancel();
-        throw new Error('chat-object-size-mismatch');
-      }
-      const reader = result.Body.transformToWebStream().getReader();
       const parts: Uint8Array[] = [];
-      let length = 0;
-      try {
-        for (;;) {
-          const item = await reader.read();
-          if (item.done) break;
-          length += item.value.byteLength;
-          if (length > maximumBytes) throw new Error('chat-object-size-mismatch');
-          parts.push(item.value);
-        }
-        if (length !== maximumBytes) throw new Error('chat-object-size-mismatch');
-        return Buffer.concat(parts, length);
-      } finally {
-        await reader.cancel().catch(() => undefined);
-        reader.releaseLock();
-      }
+      for await (const part of stream(Key, maximumBytes, signal)) parts.push(part);
+      return Buffer.concat(parts, maximumBytes);
     },
     async remove(Key) {
       await client.send(new DeleteObjectCommand({ Bucket, Key }), { abortSignal: AbortSignal.timeout(20000) });

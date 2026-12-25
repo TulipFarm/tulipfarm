@@ -9,6 +9,8 @@ import { registerRowWork } from './row-work.ts';
 import { registerWorkspaceSettings } from './workspace-settings.ts';
 import { registerSoulExplorer } from './soul-explorer.ts';
 import { registerCredits } from './credits.ts';
+import { registerWorkspaceAudit } from './workspace-audit.ts';
+import { registerWorkspaceExports } from './workspace-export.ts';
 import { registerCoach } from './coach.ts';
 import { registerReferrals } from './referrals.ts';
 import { dispatchRecommendationMember } from './recommendation-dispatch.ts';
@@ -141,6 +143,8 @@ export function registerStorageComposition(
   } = services;
   const { confirmation, approvalRequests, replies, conversations, followUps, gmail } = services;
   registerCredits(app, { runtime, auth: dependencies.auth });
+  registerWorkspaceAudit(app, { runtime, auth: dependencies.auth });
+  registerWorkspaceExports(app, { service: services.workspaceExports, auth: dependencies.auth });
   registerReferrals(app, { runtime, auth: dependencies.auth, identity: dependencies.pool });
   registerCoach(app, {
     runtime,

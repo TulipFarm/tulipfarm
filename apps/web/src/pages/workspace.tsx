@@ -42,6 +42,7 @@ import {
   SearchIcon,
   SettingsIcon,
   ShareIcon,
+  HistoryIcon,
   SidebarLeftIcon,
   SlidersIcon,
   SparklesIcon,
@@ -141,6 +142,7 @@ export type WorkspacePath =
   | '/$workspaceSlug/settings/notifications'
   | '/$workspaceSlug/settings/credentials'
   | '/$workspaceSlug/settings/sharing'
+  | '/$workspaceSlug/settings/audit'
   | '/$workspaceSlug/settings/code'
   | '/$workspaceSlug/settings/sandbox'
   | '/$workspaceSlug/settings/models'
@@ -490,6 +492,13 @@ const soul: Page = {
   detail: 'Versioned workspace configuration and agent definitions',
   keywords: ['git', 'commits', 'history', 'repo'],
 };
+const auditHistory: Page = {
+  label: 'Audit History',
+  to: '/$workspaceSlug/settings/audit',
+  icon: HistoryIcon,
+  detail: 'Review workspace events and manage audit access, retention and delivery',
+  keywords: ['events', 'auditors', 'retention', 'export', 'delivery'],
+};
 const sharingSettingsPage: Page = {
   label: 'Permissions & sharing',
   to: '/$workspaceSlug/settings/sharing',
@@ -514,6 +523,7 @@ const settingsPages: Page[] = [
   { label: 'General', to: settings.to, icon: SettingsIcon },
   membersAndTeams,
   sharingSettingsPage,
+  auditHistory,
   models,
   sandboxSettingsPage,
   usage,
@@ -532,6 +542,7 @@ const pages = [
   notifications,
   credentials,
   sharingSettingsPage,
+  auditHistory,
   codeSettingsPage,
   sandboxSettingsPage,
   models,
@@ -553,6 +564,7 @@ export const searchPages = [
   settings,
   ...administrationPages,
   sharingSettingsPage,
+  auditHistory,
   models,
   codeSettingsPage,
   sandboxSettingsPage,
