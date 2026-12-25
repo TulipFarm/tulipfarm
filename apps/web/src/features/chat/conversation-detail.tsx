@@ -1845,7 +1845,7 @@ export function ConversationDetail({
                         messages={history.messages}
                       />
                     )}
-                    {!draft && !empty && (
+                    {persisted && !empty && (
                       <ChatPlans
                         workspaceId={workspace.id}
                         chatId={chatId}

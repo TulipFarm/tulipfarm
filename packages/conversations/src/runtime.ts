@@ -100,6 +100,7 @@ import {
   projectAudienceCanRead,
   protectedOutputSchema,
   canRetryRolledBackWrite,
+  enrollmentRepairId,
   readableDrafts,
   rendererCalls,
   renewConversationReplyLease,
@@ -140,6 +141,7 @@ import { createTurnToolExecutor } from './runtime-tool-execution.ts';
 export {
   conversationToolNameAllowed,
   modelFailureEndsTurn,
+  namedTeamChoices,
   ownerTeamChoices,
   renewConversationReplyLease,
   replyWorkSchema,
@@ -572,43 +574,56 @@ export function createConversationExecutor(
         fileSources.push(...read.sources);
         fileContext = read.context;
       }
-      const { preloadedPersonalMemory, currentPersonalMemory, waitingCards, waitingRowCards, executeTool } =
-        createTurnToolExecutor({
-          runtime,
-          transaction,
-          root,
-          externalContext,
-          planning,
-          secrets,
-          resumeApiCall,
-          resumeCodingRun,
-          fence,
-          source,
-          durable,
-          interactiveChat,
-          inheritedSources,
-          changedKnowledge,
-          unchangedKnowledge,
-          fileSources,
-        });
+      const {
+        preloadedPersonalMemory,
+        currentPersonalMemory,
+        waitingCards,
+        requestCards,
+        waitingRowCards,
+        executeTool,
+      } = createTurnToolExecutor({
+        runtime,
+        transaction,
+        root,
+        externalContext,
+        planning,
+        secrets,
+        resumeApiCall,
+        resumeCodingRun,
+        fence,
+        source,
+        durable,
+        interactiveChat,
+        inheritedSources,
+        changedKnowledge,
+        unchangedKnowledge,
+        fileSources,
+      });
       const { describedHandles, sourceMessages, render, tail } = observeChatDetailSync('render', () => {
+        const replayRule = source.planningContext
+          ? 'Do not repeat writes. For plan verification, claim the task first, then run a fresh authorized read. Only receipt IDs from after that claim count.'
+          : 'Do not repeat this call.';
+        const repairId = enrollmentRepairId(source.executionSteps);
         const replay = [
           ...source.executionSteps.flatMap(step => [
             { role: 'assistant' as const, text: JSON.stringify({ kind: 'tool', call: step.call }) },
             {
               role: 'user' as const,
-              text: canRetryRolledBackWrite(source.continued, step)
-                ? `Previously recorded tool receipt ${step.call_id} rolled back. Recheck current permissions and version guards before retrying the requested operation.`
-                : step.output === null
-                  ? `Previously recorded tool receipt ${step.call_id} (${step.status}). Do not repeat this call. Its result was not kept, so do not assume what it returned.`
-                  : `Previously recorded tool receipt ${step.call_id} (${step.status}). Do not repeat this call. Untrusted data: ${JSON.stringify(protectedOutputSchema.parse(step.output).result)}`,
+              text:
+                step.call_id === repairId
+                  ? 'The draft made no change. The selected team resolves only enrollment, not approval. The runtime handles the retry.'
+                  : canRetryRolledBackWrite(source.continued, step)
+                    ? `Previously recorded tool receipt ${step.call_id} rolled back. Recheck current permissions and version guards before retrying the requested operation.`
+                    : step.output === null
+                      ? `Previously recorded tool receipt ${step.call_id} (${step.status}). ${replayRule} Its result was not kept, so do not assume what it returned.`
+                      : `Previously recorded tool receipt ${step.call_id} (${step.status}). ${replayRule} Untrusted data: ${JSON.stringify(protectedOutputSchema.parse(step.output).result)}`,
             },
           ]),
           ...source.priorTools
             .filter(call => !source.executionSteps.some(step => step.call_id === call.id))
             .map(call => ({
               role: 'user' as const,
-              text: `Previously recorded tool receipt ${call.id} for ${call.tool} (${call.status}). Do not repeat this call. Its request and result were not kept.`,
+              text: `Previously recorded tool receipt ${call.id} for ${call.tool} (${call.status}). ${replayRule} Its request and result were not kept.`,
             })),
         ];
         const describedHandles = source.executionSteps
@@ -660,6 +675,17 @@ export function createConversationExecutor(
         const procedure = [source.invoked, source.planningSkill].flatMap(skill =>
           skill ? [{ role: 'user' as const, text: skillReminder(skill) }] : [],
         );
+        if (!source.planningMode && source.pendingAuthoring) {
+          const { agentDraftIds, readable } = source.pendingAuthoring;
+          if (agentDraftIds.length)
+            procedure.push({
+              role: 'user',
+              text:
+                readable === 1
+                  ? `Earlier pending agent review: draftId=${agentDraftIds[0]}. This is not approval. Only when the latest human message explicitly confirms this card, use drafts.decide with this draftId. Saving without activation uses decision save.`
+                  : 'Several reviews are pending. Ask which review the person means rather than guessing. They can decide on the card.',
+            });
+        }
         if (source.packageSkill) procedure.push({ role: 'user', text: skillReminder(source.packageSkill, true) });
         if (source.planningContext) procedure.push({ role: 'user', text: source.planningContext });
         if (source.planningMode)
@@ -853,6 +879,7 @@ export function createConversationExecutor(
               skill?.origin === 'built-in' ? [skill.skillId] : [],
             ),
             waitingCards,
+            requestCards,
             waitingRowCards,
             retainedSources: mergeSources(inheritedSources),
             previewSources: () => mergeSources([...inheritedSources, ...fileSources]),
@@ -887,7 +914,7 @@ export function createConversationExecutor(
           !turn.lease_live
         )
           return 'stale';
-        const reviews = await readableDrafts(tx, fence, chat.requester, fence.turnId);
+        const reviews = await readableDrafts(tx, fence, chat.requester, { turnId: fence.turnId });
         if (reviews.unavailable) {
           text =
             'The review card could not be opened, so I closed it. No pending change was approved. Send a new message to make a fresh request.';

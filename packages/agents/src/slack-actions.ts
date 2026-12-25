@@ -438,7 +438,7 @@ export function createSlackActions(options: Options) {
       await requireDraftSources(
         tx,
         actor,
-        await resultSources(tx, row.call, row.result, actor, runId),
+        await resultSources(tx, row.call, row.result, actor, { runId }),
         new Set(),
         undefined,
         {

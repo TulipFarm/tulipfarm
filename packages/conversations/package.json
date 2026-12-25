@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./team-question": {
+      "types": "./dist/team-question.d.ts",
+      "default": "./dist/team-question.js"
+    },
     "./reply-text": {
       "types": "./dist/reply-text.d.ts",
       "default": "./dist/reply-text.js"
@@ -58,6 +62,10 @@
     "./personal-memory": {
       "types": "./dist/personal-memory.d.ts",
       "default": "./dist/personal-memory.js"
+    },
+    "./tool-recovery": {
+      "types": "./dist/tool-recovery.d.ts",
+      "default": "./dist/tool-recovery.js"
     },
     "./tool-activity": {
       "types": "./dist/tool-activity.d.ts",

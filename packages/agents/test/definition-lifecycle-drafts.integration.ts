@@ -8,9 +8,11 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { createConversations } from '../../conversations/src/index.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
-import { requireDraftSources, requireTaskDefinitionSources } from '../src/draft-sources.ts';
+import { requireCommandDraftSources, requireDraftSources, requireTaskDefinitionSources } from '../src/draft-sources.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
 import { createAgentExecutor } from '../src/executor.ts';
+import { requirePlanEvidence } from '../src/plan-evidence.ts';
+import { withHuman } from '../src/saved-policy.ts';
 import { createSavedAgentService } from '../src/saved-service.ts';
 import { createTaskRuntime } from '../src/task-runtime.ts';
 import { createAgentTasks } from '../src/tasks.ts';
@@ -38,11 +40,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   const chats = createConversations(runtime),
     chatId = randomUUID();
   await chats.create(w.id, w.userId, { chatId, commandId: randomUUID() });
-  async function tool(call, sources = []) {
+  async function tool(call, sources = [], text = 'Tidy these up.') {
     const sent = await chats.send(w.id, w.userId, chatId, {
       messageId: randomUUID(),
       commandId: randomUUID(),
-      parts: [{ kind: 'text', text: 'Tidy these up.' }],
+      parts: [{ kind: 'text', text }],
     });
     let output;
     const executor = createConversationExecutor(runtime, async ({ executeTool }) => {
@@ -50,7 +52,15 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         await executeTool(
           call.tool,
           false,
-          context => createChatTools(context.runtime).invokeWithSources(context, call),
+          context =>
+            createChatTools(
+              context.runtime,
+              call.tool.startsWith('agents.')
+                ? {
+                    privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` },
+                  }
+                : {},
+            ).invokeWithSources(context, call),
           sources,
           call,
         )
@@ -71,8 +81,181 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   return { db, w, runtime, chatId, drafts, tool, approve, table: name => qualified(w.names.schema, name) };
 }
 
-test('chat archives and restores agents only after the human approves one card', async t => {
+test('Auto archives and restores an agent without a card', async t => {
+  const { db, w, runtime, tool, table } = await setup(t);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] })).error, 'agent-delete-required');
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [agentId, w.membershipId],
+  );
+  const listed = () =>
+    createSavedAgentService(runtime)
+      .list(w.id, w.userId)
+      .then(page => page.agents.some(agent => agent.id === agentId));
+  assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] })).status, 'applied');
+  assert.equal(await listed(), false);
+  assert.equal((await tool({ tool: 'agents.restore', agentIds: [agentId] })).status, 'applied');
+  assert.equal(await listed(), true);
+});
+
+for (const mode of ['full-auto', 'legacy'])
+  test(`an archived agent already seen in the chat can be restored without blocking other work in ${mode}`, async t => {
+    const { db, w, runtime, tool, approve, table } = await setup(t);
+    if (mode === 'legacy') await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
+    const settle = async result => {
+      if (mode === 'full-auto') assert.equal(result.status, 'applied');
+      else {
+        assert.equal(result.status, 'review-required');
+        assert.equal((await approve(result)).status, 'saved');
+      }
+    };
+    const agents = createSavedAgentService(runtime);
+    const listed = () => agents.list(w.id, w.userId).then(page => page.agents.map(agent => agent.id));
+    const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+    const other = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+    const elsewhere = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+    const sources = [];
+    for (const id of [agentId, other.agentId, elsewhere.agentId]) {
+      await db.platform.query(
+        `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+        [id, w.membershipId],
+      );
+      const { rows } = await db.platform.query(`SELECT saved_revision FROM ${table('tf_agents')} WHERE id=$1`, [id]);
+      sources.push({ kind: 'agent-definition', agentId: id, revision: rows[0].saved_revision });
+    }
+    const [seen, , archivedElsewhere] = sources;
+    await settle(await tool({ tool: 'agents.archive', agentIds: [agentId] }, [seen]));
+    const skills = createWorkspaceSkills(runtime);
+    const admin = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+    const skillId = randomUUID();
+    const skill = await skills.save(w.id, admin, skillId, {
+      requestId: randomUUID(),
+      expectedVersion: 0,
+      definition: { name: 'Qualify lead', description: 'For the team.', instructions: 'Follow the steps.' },
+    });
+    await skills.review(w.id, admin, skillId, {
+      requestId: randomUUID(),
+      expectedVersion: 1,
+      revision: skill.savedRevision,
+    });
+    const otherWork = await tool({ tool: 'skills.archive', skillIds: [skillId] }, [seen]);
+    assert.equal(otherWork.status, 'review-required');
+    assert.equal((await approve(otherWork)).status, 'saved');
+    await settle(await tool({ tool: 'agents.archive', agentIds: [other.agentId] }, [seen]));
+    await settle(await tool({ tool: 'agents.restore', agentIds: [other.agentId] }, [seen]));
+    await settle(await tool({ tool: 'agents.restore', agentIds: [agentId] }, [seen]));
+    await agents.archive(w.id, admin, elsewhere.agentId);
+    const unrelated = await tool({ tool: 'skills.restore', skillIds: [skillId] }, [archivedElsewhere]);
+    assert.equal(unrelated.status, undefined);
+    await agents.archive(w.id, admin, agentId);
+    const afterLaterArchive = await tool({ tool: 'skills.restore', skillIds: [skillId] }, [seen]);
+    assert.equal(afterLaterArchive.status, undefined, 'an older archive receipt must not cover a later archive');
+    await agents.restore(w.id, admin, agentId);
+    await settle(await tool({ tool: 'agents.restore', agentIds: [elsewhere.agentId] }, [archivedElsewhere]));
+    assert.deepEqual((await listed()).sort(), [agentId, other.agentId, elsewhere.agentId].sort());
+  });
+
+test('restoring an archived agent still needs the delete permission', async t => {
+  const { db, w, runtime, tool, table } = await setup(t);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  const grant = `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`;
+  await db.platform.query(grant, [agentId, w.membershipId]);
+  const { rows } = await db.platform.query(`SELECT saved_revision FROM ${table('tf_agents')} WHERE id=$1`, [agentId]);
+  const seen = { kind: 'agent-definition', agentId, revision: rows[0].saved_revision };
+  assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] }, [seen])).status, 'applied');
+  await db.platform.query(
+    `DELETE FROM ${table('tf_agent_person_grants')} WHERE agent_id=$1 AND membership_id=$2 AND permission='delete'`,
+    [agentId, w.membershipId],
+  );
+  assert.equal((await tool({ tool: 'agents.restore', agentIds: [agentId] }, [seen])).error, 'agent-delete-required');
+});
+
+test('an agent saved from a chat keeps the evidence of an agent archived in that chat', async t => {
+  const { db, w, runtime, chatId, tool, table } = await setup(t);
+  const me = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  const created = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [agentId, w.membershipId],
+  );
+  const { rows } = await db.platform.query(`SELECT saved_revision FROM ${table('tf_agents')} WHERE id=$1`, [agentId]);
+  const seen = { kind: 'agent-definition', agentId, revision: rows[0].saved_revision };
+  assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] }, [seen])).status, 'applied');
+  const turn = await db.platform.query(`SELECT id FROM ${table('tf_conversation_turns')} WHERE conversation_id=$1`, [
+    chatId,
+  ]);
+  const draftId = await draftedIn(db, table, {
+    agentId: created.agentId,
+    author: me,
+    conversationId: chatId,
+    turnId: turn.rows[0].id,
+    sources: [seen],
+    sequence: 2,
+  });
+  const decision = await db.platform.query(
+    `SELECT outcome FROM ${table('tf_chat_authoring_decisions')} WHERE draft_id=$1`,
+    [draftId],
+  );
+  const recheck = () =>
+    runtime.transaction(w.id, commonCompatibility, tx =>
+      requireCommandDraftSources(tx, me, decision.rows[0].outcome.receipt.commandId),
+    );
+  await recheck();
+  const agents = createSavedAgentService(runtime);
+  await agents.restore(w.id, me, agentId);
+  await agents.archive(w.id, me, agentId);
+  await assert.rejects(recheck(), AccessDenied);
+});
+
+test('an archive that began before the chat archive but finished after a restore is not covered by its receipt', async t => {
+  const { db, w, runtime, tool, table } = await setup(t);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [agentId, w.membershipId],
+  );
+  const { rows } = await db.platform.query(`SELECT saved_revision FROM ${table('tf_agents')} WHERE id=$1`, [agentId]);
+  const seen = { kind: 'agent-definition', agentId, revision: rows[0].saved_revision };
+  const me = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  const late = createSavedAgentService({
+    transaction: (workspaceId, compatibility, operation) =>
+      runtime.transaction(workspaceId, compatibility, async tx => {
+        await tx.client.query('SELECT now()');
+        assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] }, [seen])).status, 'applied');
+        await createSavedAgentService(runtime).restore(w.id, me, agentId);
+        return operation(tx);
+      }),
+  });
+  await late.archive(w.id, me, agentId);
+  const other = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [other.agentId, w.membershipId],
+  );
+  assert.notEqual((await tool({ tool: 'agents.archive', agentIds: [other.agentId] }, [seen])).status, 'applied');
+});
+
+test('an agent archive or restore card in Ask points only to the card', async t => {
+  const { db, w, runtime, tool, approve, table } = await setup(t);
+  await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [agentId, w.membershipId],
+  );
+  for (const name of ['agents.archive', 'agents.restore']) {
+    const card = await tool({ tool: name, agentIds: [agentId] });
+    assert.match(card.instruction, /only on the card/);
+    assert.doesNotMatch(card.instruction, /later chat message/);
+    await approve(card);
+  }
+});
+
+test('chat archives and restores agents only after the human approves one card in Ask', async t => {
   const { db, w, runtime, chatId, drafts, tool, approve, table } = await setup(t);
+  await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
   const agents = createSavedAgentService(runtime);
   const first = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
   const second = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
@@ -101,6 +284,11 @@ test('chat archives and restores agents only after the human approves one card',
   const archive = await tool({ tool: 'agents.archive', agentIds: [first.agentId, second.agentId] }, [
     { kind: 'agent-definition', agentId: first.agentId, revision },
   ]);
+  assert.equal(archive.status, 'review-required');
+  assert.equal(
+    (await tool({ tool: 'drafts.decide', draftId: archive.draftId, decision: 'save' }, [], 'Save it.')).error,
+    'card-required',
+  );
   const card = await drafts.read(w.id, w.userId, chatId, archive.draftId);
   assert.equal(card.proposal.kind, 'agent-archive');
   assert.deepEqual(
@@ -112,9 +300,28 @@ test('chat archives and restores agents only after the human approves one card',
 
   assert.equal((await approve(archive)).status, 'saved');
   assert.equal((await drafts.read(w.id, w.userId, chatId, archive.draftId)).outcome.kind, 'agent-archive');
+  const evidence = await withHuman(runtime, w.id, w.userId, 'read', (tx, actor) =>
+    requirePlanEvidence(
+      tx,
+      actor,
+      { chatId, starterMembershipId: w.membershipId },
+      [{ callId: archive.draftId }],
+      false,
+    ),
+  );
+  assert.ok(evidence.some(source => source.kind === 'agent-definition' && source.agentId === first.agentId));
   assert.ok(!(await ids()).includes(first.agentId) && !(await ids()).includes(second.agentId));
   const archived = await tool({ tool: 'agents.list', archived: true });
   assert.deepEqual(archived.agents.map(item => item.id).sort(), [first.agentId, second.agentId].sort());
+  assert.deepEqual(await tool({ tool: 'agents.read', agentId: first.agentId }), {
+    id: first.agentId,
+    archived: true,
+  });
+  assert.deepEqual(await agents.home(w.id, w.userId, second.agentId), {
+    id: second.agentId,
+    name: 'Lead triage',
+    archived: true,
+  });
   const kept = (
     await db.platform.query(
       `SELECT owning_team_id IS NOT NULL AS team, enabled, (SELECT count(*)::int FROM ${table('tf_agent_activations')} x WHERE x.agent_id=a.id AND x.revoked_at IS NULL) AS live FROM ${table('tf_agents')} a WHERE id=$1`,
@@ -125,6 +332,11 @@ test('chat archives and restores agents only after the human approves one card',
   assert.equal((await tool({ tool: 'agents.archive', agentIds: [first.agentId] })).error, 'agent-archived');
 
   const restore = await tool({ tool: 'agents.restore', agentIds: [first.agentId] });
+  assert.equal(restore.status, 'review-required');
+  assert.equal(
+    (await tool({ tool: 'drafts.decide', draftId: restore.draftId, decision: 'save' }, [], 'Save it.')).error,
+    'card-required',
+  );
   assert.ok(!(await ids()).includes(first.agentId), 'proposing a restore changes nothing');
   assert.equal((await approve(restore)).status, 'saved');
   assert.ok((await ids()).includes(first.agentId));
@@ -206,7 +418,7 @@ test('chat archives and restores workspace skills only after approval, and refus
   assert.deepEqual(await listed(true), []);
 });
 
-async function draftedIn(db, table, { agentId, author, conversationId, turnId, sources }) {
+async function draftedIn(db, table, { agentId, author, conversationId, turnId, sources, sequence = 1 }) {
   const command = (
     await db.platform.query(
       `UPDATE ${table('tf_agent_commands')} c SET accepted_revision=a.saved_revision FROM ${table('tf_agents')} a
@@ -216,8 +428,8 @@ async function draftedIn(db, table, { agentId, author, conversationId, turnId, s
   ).rows[0].id;
   const draftId = randomUUID();
   await db.platform.query(
-    `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'agents.draft','completed')`,
-    [draftId, conversationId, turnId],
+    `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,$4,'agents.draft','completed')`,
+    [draftId, conversationId, turnId, sequence],
   );
   await db.platform.query(
     `INSERT INTO ${table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,'{}',$6,$7)`,

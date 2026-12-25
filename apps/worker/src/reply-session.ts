@@ -3,7 +3,7 @@ import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
 import { matchedInventorySources, readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
 import type { SlackActionsFactory } from '@tulipfarm/agents/slack-actions';
-import { requireDraftSources } from '@tulipfarm/agents/draft-sources';
+import { archivedEvidenceTargets, requireDraftSources } from '@tulipfarm/agents/draft-sources';
 import { coordinatorReplyBudget, recordCoordinatorReplyTime } from '@tulipfarm/agents/plan-runtime';
 import { pricedUsage, type InferenceUsage, type ToolModelMeter } from '@tulipfarm/agents/inference';
 import {
@@ -278,7 +278,10 @@ export async function beginReplySession(input: {
   ) {
     const merged = mergeSources([...sources]);
     const human = slackActor ?? (await turnRequester(tx, fence.conversationId, fence.turnId));
-    if (input.inventory) await requireDraftSources(tx, human, drafts);
+    if (input.inventory) {
+      const archived = slackActor ? undefined : await archivedEvidenceTargets(tx, human, fence.conversationId, drafts);
+      await requireDraftSources(tx, human, drafts, undefined, undefined, { archivedTargets: archived });
+    }
     await requireGitHubSources(tx, human, merged);
     await requireGoogleSources(tx, human, merged);
     await requireKnowledgeSources(tx, human, merged);

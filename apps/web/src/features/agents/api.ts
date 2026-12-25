@@ -7,6 +7,7 @@ import {
   agentDataScopeReceiptSchema,
   type agentDataScopeSchema,
   agentDetailSchema,
+  archivedAgentSchema,
   agentPolicyDetailSchema,
   agentListSchema,
   type saveAgentSchema,
@@ -162,6 +163,8 @@ export function agentApi(workspaceId: string) {
       agentSetupReceiptSchema.parse(await request(`/setup-commands/${id}`, 'GET', undefined, signal)),
     retrySetupCommand: async (id: string) =>
       agentSetupReceiptSchema.parse(await request(`/setup-commands/${id}/retry`, 'POST', {})),
+    home: async (id: string, signal: AbortSignal) =>
+      webAgentDetailSchema.or(archivedAgentSchema).parse(await request(`/${id}?view=home`, 'GET', undefined, signal)),
     detail: async (id: string, signal: AbortSignal) =>
       webAgentDetailSchema.parse(await request(`/${id}`, 'GET', undefined, signal)),
     save: async (id: string, input: AgentInput) =>

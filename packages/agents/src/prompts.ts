@@ -201,6 +201,7 @@ type ContextInput =
       browser?: boolean;
       permissionMode?: 'auto' | 'ask' | undefined;
       rowReviewHeld?: boolean;
+      lookFirst?: boolean;
       personalMemory?: PersonalMemoryContext | undefined;
       inventory?: WorkspaceInventory | undefined;
       request?: string | undefined;
@@ -225,6 +226,9 @@ const earlierRowCardGuidance =
 
 export const heldRowGuidance =
   'The server holds row changes asked for in this message: a call that adds, changes or deletes rows makes a review card and writes nothing until the person approves it. If they asked to see the rows first, make that call with the exact values, because the card is the draft they see. Do not write the rows out as text instead, and do not ask whether to make the card.';
+
+const lookFirstGuidance =
+  'The person asked to look first or to wait for their review. Still submit table, row, agent, skill and workflow changes with the tool: it returns a review card and changes nothing until they decide, in auto mode too. Do not hold the change back in chat.';
 
 export function runtimeReminder(context: ContextInput, timeZone: string | null = null, now = new Date()): string {
   const mcpCatalog = context.kind === 'tools' ? context.mcp : context.kind === 'agent' ? context.input.mcp : undefined;
@@ -310,6 +314,7 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
   const guidance = context.kind === 'tools' && context.inventory?.capabilities ? `\n\n${capabilityGuidance}` : '';
   const rowCards = context.kind === 'tools' && permissionMode === 'auto' ? `\n\n${earlierRowCardGuidance}` : '';
   const heldRows = context.kind === 'tools' && context.rowReviewHeld ? `\n\n${heldRowGuidance}` : '';
+  const lookFirst = context.kind === 'tools' && context.lookFirst ? `\n\n${lookFirstGuidance}` : '';
   const layout = context.kind === 'tools' && context.layoutExtras ? `\n\n${context.layoutExtras}` : '';
-  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${rowCards}${heldRows}${layout}\n</system-reminder>`;
+  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${rowCards}${heldRows}${lookFirst}${layout}\n</system-reminder>`;
 }

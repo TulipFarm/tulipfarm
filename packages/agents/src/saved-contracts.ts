@@ -77,6 +77,7 @@ const agentActivationSchema = z.object({
   scope: scopeSchema,
   effectiveScope: scopeSchema.optional(),
 });
+export const archivedAgentSchema = z.strictObject({ id: z.uuid(), name: z.string(), archived: z.literal(true) });
 export const agentDetailSchema = savedAgentSchema.extend({
   definition: agentDefinitionSchema,
   capabilities: z.array(z.string()),

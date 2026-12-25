@@ -4,7 +4,44 @@ import { z } from 'zod';
 import { AccessDenied, ToolExecutionError, SourceAuthorizationUnavailable, parseToolInput } from '@tulipfarm/access';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { repairableToolFailure, retryToolRead } from '../src/tool-errors.ts';
-import { turnToolRecovery } from '../src/tool-recovery.ts';
+import { enrollmentRepair, turnToolRecovery } from '../src/tool-recovery.ts';
+
+test('restored team answers reopen only their matching non-writing draft', async () => {
+  const draft = { tool: 'agents.draft', input: { setup: { enrollment: ['ops'] } } };
+  const choice = {
+    tool: 'present.choice',
+    prompt: "Which team should provide the agent's table access?",
+    choices: [
+      { id: 'ops', label: 'Operations' },
+      { id: 'admin', label: 'Admin' },
+    ],
+  };
+  const blocked = {
+    error: 'agent-table-access-unavailable',
+    repairable: true,
+    details: { reason: 'enrolled-team-grant-incompatible', compatibleTeams: [{ id: 'ops' }, { id: 'admin' }] },
+  };
+  const steps = [
+    { call: draft, output: blocked },
+    { call: choice, output: { status: 'answered', answer: { kind: 'choices', choiceIds: ['ops'] } } },
+  ];
+  assert.equal(enrollmentRepair(steps), 0);
+  assert.equal(enrollmentRepair([...steps, ...steps]), -1);
+  assert.equal(enrollmentRepair([{ call: draft, output: { status: 'saving' } }, steps[1]]), -1);
+  assert.equal(enrollmentRepair([steps[0], { ...steps[1], call: { ...choice, prompt: 'Other?' } }]), -1);
+  const guard = turnToolRecovery();
+  const index = enrollmentRepair(steps);
+  for (const [i, step] of steps.entries())
+    if (i !== index) guard.restore(step.call.tool, 'completed', step.call, { result: step.output });
+  let count = 0;
+  for (let i = 0; i < 2; i++)
+    await guard.run(draft.tool, false, draft, async stop => {
+      if (stop) return stop;
+      count++;
+      return { result: blocked };
+    });
+  assert.equal(count, 1);
+});
 
 test('validation keeps the field path and stops after one changed submission', async () => {
   const recovery = turnToolRecovery();

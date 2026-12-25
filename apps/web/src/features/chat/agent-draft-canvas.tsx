@@ -152,6 +152,8 @@ export function AgentDraftLink({
   const draft = read.state.kind === 'ready' ? read.state.data : null;
   const name =
     draft && !draft.replaced && draft.proposal.kind === 'agent' ? draft.proposal.input.definition.name : 'Agent draft';
+  const setup =
+    draft?.outcome?.kind === 'agent' || draft?.outcome?.kind === 'builder' ? draft.outcome.setupReceipt : undefined;
   const status =
     read.state.kind === 'loading'
       ? 'Loading draft…'
@@ -161,14 +163,15 @@ export function AgentDraftLink({
           ? 'Draft unavailable'
           : draft?.replaced
             ? 'Replaced by a newer draft'
-            : (draft?.outcome?.kind === 'builder' || draft?.outcome?.kind === 'agent') &&
-                draft.outcome.setupReceipt?.status === 'active'
-              ? 'Active'
-              : draft?.outcome?.kind === 'builder' && draft.status === 'saved'
-                ? 'Saved in the agent builder · Not active yet'
-                : draft?.outcome?.kind === 'agent' && draft.outcome.setupReceipt?.status === 'blocked'
-                  ? 'Saved · Setup incomplete'
-                  : (statuses[draft?.status ?? ''] ?? 'Draft');
+            : setup?.status === 'preparing' && setup.activationId
+              ? 'Activating…'
+              : setup?.status === 'active'
+                ? 'Active'
+                : draft?.outcome?.kind === 'builder' && draft.status === 'saved'
+                  ? 'Saved in the agent builder · Not active yet'
+                  : draft?.outcome?.kind === 'agent' && draft.outcome.setupReceipt?.status === 'blocked'
+                    ? 'Saved · Setup incomplete'
+                    : (statuses[draft?.status ?? ''] ?? 'Draft');
   const outcome = draft?.outcome?.kind === 'agent' ? draft.outcome : null;
   const noAgent =
     !!outcome &&

@@ -403,6 +403,7 @@ export type PlanGraphErrorCode =
   | 'settled-prerequisite'
   | 'outside-scope'
   | 'invalid-transition'
+  | 'claim-required'
   | 'planning-required'
   | 'planning-coverage'
   | 'planning-verification'
@@ -432,6 +433,8 @@ const instructions: Record<PlanGraphErrorCode, string> = {
     'This change would add a prerequisite to work that has started or finished. Create a follow-up task instead.',
   'outside-scope': 'Change only tasks under your assigned task. Ask the coordinator for other changes.',
   'invalid-transition': 'Read the plan again; this task is not in a state that allows the change.',
+  'claim-required':
+    'You hold no open claim, because the earlier claim on this task has closed. Read the plan with plans.read. If the task is already finished, do not claim or report it again; continue with the next task that is ready. Otherwise claim it with plans.claim using the current plan version, verify it with a fresh read, then call plans.report with the new attempt ID and the new receipts. Do not repeat the change itself.',
   'planning-required':
     'Read the Planning skill and provide the original requirements, prerequisite checks, and final verification task.',
   'planning-coverage': 'Keep each original requirement and map every deliverable to the requirement it satisfies.',
@@ -440,7 +443,7 @@ const instructions: Record<PlanGraphErrorCode, string> = {
   'planning-prerequisite':
     'Name real affected tasks and provide evidence for a verified prerequisite or a reason it remains unresolved.',
   'planning-evidence':
-    'Report every criterion and original requirement with real authorized receipts. Missing or unresolved evidence is not success.',
+    'Use authorized receipts from after the current plans.claim for every criterion and original requirement. If a receipt predates the claim, run a fresh read now and cite its new call ID. For archived agents use agents.list with archived:true. Never repeat a write or resubmit stale evidence.',
   'planning-budget': 'The plan has no available allowance. Pause work; only the starter can raise its budget.',
   'plan-only':
     'Plan mode permits research and a plan-only draft. It cannot start work or change a plan that is executing.',

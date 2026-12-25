@@ -287,6 +287,7 @@ export type ToolInferenceContext = {
       ) => Promise<string | { token: string; endpoint?: string | null; model?: string | null } | null>)
     | undefined;
   waitingCards?: (() => Promise<number>) | undefined;
+  requestCards?: ((ids: readonly string[]) => Promise<{ open: number; uncounted: number }>) | undefined;
   waitingRowCards?: (() => Promise<{ table: string; input: unknown }[]>) | undefined;
   completionCheck?: InferenceRoute | undefined;
   completionCheckWindow?: number | undefined;

@@ -156,6 +156,36 @@ test('an app can be built again after a file changes, but not twice in a row', (
   assert.equal(createChatToolGuard([write, build]).duplicate(build), true);
 });
 
+test('only a matching team answer reopens a blocked agent draft once', () => {
+  const draft = { tool: 'agents.draft', input: { setup: { enrollment: ['ops'] } } };
+  const choice = {
+    tool: 'present.choice',
+    prompt: "Which team should provide the agent's table access?",
+    choices: [
+      { id: 'ops', label: 'Operations' },
+      { id: 'admin', label: 'Admin' },
+    ],
+  };
+  const blocked = {
+    error: 'agent-table-access-unavailable',
+    repairable: true,
+    details: { reason: 'enrolled-team-grant-incompatible', compatibleTeams: [{ id: 'ops' }, { id: 'admin' }] },
+  };
+  const resume = (id, output = blocked, calls = [draft, choice]) =>
+    createChatToolGuard(calls, [
+      { call: draft, output },
+      { call: choice, output: { status: 'answered', answer: { kind: 'choices', choiceIds: [id] } } },
+    ]);
+  assert.equal(resume('admin').duplicate(draft), true);
+  assert.equal(resume('ops', { status: 'saving' }).duplicate(draft), true);
+  assert.equal(resume('ops', { error: 'unknown' }).duplicate(draft), true);
+  assert.equal(resume('ops', blocked, [draft, choice, draft]).duplicate(draft), true);
+  const guard = resume('ops');
+  assert.equal(guard.duplicate(draft), false);
+  guard.record(draft, JSON.stringify(blocked));
+  assert.equal(guard.duplicate(draft), true);
+});
+
 test('a resumed turn keeps the write failures it already had', () => {
   const save = name => ({ tool: 'schema.save', tableId: 'leads', name });
   const guard = createChatToolGuard([save('A')], [{ call: save('A'), output: { error: 'invalid-arguments' } }]);

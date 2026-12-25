@@ -6,7 +6,12 @@ import { createConversationRequests } from './requests.ts';
 import { presentChoiceSchema } from './request-contracts.ts';
 import { z } from 'zod';
 import { defaultCallTimeoutMs } from '@tulipfarm/config/timeouts';
-import { privateQuestionActivity, storedToolPresentation, teamChoiceActivity } from './tool-activity-history.ts';
+import {
+  privateQuestionActivity,
+  storedToolPresentation,
+  tableProposalSupersededCondition,
+  teamChoiceActivity,
+} from './tool-activity-history.ts';
 import { toolOutcomeStatus, toolPresentation } from './tool-activity.ts';
 import {
   AccessDenied,
@@ -56,10 +61,12 @@ import {
   head,
   inactiveReplyDenial,
   mcpWaitSchema,
+  namedTeamChoices,
   ownerTeamChoices,
   requireProjectAudience,
   protectedOutputSchema,
   canRetryRolledBackWrite,
+  enrollmentRepairId,
   rolledBackWriteResult,
   readableDrafts,
   renewConversationReplyLease,
@@ -142,6 +149,27 @@ export function createTurnToolExecutor(deps: {
       const drafts = await readableDrafts(tx, fence, source.requester);
       return drafts.readable + earlierProposals;
     });
+  const requestCards = (ids: readonly string[]) =>
+    transaction(fence.workspaceId, async tx => {
+      const row = (
+        await tx.client.query<{ drafts: number; uncounted: number }>(
+          `SELECT (SELECT count(*)::int FROM ${table(tx, 'tf_chat_authoring_drafts')} d WHERE d.id=ANY($1::uuid[]) AND d.membership_id=$2
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_chat_authoring_decisions')} c WHERE c.draft_id=d.id)) AS drafts,
+          (SELECT count(*)::int FROM ${table(tx, 'tf_table_proposals')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposal_decisions')} c WHERE c.proposal_id=p.id)
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposal_controls')} c WHERE c.proposal_id=p.id AND c.operation='cancel')
+            AND NOT ${tableProposalSupersededCondition(name => table(tx, name))})
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_google_proposals')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_google_decisions')} c WHERE c.proposal_id=p.id))
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_github_batches')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_github_batch_decisions')} c WHERE c.batch_id=p.id))
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_api_calls')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.status='awaiting-approval' AND p.expires_at>clock_timestamp())
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_skill_imports')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.status IN ('pending-review','reviewing','ready') AND p.expires_at>clock_timestamp()) AS uncounted`,
+          [ids.filter(id => uuidSchema.safeParse(id).success), source.requester.membershipId],
+        )
+      ).rows[0]!;
+      return { open: row.drafts + row.uncounted, uncounted: row.uncounted };
+    });
   const waitingRowCards = () =>
     transaction(fence.workspaceId, async tx =>
       (
@@ -187,7 +215,10 @@ export function createTurnToolExecutor(deps: {
       }),
     );
   const recovery = turnToolRecovery(planning?.readOnlyCall);
+  const repairId = enrollmentRepairId(source.executionSteps);
   for (const receipt of source.priorTools) {
+    if (repairId && receipt.id === repairId && receipt.status === 'blocked' && receipt.tool === 'agents.draft')
+      continue;
     const step = source.executionSteps.find(step => step.call_id === receipt.id);
     if (step && canRetryRolledBackWrite(source.continued, step)) continue;
     recovery.restore(receipt.tool, receipt.status, step?.call, step?.output);
@@ -467,15 +498,16 @@ export function createTurnToolExecutor(deps: {
       }
       if (stop)
         return await guarded(async tx => {
-          await planning?.authorizeTool?.(tx, fence, name, callId);
+          await planning?.authorizeTool?.(tx, fence, name, callId, call);
           return { result: stop, sources: [] };
         }, 'read');
       if (name === 'present.choice') {
         if (!interactiveChat || external) throw new AccessDenied();
         const choice = presentChoiceSchema.parse(call);
         await guarded(async (tx, context) => {
-          const choices = choice.from ? await ownerTeamChoices(tx, context.actor) : choice.choices;
-          if (!choices || choices.length < 2) throw new AccessDenied();
+          const offered = choice.from ? await ownerTeamChoices(tx, context.actor) : choice.choices;
+          if (!offered || offered.length < 2) throw new AccessDenied();
+          const choices = choice.from ? offered : await namedTeamChoices(tx, context.actor, offered, choice.prompt);
           if (source.project)
             await requireProjectAudience(tx, source.project.projectId, fence.conversationId, [
               ...context.origin.sources,
@@ -577,7 +609,7 @@ export function createTurnToolExecutor(deps: {
       if (external) {
         const context = await guarded(async (tx, context) => {
           await receipt(tx, 'running');
-          await planning?.authorizeTool?.(tx, fence, name, callId);
+          await planning?.authorizeTool?.(tx, fence, name, callId, call);
           const guardedRuntime: ConversationRuntime = {
             transaction: async (workspace, range, action) =>
               runAuthorizedTransaction(
@@ -605,7 +637,7 @@ export function createTurnToolExecutor(deps: {
                         ...currentSources,
                       ]);
                       if (chat.context && externalContext) await externalContext(current, fence, currentSources);
-                      await planning?.authorizeTool?.(current, fence, name, callId);
+                      await planning?.authorizeTool?.(current, fence, name, callId, call);
                       flushDeferredRemoteSourceChecks();
                       return action(current);
                     }),
@@ -719,7 +751,7 @@ export function createTurnToolExecutor(deps: {
           () =>
             guarded(
               async (tx, context) => {
-                await planning?.authorizeTool?.(tx, fence, name, callId);
+                await planning?.authorizeTool?.(tx, fence, name, callId, call);
                 return observeChatTool(() => operation(context));
               },
               'read',
@@ -736,7 +768,7 @@ export function createTurnToolExecutor(deps: {
       return await guarded(async (tx, context) => {
         awaitingCommit = false;
         insideWrite = true;
-        await planning?.authorizeTool?.(tx, fence, name, callId);
+        await planning?.authorizeTool?.(tx, fence, name, callId, call);
         let result = await observeChatTool(() => operation(context));
         const review = z
           .object({
@@ -1031,6 +1063,7 @@ export function createTurnToolExecutor(deps: {
     preloadedPersonalMemory,
     currentPersonalMemory,
     waitingCards,
+    requestCards,
     waitingRowCards,
     executeTool,
   };
