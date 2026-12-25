@@ -224,7 +224,7 @@ export function createTurnToolExecutor(deps: {
     recovery.restore(receipt.tool, receipt.status, step?.call, step?.output);
   }
   const runTool = async (stop: unknown, ...args: Parameters<Parameters<ConversationReply>[0]['executeTool']>) => {
-    const [name, external, operation, dependencies = [], call, activity, narration] = args;
+    const [name, external, operation, dependencies = [], call, activity, narration, beforeRun] = args;
     let insideWrite = false;
     let awaitingCommit = false;
     if (name === 'api.request' && apiCalls++ >= API_CALL_LIMITS.callsPerScope)
@@ -729,6 +729,7 @@ export function createTurnToolExecutor(deps: {
         });
       }
       await guarded(tx => receipt(tx, 'running'));
+      await beforeRun?.();
       const toolLockMode: 'read' | 'write' =
         name === 'tables.propose' ||
         name === 'agents.draft' ||

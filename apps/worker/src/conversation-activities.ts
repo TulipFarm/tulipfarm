@@ -39,6 +39,7 @@ import {
   privateChatResults,
   publicSourceUrl,
   toolObservation,
+  waitForToolTable,
 } from '@tulipfarm/agents/tools';
 import { createSubagentPool, resultCapBytes } from '@tulipfarm/agents/subagents';
 import { createSubagentDelegation } from './subagent-composition.ts';
@@ -694,6 +695,7 @@ export function meteredReply(
                 }).invokeWithSources(
                   {
                     ...context,
+                    tableChangeChecked: true,
                     origin: { ...context.origin, sources: mergeSources([...context.origin.sources, ...sources]) },
                   },
                   call,
@@ -707,6 +709,7 @@ export function meteredReply(
             call,
             activity,
             narration,
+            () => waitForToolTable(runtime, fence.workspaceId, fence.conversationId, call, session.leaseSignal),
           );
           void ran.then(
             () => step?.step({ id, title, status: 'complete' }),

@@ -49,6 +49,17 @@ import type { ChatToolsOptions, SubagentDelegation } from './tools.ts';
 
 type Subsystems = ReturnType<typeof createChatToolSubsystems>;
 
+export async function waitForToolTable(
+  runtime: AgentStorage,
+  workspaceId: string,
+  conversationId: string,
+  call: { tool: string; tableId?: unknown },
+  signal?: AbortSignal,
+) {
+  if (tableIdTools.has(call.tool) && typeof call.tableId === 'string')
+    await waitForTableChange(runtime, workspaceId, conversationId, call.tableId, signal);
+}
+
 export function createInvokeWithSources(deps: {
   runtime: AgentStorage;
   atlassian: AtlassianTools | undefined;
@@ -318,13 +329,8 @@ export function createInvokeWithSources(deps: {
     }
     if (call.tool.startsWith('atlassian.') && !atlassian) return { result: await invoke(context, call), sources: [] };
     if (context.origin && tableIdTools.has(call.tool) && 'tableId' in call && typeof call.tableId === 'string') {
-      await waitForTableChange(
-        runtime,
-        context.workspaceId,
-        context.origin.conversationId,
-        call.tableId,
-        context.signal,
-      );
+      if (!context.tableChangeChecked)
+        await waitForToolTable(runtime, context.workspaceId, context.origin.conversationId, call, context.signal);
       const guessed = await guessedChatTable(
         runtime,
         resources,
