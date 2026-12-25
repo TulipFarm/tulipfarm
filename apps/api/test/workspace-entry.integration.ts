@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { escapeIdentifier, escapeLiteral } from 'pg';
@@ -13,6 +13,7 @@ import {
 } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
+import { deleteExpiredLimits } from '../src/abuse.ts';
 import { rustFront } from './rust-front.ts';
 
 test('workspace entry through the public listener checks live membership and remembers only accessible workspaces', async t => {
@@ -269,6 +270,55 @@ test('workspace entry through the public listener checks live membership and rem
   assert.equal(hits, beforeRace + 20);
   assert.equal(results.filter(response => response.statusCode === 404).length, 32);
   assert.equal(results.filter(response => response.statusCode === 429).length, 8);
+  const expireLimits = () => db.platform.query(`UPDATE app.api_rate_limits SET expires_at=now()-interval '1 second'`);
+  const counter = async (budget: string, identity: string) => {
+    const name = createHmac('sha256', process.env.BETTER_AUTH_SECRET!)
+      .update(`admission-${budget}:${identity}`)
+      .digest('hex');
+    const { rows } = await db.platform.query('SELECT key,hits FROM app.api_rate_limits WHERE key=$1', [name]);
+    return rows[0];
+  };
+  await expireLimits();
+  const ordered = await login('ordered@example.test');
+  const orderedHeaders = { origin, cookie: ordered.cookie };
+  const targets = Array.from({ length: 90 }, () => randomUUID());
+  const spread = await Promise.all(
+    targets.map(async id => ({
+      id,
+      status: (await front.inject({ url: detail.replace(item.id, id), headers: orderedHeaders })).statusCode,
+    })),
+  );
+  assert.equal(spread.filter(({ status }) => status === 404).length, 64);
+  assert.equal(spread.filter(({ status }) => status === 429).length, 26);
+  for (const { id, status } of spread)
+    assert.equal(
+      (await counter('account-workspace', `read:${ordered.id}:${id}`))?.hits,
+      status === 404 ? 1 : undefined,
+    );
+  await expireLimits();
+  for (let i = 0; i < 33; i++)
+    assert.equal((await front.inject({ url: detail, headers: orderedHeaders })).statusCode, i < 32 ? 404 : 429);
+  const account = await counter('account', `read:${ordered.id}`);
+  const scoped = await counter('account-workspace', `read:${ordered.id}:${item.id}`);
+  assert.deepEqual([account.hits, scoped.hits], [33, 33]);
+  await db.platform.query(`UPDATE app.api_rate_limits SET expires_at=now()-interval '1 second' WHERE key=$1`, [
+    scoped.key,
+  ]);
+  assert.equal((await front.inject({ url: detail, headers: orderedHeaders })).statusCode, 404);
+  assert.equal((await counter('account', `read:${ordered.id}`)).hits, 34);
+  assert.equal((await counter('account-workspace', `read:${ordered.id}:${item.id}`)).hits, 1);
+  await expireLimits();
+  await db.platform.query('BEGIN');
+  try {
+    await db.platform.query('SELECT FROM app.api_rate_limits WHERE key=$1 FOR UPDATE', [account.key]);
+    await db.databaseAdmin.query(`SET statement_timeout='2s'`);
+    await db.databaseAdmin.query(deleteExpiredLimits);
+    const { rows } = await db.databaseAdmin.query('SELECT key FROM app.api_rate_limits');
+    assert.deepEqual(rows, [{ key: account.key }]);
+  } finally {
+    await db.databaseAdmin.query('RESET statement_timeout');
+    await db.platform.query('ROLLBACK');
+  }
   const request = async (cookie: string, path: string, status: number, body?: unknown) => {
     const method = path.endsWith('/last-used') ? 'PUT' : 'GET';
     const res = await front.inject({ url: `/v1/workspaces/${path}`, method, headers: { origin, cookie } });
