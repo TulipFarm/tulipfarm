@@ -434,7 +434,15 @@ test(
       [taskId],
     );
     assert.equal(
-      await transaction(tx => deliverComment(tx, tableId, row.id, ws.membershipId, 'Use the blue pallets')),
+      await transaction(tx =>
+        deliverComment(
+          tx,
+          tableId,
+          row.id,
+          { membershipId: ws.membershipId, agentId: null, typed: true },
+          'Use the blue pallets',
+        ),
+      ),
       true,
     );
     const [message] = await query(
@@ -705,7 +713,11 @@ test("an assigned agent is handed the row's description and comment files", { ti
     `INSERT INTO ${s}.tf_agent_task_messages(task_id,sequence,generation,role,text,sources) VALUES($1,0,0,'owner','brief','[]')`,
     [taskId],
   );
-  await transaction(tx => deliverComment(tx, tableId, row.id, ws.membershipId, 'See this', [after]));
+  await transaction(tx =>
+    deliverComment(tx, tableId, row.id, { membershipId: ws.membershipId, agentId: null, typed: true }, 'See this', [
+      after,
+    ]),
+  );
   const [message] = await query(`SELECT sources FROM ${s}.tf_agent_task_messages WHERE task_id=$1 AND sequence=1`, [
     taskId,
   ]);
@@ -736,7 +748,9 @@ test("an assigned agent is handed the row's description and comment files", { ti
     [upload],
   );
 
-  await transaction(tx => deliverRowFiles(tx, tableId, row.id, ws.membershipId, change.added));
+  await transaction(tx =>
+    deliverRowFiles(tx, tableId, row.id, { membershipId: ws.membershipId, typed: true }, change.added),
+  );
   const [added] = await query(`SELECT sources FROM ${s}.tf_agent_task_messages WHERE task_id=$1 AND sequence=2`, [
     taskId,
   ]);

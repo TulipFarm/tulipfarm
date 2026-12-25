@@ -1150,7 +1150,15 @@ export function createAuthoringDrafts(
         else if (proposal.kind === 'task-comment') {
           const { tableId, rowId, body, mentions, attachments } = proposal.input;
           const attachmentIds = await borrowChatAttachments(tx, actor, chatId, tableId, attachments);
-          await postComment(tx, actor, tableId, rowId, { body, mentions, attachmentIds }, id);
+          await postComment(
+            tx,
+            actor,
+            tableId,
+            rowId,
+            { body, mentions, attachmentIds },
+            { agentId: null, typed: false },
+            id,
+          );
           outcome = { kind: 'task-comment', itemId: id };
         } else if (proposal.kind === 'memory') {
           await requireMemoryChat(tx, actor, chatId);

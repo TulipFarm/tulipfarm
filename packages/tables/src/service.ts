@@ -209,6 +209,7 @@ const createBatchSchema = z.strictObject({
 });
 export type RecordAccessHooks = {
   shareExistingTasks?: boolean;
+  direct?: boolean;
   readableFiles: (tx: TableTransaction, actor: Actor, fileIds: readonly string[]) => Promise<ReadonlySet<string>>;
   admitMutation?: (tx: TableTransaction, actor: Actor, mutation: RecordMutation) => Promise<void>;
 };
@@ -438,6 +439,7 @@ export function createTableService(
       ...((mutation.kind === 'create' ? mutation.shareWithAssignee : hooks.shareExistingTasks) === false
         ? { shareWithAssignee: false }
         : {}),
+      ...(hooks.direct ? { direct: true } : {}),
     });
   }
 

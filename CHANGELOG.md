@@ -167,6 +167,26 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- A task assigned to an agent that can't open the task's table no longer fails
+  with `authority-revoked`. The agent answers from the task itself and says it
+  can't open the table. This affected every task assigned to Bud that made it
+  look at a table.
+- An agent drafted from your own memory, chats or GitHub content now runs when
+  you assign it a task on the board. Before, only tasks started from chat or
+  the agent's page ran. This does not cover a task that is shared, or that
+  another person or agent wrote, assigned, changed, commented on or added a file
+  to. A task Bud creates, edits, comments on or adds a file to from a chat isn't
+  covered either, even if you approved it. Neither is any task created, edited,
+  commented on or given a file before this update; create it again on the board
+  to use such an agent on it. If you share the task while the agent works, the agent
+  stops using your private content and its reply is not posted to the shared
+  task.
+- You can open the result of your own run when the agent carries your memory
+  and GitHub content. When a run can't be opened, the page no longer tells its
+  owner that only the owner can view it.
+- Creating a table no longer ends in `execution-timeout` in a workspace with
+  many tables, agents, skills, files, projects and knowledge documents. Each
+  step now checks access to all of them together instead of one at a time.
 - When you ask Bud to change a table's fields and show you the change first,
   such as making a field unique, the card for that change or a question about
   the field now counts as the answer. The chat used to end by saying no review

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { request as undiciRequest } from 'undici';
 import { z } from 'zod';
+import { tryLockRows } from '@tulipfarm/tables/store';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { pinnedLookup, publicIPv4, publicNetwork } from './web-fetch.ts';
@@ -330,6 +331,7 @@ export function createWaitConditionEvaluator(options: {
             return;
           }
           if (result.hash !== item.baseline_hash) {
+            if (!(await tryLockRows(tx, item.table_id, [item.row_id]))) return;
             const updated = await tx.client.query(
               `UPDATE ${relation(tx, 'tf_row_wait_conditions')}
                SET state='matched', last_checked_at=$2, matched_at=$2
@@ -377,6 +379,7 @@ export function createWaitConditionEvaluator(options: {
         }
         await options.runtime.transaction(workspaceId, agentCompatibility, async tx => {
           if (outcome.matched) {
+            if (!(await tryLockRows(tx, item.table_id, [item.row_id]))) return;
             const updated = await tx.client.query(
               `UPDATE ${relation(tx, 'tf_row_wait_conditions')}
                SET state='matched', cursor=$2, last_checked_at=$3, matched_at=$3

@@ -15,6 +15,10 @@
       "types": "./dist/imports.d.ts",
       "default": "./dist/imports.js"
     },
+    "./typed-writes": {
+      "types": "./dist/typed-writes.d.ts",
+      "default": "./dist/typed-writes.js"
+    },
     "./store": {
       "types": "./dist/store.d.ts",
       "default": "./dist/store.js"
