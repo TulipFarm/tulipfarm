@@ -386,7 +386,7 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
   const report = { planId: plan, attemptId: member, report: { outcome: 'passed', summary: 'Done.', checks: [] } };
   const resume = async (
     texts: string[],
-    { status = 'completed', waiting = 0, planned = false, earlier = true, verdict = '' } = {},
+    { status = 'completed', waiting = 0, open = 0, planned = false, earlier = true, verdict = '' } = {},
   ) => {
     const seen = await replay(
       t,
@@ -413,6 +413,10 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
             }
           : {}),
         waitingCards: async () => waiting,
+        requestCards: async (ids: readonly string[]) => {
+          assert.deepEqual(ids, [member]);
+          return { open, uncounted: waiting ? 0 : open };
+        },
         completion: { status, reason: verdict || 'Checked.' },
       },
     );
@@ -424,6 +428,10 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
     'Helper is archived. It went through its own approval card.',
     'Helper is archived. You approved it on its own review card.',
     'Helper is archived. The archive had a separate approval card, and that card was approved.',
+    'I created an approval card for each agent, and you approved both.',
+    'I prepared an approval card for each agent, and both are now archived.',
+    'I sent two approval cards. Both were approved.',
+    'I prepared an approval card for Helper, but you declined it.',
   ])
     assert.equal(await resume([text, 'Rewritten.', 'Rewritten.']), text);
 
@@ -437,6 +445,11 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
     'The approval card is waiting for you.',
     'You can approve it on the review card.',
     'I prepared a new approval card for the archive.',
+    'Review the approval card below to archive Ledger.',
+    'Click the approval card to finish archiving Ledger.',
+    'I also added an approval card for Ledger.',
+    'I created a new approval card for the change you approved.',
+    'I prepared an approval card for Ledger. Helper was approved.',
   ]) {
     const corrected = await resume(Array(3).fill(text));
     assert.doesNotMatch(corrected, denied);
@@ -445,7 +458,12 @@ test('a resumed reply describes its own decided cards truthfully', async t => {
   }
 
   const open = 'The archive has its own approval card, and it is waiting for you.';
-  assert.equal(await resume([open, 'Rewritten.', 'Rewritten.'], { waiting: 1 }), open);
+  for (const waiting of [0, 1])
+    for (const text of [open, 'I prepared a new approval card for the archive.'])
+      assert.equal(await resume([text, 'Rewritten.', 'Rewritten.'], { waiting, open: 1 }), text);
+
+  const unrelated = await resume(Array(3).fill('I prepared a new approval card for Ledger.'), { waiting: 1 });
+  assert.match(unrelated, /^A card in this chat is still waiting for your approval\./);
 
   const invented = await resume(Array(3).fill('The approval card is ready for you.'), { earlier: false });
   assert.match(invented, denied);

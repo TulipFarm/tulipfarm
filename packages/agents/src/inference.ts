@@ -538,6 +538,13 @@ export async function inferWithTools(
   let fileSaveRequested = false;
   let cardClaimed = false;
   const earlierCards = earlierReviewCards(tools?.priorToolResults);
+  const countCards = async () => {
+    const [waiting, request] = [
+      (await tools?.waitingCards?.()) ?? 0,
+      earlierCards.length ? await tools?.requestCards?.(earlierCards) : undefined,
+    ];
+    return { waiting: waiting + (request?.uncounted ?? 0), open: request?.open ?? 0 };
+  };
   let workToolUsed = calls > 0 || Boolean(tools?.priorToolCalls?.length);
   let planCreationAttempted = false;
   let planCreated = false;
@@ -941,7 +948,7 @@ export async function inferWithTools(
     if (!waiting && planCompleted(items)) return 'The plan is complete. All tasks have been verified.';
     if (!waiting && draftPlanSaved(items))
       return 'The plan is saved. Nothing in this chat is waiting for your approval yet.';
-    return noCardReply(waiting, card, earlierCards);
+    return noCardReply(waiting, card, earlierCards.length);
   };
   const finish = async (
     text: string,
@@ -962,7 +969,7 @@ export async function inferWithTools(
           : written
             ? otherCard
               ? `${written} That change has no review card. ${otherCardKept}`
-              : `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0, undefined, earlierCards)}`
+              : `${written} ${noCardReply((await countCards()).waiting, undefined, earlierCards.length)}`
             : fieldCard
               ? rowsUnpreparedBesideFieldCard
               : otherCard
@@ -2668,17 +2675,16 @@ export async function inferWithTools(
       if (rendered && !fileCheckNeeded) preview(rendered.input.summary);
       const importUnbacked = unbackedImportClaim(candidate, items);
       cardClaimed ||= claimedCards(candidate, items).length > 0;
-      const waiting = waitingCardCount(
-        items,
+      const counted =
         tools?.waitingCards &&
-          (importUnbacked ||
-            cardClaimed ||
-            blamesFailure(candidate) ||
-            cardWord.test(candidate) ||
-            (rowRequest.test(request) && !rowWriteTried(items)))
-          ? await tools.waitingCards()
-          : 0,
-      );
+        (importUnbacked ||
+          cardClaimed ||
+          blamesFailure(candidate) ||
+          cardWord.test(candidate) ||
+          (rowRequest.test(request) && !rowWriteTried(items)))
+          ? await countCards()
+          : { waiting: 0, open: 0 };
+      const waiting = waitingCardCount(items, counted.waiting);
       const waitingRows =
         waiting && tools?.waitingRowCards && !heldBackWrites(items).length
           ? waitingRowChanges(await tools.waitingRowCards())
@@ -2687,7 +2693,8 @@ export async function inferWithTools(
       const otherTableSkipped = rowCards.length ? undefined : rowRequestSkipped(items, request, rowCards, waitingRows);
       const unbacked = otherTableSkipped
         ? undefined
-        : (importUnbacked ?? unbackedCardClaim(candidate, items, waiting, earlierCards));
+        : (importUnbacked ??
+          unbackedCardClaim(candidate, items, waiting, { made: earlierCards.length, open: counted.open }));
       const claimChecked = !(otherTableSkipped || tools?.priorCalls || tools?.priorToolCalls?.length);
       const dataUnbacked = claimChecked
         ? unbackedWriteClaim(candidate, wroteInReply(items), !fileCheckNeeded)
@@ -3168,7 +3175,9 @@ export async function inferWithTools(
           return finish(heldBackReply(held, request), true);
         if (
           !otherTableSkipped &&
-          (unbacked || (cardClaimed && waiting && !earlierCards && !cardInReply(items)) || (misdescribed && waiting))
+          (unbacked ||
+            (cardClaimed && waiting && !earlierCards.length && !cardInReply(items)) ||
+            (misdescribed && waiting))
         )
           return finish(
             [writtenRows(items), approvalFallback(waiting, held ?? rowCards[0])].filter(Boolean).join(' '),

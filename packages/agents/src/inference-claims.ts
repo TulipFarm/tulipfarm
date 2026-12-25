@@ -857,33 +857,56 @@ export function waitingCardCount(items: readonly LoopItem[], counted = 0) {
   return Math.max(counted, refused ? 1 : 0);
 }
 
-export const earlierReviewCards = (prior: readonly { call: unknown; output: unknown }[] = []) =>
-  prior.filter(({ call, output }) => {
-    const tool = z.object({ tool: z.string() }).safeParse(call);
-    const saved = z.object({ result: z.unknown() }).safeParse(output);
-    return (
-      tool.success && reviewCardReceipt(nativeToolName(tool.data.tool), saved.success ? saved.data.result : output)
-    );
-  }).length;
+export const earlierReviewCards = (prior: readonly { call: unknown; output: unknown }[] = []) => [
+  ...new Set(
+    prior.flatMap(({ call, output }) => {
+      const tool = z.object({ tool: z.string() }).safeParse(call);
+      const saved = z.object({ result: z.unknown() }).safeParse(output);
+      const id =
+        tool.success &&
+        reviewCardReceipt(nativeToolName(tool.data.tool), saved.success ? saved.data.result : output)?.id;
+      return id ? [id] : [];
+    }),
+  ),
+];
 
-const openCard = /\b(?:for your (?:review|approval)|needs? (?:your )?approval|approve|open|see|check)\b/i;
-const decidedCard = /\b(?:approved|declined|dismissed|rejected|decided|applied)\b/i;
-const saysCardOpen = (claim: string) =>
-  readyState.test(claim) ||
-  (!decidedCard.test(claim) && (openCard.test(claim) || readerActs.test(claim) || newCardClaim.test(claim)));
+const decidedCard =
+  /\b(?:approved|declined|dismissed|rejected|decided|applied|archived|restored|completed?|finished|done|went through|gone through)\b/i;
+const freshCard = /\b(?:new|just|also|another|now)\b/i;
+const asksForDecision =
+  /^(?:please |you can |you(?:'|’)ll need to |go )?(?:review|approve|open|see|check|click|use|press|tap|confirm|find)\b|\b(?:for your (?:review|approval)|needs? (?:your )?approval)\b/i;
+const refersBack = /^(?:both|all|each|they|it|you|that|those|these|the cards?)\b/i;
 
-export function unbackedCardClaim(candidate: string, items: readonly LoopItem[], counted = 0, earlierCards = 0) {
+function describesDecidedCard(text: string, claim: string) {
+  if (readyState.test(claim) || asksForDecision.test(claim) || (newCardClaim.test(claim) && freshCard.test(claim)))
+    return false;
+  if (decidedCard.test(claim)) return true;
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/);
+  const at = sentences.findIndex(sentence => sentence.includes(claim));
+  if (at < 0) return false;
+  const next = sentences[at + 1] ?? '';
+  return decidedCard.test(sentences[at]!) || (refersBack.test(next) && decidedCard.test(next));
+}
+
+export type EarlierCards = { made: number; open: number };
+
+export function unbackedCardClaim(
+  candidate: string,
+  items: readonly LoopItem[],
+  counted = 0,
+  earlier: EarlierCards = { made: 0, open: 0 },
+) {
+  if (earlier.open) return undefined;
   const waiting = waitingCardCount(items, counted);
-  if (waiting && earlierCards) return undefined;
-  const claims = claimedCards(candidate, items).filter(claim =>
-    earlierCards ? saysCardOpen(claim) : !waiting || newCardClaim.test(claim),
+  const claims = claimedCards(candidate, items).filter(
+    claim => (!waiting || newCardClaim.test(claim)) && !(earlier.made && describesDecidedCard(candidate, claim)),
   );
   if (!claims.length) return undefined;
   const quoted = `"${claims[0]!.slice(0, 80)}"`;
   return {
     status: 'continue' as const,
-    reason: (earlierCards
-      ? `The reply says a review or approval card is open (${quoted}), but every card this request made has been decided. State the recorded outcome, or make any further change with a tool that returns a review.`
+    reason: (earlier.made
+      ? `The reply says a review or approval card is open (${quoted}), but no card this request made is still open. State the recorded outcome, or make any further change with a tool that returns a review.`
       : waiting
         ? `The reply says this reply made a new card (${quoted}), but no tool call in this reply made one. A card from earlier in this chat is still waiting for approval: point the person to that card, or make the change with a tool that returns a review.`
         : `The reply says a review or approval card exists (${quoted}), but no tool call in this reply created one. Make the change with a tool that returns a review, or say plainly that no card was created and why.`

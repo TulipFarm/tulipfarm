@@ -574,25 +574,31 @@ export function createConversationExecutor(
         fileSources.push(...read.sources);
         fileContext = read.context;
       }
-      const { preloadedPersonalMemory, currentPersonalMemory, waitingCards, waitingRowCards, executeTool } =
-        createTurnToolExecutor({
-          runtime,
-          transaction,
-          root,
-          externalContext,
-          planning,
-          secrets,
-          resumeApiCall,
-          resumeCodingRun,
-          fence,
-          source,
-          durable,
-          interactiveChat,
-          inheritedSources,
-          changedKnowledge,
-          unchangedKnowledge,
-          fileSources,
-        });
+      const {
+        preloadedPersonalMemory,
+        currentPersonalMemory,
+        waitingCards,
+        requestCards,
+        waitingRowCards,
+        executeTool,
+      } = createTurnToolExecutor({
+        runtime,
+        transaction,
+        root,
+        externalContext,
+        planning,
+        secrets,
+        resumeApiCall,
+        resumeCodingRun,
+        fence,
+        source,
+        durable,
+        interactiveChat,
+        inheritedSources,
+        changedKnowledge,
+        unchangedKnowledge,
+        fileSources,
+      });
       const { describedHandles, sourceMessages, render, tail } = observeChatDetailSync('render', () => {
         const replayRule = source.planningContext
           ? 'Do not repeat writes. For plan verification, claim the task first, then run a fresh authorized read. Only receipt IDs from after that claim count.'
@@ -873,6 +879,7 @@ export function createConversationExecutor(
               skill?.origin === 'built-in' ? [skill.skillId] : [],
             ),
             waitingCards,
+            requestCards,
             waitingRowCards,
             retainedSources: mergeSources(inheritedSources),
             previewSources: () => mergeSources([...inheritedSources, ...fileSources]),

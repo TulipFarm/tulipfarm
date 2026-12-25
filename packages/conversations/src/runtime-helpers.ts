@@ -307,6 +307,7 @@ export type ConversationReply = (input: {
   codingRuns?: boolean;
   builtinSkills?: readonly string[];
   waitingCards?: () => Promise<number>;
+  requestCards?: (ids: readonly string[]) => Promise<{ open: number; uncounted: number }>;
   waitingRowCards?: () => Promise<{ table: string; input: unknown }[]>;
   retainedSources?: SourceDependency[];
   previewSources?: () => SourceDependency[];

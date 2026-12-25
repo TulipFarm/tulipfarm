@@ -144,6 +144,26 @@ export function createTurnToolExecutor(deps: {
       const drafts = await readableDrafts(tx, fence, source.requester);
       return drafts.readable + earlierProposals;
     });
+  const requestCards = (ids: readonly string[]) =>
+    transaction(fence.workspaceId, async tx => {
+      const row = (
+        await tx.client.query<{ drafts: number; uncounted: number }>(
+          `SELECT (SELECT count(*)::int FROM ${table(tx, 'tf_chat_authoring_drafts')} d WHERE d.id=ANY($1::uuid[]) AND d.membership_id=$2
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_chat_authoring_decisions')} c WHERE c.draft_id=d.id)) AS drafts,
+          (SELECT count(*)::int FROM ${table(tx, 'tf_table_proposals')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposal_decisions')} c WHERE c.proposal_id=p.id)
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposal_controls')} c WHERE c.proposal_id=p.id AND c.operation='cancel')
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposals')} n WHERE n.conversation_id=p.conversation_id AND n.manifest->>'revises'=p.id::text))
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_google_proposals')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_google_decisions')} c WHERE c.proposal_id=p.id))
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_github_batches')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.expires_at>clock_timestamp()
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_github_batch_decisions')} c WHERE c.batch_id=p.id))
+          +(SELECT count(*)::int FROM ${table(tx, 'tf_api_calls')} p WHERE p.id=ANY($1::uuid[]) AND p.membership_id=$2 AND p.status='awaiting-approval' AND p.expires_at>clock_timestamp()) AS uncounted`,
+          [ids.filter(id => uuidSchema.safeParse(id).success), source.requester.membershipId],
+        )
+      ).rows[0]!;
+      return { open: row.drafts + row.uncounted, uncounted: row.uncounted };
+    });
   const waitingRowCards = () =>
     transaction(fence.workspaceId, async tx =>
       (
@@ -1037,6 +1057,7 @@ export function createTurnToolExecutor(deps: {
     preloadedPersonalMemory,
     currentPersonalMemory,
     waitingCards,
+    requestCards,
     waitingRowCards,
     executeTool,
   };
