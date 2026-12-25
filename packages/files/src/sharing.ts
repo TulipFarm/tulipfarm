@@ -225,6 +225,17 @@ function audience(graph: SharingGraph, lineage: FileItem[]): FileAudienceMember[
   });
 }
 
+function teamRoles(graph: SharingGraph, lineage: FileItem[]) {
+  const roles = new Map<string, FileRole>();
+  for (const item of lineage)
+    for (const grant of graph.grantsByItem.get(item.id) ?? []) {
+      const role = roles.get(grant.subject_id);
+      if (grant.subject_kind === 'team' && (!role || roleLevel[grant.role] > roleLevel[role]))
+        roles.set(grant.subject_id, grant.role);
+    }
+  return JSON.stringify([...roles].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 function requireAudienceBudget(graph: SharingGraph, lineages: FileItem[][]) {
   withinLimit(graph.memberships.length * lineages.length, sharingGraphLimits.audienceEntries);
   const checks = lineages.reduce(
@@ -294,6 +305,7 @@ export function movePreview(
     before: state(before),
     after: state(after),
   }));
+  const teamAccessChanges = changes.some(({ before, after }) => teamRoles(graph, before) !== teamRoles(graph, after));
   const fingerprint =
     'files-move-v1:' +
     createHash('sha256')
@@ -313,7 +325,7 @@ export function movePreview(
         ]),
       )
       .digest('hex');
-  return { source: readable(item), destination, subtree, fingerprint };
+  return { source: readable(item), destination, subtree, teamAccessChanges, fingerprint };
 }
 
 export function sharePreview(

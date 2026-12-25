@@ -103,3 +103,19 @@ test('a removed field returns with its identity', () => {
   assert.deepEqual(revert.plan.target.fields[1], removed);
   assert.deepEqual(revert.returned, [{ fieldId: removed.id, label: 'Notes' }]);
 });
+
+test('a revert loses data when it removes a field or turns times into dates', () => {
+  const day = { id: randomUUID(), label: 'Day', kind: 'date', required: false };
+  const moment = { id: day.id, label: 'Day', kind: 'timestamp', required: false, timezone: 'UTC' };
+  const extra = { id: randomUUID(), label: 'Extra', kind: 'text', required: false, maxLength: 1000 };
+  const loses = (before, after, retained) => {
+    const builder = schemaRevertBuilder({ before: table(before), after: table(after), recomputed: [] });
+    builder.add(randomUUID(), { [day.id]: timestamp('2024-03-01T09:30:00.000Z') }, retained);
+    return builder.finish('r5').losesData;
+  };
+  assert.equal(loses([day], [{ ...day, label: 'Date' }]), false);
+  assert.equal(loses([day, extra], [day]), false);
+  assert.equal(loses([day], [day, extra]), true);
+  assert.equal(loses([day], [moment], { [day.id]: { kind: 'date', value: '2024-03-01' } }), true);
+  assert.equal(loses([day], [moment]), true);
+});

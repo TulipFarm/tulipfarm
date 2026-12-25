@@ -153,11 +153,6 @@ async function packageFixture(browser, { legacy = false, adminWithoutTeams = fal
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (await serveWorkspaceShellEvent(route, workspace)) return;
-    if (shell.has(path)) return route.fulfill({ json: shell.get(path) });
-    if (path === '/v1/auth/get-session') return route.fulfill({ json: session });
-    if (path === '/v1/user/visit') return route.fulfill({ json: { firstSession: false } });
-    if (path === '/v1/workspaces') return route.fulfill({ json: [workspace] });
-    if (path === `/v1/workspaces/${workspace.slug}`) return route.fulfill({ json: workspace });
     if (path.endsWith('/settings/action-review'))
       return route.fulfill({
         json: autoReview
@@ -171,6 +166,11 @@ async function packageFixture(browser, { legacy = false, adminWithoutTeams = fal
               canManage: true,
             },
       });
+    if (shell.has(path)) return route.fulfill({ json: shell.get(path) });
+    if (path === '/v1/auth/get-session') return route.fulfill({ json: session });
+    if (path === '/v1/user/visit') return route.fulfill({ json: { firstSession: false } });
+    if (path === '/v1/workspaces') return route.fulfill({ json: [workspace] });
+    if (path === `/v1/workspaces/${workspace.slug}`) return route.fulfill({ json: workspace });
     if (path.endsWith('/model-catalog'))
       return route.fulfill({ status: 503, json: { error: 'model-catalog-unavailable' } });
     if (path.endsWith('/projects')) return route.fulfill({ json: [] });

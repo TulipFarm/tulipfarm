@@ -391,7 +391,9 @@ function Viewer({
         />
       )}
       {dialog === 'rename' && <RenameDialog api={api} item={item} done={setNotice} onClose={() => setDialog(null)} />}
-      {dialog === 'move' && <MoveDialog api={api} items={[item]} membershipId={membershipId} onClose={moved} />}
+      {dialog === 'move' && (
+        <MoveDialog api={api} workspaceId={workspaceId} items={[item]} membershipId={membershipId} onClose={moved} />
+      )}
       {dialog === 'knowledge' && (
         <AddToKnowledgeDialog workspaceId={workspaceId} items={[item]} onClose={() => setDialog(null)} />
       )}
