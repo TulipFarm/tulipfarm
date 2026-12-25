@@ -61,6 +61,8 @@ const listKey = z.tuple([
     search: z.literal(''),
     pages: z.literal(1),
     projectId: projectId.nullable(),
+    agentId: z.null(),
+    scope: z.literal('scoped'),
   }),
 ]);
 const historyKey = z.tuple([

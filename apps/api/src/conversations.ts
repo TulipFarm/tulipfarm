@@ -25,7 +25,11 @@ import {
 } from '@tulipfarm/conversations/contracts';
 import { loadModelCatalog } from '@tulipfarm/config';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
-import { conversationStreamKey, readConversationStreamAfter } from '@tulipfarm/workspace-storage/realtime';
+import {
+  conversationStreamChangedWithin,
+  conversationStreamKey,
+  readConversationStreamAfter,
+} from '@tulipfarm/workspace-storage/realtime';
 import { authConfig, type registerAuth } from './auth.ts';
 import { requestBoundaryError, sourceCheckUnavailable } from './security.ts';
 import {
@@ -86,6 +90,7 @@ const listQuery = z.strictObject({
     .regex(/^[A-Za-z0-9_-]+$/)
     .optional(),
 });
+const quietLogWindowMs = 60_000;
 const historyQuery = z.strictObject({
   before: z
     .string()
@@ -819,7 +824,15 @@ export function registerConversations(
             }
           }
         } else {
-          for (const event of hub.snapshot(workspaceId, chatId)) send(event);
+          const snapshot = hub.snapshot(workspaceId, chatId);
+          for (const event of snapshot) send(event);
+          if (!snapshot.length) {
+            const changed = await conversationStreamChangedWithin(
+              conversationStreamKey(workspaceId, chatId),
+              quietLogWindowMs,
+            );
+            if (changed === false && hub.healthy()) send({ event: 'current', data: {} });
+          }
         }
         return reply
           .header('Content-Type', 'text/event-stream; charset=utf-8')

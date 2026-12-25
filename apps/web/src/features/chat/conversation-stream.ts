@@ -15,7 +15,7 @@ import { flushSync } from 'react-dom';
 
 export type LiveSubagents = StreamSubagents & { receivedAt: number };
 export type ConversationStreamStatus = 'connecting' | 'open' | 'unavailable';
-export type ConversationStreamChange = { history: boolean; plans: boolean };
+export type ConversationStreamChange = { history: boolean; plans: boolean; unlessFresh?: boolean };
 export type ConversationStreamSnapshot = {
   status: ConversationStreamStatus;
   previews: ReadonlyMap<string, StreamTextState>;
@@ -65,6 +65,8 @@ export function createConversationStream(
   let reconnect: Timer | undefined;
   let refetch: Timer | undefined;
   let pending: ConversationStreamChange = { history: false, plans: false };
+  let openedOnly = false;
+  let quiet = false;
 
   const publish = (next: Partial<ConversationStreamSnapshot>) => {
     snapshot = { ...snapshot, ...next };
@@ -72,11 +74,13 @@ export function createConversationStream(
   };
   const invalidate = (change: ConversationStreamChange = { history: true, plans: true }) => {
     pending = { history: pending.history || change.history, plans: pending.plans || change.plans };
+    openedOnly = false;
     if (refetch !== undefined) return;
     refetch = environment.setTimeout(() => {
       refetch = undefined;
-      const next = pending;
+      const next = openedOnly && quiet ? { ...pending, unlessFresh: true } : pending;
       pending = { history: false, plans: false };
+      openedOnly = false;
       changed(next);
     }, streamTiming.coalesce);
   };
@@ -97,7 +101,13 @@ export function createConversationStream(
       failures = 0;
       opened = true;
       publish({ status: 'open', tools: new Map(), subagents: new Map() });
+      const alone = refetch === undefined;
       invalidate();
+      openedOnly = alone;
+      quiet = false;
+    });
+    current.addEventListener(conversationStreamEvents.current, () => {
+      if (source === current) quiet = true;
     });
     current.addEventListener('error', () => {
       if (source !== current) return;

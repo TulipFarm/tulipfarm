@@ -28,7 +28,8 @@ export type ConversationStreamEvent =
   | { event: typeof conversationStreamEvents.tool; data: StreamTool }
   | { event: typeof conversationStreamEvents.subagents; data: StreamSubagents }
   | { event: typeof conversationStreamEvents.presence; data: StreamPresence }
-  | { event: typeof conversationStreamEvents.resync; data: Record<string, never> };
+  | { event: typeof conversationStreamEvents.resync; data: Record<string, never> }
+  | { event: typeof conversationStreamEvents.current; data: Record<string, never> };
 
 export function concealStreamDetails(event: ConversationStreamEvent): ConversationStreamEvent {
   switch (event.event) {
