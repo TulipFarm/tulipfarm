@@ -228,7 +228,7 @@ export async function requireTaskDefinitionSources(
         ]
       : [],
   );
-  const ownMemory = await ownerStartedTask(tx, owner, taskId);
+  const ownMemory = await ownerStartedTask(tx, owner, taskId, { viewing: !runId });
   await requireDraftSources(tx, owner, skills, new Set(), runId, { ownMemory });
   const definitions = await tx.client.query(
     `SELECT d.sources,d.conversation_id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${relation(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND s.definition_revision=$2 AND c.outcome->>'kind'='agent'`,
@@ -276,6 +276,7 @@ export async function runAuthoredSources(
   tx: AgentTransaction,
   owner: HumanActor,
   runId: string,
+  viewing = false,
 ): Promise<ReadonlyMap<string, SourceDependency>> {
   const task = z
     .object({
@@ -293,7 +294,7 @@ export async function runAuthoredSources(
         )
       ).rows[0],
     );
-  if (!task || !(await ownerStartedTask(tx, owner, task.id))) return new Map();
+  if (!task || !(await ownerStartedTask(tx, owner, task.id, { viewing }))) return new Map();
   const definitions: SourceDependency[] = [
     { kind: 'agent-definition', agentId: task.agent_id, revision: task.definition_revision },
     ...task.skills
@@ -310,7 +311,7 @@ export async function requireTaskResultSources(
   runId: string,
   { execute, readOnly = false }: { execute: boolean; readOnly?: boolean },
 ) {
-  const authored = await runAuthoredSources(tx, owner, runId);
+  const authored = await runAuthoredSources(tx, owner, runId, readOnly);
   await requireDraftSources(tx, owner, [...authored.values()], new Set(), undefined, { ownMemory: true, readOnly });
   await requireDraftSources(tx, owner, sources, new Set(authored.keys()), execute ? runId : undefined, { readOnly });
 }
