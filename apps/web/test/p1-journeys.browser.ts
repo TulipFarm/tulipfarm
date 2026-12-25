@@ -188,7 +188,7 @@ try {
       const path = new URL(route.request().url()).pathname;
       const method = route.request().method();
       if (await serveWorkspaceShellEvent(route, workspace)) return;
-      if (!path.endsWith('/workflows')) {
+      if (!path.endsWith('/workflows') && !path.endsWith('/settings/action-review')) {
         const shell = workspaceShellReads(workspace.id).find(([url]) => url === path);
         if (shell) return route.fulfill({ json: shell[1] });
       }
