@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio_postgres::Transaction;
+use tokio_postgres::{Transaction, types::Type};
 use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
 
@@ -354,6 +354,141 @@ pub async fn require_skill_file_sources(
     require_sources_allowed(tx, schema, actor, &behind_files).await
 }
 
+pub type SourceRevision = (Uuid, String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkillAccess {
+    pub usable: bool,
+    pub deleted: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SourceAccess {
+    pub agents: HashSet<SourceRevision>,
+    pub skills: HashMap<SourceRevision, SkillAccess>,
+}
+
+pub async fn source_access(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agents: &[SourceRevision],
+    skills: &[SourceRevision],
+) -> Result<SourceAccess, AccessError> {
+    lock_authorization(tx, schema, LockMode::Read, true).await?;
+    let (agents, skills) = tokio::try_join!(
+        agent_access(tx, schema, actor, agents),
+        skill_access(tx, schema, actor, skills, true),
+    )?;
+    Ok(SourceAccess { agents, skills })
+}
+
+fn split_revisions(sources: &[SourceRevision]) -> (Vec<Uuid>, Vec<&str>) {
+    sources
+        .iter()
+        .map(|(id, revision)| (*id, revision.as_str()))
+        .unzip()
+}
+
+async fn agent_access(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agents: &[SourceRevision],
+) -> Result<HashSet<SourceRevision>, AccessError> {
+    if agents.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let (ids, revisions) = split_revisions(agents);
+    tx.query_typed(
+        &format!(
+            "SELECT s.id, s.revision FROM unnest($3::uuid[], $4::text[]) s(id, revision) \
+             JOIN {} a ON a.id = s.id \
+             WHERE a.saved_revision IS NOT NULL \
+               AND EXISTS (SELECT 1 FROM {} WHERE id = $1 AND user_id = $2 AND removed_at IS NULL) \
+               AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.agent_id = a.id AND gp.membership_id = $1 \
+                     AND gp.permission IN ('read', 'manage')) \
+                 OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id \
+                     WHERE gt.agent_id = a.id AND gm.membership_id = $1 \
+                     AND gt.permission IN ('read', 'manage'))) \
+               AND EXISTS (SELECT 1 FROM {} r WHERE r.agent_id = a.id \
+                     AND (r.soul_revision = s.revision OR r.definition_revision = s.revision))",
+            qualified(schema, "tf_agents"),
+            qualified(schema, "tf_memberships"),
+            qualified(schema, "tf_agent_person_grants"),
+            qualified(schema, "tf_agent_grants"),
+            qualified(schema, "tf_member_teams"),
+            qualified(schema, "tf_agent_saved_revisions"),
+        ),
+        &[
+            (&actor.membership_id, Type::UUID),
+            (&actor.user_id, Type::TEXT),
+            (&ids, Type::UUID_ARRAY),
+            (&revisions, Type::TEXT_ARRAY),
+        ],
+    )
+    .await?
+    .iter()
+    .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+    .collect()
+}
+
+async fn skill_access(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    skills: &[SourceRevision],
+    reads_deleted: bool,
+) -> Result<HashMap<SourceRevision, SkillAccess>, AccessError> {
+    if skills.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (ids, revisions) = split_revisions(skills);
+    let deleted = if reads_deleted {
+        "s.deleted_at IS NOT NULL"
+    } else {
+        "false"
+    };
+    tx.query_typed(
+        &format!(
+            "SELECT r.id, r.revision, s.enabled AND EXISTS ( \
+                 SELECT 1 FROM {} v WHERE v.skill_id = s.id AND v.revision = r.revision), {deleted} \
+             FROM unnest($3::uuid[], $4::text[]) r(id, revision) \
+             JOIN {} s ON s.id = r.id \
+             WHERE EXISTS (SELECT 1 FROM {} WHERE id = $1 AND user_id = $2 AND removed_at IS NULL) \
+               AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.skill_id = s.id AND gp.membership_id = $1 \
+                     AND gp.permission IN ('read', 'manage')) \
+                 OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id \
+                     WHERE gt.skill_id = s.id AND gm.membership_id = $1 \
+                     AND gt.permission IN ('read', 'manage')))",
+            qualified(schema, "tf_workspace_skill_reviews"),
+            qualified(schema, "tf_workspace_skills"),
+            qualified(schema, "tf_memberships"),
+            qualified(schema, "tf_skill_person_grants"),
+            qualified(schema, "tf_skill_team_grants"),
+            qualified(schema, "tf_member_teams"),
+        ),
+        &[
+            (&actor.membership_id, Type::UUID),
+            (&actor.user_id, Type::TEXT),
+            (&ids, Type::UUID_ARRAY),
+            (&revisions, Type::TEXT_ARRAY),
+        ],
+    )
+    .await?
+    .iter()
+    .map(|row| {
+        Ok((
+            (row.try_get(0)?, row.try_get(1)?),
+            SkillAccess {
+                usable: row.try_get(2)?,
+                deleted: row.try_get(3)?,
+            },
+        ))
+    })
+    .collect()
+}
+
 pub async fn require_table_sources(
     tx: &Transaction<'_>,
     schema: &str,
@@ -427,13 +562,13 @@ pub async fn require_table_sources(
             "agent-definition" => {
                 agents.push((
                     uuid_field(source, "agentId")?,
-                    str_field(source, "revision")?,
+                    str_field(source, "revision")?.to_owned(),
                 ));
             }
             "workspace-skill" => {
                 skills.push((
                     uuid_field(source, "skillId")?,
-                    str_field(source, "revision")?,
+                    str_field(source, "revision")?.to_owned(),
                 ));
             }
             "private-task" => {
@@ -640,8 +775,17 @@ pub async fn require_table_sources(
     require_projects(tx, schema, actor, &projects).await?;
     require_private_tasks(tx, schema, actor, &private_tasks).await?;
     require_tables(tx, schema, actor, &tables).await?;
-    require_agent_definitions(tx, schema, actor, &agents).await?;
-    require_workspace_skills(tx, schema, actor, &skills).await
+    let readable = agent_access(tx, schema, actor, &agents).await?;
+    let usable = skill_access(tx, schema, actor, &skills, false).await?;
+    if agents.iter().all(|agent| readable.contains(agent))
+        && skills
+            .iter()
+            .all(|skill| usable.get(skill).is_some_and(|access| access.usable))
+    {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
 }
 
 async fn require_tables(
@@ -716,79 +860,6 @@ async fn require_private_tasks(
                 qualified(schema, "tf_agent_tasks"),
             ),
             &[&actor.user_id, &actor.membership_id, &tasks],
-        )
-        .await?
-        .try_get(0)?;
-    if readable {
-        Ok(())
-    } else {
-        Err(AccessError::Denied)
-    }
-}
-
-async fn require_agent_definitions(
-    tx: &Transaction<'_>,
-    schema: &str,
-    actor: &HumanActor,
-    agents: &[(Uuid, &str)],
-) -> Result<(), AccessError> {
-    if agents.is_empty() {
-        return Ok(());
-    }
-    current_member(tx, schema, actor).await?;
-    let (ids, revisions): (Vec<Uuid>, Vec<&str>) = agents.iter().copied().unzip();
-    let readable: bool = tx
-        .query_one(
-            &format!(
-                "SELECT bool_and( \
-                   EXISTS (SELECT 1 FROM {} a WHERE a.id = w.id AND a.saved_revision IS NOT NULL \
-                     AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.agent_id = a.id AND gp.membership_id = $1 AND gp.permission IN ('read', 'manage')) \
-                       OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id WHERE gt.agent_id = a.id AND gm.membership_id = $1 AND gt.permission IN ('read', 'manage')))) \
-                   AND EXISTS (SELECT 1 FROM {} r WHERE r.agent_id = w.id AND (r.soul_revision = w.revision OR r.definition_revision = w.revision))) \
-                 FROM unnest($2::uuid[], $3::text[]) AS w(id, revision)",
-                qualified(schema, "tf_agents"),
-                qualified(schema, "tf_agent_person_grants"),
-                qualified(schema, "tf_agent_grants"),
-                qualified(schema, "tf_member_teams"),
-                qualified(schema, "tf_agent_saved_revisions"),
-            ),
-            &[&actor.membership_id, &ids, &revisions],
-        )
-        .await?
-        .try_get(0)?;
-    if readable {
-        Ok(())
-    } else {
-        Err(AccessError::Denied)
-    }
-}
-
-async fn require_workspace_skills(
-    tx: &Transaction<'_>,
-    schema: &str,
-    actor: &HumanActor,
-    skills: &[(Uuid, &str)],
-) -> Result<(), AccessError> {
-    if skills.is_empty() {
-        return Ok(());
-    }
-    current_member(tx, schema, actor).await?;
-    let (ids, revisions): (Vec<Uuid>, Vec<&str>) = skills.iter().copied().unzip();
-    let readable: bool = tx
-        .query_one(
-            &format!(
-                "SELECT bool_and(EXISTS (SELECT 1 FROM {} s JOIN {} r ON r.skill_id = s.id \
-                   WHERE s.id = w.id AND r.revision = w.revision AND s.enabled \
-                     AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.skill_id = s.id AND gp.membership_id = $1 AND gp.permission IN ('read', 'manage')) \
-                       OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id WHERE gt.skill_id = s.id AND gm.membership_id = $1 AND gt.permission IN ('read', 'manage'))))) \
-                 FROM unnest($2::uuid[], $3::text[]) AS w(id, revision)",
-                qualified(schema, "tf_workspace_skills"),
-                qualified(schema, "tf_workspace_skill_reviews"),
-                qualified(schema, "tf_skill_person_grants"),
-                qualified(schema, "tf_skill_team_grants"),
-                qualified(schema, "tf_member_teams"),
-            ),
-            &[&actor.membership_id, &ids, &revisions],
         )
         .await?
         .try_get(0)?;

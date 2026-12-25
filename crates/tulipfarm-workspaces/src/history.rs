@@ -810,6 +810,15 @@ impl Row {
             .flatten()
     }
 
+    fn reply_items(&self) -> impl Iterator<Item = &Value> {
+        self.origins
+            .iter()
+            .chain([&self.sources])
+            .filter(|_| self.sources.is_array())
+            .filter_map(Value::as_array)
+            .flatten()
+    }
+
     fn generated(&self) -> impl Iterator<Item = Value> + '_ {
         self.origins.iter().flat_map(|sources| match sources {
             Value::Array(items) => items.clone(),
@@ -889,8 +898,13 @@ impl Store {
                 .runtime
                 .transaction_with_error(workspace, move |w| {
                     Box::pin(async move {
-                        w.tx.batch_execute("SET LOCAL jit = off").await?;
-                        let member = member_id(&w, &user).await?;
+                        let (jit, member) = tokio::join!(
+                            biased;
+                            w.tx.batch_execute("SET LOCAL jit = off"),
+                            member_id(&w, &user),
+                        );
+                        jit?;
+                        let member = member?;
                         let record =
                             w.tx.query_typed_opt(
                                 &page_sql(&w),
@@ -928,7 +942,10 @@ impl Store {
                             checks,
                         );
                         policy
-                            .load_tables(&w, rows.iter().flat_map(|row| row.source_items()))
+                            .load(&w, rows.iter().flat_map(|row| row.source_items()))
+                            .await?;
+                        policy
+                            .load_derived(&w, rows.iter().flat_map(|row| row.reply_items()))
                             .await?;
                         for row in &mut rows {
                             row.authorize(&w, &mut policy).await?;

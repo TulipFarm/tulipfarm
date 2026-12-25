@@ -81,7 +81,12 @@ const matches = (schema: z.ZodType) => (key: QueryKey) => schema.safeParse(key).
 
 export const persistedPageReads: PersistedRead[] = [
   { name: 'chat-list', limit: 4, match: matches(listKey), schema: chatListSchema },
-  { name: 'chat-history', limit: 12, match: matches(historyKey), schema: chatHistorySchema },
+  {
+    name: 'chat-history',
+    limit: 12,
+    match: matches(historyKey),
+    schema: chatHistorySchema.refine(history => history.messages.length > 0),
+  },
   { name: 'projects', limit: 1, match: matches(projectsKey), schema: projectListSchema },
   { name: 'pinned-chats', limit: 1, match: matches(pinnedKey), schema: chatListSchema.shape.chats },
   {

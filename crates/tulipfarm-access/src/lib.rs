@@ -21,9 +21,9 @@ pub use capabilities::{
 };
 pub use policy::{ReviewPolicy, read_review_policy, should_ask};
 pub use sources::{
-    ImportReference, SourceDependency, chat_erased, current_table_sources, require_no_mcp_derived,
-    require_skill_file_sources, require_table_files, require_table_import_reference,
-    require_table_sources, skill_file_sources,
+    ImportReference, SkillAccess, SourceAccess, SourceDependency, SourceRevision, chat_erased,
+    current_table_sources, require_no_mcp_derived, require_skill_file_sources, require_table_files,
+    require_table_import_reference, require_table_sources, skill_file_sources, source_access,
 };
 pub use tulipfarm_error::{DomainError, ErrorClass};
 
@@ -210,12 +210,15 @@ pub async fn current_member(
     actor: &HumanActor,
 ) -> Result<Member, AccessError> {
     let row = tx
-        .query_opt(
+        .query_typed_opt(
             &format!(
                 "SELECT id, user_id, role FROM {} WHERE id = $1 AND user_id = $2 AND removed_at IS NULL",
                 qualified(schema, "tf_memberships")
             ),
-            &[&actor.membership_id, &actor.user_id],
+            &[
+                (&actor.membership_id, Type::UUID),
+                (&actor.user_id, Type::TEXT),
+            ],
         )
         .await?
         .ok_or(AccessError::Denied)?;
