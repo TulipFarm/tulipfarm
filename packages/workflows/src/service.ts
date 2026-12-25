@@ -157,10 +157,9 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     tx: AuthorizationTransaction,
     definition: z.infer<typeof definitionSchema>,
     membershipId: string,
-    mode: 'execution' | 'definition' = 'execution',
   ) {
     await access.requireDefinitionSources(tx, definition, membershipId);
-    if (mode === 'execution') await requireAgentStepReader(tx, membershipId, definition);
+    await requireAgentStepReader(tx, membershipId, definition);
   }
   async function slackOrigin(tx: WorkflowTransaction, runId: string, stepId: string) {
     if (tx.commonVersion < 1) throw new AccessDenied();
@@ -1709,6 +1708,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     read,
     authorizeSources,
     requireDefinitionProvenance: access.requireDefinitionProvenance,
+    requireDefinitionRevision: access.requireDefinitionRevision,
   });
 
   const {

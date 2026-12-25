@@ -166,6 +166,7 @@ async function titledRuns(t, version = undefined) {
     agentId,
     teamId,
     tasks,
+    workflows,
     firstShown,
     startRequest,
     saveWorkflow,
@@ -317,6 +318,53 @@ test('runs are titled by what started them, only as far as their owner can read'
     assert.equal(await shown(step), 'Agent run');
   });
 });
+
+test(
+  'a renamed workflow shows its old name only to people who can open the old version',
+  { timeout: 60000 },
+  async t => {
+    const { db, w, table, agentId, tasks, workflows, saveWorkflow, startWorkflow, shown } = await titledRuns(t);
+    await db.platform.query(`UPDATE ${table('tf_memberships')} SET role='member' WHERE id=$1`, [w.membershipId]);
+    const id = await saveWorkflow('Old name', { step: { prompt: { kind: 'literal', value: 'Write the digest.' } } });
+    const old = await startWorkflow(id);
+    const { revision: oldRevision, definition } = await workflows.definition(w.id, w.userId, id);
+    const revision = randomUUID();
+    await workflows.save(w.id, w.userId, id, {
+      revision,
+      expectedRevision: oldRevision,
+      definition: { ...definition, name: 'New name' },
+    });
+    await activate(workflows, w.id, w.userId, id, revision, true);
+    const current = await startWorkflow(id);
+    const openOld = () => workflows.definition(w.id, w.userId, id, { revision: oldRevision });
+
+    await t.test('the run owner who can open the old version sees its name', async () => {
+      assert.equal((await openOld()).definition.name, 'Old name');
+      assert.equal(await shown(old), 'Old name');
+      assert.equal(await shown(current), 'New name');
+    });
+    await t.test('a run hidden from its owner falls back to the agent name', async () => {
+      const setSponsor = value =>
+        db.platform.query(
+          `UPDATE ${table('tf_workflow_runs')} SET sponsorship_id=${value} WHERE workflow_id=$1 AND revision=$2`,
+          [id, oldRevision],
+        );
+      await setSponsor('gen_random_uuid()');
+      await assert.rejects(openOld(), AccessDenied);
+      assert.equal(await shown(old), 'Private assistant');
+      assert.deepEqual((await tasks.list(w.id, w.userId, { search: 'Old name' })).tasks, []);
+      assert.equal(await shown(current), 'New name');
+      await setSponsor('NULL');
+      assert.equal(await shown(old), 'Old name');
+    });
+    await t.test('losing read access to the step agent leaves a plain title', async () => {
+      for (const grants of ['tf_agent_grants', 'tf_agent_person_grants'])
+        await db.platform.query(`DELETE FROM ${table(grants)} WHERE agent_id=$1`, [agentId]);
+      await assert.rejects(openOld(), AccessDenied);
+      assert.equal(await shown(old), 'Agent run');
+    });
+  },
+);
 
 test('search below common version 188 matches requests without looking up titles', { timeout: 60000 }, async t => {
   const { w, tasks, saveWorkflow, startWorkflow, shown } = await titledRuns(t, 187);

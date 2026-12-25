@@ -6,6 +6,7 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
+import { requireAgentStepReader } from './agent-steps.ts';
 import { requireGrant } from './authorization.ts';
 import { definitionSchema, idSchema, isTableStep, type Definition, type Trigger } from './contracts.ts';
 import { authorizeIntegration, authorizeProviderTrigger } from './providers.ts';
@@ -78,5 +79,31 @@ export function createDefinitionAccess(verifyGmail?: GmailTriggerAccess['verifyA
         );
     }
   }
-  return { authorizeSource, requireDefinitionSources, requireDefinitionProvenance, requireGmailAccess };
+  async function requireDefinitionRevision(
+    tx: AuthorizationTransaction,
+    actor: HumanActor,
+    workflowId: string,
+    revision: string,
+  ) {
+    await requireGrant(tx, actor.membershipId, workflowId, 'read');
+    const row = (
+      await tx.client.query(
+        `SELECT s.definition,s.current,s.current OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.workflow_id=$1 AND r.revision=$2 AND ((r.sponsorship_id IS NULL AND r.membership_id=$3 AND (r.request_key LIKE 'manual:%' OR r.request_key LIKE 'event:%')) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$3))) AS visible FROM (SELECT d.definition,d.id=w.revision OR d.id IS NOT DISTINCT FROM w.active_revision AS current FROM ${table(tx, 'tf_workflows')} w JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=w.id WHERE w.id=$1 AND d.id=$2) s`,
+        [workflowId, revision, actor.membershipId],
+      )
+    ).rows[0];
+    if (!row?.visible) throw new AccessDenied();
+    const definition = definitionSchema.parse(row.definition);
+    await requireDefinitionSources(tx, definition, actor.membershipId);
+    if (!row.current) await requireAgentStepReader(tx, actor.membershipId, definition);
+    await requireDefinitionProvenance(tx, actor, workflowId, revision);
+    return definition;
+  }
+  return {
+    authorizeSource,
+    requireDefinitionSources,
+    requireDefinitionProvenance,
+    requireDefinitionRevision,
+    requireGmailAccess,
+  };
 }

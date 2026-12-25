@@ -56,11 +56,12 @@ export function createWorkflowQueries(deps: {
     tx: AuthorizationTransaction,
     definition: z.infer<typeof definitionSchema>,
     membershipId: string,
-    mode?: 'execution' | 'definition',
   ) => Promise<void>;
   requireDefinitionProvenance: DefinitionAccess['requireDefinitionProvenance'];
+  requireDefinitionRevision: DefinitionAccess['requireDefinitionRevision'];
 }) {
-  const { options, memberTransaction, read, authorizeSources, requireDefinitionProvenance } = deps;
+  const { options, memberTransaction, read, authorizeSources, requireDefinitionProvenance, requireDefinitionRevision } =
+    deps;
   const visibleRun = (tx: AuthorizationTransaction) =>
     `((r.sponsorship_id IS NULL AND r.membership_id=$2 AND (r.request_key LIKE 'manual:%' OR r.request_key LIKE 'event:%')) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$2))`;
   async function list(workspaceId: string, user: string, options: { archived?: boolean } = {}) {
@@ -563,26 +564,7 @@ export function createWorkflowQueries(deps: {
               ? current.activeRevision
               : query.revision;
         if (!revision) throw new AccessDenied();
-        if (revision !== current.revision && revision !== current.activeRevision) {
-          const run = (
-            await tx.client.query(
-              `SELECT r.id FROM ${table(tx, 'tf_workflow_runs')} r WHERE workflow_id=$1 AND revision=$2 AND ((sponsorship_id IS NULL AND membership_id=$3 AND (request_key LIKE 'manual:%' OR request_key LIKE 'event:%')) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$3)) ORDER BY created_at DESC LIMIT 1`,
-              [id, revision, actor.membershipId],
-            )
-          ).rows[0];
-          if (!run) throw new AccessDenied();
-          await requireRunAccess(tx, actor.membershipId, id, run.id, false);
-        }
-        const row = (
-          await tx.client.query(
-            `SELECT definition FROM ${table(tx, 'tf_workflow_revisions')} WHERE workflow_id=$1 AND id=$2`,
-            [id, revision],
-          )
-        ).rows[0];
-        if (!row) throw new AccessDenied();
-        const selected = definitionSchema.parse(row.definition);
-        await authorizeSources(tx, selected, actor.membershipId, 'definition');
-        await requireDefinitionProvenance(tx, actor, id, revision);
+        const selected = await requireDefinitionRevision(tx, actor, id, revision);
         return definitionViewSchema.parse({
           workflowId: id,
           revision,

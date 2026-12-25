@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { AccessDenied, SourceAuthorizationUnavailable, uuidSchema, type HumanActor } from '@tulipfarm/access';
-import { requireGrant } from '@tulipfarm/workflows/authorization';
 import { definitionSchema } from '@tulipfarm/workflows/contracts';
 import { createDefinitionAccess } from '@tulipfarm/workflows/definition-access';
 import { verifyGmailTriggerAccess } from '@tulipfarm/workflows/gmail-trigger-access';
@@ -51,11 +50,9 @@ async function provenance(tx: Transaction, actor: HumanActor, taskId: string) {
   );
 }
 
-async function readable(tx: Transaction, actor: HumanActor, { workflowId, revision, definition }: Start) {
+async function readable(tx: Transaction, actor: HumanActor, { workflowId, revision }: Start) {
   try {
-    await requireGrant(tx, actor.membershipId, workflowId, 'read');
-    await definitionAccess.requireDefinitionSources(tx, definition, actor.membershipId);
-    await definitionAccess.requireDefinitionProvenance(tx, actor, workflowId, revision);
+    await definitionAccess.requireDefinitionRevision(tx, actor, workflowId, revision);
     return true;
   } catch (error) {
     if (error instanceof AccessDenied) return false;
