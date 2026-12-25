@@ -72,6 +72,7 @@ import { PlanDocument } from './plan-document';
 import type { ConversationMessage } from './conversation-api';
 import { toolPresentation } from '@tulipfarm/conversations/tool-activity';
 import { resultActivityApps } from './result-activity';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const TaskTree = lazyCard(() => import('@tulipfarm/sprout/task-tree').then(module => module.TaskTree));
 
@@ -920,6 +921,7 @@ export function PlanCanvas({
             {!newer && view.canControl && open(view) && (
               <PlanControls
                 api={api}
+                workspaceId={workspaceId}
                 chatId={chatId}
                 view={view}
                 stopOnly={!!state.error}
@@ -1156,6 +1158,7 @@ function PlanReference({
       {controlled?.canControl && open(controlled) && (
         <PlanControls
           api={api}
+          workspaceId={workspaceId}
           chatId={chatId}
           view={controlled}
           stopOnly={failed || !latest}
@@ -1185,12 +1188,14 @@ function formatApproval(approval: NonNullable<PlanView['approval']>) {
 
 function PlanControls({
   api,
+  workspaceId,
   chatId,
   view,
   stopOnly,
   demotePrimary = false,
 }: {
   api: PlanApi;
+  workspaceId: string;
   chatId: string;
   stopOnly: boolean;
   view: Pick<PlanView, 'id' | 'lifecycle' | 'version'> &
@@ -1211,6 +1216,7 @@ function PlanControls({
   demotePrimary?: boolean;
 }) {
   const { change } = useFeatureChanges();
+  const { auto } = useAutoReview(workspaceId);
   const revision = view.contentRevision;
   const awaiting = view.lifecycle === 'paused' && view.awaitingApproval === true;
   const approvedAt = view.approval ? formatApproval(view.approval) : null;
@@ -1334,8 +1340,14 @@ function PlanControls({
             {busy === 'pause' ? 'Pausing…' : 'Pause plan'}
           </Button>
         )}
-        <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setConfirmStop(true)}>
-          Stop plan
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!!busy}
+          aria-busy={busy === 'stop'}
+          onClick={() => (auto ? void run({ action: 'stop' }) : setConfirmStop(true))}
+        >
+          {busy === 'stop' ? 'Stopping…' : 'Stop plan'}
         </Button>
       </div>
       {error && (

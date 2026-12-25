@@ -18,6 +18,7 @@ import { useTableWrite } from '@/features/tables/use-table-write';
 import { useFeatureChanges } from '@/lib/query';
 import type { skillApi, SkillLifecycleCommand, SkillReceipt } from './api';
 import { skillKeys, useSkillDeletion } from './queries';
+import { useAutoConfirm } from '@/features/settings/use-auto-review';
 
 type Api = ReturnType<typeof skillApi>;
 type Target = SkillLifecycleCommand['lifecycle'];
@@ -48,6 +49,7 @@ function deletionView(state: ReadState<WorkspaceSkillDeletion>): DeletionView {
 }
 
 export function SkillLifecycle({
+  auto,
   api,
   id,
   name,
@@ -58,6 +60,7 @@ export function SkillLifecycle({
   onChanged,
   onDeleted,
 }: {
+  auto: boolean;
   api: Api;
   id: string;
   name: string;
@@ -151,6 +154,7 @@ export function SkillLifecycle({
       {!deleting && <WriteFeedback state={write.state} checkStatus={() => void refresh()} retry={submit} />}
       {deleting && (
         <SkillDeleteDialog
+          auto={auto}
           api={api}
           id={id}
           name={name}
@@ -166,6 +170,7 @@ export function SkillLifecycle({
 }
 
 function SkillDeleteDialog({
+  auto,
   api,
   id,
   name,
@@ -175,6 +180,7 @@ function SkillDeleteDialog({
   request,
   onClose,
 }: {
+  auto: boolean;
   api: Api;
   id: string;
   name: string;
@@ -200,13 +206,26 @@ function SkillDeleteDialog({
   const pending = sending ? state.input.lifecycle : null;
   const blocked = view.kind === 'ready' && view.data.blockerCount > 0;
   const title = view.kind === 'ready' ? view.data.name : name;
+  const ready = view.kind === 'ready' && !view.refreshing;
+  const open = useAutoConfirm(
+    auto,
+    () => {
+      if (view.kind === 'ready') request('deleted', view.data.version);
+    },
+    (ready && blocked) ||
+      view.kind === 'error' ||
+      view.kind === 'unavailable' ||
+      state.kind === 'rejected' ||
+      state.kind === 'uncertain',
+    ready && !blocked,
+  );
   const close = () => {
     if (!sending) onClose();
   };
 
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={open => {
         if (!open) close();
       }}

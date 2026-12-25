@@ -62,7 +62,7 @@ function Person({
   memberId: string;
 }) {
   const navigate = useNavigate();
-  const confirmation = useConfirmation();
+  const confirmation = useConfirmation(page.workspaceId);
   const remove = useRemovePerson(api, members);
   const row = useTableRow(api, members.table, memberId);
   const current = row.state.kind === 'ready' ? row.state.data : null;

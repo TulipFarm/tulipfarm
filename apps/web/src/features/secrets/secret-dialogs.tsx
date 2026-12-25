@@ -47,6 +47,7 @@ import {
   useSecretsApi,
   useSecretsChanges,
 } from '@/features/secrets/queries';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export type SecretAction =
   | { kind: 'add' }
@@ -707,8 +708,10 @@ function DeleteDialog({
 }) {
   const api = useSecretsApi(workspaceId);
   const change = useChange(close);
+  const { auto } = useAutoReview(workspaceId);
   return (
     <ConfirmDeleteDialog
+      auto={auto}
       title={`Delete ${secret.name}?`}
       description="Agents stop using it at once, and anything that relies on it will fail. This cannot be undone."
       cancelLabel="Keep credential"

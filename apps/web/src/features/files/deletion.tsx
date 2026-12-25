@@ -16,6 +16,7 @@ import { failedWrite } from '@/features/tables/request-state';
 import { formatFileSize } from '@/lib/file-viewer';
 import { useFeatureRead } from '@/lib/query';
 import { fileKeys, maxUploadBytes, useFilesChanges, useFilesOptimism, type FilesApi, type FileSummary } from './api';
+import { useAutoConfirm } from '@/features/settings/use-auto-review';
 
 type FinalFocus = React.ComponentProps<typeof DialogContent>['finalFocus'];
 type Sending = { kind: 'idle' } | { kind: 'sending' } | { kind: 'failed'; message: string };
@@ -31,11 +32,13 @@ function contents(preview: DeletionPreview) {
 }
 
 export function DeleteForeverDialog({
+  auto,
   api,
   item,
   finalFocus,
   onClose,
 }: {
+  auto: boolean;
   api: FilesApi;
   item: FileSummary;
   finalFocus?: FinalFocus;
@@ -75,10 +78,17 @@ export function DeleteForeverDialog({
   };
   const state = preview.state;
   const blocked = state.kind === 'ready' && state.data.blockerCount > 0;
+  const ready = state.kind === 'ready' && !state.refreshing;
+  const open = useAutoConfirm(
+    auto,
+    () => void remove(),
+    (ready && blocked) || state.kind === 'error' || state.kind === 'unavailable' || sending.kind === 'failed',
+    ready && !blocked,
+  );
 
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={open => {
         if (!open) close();
       }}

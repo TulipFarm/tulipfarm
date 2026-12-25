@@ -32,6 +32,7 @@ import { usePeople } from '@/features/models/subscription-sharing';
 import type { SecretGrant } from '@/features/secrets/contracts';
 import { GoogleProposals } from './proposals';
 import { GoogleHeartbeat } from './heartbeat';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 type Disconnect =
   | { phase: 'idle' }
@@ -283,6 +284,7 @@ export function GoogleAccount({
 }) {
   const read = useGoogleIntegration(workspaceId);
   const changes = useIntegrationChanges();
+  const { auto } = useAutoReview(workspaceId);
   const [state, setState] = useState<Disconnect>({ phase: 'idle' });
   const [connecting, setConnecting] = useState(false);
   const [shareAccount, setShareAccount] = useState<GoogleAccountSummary | null>(null);
@@ -441,11 +443,9 @@ export function GoogleAccount({
                     disabled={blocked}
                     aria-busy={isPending}
                     onClick={() =>
-                      setState({
-                        phase: 'confirm',
-                        account,
-                        useLegacyDisconnect: !fromAccountsApi,
-                      })
+                      auto
+                        ? void disconnect(account, !fromAccountsApi)
+                        : setState({ phase: 'confirm', account, useLegacyDisconnect: !fromAccountsApi })
                     }
                   >
                     {isPending ? 'Disconnecting…' : 'Disconnect'}

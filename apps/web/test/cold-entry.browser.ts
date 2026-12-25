@@ -226,6 +226,10 @@ test('cold chat routes read during admission, reuse those reads and never show t
       if (path === `${base}/projects`) return route.fulfill({ json: [] });
       if (path === `${base}/credits`) return route.fulfill({ json: credits });
       if (path === `${base}/model-catalog`) return route.fulfill({ json: chatCatalog });
+      if (path === `${base}/settings/action-review`)
+        return route.fulfill({
+          json: { mode: 'ask', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
+        });
       if (path === `${base}/integrations`) return route.fulfill({ json: { integrations: [] } });
       if (path === `${base}/operations/proposals`) return route.fulfill({ json: { proposals: [], nextCursor: null } });
       if (path === `${base}/system-package-installations`)

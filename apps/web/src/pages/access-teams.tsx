@@ -33,6 +33,7 @@ import { NoPolicies, PolicyEditor, PolicyTable, scopeChoices, type ScopeChoice }
 import { fieldError, TeamConfirmation, TeamFields, type Details, type FieldError } from '@/features/access/team-fields';
 import { personName } from './access-members';
 import type { AccessPage } from './governance';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const deleteFailure = (result: string) =>
   result === 'team-owns-tables'
@@ -161,7 +162,7 @@ export function TeamsList({ page }: { page: AccessPage }) {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
-  const confirmation = useConfirmation();
+  const confirmation = useConfirmation(page.workspaceId);
   const invitations = useInvitations(page.workspaceId, page.admin, page.accessLost, '', true);
   const names = new Map(data.directory.map(member => [member.id, personName(member)]));
   const needle = search.trim().toLowerCase();
@@ -335,7 +336,8 @@ export function TeamDetail({ page, teamId }: { page: AccessPage; teamId: string 
 function Detail({ page, team }: { page: AccessPage; team: Team }) {
   const { data, admin, busy, workspaceSlug } = page;
   const navigate = useNavigate();
-  const confirmation = useConfirmation();
+  const confirmation = useConfirmation(page.workspaceId);
+  const { auto } = useAutoReview(page.workspaceId);
   const invitations = useInvitations(page.workspaceId, admin, page.accessLost, '', true);
   const [adding, setAdding] = useState(false);
   const [editor, setEditor] = useState<{
@@ -577,6 +579,7 @@ function Detail({ page, team }: { page: AccessPage; team: Team }) {
               )}
             </div>
             <PolicyTable
+              workspaceId={page.workspaceId}
               label={`Access policies for ${team.name}`}
               subject={team.name}
               rows={policies}
@@ -627,6 +630,7 @@ function Detail({ page, team }: { page: AccessPage; team: Team }) {
                   title={`Leave ${team.name}?`}
                   description={`You’ll lose the access ${team.name} gives you. A manager can add you back.`}
                   busy={busy || !team.canLeave}
+                  auto={auto}
                   recovery={page.recovery}
                   run={() => page.change(`/teams/${team.id}/leave`, 'POST')}
                 />

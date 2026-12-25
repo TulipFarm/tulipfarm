@@ -88,6 +88,8 @@ test('focus applies same-membership authority changes to loaded administration',
           updatedAt: null,
           budgetFamilies: [],
         };
+      else if (path === `/v1/workspaces/${workspace.id}/settings/action-review`)
+        json = { mode: 'ask', revision: 1, rule: null, interpretation: null, actions: [], canManage: true };
       else if (path === `/v1/workspaces/${workspace.id}/secrets/capabilities`) json = { enabled: false };
       else if (path === `/v1/workspaces/${workspace.id}/governance/directory`) json = { members: [] };
       else if (path === `/v1/workspaces/${workspace.id}/subscriptions`) json = { subscriptions: [] };

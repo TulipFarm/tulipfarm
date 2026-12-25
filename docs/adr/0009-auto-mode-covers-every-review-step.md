@@ -27,12 +27,15 @@ Status: accepted
 - Moving or restoring a file is one press when nobody gains, loses or changes access, and no team does either, even one without members. Otherwise the person sees the change first.
 - Improved agent instructions replace the draft text, with Undo.
 - The public MCP server tells the client not to ask for confirmation again.
+- When a workspace admin shares a data view with a public app, that share also approves it, in the admin's name. A share by an editor who isn't an admin still waits for one.
+- A personal MCP server works in its owner's saved agents without being allowed first. Choosing it there records the approval, so agents that already use it keep working after going back to Ask.
+- Deleting, archiving, removing, disconnecting and changing someone's access take one press, even when they can't be undone. The question comes back only when the first try fails. Closing or leaving a workspace still asks, and so does a screen where the person must choose or fill in something.
 - Saved agents and workflow steps receive `permissionMode` too.
 - A chat's own earlier table changes no longer block its next ones. Another chat's change still does. Reading a table waits up to 20 seconds for a change the same chat queued.
 
 ## Not affected
 
-- Authorization, source-data permission, spending limits, provider sign-in and secret entry.
+- Authorization, source-data permission (except the admin's own data view share above), spending limits, provider sign-in and secret entry.
 - A stored rejection, an expired action and a changed digest.
 - A request in the current message to preview, draft or wait. For outside sends and coding runs, such a request lasts until the person releases it.
 - Skill safety findings, required package questions and the choice between several matching skills.

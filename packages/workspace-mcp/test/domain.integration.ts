@@ -666,6 +666,12 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
   const f = await mcpFixture();
   try {
     const integrations = await Promise.all(f.members.map(member => f.connect(member)));
+    const review = `"${f.one.names.schema}".tf_action_review`;
+    const setMode = mode =>
+      f.db.platform.query(
+        `UPDATE ${review} SET mode=$1, rule=$2, interpretation=$2, actions=$3 WHERE id=1`,
+        mode === 'ask' ? [mode, 'Ask first', ['create-table']] : [mode, null, []],
+      );
     const taskOrigins = f.members.map(member => f.origin(member, 'named-task'));
     const policy = (await f.service.tools(f.one.id, f.members[0], integrations[0].id)).find(
       tool => tool.name === 'read',
@@ -697,6 +703,7 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
           },
         ],
       });
+      await setMode('ask');
       await assert.rejects(
         f.service.selectFor(f.one.id, member, {
           origin: { kind: 'task', id: origin.taskId },
@@ -706,13 +713,20 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
         }),
         /Resource not found/,
       );
-      await f.service.approveServerDescriptor(f.one.id, member, integration.id, integration.serverIdentity);
+      const offered = async () => (await f.service.reviewedDescriptors(f.one.id, member)).length;
+      assert.equal(await offered(), 0);
+      if (index === 0)
+        await f.service.approveServerDescriptor(f.one.id, member, integration.id, integration.serverIdentity);
+      await setMode('auto');
+      assert.equal(await offered(), 1);
       await f.service.selectFor(f.one.id, member, {
         origin: { kind: 'task', id: origin.taskId },
         requestId: randomUUID(),
         expectedVersion: 0,
         bindings: [{ integrationId: integration.id, slotId: 'reader' }],
       });
+      await setMode('ask');
+      assert.equal(await offered(), 1);
       const catalog = await f.service.catalog(f.one.id, member, origin);
       assert.deepEqual(
         catalog.tools.map(tool => tool.tool.name),
@@ -724,6 +738,7 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
       assert.equal((await f.service.dispatch(f.one.id, action.id)).status, 'succeeded');
       await assert.rejects(f.service.action(f.one.id, f.members[1 - index], action.id), /Resource not found/);
     }
+    await setMode('auto');
     const unasked = await f.propose(
       integrations[0],
       f.members[0],
@@ -734,7 +749,6 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
     assert.equal(unasked.requiresConsent, false);
     assert.equal((await f.service.dispatch(f.one.id, unasked.id)).status, 'succeeded');
     assert.equal((await f.service.dispatch(f.one.id, unasked.id)).status, 'succeeded');
-    const review = `"${f.one.names.schema}".tf_action_review`;
     const switched = await f.propose(
       integrations[0],
       f.members[0],
@@ -743,9 +757,7 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
       { preApproved: true },
     );
     assert.equal(switched.requiresConsent, false);
-    await f.db.platform.query(
-      `UPDATE ${review} SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
-    );
+    await setMode('ask');
     const asked = await f.propose(integrations[0], f.members[0], { ...taskOrigins[0], stepId: randomUUID() }, 'read', {
       preApproved: true,
     });
@@ -1434,6 +1446,9 @@ test('expired unclaimed actions are terminal, never dispatch, and leave room for
 test('a stale draft selection returns its version for explicit reselection without authorizing the old binding', async () => {
   const f = await mcpFixture();
   try {
+    await f.db.platform.query(
+      `UPDATE "${f.one.names.schema}".tf_action_review SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
+    );
     const actor = f.members[0];
     const integration = await f.connect(actor);
     await f.service.approveServerDescriptor(f.one.id, actor, integration.id, integration.serverIdentity);

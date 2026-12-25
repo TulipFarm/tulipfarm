@@ -78,7 +78,7 @@ export function MembersList({ page }: { page: AccessPage }) {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'member'>('all');
   const [identityMatches, setIdentityMatches] = useState<IdentityMatches>(emptyIdentityMatches);
-  const confirmation = useConfirmation();
+  const confirmation = useConfirmation(workspaceId);
   const invitations = useInvitations(workspaceId, admin, page.accessLost, '', true);
   const resendMember = useRef('');
   const tables = useMemo(() => tableApi(workspaceId), [workspaceId]);
@@ -325,6 +325,7 @@ export function MembersList({ page }: { page: AccessPage }) {
                   onChange={value => (resendMember.current = value)}
                 />
               ),
+              always: item.workspaceMemberId ? undefined : true,
               run: () => invitationAction(row, 'resend'),
             });
           }}
@@ -761,12 +762,13 @@ export function leaveConfirmation(page: AccessPage) {
     title: 'Leave this workspace?',
     description: `You lose access to every table, chat and team here${teams.length ? `, including ${joinList(teams)}` : ''}. An admin must invite you again to come back.`,
     action: 'Leave workspace',
+    always: true,
     run: async () => failed(await page.change('/leave', 'POST')),
   };
 }
 
 export function MembersSettings({ page }: { page: AccessPage }) {
-  const confirmation = useConfirmation();
+  const confirmation = useConfirmation(page.workspaceId);
   const { access } = page;
   return (
     <section aria-labelledby="members-settings-heading" className="flex max-w-2xl flex-col gap-6">

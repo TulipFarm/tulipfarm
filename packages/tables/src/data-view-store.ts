@@ -10,6 +10,7 @@ import {
   type HumanActor,
   type TablePermission,
 } from '@tulipfarm/access';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { table, type TableTransaction } from './service-store.ts';
 import { TableValidationError, type TableDefinition, type TableField } from './definition.ts';
 import {
@@ -176,7 +177,7 @@ export async function createDataView(
 
 export async function shareDataView(tx: TableTransaction, sharer: HumanActor, input: unknown) {
   const { appId, viewId } = grantRequestSchema.parse(input);
-  await currentMember(tx, sharer);
+  const { role } = await currentMember(tx, sharer);
   const view = await readView(tx, appId, viewId);
   const app = (
     await tx.client.query(
@@ -191,6 +192,7 @@ export async function shareDataView(tx: TableTransaction, sharer: HumanActor, in
     `INSERT INTO ${table(tx, 'tf_app_data_view_grants')} (view_id,shared_by) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
     [viewId, sharer.membershipId],
   );
+  if (role === 'admin' && (await isAutoMode(tx))) await approveDataView(tx, sharer, input);
 }
 
 export async function approveDataView(tx: TableTransaction, admin: HumanActor, input: unknown) {

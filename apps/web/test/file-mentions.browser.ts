@@ -180,6 +180,10 @@ test(
           return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });
         if (method === 'GET' && path.endsWith('/system-package-installations'))
           return route.fulfill({ json: { installations: [], nextCursor: null } });
+        if (method === 'GET' && path.endsWith('/settings/action-review'))
+          return route.fulfill({
+            json: { mode: 'ask', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
+          });
         throw new Error(`Unexpected API request ${method} ${path}`);
       });
 

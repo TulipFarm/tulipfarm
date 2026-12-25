@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import {
@@ -9,6 +9,7 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
 } from '@tulipfarm/sprout/alert-dialog';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export type Confirmation = {
   title: string;
@@ -17,9 +18,12 @@ export type Confirmation = {
   destructive?: boolean;
   run: () => Promise<string | null>;
   body?: ReactNode;
+  always?: boolean | undefined;
 };
 
-export function useConfirmation() {
+export function useConfirmation(workspaceId: string) {
+  const { auto } = useAutoReview(workspaceId);
+  const running = useRef(false);
   const [current, setCurrent] = useState<Confirmation | null>(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -63,9 +67,22 @@ export function useConfirmation() {
   );
   return {
     element,
-    open: (confirmation: Confirmation) => {
+    open: async (confirmation: Confirmation) => {
+      if (running.current) return;
       setFailure(null);
-      setCurrent(confirmation);
+      if (!auto || confirmation.always) {
+        setCurrent(confirmation);
+        return;
+      }
+      running.current = true;
+      try {
+        const reason = await confirmation.run();
+        if (reason === null) return;
+        setFailure(reason);
+        setCurrent(confirmation);
+      } finally {
+        running.current = false;
+      }
     },
   };
 }

@@ -269,6 +269,34 @@ test(
       );
       assert.equal(await page.getByRole('button', { name: 'Restore Supplier contracts' }).count(), 1);
 
+      const auto = route =>
+        route.fulfill({
+          json: { mode: 'auto', revision: 2, rule: null, interpretation: null, actions: [], canManage: true },
+          headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
+        });
+      const outdated = randomUUID();
+      assert.equal(
+        (
+          await f.call(
+            `${base}/${outdated}/content?${new URLSearchParams({ name: 'Outdated list.csv', mediaType: 'text/csv', parentId: 'null' })}`,
+            { method: 'PUT', body: Buffer.from('item,amount\nSeeds,40\n') },
+          )
+        ).status,
+        200,
+      );
+      assert.equal((await f.call(`${base}/${outdated}/trash`, { method: 'PUT', body: { trashed: true } })).status, 200);
+      await page.route('**/settings/action-review', auto);
+      await page.reload();
+      await page.getByRole('button', { name: 'Delete Outdated list.csv forever' }).click();
+      await text('“Outdated list.csv” was deleted forever.').waitFor();
+      assert.equal(await confirm.count(), 0, 'Auto deletes forever in one press');
+      await page.getByRole('button', { name: 'Delete Supplier contracts forever' }).click();
+      await confirm.getByText('“Supplier contracts” can’t be deleted forever yet').waitFor();
+      await confirm.getByRole('button', { name: 'Close' }).first().click();
+      await page.unroute('**/settings/action-review', auto);
+      await page.reload();
+      await page.getByRole('button', { name: 'Restore Supplier contracts' }).waitFor();
+
       const budget = randomUUID(),
         plans = randomUUID(),
         roster = randomUUID();
@@ -369,11 +397,6 @@ test(
           ).status,
           200,
         );
-      const auto = route =>
-        route.fulfill({
-          json: { mode: 'auto', revision: 2, rule: null, interpretation: null, actions: [], canManage: true },
-          headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
-        });
       await page.route('**/settings/action-review', auto);
       await page.reload();
       await heading('Summer budget.csv').waitFor();
