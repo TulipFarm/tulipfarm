@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  closeRealtimePublisher,
+  conversationStreamChangedWithin,
   conversationStreamKey,
   createRealtimeSubscriber,
   deleteTurnStreamBuffer,
@@ -62,4 +64,25 @@ test('conversation streams append bounded entries and replay entries after a cur
     afterSecond.map(entry => entry.payload),
     ['{"seq":3}'],
   );
+});
+
+test('a conversation log reports recent entries, and never calls an unreadable log quiet', async t => {
+  const previousUrl = process.env.VALKEY_URL;
+  delete process.env.VALKEY_URL;
+  resetInMemoryRealtimeForTests();
+  t.after(async () => {
+    if (previousUrl === undefined) delete process.env.VALKEY_URL;
+    else process.env.VALKEY_URL = previousUrl;
+    await closeRealtimePublisher();
+    resetInMemoryRealtimeForTests();
+  });
+  const key = conversationStreamKey('ws1', 'conv1');
+  assert.equal(await conversationStreamChangedWithin(key, 60_000), false);
+  await publishRealtimeEvent('ch_s', '{"seq":1}', { streamKey: key });
+  assert.equal(await conversationStreamChangedWithin(key, 60_000), true);
+  assert.equal(await conversationStreamChangedWithin(conversationStreamKey('ws1', 'conv2'), 60_000), false);
+  await delay(30);
+  assert.equal(await conversationStreamChangedWithin(key, 10), false);
+  process.env.VALKEY_URL = 'redis://127.0.0.1:1';
+  assert.equal(await conversationStreamChangedWithin(key, 60_000), null);
 });
