@@ -74,6 +74,9 @@ function staleSignature(status: number, payload: unknown) {
 const refused = new WeakMap<FastifyRequest, string>();
 export const webhookRefusal = (request: FastifyRequest) => refused.get(request);
 
+export const deleteExpiredLimits = `DELETE FROM app.api_rate_limits WHERE expires_at < now() AND key IN
+  (SELECT key FROM app.api_rate_limits WHERE expires_at < now() ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED)`;
+
 export function createAbuseLimiter(pool: Pool, secret: string) {
   return async (policy: Policy, identity: string, mode: LimitMode = 'spend') => {
     const key = createHmac('sha256', secret).update(`${policy.name}:${identity}`).digest('hex');
@@ -124,10 +127,7 @@ export function registerAbuseProtection(app: FastifyInstance, auth: ReturnType<t
   let cleanup: Promise<unknown> | undefined;
   const timer = setInterval(() => {
     cleanup ??= cleanupJob
-      .run(() =>
-        pool.query(`DELETE FROM app.api_rate_limits WHERE expires_at < now() AND key IN
-      (SELECT key FROM app.api_rate_limits WHERE expires_at < now() ORDER BY expires_at LIMIT 1000)`),
-      )
+      .run(() => pool.query(deleteExpiredLimits))
       .catch(() => app.log.error('Abuse protection cleanup failed'))
       .finally(() => {
         cleanup = undefined;
