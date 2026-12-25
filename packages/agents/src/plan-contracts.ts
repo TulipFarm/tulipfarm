@@ -403,6 +403,7 @@ export type PlanGraphErrorCode =
   | 'settled-prerequisite'
   | 'outside-scope'
   | 'invalid-transition'
+  | 'claim-required'
   | 'planning-required'
   | 'planning-coverage'
   | 'planning-verification'
@@ -432,6 +433,8 @@ const instructions: Record<PlanGraphErrorCode, string> = {
     'This change would add a prerequisite to work that has started or finished. Create a follow-up task instead.',
   'outside-scope': 'Change only tasks under your assigned task. Ask the coordinator for other changes.',
   'invalid-transition': 'Read the plan again; this task is not in a state that allows the change.',
+  'claim-required':
+    'You hold no open claim, because the earlier claim on this task has closed. Claim the task with plans.claim using the current plan version, verify it with a fresh read, then call plans.report with the new attempt ID and the new receipts. Do not repeat the change itself.',
   'planning-required':
     'Read the Planning skill and provide the original requirements, prerequisite checks, and final verification task.',
   'planning-coverage': 'Keep each original requirement and map every deliverable to the requirement it satisfies.',

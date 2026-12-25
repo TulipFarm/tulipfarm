@@ -335,6 +335,41 @@ test('a matching setup receipt preserves a saved definition when activation is b
   assert.doesNotMatch(reply({ ...blocked, commandId: member }), /The agent instructions were saved/);
 });
 
+test('a failure after an approved change does not say nothing was changed', async t => {
+  const archive = { tool: 'agents.archive', agentIds: [member] };
+  const list = { tool: 'agents.list', archived: true };
+  const resume = (priorToolCalls: unknown[], priorToolResults: unknown[]) =>
+    replay(
+      t,
+      [
+        { calls: [use('agents.list', { archived: true })] },
+        ...Array.from({ length: 6 }, () => ({ text: 'Let me check the archived agents now.' })),
+      ],
+      async () => ({ error: 'internal-error' }),
+      {
+        builtinSkills: [],
+        messages: [{ role: 'user', text: 'Start the plan and archive the agent.' }],
+        priorToolCalls,
+        priorToolResults,
+        completion: { status: 'continue', reason: 'The archive result was not confirmed.' },
+      },
+    );
+  const applied = await resume(
+    [archive],
+    [{ call: archive, output: { result: { status: 'review-required', draftId: member, agentIds: [member] } } }],
+  );
+  assert.match(applied.result.text, /failed because of an error in TulipFarm/);
+  assert.match(applied.result.text, /earlier in this request/);
+  assert.doesNotMatch(applied.result.text, /Nothing was changed/);
+  for (const [call, output] of [
+    [list, { agents: [] }],
+    [archive, { result: { error: 'access-denied' } }],
+  ]) {
+    const untouched = await resume([call], [{ call, output }]);
+    assert.match(untouched.result.text, /Nothing was changed/);
+  }
+});
+
 test('skipping a missing table question ends the lookup without another model request', async t => {
   const lookup = { tool: 'tables.definitions', name: 'Missing' };
   const choice = { tool: 'present.choice', prompt: 'Did you mean another table?' };

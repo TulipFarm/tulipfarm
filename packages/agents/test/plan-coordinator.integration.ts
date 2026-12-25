@@ -253,6 +253,20 @@ test(
     assert.equal(view.lifecycle, 'active');
     assert.equal(view.tasks.find(task => task.key === 'setup').state, 'waiting-approval');
     assert.equal(view.outcome, 'waiting');
+    const unclaimed = await receipt('agents.read', { active: true });
+    await assert.rejects(
+      coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
+        planId: created.id,
+        attemptId: claimed.attemptId,
+        report: report(unclaimed),
+      }),
+      { code: 'claim-required', instruction: /plans\.claim/ },
+    );
+    assert.equal(
+      (await plans.read(w.id, w.userId, created.id)).tasks.find(task => task.key === 'setup').state,
+      'waiting-approval',
+      'a report without a claim leaves the task waiting',
+    );
     const resumedClaim = await coordinator.claimCoordinator(w.id, w.userId, await origin('plans.claim'), {
       planId: created.id,
       task: 'setup',

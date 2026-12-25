@@ -81,7 +81,18 @@ const stopSentences = {
   'plan-not-saved': "The plan wasn't saved.",
   'file-not-saved': "The file wasn't saved.",
 };
-export function unfinishedReplyFor(items: readonly LoopItem[], stop: keyof typeof stopSentences): string {
+export const workedEarlier = (prior: readonly { call: unknown; output: unknown }[] = []) =>
+  prior.some(({ call, output }) => {
+    const parsed = z.object({ tool: z.string() }).safeParse(call);
+    if (!parsed.success || parsed.data.tool.startsWith('plans.')) return false;
+    const name = nativeToolName(parsed.data.tool);
+    return isWorkTool(name) && !readOnlyNativeTools.has(name) && !toolErrorCode(JSON.stringify(output) ?? '');
+  });
+export function unfinishedReplyFor(
+  items: readonly LoopItem[],
+  stop: keyof typeof stopSentences,
+  earlierWork = false,
+): string {
   const outcomes = new Map<string, string | undefined>();
   let changed = false;
   const setupCommands = new Map<string, string>();
@@ -157,7 +168,9 @@ export function unfinishedReplyFor(items: readonly LoopItem[], stop: keyof typeo
         ? 'The agent instructions were saved.'
         : changed
           ? 'Some changes were saved before I stopped.'
-          : 'Nothing was changed.',
+          : earlierWork
+            ? 'Changes that were approved or saved earlier in this request still apply.'
+            : 'Nothing was changed.',
     codes.has('internal-error')
       ? 'Please try again. If it fails again, contact TulipFarm support.'
       : codes.has('access-denied')

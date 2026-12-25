@@ -181,6 +181,7 @@ import {
   unfinishedNote,
   unfinishedNoToolsReply,
   unfinishedReplyFor,
+  workedEarlier,
   appUnchangedReply,
   agentAuthoringRefusal,
   batchesWithReads,
@@ -1761,7 +1762,7 @@ export async function inferWithTools(
   };
   const limitReached = () => calls >= toolCallLimit || fileJob.remainingCalls === 0;
   const unfinished = (reason: 'unconfirmed' | 'plan-not-saved' | 'file-not-saved') =>
-    unfinishedReplyFor(items, limitReached() ? 'limit' : reason);
+    unfinishedReplyFor(items, limitReached() ? 'limit' : reason, workedEarlier(tools?.priorToolResults));
   for (let step = 0; ; step++) {
     if (apiStopped || guard.apiStoppingReply) {
       toolBudgetSpent(guard.apiLimitReached ? 'tool-limit' : 'tool-rejections');

@@ -1196,6 +1196,7 @@ export function createPlanRuntime(
            WHERE plan_id=$1 AND coordinator AND settled_at IS NULL AND turn_id=$2 AND turn_generation=$3 AND turn_epoch=$4 LIMIT 2`,
           [plan.id, origin.turnId, origin.generation, origin.epoch],
         );
+        if (!open.rows.length) throw new PlanGraphError('claim-required');
         if (open.rows.length !== 1) throw new AccessDenied();
         const attempt = z.object({ id: uuidSchema, task: z.string(), sequence: z.number().int() }).parse(open.rows[0]);
         if (attempt.id !== command.attemptId) {
