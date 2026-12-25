@@ -622,7 +622,10 @@ export function planStatus(
     case 'completed':
       return {
         status: view.tasks?.some(
-          task => task.key === view.planning?.verificationTask && task.report?.outcome === 'passed',
+          task =>
+            task.key === view.planning?.verificationTask &&
+            task.report?.outcome === 'passed' &&
+            task.report.requirements.every(requirement => requirement.outcome === 'passed'),
         )
           ? 'Plan verified'
           : 'Plan complete',
@@ -641,6 +644,7 @@ export function planProgress(counts: PlanView['counts']) {
   const waiting = counts['waiting-input'] + counts['waiting-approval'];
   if (waiting) parts.push(`${waiting} waiting for input`);
   if (counts.failed) parts.push(`${counts.failed} failed`);
+  if (counts.cancelled) parts.push(`${counts.cancelled} cancelled`);
   return parts.join(' · ');
 }
 

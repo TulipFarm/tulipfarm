@@ -207,10 +207,18 @@ checked, the evidence, and whether it passed, failed, is blocked, or is unknown.
 Use a safe local or supported dry-run check where possible. State what a fixture
 proves and what still needs live-provider evidence.
 
-Do not declare completion while any required deliverable is cancelled, unverified,
-awaiting review, inactive when activation was requested, or missing a receipt.
+Do not declare completion while any required deliverable is unverified, awaiting
+review, inactive when activation was requested, or missing a receipt.
 Check the whole path, including failure recovery and duplicate handling where
 the request requires them.
+
+When the person decides to skip a step or finish without it, use one
+`plans.update`: cancel that step and every step that needs it, and revise the
+final verification so its criteria cover only the remaining work. Finish the
+remaining work, then complete final verification. In that report, mark each
+requirement whose steps were all skipped as `failed`, never `passed`, and name
+what was left out in your reply. Only the person can choose this. Never cancel a
+step yourself to finish sooner or to get past a failure.
 
 If verification fails, name the unmet requirement. Add bounded repair and another
 verification attempt within the same plan and remaining budget when safe.

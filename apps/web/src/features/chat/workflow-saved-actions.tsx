@@ -71,9 +71,22 @@ export function WorkflowSavedActions({
       setBusy(false);
     }
   }
+  const [refreshed, setRefreshed] = useState(false);
+  const loaded = read.state.kind === 'ready';
+  const current = workflow?.enabled === outcome.enabled && workflow.revision === outcome.revision;
   useEffect(() => {
-    if (workflow && outcome.activation !== 'activated') onActive(active);
-  }, [workflow, active, onActive, outcome.activation]);
+    if (!loaded || current || refreshed) return;
+    let live = true;
+    void changes.saved(outcome.workflowId).finally(() => {
+      if (live) setRefreshed(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [loaded, current, refreshed, changes, outcome.workflowId]);
+  useEffect(() => {
+    if (workflow && (current || refreshed)) onActive(outcome.activation === 'activated' ? workflow.enabled : active);
+  }, [workflow, current, refreshed, active, onActive, outcome.activation]);
 
   return (
     <div className="space-y-2">

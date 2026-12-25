@@ -8,6 +8,7 @@ import {
   asksToEditAgent,
   asksToHoldPlan,
   asksToHoldSend,
+  asksToKeepInactive,
 } from '../src/hold-phrases.ts';
 
 test('a request to wait is a hold wherever the person puts it', () => {
@@ -251,6 +252,33 @@ test('ordinary words inside the content are not a hold', () => {
     'Add a row called "for me to review" to Tasks.',
   ])
     assert.equal(asksForPreview(text), false, text);
+});
+
+test('asking for something to be left off is understood however the person says it', () => {
+  for (const text of [
+    'Create it but keep it turned off for now.',
+    'Keep it turned off',
+    'Keep it switched off.',
+    'Leave it turned off until Monday',
+    'Save it but leave it switched off',
+    'Create a workflow that checks tickets daily. Keep the workflow turned off.',
+    'Create an agent for tickets and leave the new agent off.',
+    'Set up both agents and leave them turned off.',
+    'Create the agent, but it should stay turned off for now.',
+    'Create a turned-off workflow for ticket reviews.',
+    'Create it, turned off for now.',
+    'Keep it deactivated.',
+  ])
+    assert.equal(asksToKeepInactive(text), true, text);
+  for (const text of [
+    'Create an agent that reports machines that are turned off.',
+    'Create a workflow that tells me when a server is switched off.',
+    'Create an agent that keeps the lights off.',
+    'Create it and turn it on.',
+    "Create it and don't leave it turned off.",
+    'Do not keep it off, I need it today.',
+  ])
+    assert.equal(asksToKeepInactive(text), false, text);
 });
 
 test('an activation request counts only when it is about this agent', () => {

@@ -210,6 +210,23 @@ export async function wakePlanWait(tx: AgentTransaction, plan: { id: string; cha
     [plan.chatId, plan.id],
   );
 }
+export async function activeChatPlans(runtime: AgentStorage, workspaceId: string, chatId: string) {
+  return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx =>
+    tx.commonVersion < planCompatibility.minimum
+      ? []
+      : z
+          .array(z.object({ id: uuidSchema }))
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT id FROM ${relation(tx, 'tf_agent_plans')} WHERE conversation_id=$1 AND lifecycle='active' ORDER BY id`,
+                [uuidSchema.parse(chatId)],
+              )
+            ).rows,
+          )
+          .map(plan => plan.id),
+  );
+}
 export const ownerEndedPause = { op: 'lifecycle', to: 'paused', reason: 'progress', cause: 'owner-ended' } as const;
 export async function resumeOwnerEndedPlans(
   tx: AgentTransaction & { commonVersion: number },
@@ -262,6 +279,34 @@ export async function pausePlanWork(tx: AgentTransaction, planId: string, nodes:
       ? 'Check the existing actions before resuming; the previous claim was stopped.'
       : null;
   }
+}
+async function stopAttempts(
+  tx: AgentTransaction,
+  plan: { id: string; starterMembershipId: string },
+  skipped?: readonly string[],
+) {
+  const saved = z
+    .array(z.object({ taskId: uuidSchema.nullable() }))
+    .parse(
+      (
+        await tx.client.query(
+          `WITH cancelled AS (
+      UPDATE ${relation(tx, 'tf_agent_plan_attempts')} SET status=CASE WHEN coordinator AND $3::text[] IS NOT NULL THEN 'yielded' ELSE 'cancelled' END,
+        lease_until=NULL, settled_at=clock_timestamp()
+      WHERE plan_id=$1 AND settled_at IS NULL AND ($3::text[] IS NULL OR task_key=ANY($3)) RETURNING id, agent_task_id, specialist_key, coordinator)
+    SELECT COALESCE(c.agent_task_id, (r.receipt->>'id')::uuid) AS "taskId" FROM cancelled c
+    LEFT JOIN ${relation(tx, 'tf_agent_task_commands')} r ON c.agent_task_id IS NULL AND c.specialist_key IS NULL AND NOT c.coordinator AND r.membership_id=$2 AND r.request_id=c.id`,
+          [plan.id, plan.starterMembershipId, skipped ?? null],
+        )
+      ).rows,
+    )
+    .flatMap(row => (row.taskId ? [row.taskId] : []));
+  if (!saved.length) return;
+  const paused = await tx.client.query(
+    `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='paused',pause_reason='plan' WHERE id=ANY($1::uuid[]) AND status<>'completed' AND status IS DISTINCT FROM 'paused'`,
+    [saved],
+  );
+  taskTransition(tx, 'paused', paused.rowCount);
 }
 export async function persist(
   tx: AgentTransaction & { commonVersion?: number },
@@ -741,7 +786,7 @@ export function createAgentPlans(
     const summary = summarizePlan(nodes, plan.planning ?? undefined);
     const names = new Map(specialists.map(item => [item.key, item.name]));
     const blockReasons = new Map(nodes.map(node => [node.key, node.reason || null]));
-    for (const [key, reason] of missingBlockReasons(nodes)) blockReasons.set(key, reason);
+    for (const [key, reason] of missingBlockReasons(nodes, plan.planning ?? undefined)) blockReasons.set(key, reason);
     return planViewSchema.parse({
       id: plan.id,
       chatId: plan.chatId,
@@ -1037,7 +1082,7 @@ export function createAgentPlans(
         for (const check of planning?.prerequisites ?? [])
           await requirePlanEvidence(tx, actor, plan, check.evidence, check.status === 'verified');
         const nodes = applyPlanningPrerequisites(result.nodes, planning);
-        for (const change of advancePlan(nodes))
+        for (const change of advancePlan(nodes, planning))
           Object.assign(
             nodes.find(node => node.key === change.key)!,
             { state: change.to, reason: change.reason },
@@ -1053,6 +1098,14 @@ export function createAgentPlans(
             ),
           ),
         );
+        const alreadySkipped = new Set(before.filter(node => node.state === 'cancelled').map(node => node.key));
+        const skipped = nodes.filter(node => node.state === 'cancelled' && !alreadySkipped.has(node.key));
+        if (skipped.length)
+          await stopAttempts(
+            tx,
+            plan,
+            skipped.map(node => node.key),
+          );
         const version = plan.version + 1;
         await insertSpecialists(tx, plan.id, version, command.specialists);
         const changes = await persist(tx, plan.id, version, new Map(before.map(node => [node.key, node])), nodes);
@@ -1269,28 +1322,7 @@ export function createAgentPlans(
           }
         } else {
           lifecycle = 'stopped';
-          const saved = z
-            .array(z.object({ taskId: uuidSchema.nullable() }))
-            .parse(
-              (
-                await tx.client.query(
-                  `WITH cancelled AS (
-              UPDATE ${relation(tx, 'tf_agent_plan_attempts')} SET status='cancelled', lease_until=NULL, settled_at=clock_timestamp()
-              WHERE plan_id=$1 AND settled_at IS NULL RETURNING id, agent_task_id, specialist_key)
-            SELECT COALESCE(c.agent_task_id, (r.receipt->>'id')::uuid) AS "taskId" FROM cancelled c
-            LEFT JOIN ${relation(tx, 'tf_agent_task_commands')} r ON c.agent_task_id IS NULL AND c.specialist_key IS NULL AND r.membership_id=$2 AND r.request_id=c.id`,
-                  [plan.id, plan.starterMembershipId],
-                )
-              ).rows,
-            )
-            .flatMap(row => (row.taskId ? [row.taskId] : []));
-          if (saved.length) {
-            const paused = await tx.client.query(
-              `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='paused',pause_reason='plan' WHERE id=ANY($1::uuid[]) AND status<>'completed' AND status IS DISTINCT FROM 'paused'`,
-              [saved],
-            );
-            taskTransition(tx, 'paused', paused.rowCount);
-          }
+          await stopAttempts(tx, plan);
           for (const node of after) {
             if (
               node.kind === 'work' &&

@@ -69,7 +69,7 @@ For connected-provider work, distinguish a native workflow step from an agent st
 
 ## 5. Activation and review
 
-Set `activate` to true by default so the workflow is active immediately unless the person asks to keep it off. Scheduled, record, row, and webhook runs use the access of the person who activates it. Never say "sponsor" to the person; say the workflow runs with their access.
+Omit `activate` so a new workflow follows the permission mode, which starts it active in Auto. Pass false when the person asks to keep it off, however they say it, and true when they ask to turn it on. Scheduled, record, row, and webhook runs use the access of the person who activates it. Never say "sponsor" to the person; say the workflow runs with their access.
 
 Follow the `workflows.draft` result. If workspace policy saved and activated the workflow, link to it and confirm it is active; do not ask the person to save or activate it again. Only describe a pending review when the tool actually returned a card. If you still need answers and have not drafted anything, say so.
 

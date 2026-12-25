@@ -788,7 +788,7 @@ test('a live reply releases approved archive steps and keeps undecided or declin
       `UPDATE ${table('tf_conversation_turns')} SET status='processing',attempt_epoch=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
       [turnId],
     );
-    const step = key => ({ key, title: `Step ${key}`, criteria: ['Archived'], assignee: { kind: 'coordinator' } });
+    const task = key => ({ key, title: `Step ${key}`, criteria: ['Archived'], assignee: { kind: 'coordinator' } });
     const plan = await plans.create(
       w.id,
       w.userId,
@@ -802,7 +802,7 @@ test('a live reply releases approved archive steps and keeps undecided or declin
           prerequisites: [],
           verificationTask: 'verify',
         },
-        tasks: [...keys.map(step), { ...step('verify'), dependsOn: keys }],
+        tasks: [...keys.map(task), { ...task('verify'), dependsOn: keys }],
       },
       turnId,
     );
@@ -882,8 +882,134 @@ test('a live reply releases approved archive steps and keeps undecided or declin
     const settleSlice = () =>
       query(`UPDATE ${table('tf_conversation_turns')} SET planning_sequence=$2 WHERE id=$1`, [turnId, sequence]);
     const states = async () => Object.fromEntries((await read()).tasks.map(task => [task.key, task.state]));
-    return { propose, decide, context, finish, settleSlice, states, read, record, turnId };
+    const update = async mutations =>
+      plans.update(
+        w.id,
+        w.userId,
+        plan.id,
+        randomUUID(),
+        { expectedVersion: (await read()).version, mutations },
+        undefined,
+        turnId,
+      );
+    const claim = async key => {
+      const work = await record('plans.claim');
+      const result = await coordinator.claimCoordinator(w.id, w.userId, work, {
+        planId: plan.id,
+        task: key,
+        expectedVersion: (await read()).version,
+      });
+      await query(`UPDATE ${table('tf_conversation_execution_steps')} SET output=$2 WHERE call_id=$1`, [
+        work.callId,
+        { result, sources: [] },
+      ]);
+      return result;
+    };
+    const report = async (attemptId, outcome, requirement = undefined) => {
+      const { callId } = await record('agents.list');
+      const evidence = [{ callId, summary: 'Fresh read.' }];
+      await coordinator.reportCoordinator(w.id, w.userId, await record('plans.report'), {
+        planId: plan.id,
+        attemptId,
+        report: {
+          outcome,
+          summary: `Step ${outcome}.`,
+          checks: [{ criterion: 0, outcome, evidence }],
+          ...(requirement ? { requirements: [{ key: 'archived', outcome: requirement, evidence }] } : {}),
+        },
+      });
+    };
+    const admit = input =>
+      runtime.transaction(w.id, coordinator.compatibility, tx => coordinatorAdmission(tx, fence, input));
+    const lifecycle = value =>
+      query(`UPDATE ${table('tf_agent_plans')} SET lifecycle=$2 WHERE id=$1`, [plan.id, value]);
+    const step = () => coordinator.step(w.id, plan.id);
+    return {
+      propose,
+      decide,
+      context,
+      finish,
+      settleSlice,
+      states,
+      read,
+      record,
+      turnId,
+      update,
+      claim,
+      report,
+      admit,
+      lifecycle,
+      step,
+    };
   }
+
+  await t.test('a plan finishes without a step the person chose to skip', async () => {
+    const run = await waitingPlan(['one', 'two']);
+    await run.report((await run.claim('one')).attemptId, 'passed');
+    await run.report((await run.claim('two')).attemptId, 'blocked');
+    assert.equal((await run.states()).verify, 'blocked');
+    await run.update([{ op: 'cancel', key: 'two', reason: 'The person chose to finish without it.' }]);
+    assert.deepEqual(await run.states(), { one: 'completed', two: 'cancelled', verify: 'ready' });
+    await run.step();
+    assert.equal((await run.read()).lifecycle, 'active');
+    await run.report((await run.claim('verify')).attemptId, 'passed', 'blocked');
+    const done = await run.read();
+    assert.equal(done.lifecycle, 'completed');
+    assert.equal(done.counts.cancelled, 1);
+  });
+
+  await t.test('skipping a running step closes its claim without stopping the reply', async () => {
+    const run = await waitingPlan(['one', 'two']);
+    await run.report((await run.claim('one')).attemptId, 'passed');
+    await run.claim('two');
+    await run.update([{ op: 'cancel', key: 'two', reason: 'The person chose to finish without it.' }]);
+    assert.equal(await run.admit({ tool: 'agents.list' }), null);
+    await run.claim('verify');
+    assert.equal((await run.states()).verify, 'running');
+  });
+
+  await t.test('work left waiting only on a skipped step keeps the plan open for repair', async () => {
+    const run = await waitingPlan(['one', 'two', 'three']);
+    await run.update([{ op: 'depend', key: 'three', on: 'two' }]);
+    await run.report((await run.claim('one')).attemptId, 'passed');
+    await run.update([{ op: 'cancel', key: 'two', reason: 'The person chose to finish without it.' }]);
+    await run.step();
+    assert.equal((await run.read()).lifecycle, 'active');
+    await run.update([{ op: 'cancel', key: 'three', reason: 'It depended on the skipped step.' }]);
+    assert.equal((await run.states()).verify, 'ready');
+  });
+
+  await t.test('a reply can still finish after its plan failed, but cannot change anything', async () => {
+    const run = await waitingPlan(['one']);
+    await run.report((await run.claim('one')).attemptId, 'blocked');
+    await run.lifecycle('failed');
+    assert.equal(await run.admit({}), null);
+    assert.equal(await run.admit({ tool: 'agents.list' }), null);
+    await assert.rejects(run.admit({ tool: 'agents.archive', requiresClaim: true }), error => {
+      assert.equal(error.failure?.category, 'Conflict');
+      assert.equal(error.failure?.error, 'plan-ended');
+      return true;
+    });
+    for (const stopped of ['paused', 'stopped']) {
+      await run.lifecycle(stopped);
+      await assert.rejects(run.admit({}), AccessDenied);
+    }
+  });
+
+  await t.test('a failed step gets one repair slice, then the plan pauses', async () => {
+    const run = await waitingPlan(['one', 'two']);
+    await run.report((await run.claim('one')).attemptId, 'passed');
+    await run.report((await run.claim('two')).attemptId, 'blocked');
+    assert.deepEqual(await run.finish(), { kind: 'continue' });
+    await query(
+      `UPDATE ${table('tf_conversation_turns')} SET status='processing',generation=0,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
+      [run.turnId],
+    );
+    await run.record('agents.list');
+    const ended = await run.finish();
+    assert.equal(ended.kind, 'complete');
+    assert.equal((await run.read()).lifecycle, 'paused');
+  });
 
   await t.test('approved steps become ready, and a reply that only reads them continues', async () => {
     const run = await waitingPlan(['one', 'two']);

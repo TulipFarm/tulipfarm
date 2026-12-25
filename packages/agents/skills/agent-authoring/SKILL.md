@@ -63,6 +63,7 @@ Agents have no schedules of their own. Each item in `setup.triggers` becomes its
 - New agent: pass agent `"new"`. The server assigns a fresh identity.
 - Existing agent: pass agent `{id, savedRevision}` from `agents.read`.
 - In `input`, keep `definition`, `owningTeamId` and `expectedSoulRevision`. Add `setup:{policy,enrollment,scope,limits,taskLimits,slackSender,slackChannels,triggers}` and the context's `expectedPolicyVersion`, `expectedActivationIds`, `expectedWorkflowRevision` and `expectedWorkflowGeneration`. Copy all four exactly, including null workflow values for a new agent. Omit unused optional fields rather than sending null. The full setup uses the same validation and publication path as the manual builder.
+- If the person asks to keep the agent off, however they say it, pass `activate: false`. Otherwise omit it.
 - Do not put consent in model input. The human decision carries exact digest/version and explicit replacement choices.
 - If the person wants only a saved definition, historical definition-only input is still supported, but it cannot activate anything.
 

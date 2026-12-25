@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { activeChatPlans } from '@tulipfarm/agents/plans';
 import { slackReplyProgress } from '@tulipfarm/agents/slack-default';
 import {
   chatDecisions,
@@ -1022,6 +1023,17 @@ export function createConversationActivities(
       );
       const result = await process(executor, parsed);
       await finishAppTurn(storage, { apps }, parsed);
+      if (wakePlan)
+        try {
+          for (const planId of await activeChatPlans(storage, parsed.workspaceId, parsed.conversationId))
+            await wakePlan(parsed.workspaceId, planId);
+        } catch (error) {
+          log('warn', 'activity', 'dispatch_failed', {
+            workspaceId: parsed.workspaceId,
+            conversationId: parsed.conversationId,
+            ...errorAttributes(error),
+          });
+        }
       return result;
     });
   return {

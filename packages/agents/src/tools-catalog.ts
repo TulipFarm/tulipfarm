@@ -186,6 +186,10 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
   z.strictObject({
     tool: z.literal('agents.draft'),
     agent: z.union([z.literal('new'), z.strictObject({ id: z.uuid(), savedRevision: soulRevisionSchema })]),
+    activate: z
+      .literal(false)
+      .optional()
+      .describe('Pass false only when the person asked to keep the agent off. Otherwise omit it.'),
     input: agentDraftInputSchema.omit({ expectedSavedRevision: true }),
   }),
   z.strictObject({
@@ -257,7 +261,12 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
     workflowId: z.uuid().optional(),
     revision: z.uuid().optional(),
     definition: z.string().max(131072).optional(),
-    activate: z.boolean(),
+    activate: z
+      .boolean()
+      .optional()
+      .describe(
+        'Omit it to follow the permission mode, which starts a new workflow active in Auto. Pass false only when the person asked to keep it off or to turn it off, and true when they asked to turn it on. Required when definition is omitted.',
+      ),
   }),
   z.strictObject({
     tool: z.literal('workflows.archive'),

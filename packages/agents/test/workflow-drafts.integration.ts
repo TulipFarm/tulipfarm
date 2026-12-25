@@ -718,9 +718,24 @@ test('a new workflow is on at once in Auto unless the person asked for it off, a
   const definition = JSON.stringify(weekdayReview);
   const ask = 'Create a workflow that asks me to review open tickets every weekday at 9am.';
   await mode('auto');
-  const on = await draft([ask], { definition, activate: false });
+  const on = await draft([ask], { definition });
   assert.deepEqual([on.status, on.enabled], ['saved', true]);
   assert.equal((await draft([ask], { definition, activate: true })).enabled, true);
+  const kept = await draft([`${ask} It can sit idle until Monday.`], { definition, activate: false });
+  assert.deepEqual([kept.status, kept.enabled], ['saved', false], 'an explicit activate: false is never overridden');
+  assert.equal(
+    (await draft([`${ask} Keep it turned off.`], { definition, activate: true })).enabled,
+    false,
+    'the person asking for it to stay off beats activate: true',
+  );
+  assert.equal((await draft([`${ask} Keep it turned off.`], { definition })).enabled, false);
+  assert.equal(
+    (await draft([`${ask} Keep it turned off.`, 'Weekdays only. Switch it on now.'], { definition, activate: true }))
+      .enabled,
+    true,
+    'a later request to switch it on wins',
+  );
+  assert.equal((await draft(['Turn it on.'], { workflowId: on.workflowId })).error, 'invalid-arguments');
   assert.equal((await draft([`${ask} Leave the workflow off.`], { definition, activate: false })).enabled, false);
   assert.equal(
     (await draft([ask, 'Do not turn the workflow on yet.', 'Weekdays only.'], { definition, activate: false })).enabled,
@@ -731,7 +746,6 @@ test('a new workflow is on at once in Auto unless the person asked for it off, a
     workflowId: saved.id,
     revision: saved.revision,
     definition: JSON.stringify({ ...weekdayReview, name: 'New name' }),
-    activate: false,
   });
   const current = (await createWorkflows(runtime).list(w.id, w.userId)).find(item => item.id === saved.id);
   assert.equal(running.enabled, true);
@@ -742,7 +756,6 @@ test('a new workflow is on at once in Auto unless the person asked for it off, a
     workflowId: saved.id,
     revision: current.revision,
     definition: JSON.stringify({ ...weekdayReview, name: 'Renamed' }),
-    activate: false,
   });
   assert.equal(edited.enabled, false, 'editing a workflow that is off does not turn it on');
   await mode('ask');

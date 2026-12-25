@@ -24,6 +24,7 @@ import { reserveCredits } from '@tulipfarm/workspace-storage/credits';
 import { readExecutionBudgetSettings } from '@tulipfarm/workspace-storage/execution-budgets';
 import {
   advancePlan,
+  awaitsSkippedRepair,
   applyPlanningPrerequisites,
   planBudgetSchema,
   planLifecycleSchema,
@@ -230,6 +231,10 @@ async function admitCoordinator(
   if (binding.newer && (binding.linked || input.tool?.startsWith('plans.'))) throw new TurnSuperseded();
   if (input.requiresClaim && binding.lifecycle === 'draft')
     throw new ToolExecutionError('Conflict', 'plan-approval-required');
+  if (binding.linked && binding.lifecycle === 'failed') {
+    if (input.requiresClaim) throw new ToolExecutionError('Conflict', 'plan-ended');
+    return null;
+  }
   if (
     binding.linked &&
     binding.lifecycle !== 'active' &&
@@ -653,7 +658,8 @@ export function createPlanRuntime(
           ? await settledPlanApprovals(tx, actor, plan)
           : [];
       for (const item of settled) setState(item.task, 'pending', null);
-      for (const change of advancePlan([...nodes.values()])) setState(change.key, change.to, change.reason);
+      for (const change of advancePlan([...nodes.values()], plan.planning ?? undefined))
+        setState(change.key, change.to, change.reason);
 
       const open = await loadAttempts(tx, plan.id, true);
       const all = await loadAttempts(tx, plan.id, false);
@@ -770,13 +776,14 @@ export function createPlanRuntime(
       const repairable =
         plan.planning &&
         outcome === 'failed' &&
-        (
-          await Promise.all(
-            finalNodes
-              .filter(node => node.kind === 'work' && node.state === 'failed')
-              .map(async node => (await failures(tx, plan.id, node.key)) < planTaskAttempts),
-          )
-        ).some(Boolean);
+        (awaitsSkippedRepair(finalNodes) ||
+          (
+            await Promise.all(
+              finalNodes
+                .filter(node => node.kind === 'work' && node.state === 'failed')
+                .map(async node => (await failures(tx, plan.id, node.key)) < planTaskAttempts),
+            )
+          ).some(Boolean));
       if (lifecycle === 'active' && (outcome === 'completed' || (outcome === 'failed' && !repairable))) {
         lifecycle = outcome;
         lifecycleChanges.push({ op: 'lifecycle', to: outcome });
@@ -1053,7 +1060,7 @@ export function createPlanRuntime(
     before: readonly PlanNode[],
     after: PlanNode[],
   ) {
-    for (const change of advancePlan(after))
+    for (const change of advancePlan(after, plan.planning ?? undefined))
       Object.assign(
         after.find(node => node.key === change.key)!,
         { state: change.to, reason: change.reason },

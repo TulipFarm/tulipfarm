@@ -128,6 +128,8 @@ const saveDraftOnlyPhrase =
 const newAutomationRequest =
   /\b(?:create|build|make|set\s+up|add|want|need)\s+(?:me\s+)?(?:an?|another|one\s+more)\s+(?:[\w-]+\s+){0,6}(?:agent|workflow|automation)\b/i;
 
+const switchedOn = /\b(?:turn|switch)\s+(?:[\w'’-]+\s+){0,4}on\b/i;
+
 const explicitSaveVerb = /\bsave\b/i;
 const explicitActivateVerb = /\b(?:activate|enable|turn\s+(?:it\s+)?on|publish)\b/i;
 const bulkConfirmPhrase =
@@ -717,6 +719,7 @@ export async function policyWrite(
   ) => Promise<Record<string, unknown> | null>,
   options?: {
     keepInactive?: boolean;
+    activate?: boolean | undefined;
     agent?: { id: string; name: string };
     validate?: (
       tx: AgentTransaction,
@@ -794,14 +797,14 @@ export async function policyWrite(
         turn,
         text =>
           asksToKeepInactive(text) || (!!named && asksToKeepInactive(withAgentNames(text, named.names, named.others))),
-        [explicitActivateVerb, newAutomationRequest],
+        [explicitActivateVerb, switchedOn, newAutomationRequest],
       );
-    const activate = auto
-      ? intent.activate ||
-        ((action === 'create-agent' || action === 'create-workflow') &&
-          !options?.keepInactive &&
-          !(await keptInactive()))
-      : intent.activate && (!!named || !(await keptInactive()));
+    const asked = options?.activate;
+    const startsActive =
+      asked === true || (auto && (action === 'create-agent' || action === 'create-workflow') && !options?.keepInactive);
+    const activate =
+      asked !== false &&
+      ((intent.activate && (auto || !!named)) || ((intent.activate || startsActive) && !(await keptInactive())));
     const result = await write(bound, tx, policy.revision, activate, intent.choice);
     if (!result) {
       logPolicyFallback(action, 'write-declined');

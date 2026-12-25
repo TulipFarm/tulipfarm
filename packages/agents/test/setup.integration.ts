@@ -2168,6 +2168,58 @@ test('chat activates a saved agent that was never active only when asked to by n
   assert.equal(activated.reason, undefined);
 });
 
+test('Auto never turns on a new agent that was asked to stay off, and says why', async t => {
+  const f = await environment(t);
+  const settings = createActionReviewService({ runtime: f.runtime });
+  const { revision } = await settings.snapshot(f.w.id, f.w.userId);
+  await settings.save(f.w.id, f.w.userId, { mode: 'auto', expectedRevision: revision });
+  const chats = createConversations(f.runtime);
+  const create = async (text, { full = true, ...flags } = {}) => {
+    const chatId = randomUUID();
+    await chats.create(f.w.id, f.user, { chatId, commandId: randomUUID() });
+    const sent = await chats.send(f.w.id, f.user, chatId, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text }],
+    });
+    const { definition, owningTeamId, ...setup } = f.setup();
+    const input = { definition, owningTeamId, expectedSoulRevision: await f.head(), ...(full && { setup }) };
+    let result;
+    await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      result = await executeTool('agents.draft', false, ctx =>
+        createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
+          ctx,
+          { tool: 'agents.draft', agent: 'new', ...flags, input },
+        ),
+      );
+      return { text: 'Done.', sources: [] };
+    }).process({ workspaceId: f.w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
+    assert.equal(result.status, 'saving', text);
+    const decision = result.setupReceipt
+      ? (
+          await f.db.platform.query(
+            `SELECT input->>'decision' AS decision FROM ${f.table('tf_agent_setup_commands')} WHERE id=$1`,
+            [result.setupReceipt.commandId],
+          )
+        ).rows[0].decision
+      : null;
+    return { decision, reason: result.inactiveReason, instruction: result.instruction };
+  };
+  const plain = 'Create an agent that answers questions about tickets.';
+  for (const [text, options, decision] of [
+    [`${plain} Keep it turned off for now.`, {}, 'save'],
+    [`${plain} Keep it turned off for now.`, { full: false }, null],
+    [`${plain} It can sit idle until Monday.`, { activate: false }, 'save'],
+  ]) {
+    const saved = await create(text, options);
+    assert.equal(saved.decision, decision, text);
+    assert.equal(saved.reason, 'kept-off', text);
+    assert.match(saved.instruction, /still inactive because you asked to keep it off/);
+  }
+  assert.equal((await create(plain)).decision, 'activate');
+  assert.equal((await create(plain, { full: false })).reason, 'setup-missing');
+});
+
 test('chat full setup approves the same coordinator or continues in the builder; historical drafts stay save-only', async t => {
   const f = await environment(t),
     chats = createConversations(f.runtime),

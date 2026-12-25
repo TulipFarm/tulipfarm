@@ -607,8 +607,8 @@ function workflowResult(outcome: Extract<DraftOutcome, { kind: 'workflow' }>) {
   const previous = outcome.enabled ? ' The previous version keeps running until then.' : '';
   switch (outcome.activation) {
     case 'not-requested':
-    case 'activated':
       return `Saved. Activate it to start running.${previous}`;
+    case 'activated':
     case 'disabled':
       return 'Turned off. It won’t start new runs.';
     case 'sponsor-required':

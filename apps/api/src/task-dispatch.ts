@@ -4,6 +4,7 @@ import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
 import { errorAttributes } from '@tulipfarm/observability';
+import { activeChatPlans } from '@tulipfarm/agents/plans';
 import type { PlanDocumentMode } from '@tulipfarm/agents/plan-document-store';
 import { planDocumentRenderQueue } from '@tulipfarm/plan-documents';
 
@@ -55,6 +56,24 @@ export function planWake(app: FastifyInstance, temporal: ReturnType<typeof creat
       app.log.error(
         { workspaceId, planId, ...errorAttributes(error) },
         'Plan dispatch will retry from worker recovery',
+      );
+    }
+  };
+}
+
+export type ChatPlanWake = (workspaceId: string, chatId: string) => Promise<void>;
+export function chatPlanWake(
+  app: FastifyInstance,
+  runtime: WorkspaceRuntime,
+  wake: (workspaceId: string, planId: string) => Promise<void>,
+): ChatPlanWake {
+  return async (workspaceId, chatId) => {
+    try {
+      for (const planId of await activeChatPlans(runtime, workspaceId, chatId)) await wake(workspaceId, planId);
+    } catch (error) {
+      app.log.error(
+        { workspaceId, chatId, ...errorAttributes(error) },
+        'Plan decision wake will retry from worker recovery',
       );
     }
   };

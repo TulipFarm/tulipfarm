@@ -170,13 +170,16 @@ const draftsMessageOnly = (text: string) => {
 export const conditionalApprovalPhrase =
   /\b(?:(?:after|once|until|till|unless|when|if|pending|await(?:ing)?|subject\s+to|(?<!(?:n['’]t|not|no|never)\s+)(?:needs?|requires?|get))\s+my\s+(?:approv|confirm|permission|review|sign[\s-]?off|go[\s-]?ahead|ok)|(?:after|once|until|till|unless|when|if)\s+I(?:['’]ve|\s+have)?\s+(?:approv|confirm|review|check|ok|sign|say))\w*/i;
 
-const automation = String.raw`(?:the|this)\s+(?:agent|workflow|automation)`;
+const automation = String.raw`(?:the|this)\s+(?:new\s+)?(?:agent|workflow|automation)`;
+const off = String.raw`(?:(?:(?:turned|switched|shut)[\s-]+)?off|inactive|disabled|deactivated)`;
+const refuses = String.raw`(?<!(?:n['’]t|\bnot|\bnever)\s+)`;
 const inactive = new RegExp(
   [
     String.raw`\b(?:don['’]t|do\s+not|never|without|not)\s+(?:be\s+|yet\s+)?(?:activat(?:e|ed|ing|ion)|enabl(?:e|ed|ing)|start(?:ed|ing)?|turn(?:ed|ing)?\s+(?:(?:it|this|${automation})\s+)?on)(?:\s+(?:it|this|that|them|${automation}))?${clauseEnd}`,
-    String.raw`\b(?:leave|leaving|keep|keeping|create|save|make)\s+(?:it|this|${automation})\s+(?:inactive|disabled|off|paused|as\s+a\s+draft)\b`,
-    String.raw`(?<!\b(?:that|which|who)\s+)\b(?:stay|keep|leave|save)\s+(?:inactive|disabled|off)\b`,
-    String.raw`\b(?:create|make|build|add|save|set\s+up)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:new\s+)?(?:inactive|disabled|paused)\s+(?:\w+\s+)?(?:agent|workflow|automation)\b`,
+    String.raw`${refuses}\b(?:leave|leaving|keep|keeping|create|save|make)\s+(?:it|this|them|both|${automation})\s+(?:${off}|paused|as\s+a\s+draft)\b`,
+    String.raw`(?<!\b(?:that|which|who)\s+)${refuses}\b(?:stay|keep|leave|save)\s+${off}\b`,
+    String.raw`(?:^|[.;\n]\s*|\b(?:it|this|them|${automation})\s*,?\s+(?:but\s+)?)(?:turned|switched)\s+off\s+for\s+now\b`,
+    String.raw`\b(?:create|make|build|add|save|set\s+up)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:new\s+)?(?:${off}|paused)\s+(?:\w+\s+)?(?:agent|workflow|automation)\b`,
     String.raw`\b(?:agent|workflow|automation)\s+as\s+a\s+draft\b|\bdraft\s+only\b`,
     String.raw`\bI(?:['’]ll|\s+will)\s+(?:activate|enable|start\s+it|turn\s+(?:it\s+)?on)\b`,
   ].join('|'),
