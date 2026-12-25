@@ -43,6 +43,26 @@ async fn optional_secret_error_does_not_poison_database_or_storage() -> Result<(
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_unresponsive_temporal_is_reported_within_one_probe_limit() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?.to_string();
+    let env = Env::from([
+        ("DATABASE_URL".into(), String::new()),
+        ("TEMPORAL_ADDRESS".into(), address),
+        ("TEMPORAL_UI_URL".into(), String::new()),
+        ("WORKSPACE_STORAGE_CAPABILITY".into(), "isolated-v1".into()),
+    ]);
+    let state = Arc::new(Health::new("test", "revision", env));
+    let started = Instant::now();
+    let report = response(ready(State(state)).await, StatusCode::SERVICE_UNAVAILABLE).await?;
+    assert!(started.elapsed() < Duration::from_secs(7));
+    for name in ["temporal", "workers", "storageMaintenance"] {
+        assert_eq!(report["services"][name]["status"], "unavailable");
+    }
+    Ok(())
+}
+
 #[test]
 fn absent_and_disabled_capabilities_are_not_probed() -> Result<()> {
     let mut env = Env::new();
