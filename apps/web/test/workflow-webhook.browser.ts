@@ -525,13 +525,25 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await log.getByText('Activate the revision with this webhook to send a test event.').waitFor();
       assert.equal(await log.getByRole('button', { name: 'Send test event' }).isDisabled(), true);
 
+      const triggers = page.getByRole('region', { name: 'Triggers', exact: true });
+      await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
+      await triggers
+        .getByRole('button', { name: /^Remove / })
+        .last()
+        .click();
+      const removal = page.getByRole('alertdialog');
+      await removal
+        .getByText('It stops starting runs once you save and activate the change.', { exact: false })
+        .waitFor();
+      await removal.getByRole('button', { name: 'Keep trigger', exact: true }).click();
+      await showWorkflowSettings(page);
+
       await page.route('**/settings/action-review', route =>
         route.fulfill({
           json: { mode: 'auto', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
         }),
       );
       const active = async () => (await service.list(w.id, w.userId)).find(item => item.id === id);
-      const triggers = page.getByRole('region', { name: 'Triggers', exact: true });
       const dialogs = page.getByRole('alertdialog').or(page.getByRole('dialog'));
       const shots = process.env.WORKFLOW_AUTO_SCREENSHOTS;
       const shot = name => shots && page.screenshot({ path: `${shots}/workflow-${name}.png`, fullPage: true });
@@ -556,10 +568,14 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
       await triggers
         .getByRole('button', { name: /^Remove / })
+        .nth(1)
+        .waitFor();
+      await triggers
+        .getByRole('button', { name: /^Remove / })
         .last()
         .click();
-      await page.getByRole('button', { name: 'Remove trigger', exact: true }).click();
       await triggers.getByRole('button', { name: 'Save and activate', exact: true }).waitFor();
+      assert.equal(await dialogs.count(), 0);
       assert.equal(await triggers.getByRole('button', { name: 'Save only', exact: true }).count(), 1);
       await triggers.getByRole('button', { name: 'Discard', exact: false }).click();
       await showWorkflowSettings(page);
@@ -580,13 +596,9 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         .getByRole('button', { name: /^Remove / })
         .last()
         .click();
-      await page
-        .getByRole('alertdialog')
-        .getByText('It stops starting runs once you save.', { exact: false })
-        .waitFor();
-      await page.getByRole('button', { name: 'Remove trigger', exact: true }).click();
       const saveTriggers = triggers.getByRole('button', { name: 'Save', exact: true });
       await saveTriggers.waitFor();
+      assert.equal(await dialogs.count(), 0);
       assert.equal(await triggers.getByRole('button', { name: /^Save (only|and activate)$/ }).count(), 0);
       await shot('auto-triggers');
       await saveTriggers.click();

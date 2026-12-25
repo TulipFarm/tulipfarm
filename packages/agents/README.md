@@ -101,6 +101,8 @@ An admin saves an immutable definition, configures current limits and team assig
 
 A run is delegated: it stores its initiating user and membership incarnation. The shared `@tulipfarm/access` policy intersects current caller authority, agent grants, limits, activation, and run scope on each operation.
 
+An agent saved from a chat that listed, read or attached TulipFarm Files can run only for the person whose chat used them. Each check needs their own current delegated run and access to every one of those files now. Losing access, trashing a file, another member's run and a scheduled run are refused.
+
 An agent runs on its own only through Workflows. Each trigger in agent setup becomes a linked Workflow ([agent trigger workflows](src/agent-trigger-workflows.ts)) whose agent step runs the agent. Scheduled triggers run at most once every 30 minutes. Common migration `0041_drop_agent_schedules.sql` removed the earlier agent schedules (task prompts and table inspections) and their tables; scheduled runs they left stay readable as history but can no longer act.
 
 Agent creation now uses a [persisted setup coordinator](src/setup.ts) for shared

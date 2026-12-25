@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { createServer, request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { lockAuthorization } from '@tulipfarm/access';
 import { mcpFixture } from './fixture.ts';
@@ -544,10 +545,133 @@ test('shared claims serialize across requesters and a departed requester leaves 
   }
 });
 
+test('named task dispatch requires audited consent and claim; receipts and recovery never resend', async t => {
+  const f = await mcpFixture();
+  t.after(() => f.close());
+  const actor = f.members[0];
+  const integration = await f.connect(actor);
+  const origin = f.origin(actor, 'named-task');
+  const { serverIdentity } = integration;
+  const policy = (await f.service.tools(f.one.id, actor, integration.id)).find(tool => tool.name === 'write');
+  const tool = { name: 'write', revision: policy.discovered_revision };
+  const slotId = 'writer';
+  f.origins.set(origin.taskId, {
+    membershipId: actor.membershipId,
+    sources: [{ kind: 'private-task', taskId: origin.taskId }],
+    slots: [{ slotId, serverIdentity, tools: [tool] }],
+    allowedTools: [{ slotId, integrationId: integration.id, serverIdentity, ...tool }],
+  });
+  await f.service.approveServerDescriptor(f.one.id, actor, integration.id, serverIdentity);
+  await f.service.selectFor(f.one.id, actor, {
+    origin: { kind: 'task', id: origin.taskId },
+    requestId: randomUUID(),
+    expectedVersion: 0,
+    bindings: [{ integrationId: integration.id, slotId }],
+  });
+  const propose = () => f.propose(integration, actor, { ...origin, stepId: randomUUID() });
+  const history = f.table('tf_audit_history');
+  const sql = (query, values = []) => f.db.platform.query(query, values);
+  const block = action =>
+    sql(`ALTER TABLE ${history} ADD CONSTRAINT reject_capture CHECK (action <> '${action}') NOT VALID`);
+  const restore = () => sql(`ALTER TABLE ${history} DROP CONSTRAINT reject_capture`);
+  const events = async id =>
+    (
+      await sql(
+        `SELECT action,outcome,actor_id,correlation_id FROM ${history} WHERE target_id=$1 ORDER BY occurred_at`,
+        [id],
+      )
+    ).rows;
+  const received = [];
+  let loseReply = false;
+  const receiver = createServer((req, res) => {
+    received.push(req.url);
+    if (loseReply) res.destroy();
+    else res.end();
+  });
+  await new Promise(resolve => receiver.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => receiver.close(resolve)));
+  f.setCall(async ({ requestId }) => {
+    await new Promise((resolve, reject) => {
+      const req = request(
+        { hostname: '127.0.0.1', port: receiver.address().port, method: 'POST', path: `/${requestId}` },
+        res => res.resume().on('end', resolve),
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    return { content: [{ type: 'text', text: 'private provider response' }] };
+  });
+  const send = action => f.make().dispatch(f.one.id, action.id);
+  const first = await propose();
+  await block('approval.mcp');
+  await assert.rejects(f.approve(first), { code: '23514' });
+  assert.equal((await sql(`SELECT 1 FROM ${f.table('decisions')} WHERE action_id=$1`, [first.id])).rowCount, 0);
+  await assert.rejects(send(first), /approval-required/);
+  await restore();
+  await f.approve(first);
+  await block('agent.mcp.claim');
+  await assert.rejects(send(first), { code: '23514' });
+  assert.equal((await sql(`SELECT 1 FROM ${f.table('claims')} WHERE action_id=$1`, [first.id])).rowCount, 0);
+  assert.equal(f.calls.length, 0);
+  await restore();
+  assert.equal((await send(first)).status, 'succeeded');
+  const event = (action, outcome, actorId = 'system') => ({
+    action,
+    outcome,
+    actor_id: actorId,
+    correlation_id: origin.taskId,
+  });
+  const approved = event('approval.mcp', 'approve', actor.membershipId);
+  const claimed = event('agent.mcp.claim', 'claimed');
+  const unknown = event('agent.mcp.receipt', 'outcome-unknown');
+  assert.deepEqual(await events(first.id), [approved, claimed, event('agent.mcp.receipt', 'succeeded')]);
+  const unrecorded = await propose();
+  await f.approve(unrecorded);
+  await sql(`DELETE FROM ${history} WHERE target_id=$1`, [unrecorded.id]);
+  assert.equal((await send(unrecorded)).status, 'succeeded');
+  const lost = await propose();
+  await f.approve(lost);
+  loseReply = true;
+  assert.equal((await send(lost)).status, 'outcome-unknown');
+  assert.deepEqual(await events(lost.id), [approved, claimed, unknown]);
+  await f.service.reconcile(f.one.id, actor, lost.id, { observation: 'completed', notes: 'private evidence' });
+  assert.equal((await send(lost)).status, 'outcome-unknown');
+  assert.deepEqual(await events(lost.id), [
+    approved,
+    claimed,
+    unknown,
+    event('agent.mcp.reconcile', 'completed', actor.membershipId),
+  ]);
+  const interrupted = await propose();
+  await f.approve(interrupted);
+  loseReply = false;
+  await block('agent.mcp.receipt');
+  await assert.rejects(send(interrupted), { code: '23514' });
+  assert.deepEqual(await events(interrupted.id), [approved, claimed]);
+  await sql(`UPDATE ${f.table('claims')} SET deadline=clock_timestamp()-interval '1 second' WHERE action_id=$1`, [
+    interrupted.id,
+  ]);
+  await assert.rejects(f.service.recover(f.one.id), { code: '23514' });
+  await restore();
+  assert.equal((await f.make().recover(f.one.id)).recovered, 1);
+  assert.equal((await send(interrupted)).status, 'outcome-unknown');
+  assert.deepEqual(await events(interrupted.id), [approved, claimed, unknown]);
+  assert.deepEqual(
+    received,
+    [first, unrecorded, lost, interrupted].map(action => `/${action.id}`),
+  );
+});
+
 test('named tasks require approved descriptors, exact tool revisions, private bindings, and current origin authority', async () => {
   const f = await mcpFixture();
   try {
     const integrations = await Promise.all(f.members.map(member => f.connect(member)));
+    const review = `"${f.one.names.schema}".tf_action_review`;
+    const setMode = mode =>
+      f.db.platform.query(
+        `UPDATE ${review} SET mode=$1, rule=$2, interpretation=$2, actions=$3 WHERE id=1`,
+        mode === 'ask' ? [mode, 'Ask first', ['create-table']] : [mode, null, []],
+      );
     const taskOrigins = f.members.map(member => f.origin(member, 'named-task'));
     const policy = (await f.service.tools(f.one.id, f.members[0], integrations[0].id)).find(
       tool => tool.name === 'read',
@@ -579,6 +703,7 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
           },
         ],
       });
+      await setMode('ask');
       await assert.rejects(
         f.service.selectFor(f.one.id, member, {
           origin: { kind: 'task', id: origin.taskId },
@@ -588,13 +713,20 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
         }),
         /Resource not found/,
       );
-      await f.service.approveServerDescriptor(f.one.id, member, integration.id, integration.serverIdentity);
+      const offered = async () => (await f.service.reviewedDescriptors(f.one.id, member)).length;
+      assert.equal(await offered(), 0);
+      if (index === 0)
+        await f.service.approveServerDescriptor(f.one.id, member, integration.id, integration.serverIdentity);
+      await setMode('auto');
+      assert.equal(await offered(), 1);
       await f.service.selectFor(f.one.id, member, {
         origin: { kind: 'task', id: origin.taskId },
         requestId: randomUUID(),
         expectedVersion: 0,
         bindings: [{ integrationId: integration.id, slotId: 'reader' }],
       });
+      await setMode('ask');
+      assert.equal(await offered(), 1);
       const catalog = await f.service.catalog(f.one.id, member, origin);
       assert.deepEqual(
         catalog.tools.map(tool => tool.tool.name),
@@ -606,6 +738,7 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
       assert.equal((await f.service.dispatch(f.one.id, action.id)).status, 'succeeded');
       await assert.rejects(f.service.action(f.one.id, f.members[1 - index], action.id), /Resource not found/);
     }
+    await setMode('auto');
     const unasked = await f.propose(
       integrations[0],
       f.members[0],
@@ -616,7 +749,6 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
     assert.equal(unasked.requiresConsent, false);
     assert.equal((await f.service.dispatch(f.one.id, unasked.id)).status, 'succeeded');
     assert.equal((await f.service.dispatch(f.one.id, unasked.id)).status, 'succeeded');
-    const review = `"${f.one.names.schema}".tf_action_review`;
     const switched = await f.propose(
       integrations[0],
       f.members[0],
@@ -625,9 +757,7 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
       { preApproved: true },
     );
     assert.equal(switched.requiresConsent, false);
-    await f.db.platform.query(
-      `UPDATE ${review} SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
-    );
+    await setMode('ask');
     const asked = await f.propose(integrations[0], f.members[0], { ...taskOrigins[0], stepId: randomUUID() }, 'read', {
       preApproved: true,
     });
@@ -1316,6 +1446,9 @@ test('expired unclaimed actions are terminal, never dispatch, and leave room for
 test('a stale draft selection returns its version for explicit reselection without authorizing the old binding', async () => {
   const f = await mcpFixture();
   try {
+    await f.db.platform.query(
+      `UPDATE "${f.one.names.schema}".tf_action_review SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
+    );
     const actor = f.members[0];
     const integration = await f.connect(actor);
     await f.service.approveServerDescriptor(f.one.id, actor, integration.id, integration.serverIdentity);

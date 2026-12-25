@@ -570,6 +570,7 @@ function SkillContent({
       )}
       {detail.canManageLifecycle && management && (
         <SkillLifecycle
+          auto={auto}
           api={api}
           id={id}
           name={detail.definition.name}

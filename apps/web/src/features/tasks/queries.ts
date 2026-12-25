@@ -5,6 +5,7 @@ import { TableRequestError, type ReadState } from '@/features/tables/request-sta
 import { agentApi, type AgentDetail } from '@/features/agents/api';
 import { useAgentDetail, combineAgentReads } from '@/features/agents/queries';
 import type { conversationApi } from '@/features/chat/conversation-api';
+import { taskRequestTitle, untitledTask } from '@tulipfarm/agents/task-contracts';
 import { taskApi, type TaskSummary } from './api';
 import { taskKeys } from './keys';
 
@@ -33,29 +34,8 @@ export const taskReads = {
 
 export const taskAcceptsMessage = (status: TaskSummary['status']) =>
   ['waiting-clarification', 'paused', 'failed', 'completed'].includes(status);
-const truncateTitle = (text: string) => (text.length > 160 ? `${text.slice(0, 157)}…` : text);
-
-function parseAssignedRowPrompt(
-  text: string,
-): { tableName: string; tableId: string; rowId: string; title: string } | null {
-  const header =
-    /^You are .+?, assigned to a row in the table "(.+)" \((?:task [^,()]+, )?table ([0-9a-f-]+), row ([0-9a-f-]+)\)\./i.exec(
-      text.trim(),
-    );
-  if (!header) return null;
-  const titleMatch = /^(?:-\s*)?Title:\s*(.+)$/m.exec(text);
-  const firstFieldMatch = /^Row fields:\s*\n-\s*[^:]+:\s*(.+)$/m.exec(text);
-  const rawTitle = (titleMatch?.[1] ?? firstFieldMatch?.[1] ?? `${header[1]} item`).replace(/\s+/g, ' ').trim();
-  return { tableName: header[1]!, tableId: header[2]!, rowId: header[3]!, title: truncateTitle(rawTitle) };
-}
-
-const requestTitle = (messages: readonly { role: string; text: string }[]) => {
-  const raw = messages.find(message => message.role === 'owner')?.text ?? '';
-  const assigned = parseAssignedRowPrompt(raw);
-  if (assigned) return assigned.title;
-  const request = raw.replace(/\s+/g, ' ').trim() || 'Private task';
-  return truncateTitle(request);
-};
+const requestTitle = (messages: readonly { role: string; text: string }[]) =>
+  taskRequestTitle(messages.find(message => message.role === 'owner')?.text ?? '');
 
 export function useTaskDestinations(api: Api, search: string) {
   return useFeatureRead({
@@ -70,12 +50,11 @@ export function useTaskDestinations(api: Api, search: string) {
               task.agentLifecycle === 'active' && taskAcceptsMessage(task.status) && task.historyAvailable !== false,
           )
           .map(async task => {
+            const { id, status, title } = task;
+            if (title !== undefined && task.historyAvailable) return { id, status, title };
             try {
-              return {
-                id: task.id,
-                status: task.status,
-                title: requestTitle((await api.history(task.id, signal)).messages),
-              };
+              const { messages } = await api.history(id, signal);
+              return { id, status, title: title ?? requestTitle(messages) ?? untitledTask };
             } catch (error) {
               if (error instanceof TableRequestError && [403, 404].includes(error.status)) return null;
               throw error;
@@ -164,28 +143,33 @@ export function useTaskHistory(api: Api, id: string, task: TaskSummary) {
     pollWhile: () => ['pending', 'waiting-approval'].includes(task.status),
   });
 }
-export function useTaskIdentity(
-  workspaceId: string,
-  taskId: string,
-  agentId: string,
-  lifecycle: TaskSummary['agentLifecycle'],
-  historyAvailable = true,
-) {
+export function useTaskIdentity(workspaceId: string, task: TaskSummary) {
+  const { agentLifecycle: lifecycle, title } = task;
   const api = useTaskApi(workspaceId);
   const agents = useMemo(() => agentApi(workspaceId), [workspaceId]);
-  const history = useFeatureRead({ ...taskReads.history(api, taskId), enabled: historyAvailable });
-  const agent = useAgentDetail(agents, agentId, lifecycle === 'active');
+  const readsRequest = title === undefined && task.historyAvailable !== false;
+  const history = useFeatureRead({ ...taskReads.history(api, task.id), enabled: readsRequest });
+  const requestState: ReadState<string | null> =
+    title !== undefined
+      ? { kind: 'ready' as const, data: title, refreshing: false, error: null }
+      : history.state.kind === 'ready'
+        ? { ...history.state, data: requestTitle(history.state.data.messages) }
+        : history.state;
+  const agent = useAgentDetail(agents, task.agentId, lifecycle === 'active');
   const agentState: ReadState<AgentDetail | null> =
     lifecycle !== 'active' || (agent.state.kind === 'unavailable' && agent.state.status !== 401)
       ? { kind: 'ready' as const, data: null, refreshing: false, error: null }
       : agent.state;
   return {
-    state: combineAgentReads(history.state, agentState, (history, agent) => ({
-      title: requestTitle(history.messages),
+    state: combineAgentReads(requestState, agentState, (request, agent) => ({
+      title: request ?? agent?.name ?? untitledTask,
       agent: lifecycle === 'active' ? (agent?.name ?? 'Agent no longer available') : `Agent ${lifecycle}`,
     })),
     refresh: async () => {
-      await Promise.all([history.refresh(), ...(lifecycle === 'active' ? [agent.refresh()] : [])]);
+      await Promise.all([
+        ...(readsRequest ? [history.refresh()] : []),
+        ...(lifecycle === 'active' ? [agent.refresh()] : []),
+      ]);
     },
   };
 }
@@ -210,7 +194,7 @@ export function useTaskSources(api: Api, after: string | undefined, exclude: str
               return {
                 kind: 'available' as const,
                 id: task.id,
-                title: requestTitle(history),
+                title: task.title ?? requestTitle(history) ?? untitledTask,
                 sequence: history.at(-1)?.sequence ?? 0,
               };
             } catch (error) {

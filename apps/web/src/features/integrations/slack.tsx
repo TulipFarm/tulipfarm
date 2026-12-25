@@ -61,7 +61,7 @@ export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
   const [command, setCommand] = useState<'opening' | 'error' | null>(null);
   const [disconnected, setDisconnected] = useState(false);
   const revoke = useSlackRevoke(workspaceId);
-  const confirm = useConfirmation();
+  const confirm = useConfirmation(workspaceId);
   const state: State = command
     ? { kind: command }
     : read.state.kind === 'ready'
@@ -196,7 +196,7 @@ export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
 export function SlackAccount({ workspaceId, knowledge = true }: { workspaceId: string; knowledge?: boolean }) {
   const read = useSlackIntegration(workspaceId);
   const revoke = useSlackRevoke(workspaceId);
-  const confirm = useConfirmation();
+  const confirm = useConfirmation(workspaceId);
   if (read.state.kind === 'loading')
     return (
       <StatePanel

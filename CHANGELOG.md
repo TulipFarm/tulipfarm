@@ -167,6 +167,59 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- A task assigned to an agent that can't open the task's table no longer fails
+  with `authority-revoked`. The agent answers from the task itself and says it
+  can't open the table. This affected every task assigned to Bud that made it
+  look at a table.
+- An agent drafted from your own memory, chats or GitHub content now runs when
+  you assign it a task on the board. Before, only tasks started from chat or
+  the agent's page ran. This does not cover a task that is shared, or that
+  another person or agent wrote, assigned, changed, commented on or added a file
+  to. A task Bud creates, edits, comments on or adds a file to from a chat isn't
+  covered either, even if you approved it. Neither is any task created, edited,
+  commented on or given a file before this update; create it again on the board
+  to use such an agent on it. If you share the task while the agent works, the agent
+  stops using your private content and its reply is not posted to the shared
+  task.
+- You can open the result of your own run when the agent carries your memory
+  and GitHub content. When a run can't be opened, the page no longer tells its
+  owner that only the owner can view it.
+- Creating a table no longer ends in `execution-timeout` in a workspace with
+  many tables, agents, skills, files, projects and knowledge documents. Each
+  step now checks access to all of them together instead of one at a time.
+- When you ask Bud to change a table's fields and show you the change first,
+  such as making a field unique, the card for that change or a question about
+  the field now counts as the answer. The chat used to end by saying no review
+  card could be prepared and no rows were changed. If the request also adds or
+  changes rows, those rows still need their own card, and Bud says when they
+  are not prepared yet.
+- When you ask Bud to draft rows or records, such as "Draft three rows in
+  Customers", it now makes a card in Auto mode too, and nothing is saved until
+  you approve it. Asking for rows "for me to review", "for me to check" or "for
+  me to approve" does the same. Auto mode did not count these as a request to
+  wait, so Bud could add the rows directly or say it couldn't make a card.
+- Agent runs started by a trigger or a workflow no longer show the internal
+  prompt as their title. The Agent runs list, the run's page, recent items and
+  the calendar show one title: the trigger's label, else the agent's name, or
+  the workflow's name for a workflow step. This includes runs that already
+  exist, and search finds runs by that title. A name the viewer cannot read is
+  not shown. Workspace migration 0188 adds two indexes for this.
+- When a table change finishes after Bud has replied, that reply now gets an
+  update once every table change it started has ended. The update says whether
+  they finished, partly finished, failed or did not finish, with a link to each
+  finished table. If an attempt is interrupted, the reply says the change has
+  not finished yet and points to its card.
+  Before, the chat kept saying the table was still pending.
+- The menu on a file's own page now has **Rename**, **Move** and **Move to
+  trash** for people who can manage the file. After moving a file to Trash, you
+  return to Files with a message and **Undo**. If it can't be moved, the page
+  stays open and says why.
+- Agent runs record what every task tool returns. A task an agent created,
+  changed, commented on or read was saved or found, but the run showed the step
+  as failed and the agent never saw the result.
+- When a task change is not allowed, such as making a task its own subtask or
+  setting its run state, chat and agent runs now say why and the run continues.
+  Values a table field does not accept are explained in agent runs too.
 - Erasing a chat 30 days after it was deleted now also removes the text of the
   Slack messages behind it, their edits, the replies posted for them, messages
   the chat sent to Slack, and its Slack follow-ups. A message another chat still
@@ -186,11 +239,21 @@ One version identifies all apps and images of a release.
   updates the check.
 - Tables made in a chat that used a project, a Google file or an MCP server's
   tool list are now applied. They were approved and then failed.
+- Chats that use GitHub search results check access to all of them in one
+  request instead of one request per result, so replies start sooner and reach
+  GitHub's rate limit less often. Anything GitHub doesn't confirm is still
+  checked individually.
+- Bud can create a skill whose instructions show an example link with a
+  placeholder address. The example no longer counts as a missing file. Links to
+  files the skill doesn't contain still stop it.
 - When the owner of a private task assigns it to someone through Bud, the table
   view or the API, that person now gets edit access and an Inbox notice. If
   someone else assigns it to a person who can't open it, the change is refused
   with a message that the owner must share the task first. Agent runs get the
   same refusal, even when the owner started them.
+- A slow GitHub check no longer holds up a chat. Opening, saving or deciding a
+  draft based on private GitHub content now checks GitHub before it locks the
+  chat, so replies and other requests in the workspace don't wait for it.
 - Bud's reply after handing a task to an agent no longer shows as hidden. It is
   hidden only when you can no longer use an app or source that the task used.
 - Local and self-hosted Postgres no longer restarts and drops every connection
@@ -213,6 +276,14 @@ One version identifies all apps and images of a release.
   rows, or a table Bud looked up in the chat, still needs the agent to have access.
 - Bud is less likely to look at your GitHub account when you only ask for an agent
   or skill that will use GitHub later.
+- An agent you saved from a chat that listed, read or attached Files now runs
+  when you start it. Its runs stopped before the first step. A run is still
+  refused when you lose access to one of those files or folders, when it is in
+  the trash, or when another member starts it.
+- Background tasks and agent runs save the files that a skill's script creates
+  again. Before, the save failed and the step stopped with an error. When GitHub
+  rejects an expired token during a task, the account is again marked for
+  reconnection.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries

@@ -77,7 +77,7 @@ export function MemberDetail({ page, membershipId }: { page: AccessPage; members
 
 function Detail({ page, access, stale }: { page: AccessPage; access: MemberAccess; stale: boolean }) {
   const navigate = useNavigate();
-  const confirmation = useConfirmation();
+  const confirmation = useConfirmation(page.workspaceId);
   const [editor, setEditor] = useState<{
     initial: { scope: ScopeChoice; permissions: PolicyPermission[] } | null;
   } | null>(null);
@@ -144,6 +144,7 @@ function Detail({ page, access, stale }: { page: AccessPage; access: MemberAcces
               )}
             </div>
             <PolicyTable
+              workspaceId={page.workspaceId}
               label={`Access policies for ${name}`}
               subject={name}
               rows={rows}

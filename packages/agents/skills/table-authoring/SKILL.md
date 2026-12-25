@@ -7,7 +7,7 @@ tools: tables.definitions schema.context schema.inspect tables.propose
 
 # Create and update business tables
 
-Use this procedure when a person wants to create a table, change its fields, or archive or restore it. A table defines the shape of business data; a row is one item in it. Call `tables.propose` and follow its result. In workspaces with Auto permission mode, a single-plan schema or import returns `saving` and applies immediately: do not ask the person to approve it, and do not link to an unpublished table or say it already exists until publication completes.
+Use this procedure when a person wants to create a table, change its fields, or archive or restore it. A table defines the shape of business data; a row is one item in it. Call `tables.propose` and follow its result. In workspaces with Auto permission mode, a schema change or import returns `saving` and applies immediately: do not ask the person to approve it, and do not link to an unpublished table or say it already exists until publication completes.
 
 When this table is part of a larger multi-asset setup (such as with an app, agent, workflow, or external channel), use the planning skill and `plans.create` to track all deliverables and final verification, and prepare the table first; dependent assets come after it is applied. A proposal awaiting review does not complete the table deliverable.
 

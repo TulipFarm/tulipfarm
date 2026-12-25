@@ -219,6 +219,10 @@
       "types": "./dist/row-assignments.d.ts",
       "default": "./dist/row-assignments.js"
     },
+    "./owner-started": {
+      "types": "./dist/owner-started.d.ts",
+      "default": "./dist/owner-started.js"
+    },
     "./row-work": {
       "types": "./dist/row-work.d.ts",
       "default": "./dist/row-work.js"

@@ -106,7 +106,7 @@ const initialViews = () => [
   }),
 ];
 
-async function open({ role = 'admin', appRole = 'edit', failingList = false } = {}) {
+async function open({ role = 'admin', appRole = 'edit', failingList = false, mode = 'ask' } = {}) {
   const server = await startBuiltApp({ devMode: true });
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
@@ -141,6 +141,10 @@ async function open({ role = 'admin', appRole = 'edit', failingList = false } = 
         json: {
           members: governance.members.map(({ id, name, email, role }) => ({ id, name, email, role, image: null })),
         },
+      });
+    if (path === `${base}/settings/action-review`)
+      return route.fulfill({
+        json: { mode, revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
       });
     if (path === `${base}/credits`) return route.fulfill({ json: credits });
     if (path === `${base}/tables`) return state.listTables(route);
@@ -190,7 +194,12 @@ async function open({ role = 'admin', appRole = 'edit', failingList = false } = 
               blockers: ['not-approved'],
             }
           : kind === 'share'
-            ? { ...current, sharedBy: admin, sharedAt: at }
+            ? {
+                ...current,
+                sharedBy: admin,
+                sharedAt: at,
+                ...(mode === 'auto' && role === 'admin' ? { approvedBy: admin, approvedAt: at, blockers: [] } : {}),
+              }
             : { ...current, approvedBy: admin, approvedAt: at, blockers: [] };
       state.views[index] = next;
       return method === 'DELETE' ? route.fulfill({ status: 204 }) : route.fulfill({ json: next });
@@ -399,6 +408,44 @@ test(
     }
   },
 );
+
+test('Auto shares, approves and stops a view in one press each', { timeout: 120_000 }, async () => {
+  const run = await open({ mode: 'auto' });
+  const { page, state } = run;
+  try {
+    state.views = [
+      dataView(1, tables.customers, {
+        sharedBy: null,
+        sharedAt: null,
+        approvedBy: null,
+        approvedAt: null,
+        blockers: ['not-approved'],
+      }),
+      dataView(2, tables.feedback, { approvedBy: null, approvedAt: null, blockers: ['not-approved'] }),
+    ];
+    await run.goto();
+    const customers = card(page, 'Customers');
+    const stop = customers.getByRole('button', { name: 'Stop sharing Customers data view' });
+    await customers.getByRole('button', { name: 'Share with this app' }).click();
+    await stop.waitFor();
+    assert.equal(await customers.getByRole('button', { name: 'Approve Customers data view' }).count(), 0);
+    await card(page, 'Feedback').getByRole('button', { name: 'Approve Feedback data view' }).click();
+    await card(page, 'Feedback')
+      .getByRole('button', { name: 'Approve Feedback data view' })
+      .waitFor({ state: 'detached' });
+    await run.shot('auto-shared');
+    await stop.click();
+    await customers.getByRole('button', { name: 'Share with this app' }).waitFor();
+    assert.equal(await page.getByRole('alertdialog').count(), 0);
+    assert.deepEqual(
+      state.writes.map(write => `${write.method} ${write.path}`),
+      [`PUT share:${id('d0', 1)}`, `PUT approval:${id('d0', 2)}`, `DELETE share:${id('d0', 1)}`],
+    );
+    assert.deepEqual(state.errors, []);
+  } finally {
+    await run.close();
+  }
+});
 
 test('an editor who is not an admin shares and stops but cannot approve', { timeout: 120_000 }, async () => {
   const run = await open({ role: 'member' });

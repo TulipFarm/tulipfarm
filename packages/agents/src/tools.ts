@@ -408,6 +408,7 @@ export function createChatTools(
       workspaceId: string;
       actor: HumanActor;
       callId: string;
+      task?: boolean;
       deadlineAt?: number;
       signal?: AbortSignal;
       knowledgeAttemptId?: string;
@@ -866,7 +867,7 @@ export function createChatTools(
               decision: 'workspace-policy',
               instruction: isUpdate
                 ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
-                : `Table creation is queued. Do not link to the table or say it exists until publication completes. Tell the person: ${newTableVisibility}`,
+                : `The table is being created now. Do not link to the table or say it exists until it is ready. Say it is still being created. Do not call it unconfirmed or ask the person to check again. Tell the person: ${newTableVisibility}`,
             };
           });
           if (applied && 'result' in applied) {
@@ -1539,6 +1540,7 @@ export function createChatTools(
             'create-workflow',
             call,
             async (bound, tx, revision) => {
+              woken.length = 0;
               const proposal = {
                 kind: 'workflow-activation' as const,
                 targetId: current.id,
@@ -1621,6 +1623,7 @@ export function createChatTools(
           'create-workflow',
           call,
           async (bound, tx, revision, activate) => {
+            woken.length = 0;
             const proposal = {
               kind: 'workflow' as const,
               targetId,
@@ -1717,6 +1720,7 @@ export function createChatTools(
         const woken: Work[] = [];
         const applied = await workflowStale(
           autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+            woken.length = 0;
             const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
               const draft = await createAuthoringDrafts(bound).propose(
                 workspaceId,
@@ -2896,6 +2900,8 @@ export function createChatTools(
                 reference,
                 status: review.status === 'pending' ? review.freshness : review.status,
                 ...(created && { createsTable: true as const }),
+                ...(review.status !== 'completed' &&
+                  review.plans.some(plan => plan.receipt?.status === 'completed') && { partlyFinished: true as const }),
               });
               continue;
             }

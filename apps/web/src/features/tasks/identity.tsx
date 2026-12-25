@@ -7,15 +7,16 @@ import { useTaskIdentity } from './queries';
 export { useTaskIdentity } from './queries';
 
 export function TaskIdentity({ workspaceId, slug, task }: { workspaceId: string; slug: string; task: TaskSummary }) {
-  const read = useTaskIdentity(workspaceId, task.id, task.agentId, task.agentLifecycle, task.historyAvailable);
+  const read = useTaskIdentity(workspaceId, task);
   const hidden = task.historyAvailable === false;
-  if (!hidden && read.state.kind === 'loading')
+  const title = task.title ?? (read.state.kind === 'ready' ? read.state.data.title : undefined);
+  if (!hidden && title === undefined && read.state.kind === 'loading')
     return (
       <div role="status" aria-label="Loading task identity">
         <Skeleton />
       </div>
     );
-  if (hidden || read.state.kind !== 'ready')
+  if (hidden || title === undefined)
     return (
       <div className="space-y-2">
         <p>Task request unavailable. Check your source access{hidden ? '.' : ' or retry.'}</p>
@@ -40,10 +41,13 @@ export function TaskIdentity({ workspaceId, slug, task }: { workspaceId: string;
       <DataListLink
         render={<Link to="/$workspaceSlug/agent-tasks/$taskId" params={{ workspaceSlug: slug, taskId: task.id }} />}
       >
-        {read.state.data.title}
+        {title}
       </DataListLink>
-      <p className="break-words text-sm text-muted-foreground">{read.state.data.agent}</p>
-      {read.state.error && (
+      {read.state.kind === 'loading' && <Skeleton />}
+      {read.state.kind === 'ready' && (
+        <p className="break-words text-sm text-muted-foreground">{read.state.data.agent}</p>
+      )}
+      {(read.state.kind === 'ready' ? read.state.error : read.state.kind !== 'loading') && (
         <p role="alert">
           Task identity could not refresh.{' '}
           <Button variant="link" onClick={() => void read.refresh()}>

@@ -17,11 +17,16 @@ import {
   TableProposalError,
   TableProposalValidationError,
 } from '@tulipfarm/tables/proposal-contracts';
-import { createTableProposals, type TableProposalOptions } from '@tulipfarm/tables/proposals';
+import {
+  createTableProposals,
+  type createTableProposalDecisions,
+  type TableProposalOptions,
+} from '@tulipfarm/tables/proposals';
 import { mappedValueKey } from '@tulipfarm/tables/transforms';
 import { schemaRevertBuilder, type SchemaRevert } from '@tulipfarm/tables/schema-revert';
 import { summarizeSchemaChange } from '@tulipfarm/tables/schema-summary';
 import { generationProposalData, workspaceMembersTable } from '@tulipfarm/tables/store';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/runtime';
 
 type Transaction = Parameters<TableProposalOptions['requireSources']>[0];
@@ -226,9 +231,12 @@ function rows(count: number, singular: string, plural: string) {
   return `${count.toLocaleString('en-US')} ${count === 1 ? `row ${singular}` : `rows ${plural}`}`;
 }
 
-export function schemaRevertSummary(label: string, revert: SchemaRevert) {
+const needsApproval = 'Nothing changes until you approve it.';
+const approved = 'It was approved without asking, because this workspace uses Auto and no values are lost.';
+
+export function schemaRevertSummary(label: string, revert: SchemaRevert, applies = false) {
   const lines = [
-    `This proposal reverts the latest schema change to ${label}. It returns the table to the fields it had before that change. Nothing changes until you approve it.`,
+    `This proposal reverts the latest schema change to ${label}. It returns the table to the fields it had before that change.${applies ? '' : ` ${needsApproval}`}`,
   ];
   const details = [
     ...revert.fields.map(field =>
@@ -250,7 +258,9 @@ const failures: Readonly<Record<string, string>> = {
   'table-archived': 'The table was archived, so its schema cannot be reverted.',
 };
 
-export function createTableSchemaRevert(options: TableProposalOptions) {
+export function createTableSchemaRevert(
+  options: TableProposalOptions & Partial<Pick<ReturnType<typeof createTableProposalDecisions>, 'decide'>>,
+) {
   const proposals = createTableProposals(options);
   return {
     async propose(workspaceId: string, userId: string, tableId: string, executionId: string, chatId: string) {
@@ -263,6 +273,7 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
       const started = await options.runtime.transaction(workspaceId, executionCompatibility, async tx => {
         const actor = await lockAndResolveHuman(tx, userId);
         await requireTablePermission(tx, actor, tableId, 'table.row.read');
+        const auto = !!options.decide && (await isAutoMode(tx));
         const existing = z
           .object({ owned: z.boolean(), status: z.string().nullable() })
           .optional()
@@ -278,14 +289,15 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
           );
         if (existing) {
           if (!existing.owned || !existing.status) throw new AccessDenied();
-          if (existing.status === 'completed') return { actor, revert: null, done: true };
+          if (existing.status === 'completed') return { actor, revert: null, applies: false, done: true };
           const revert = await prepare(tx, actor, tableId, executionId, options).catch((error: unknown) => {
             if (error instanceof SchemaRevertError) return null;
             throw error;
           });
-          return { actor, revert, done: false };
+          return { actor, revert, applies: auto && !!revert && !revert.losesData, done: false };
         }
         const revert = await prepare(tx, actor, tableId, executionId, options);
+        const applies = auto && !revert.losesData;
         const label = definitionSchema.shape.label.parse(revert.plan.target.label);
         const s = `"${tx.schema}"`;
         await tx.client.query(
@@ -298,7 +310,7 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
         );
         await tx.client.query(
           `INSERT INTO ${s}.tf_conversation_parts(conversation_id,message_id,ordinal,kind,text) VALUES($1,$2,0,'text',$3)`,
-          [chatId, ids.message, `Propose reverting the latest schema change to ${label}.`],
+          [chatId, ids.message, `${applies ? 'Revert' : 'Propose reverting'} the latest schema change to ${label}.`],
         );
         await tx.client.query(
           `INSERT INTO ${s}.tf_conversation_turns(id,conversation_id,source_message_id,accepted_sequence,responder) VALUES($1,$2,$3,1,$4)`,
@@ -307,10 +319,6 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
         await tx.client.query(
           `INSERT INTO ${s}.tf_conversation_messages(id,conversation_id,sequence,author_kind) VALUES($1,$2,2,'assistant')`,
           [ids.response, chatId],
-        );
-        await tx.client.query(
-          `INSERT INTO ${s}.tf_conversation_parts(conversation_id,message_id,ordinal,kind,text) VALUES($1,$2,0,'text',$3)`,
-          [chatId, ids.response, schemaRevertSummary(label, revert)],
         );
         await tx.client.query(
           `INSERT INTO ${s}.tf_conversation_results(conversation_id,turn_id,message_id,sources) VALUES($1,$2,$3,$4)`,
@@ -326,7 +334,7 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
         );
         await recordConversationActivity(tx, chatId);
         await notifyConversationChange(tx, { workspaceId, conversationId: chatId, turnId: ids.turn });
-        return { actor, revert, done: false };
+        return { actor, revert, applies, done: false };
       });
       if (started.done) return { chatId };
       const plan = started.revert?.plan;
@@ -348,6 +356,12 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
           else if (error instanceof TableProposalError) failure = failures[error.code] ?? unavailable;
           else throw error;
         }
+      const proposed = z.object({ digest: z.string() }).safeParse(result);
+      const reply =
+        failure ??
+        (started.revert
+          ? schemaRevertSummary(started.revert.plan.target.label, started.revert, started.applies && proposed.success)
+          : unavailable);
       await options.runtime.transaction(workspaceId, executionCompatibility, async tx => {
         const s = `"${tx.schema}"`;
         if (failure === null && plan) {
@@ -370,17 +384,37 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
               }),
             ],
           );
-        } else
-          await tx.client.query(
-            `UPDATE ${s}.tf_conversation_parts SET text=$3 WHERE conversation_id=$1 AND message_id=$2 AND ordinal=0`,
-            [chatId, ids.response, failure],
-          );
+        }
+        await tx.client.query(
+          `INSERT INTO ${s}.tf_conversation_parts(conversation_id,message_id,ordinal,kind,text) VALUES($1,$2,0,'text',$3) ON CONFLICT DO NOTHING`,
+          [chatId, ids.response, reply],
+        );
         await tx.client.query(
           `UPDATE ${s}.tf_conversation_turns SET status='completed',response_message_id=$2 WHERE id=$1 AND status<>'completed'`,
           [ids.turn, ids.response],
         );
         await notifyConversationChange(tx, { workspaceId, conversationId: chatId, turnId: ids.turn });
       });
+      if (options.decide && started.applies && proposed.success) {
+        let outcome = approved;
+        try {
+          await options.decide(workspaceId, userId, chatId, ids.proposal, {
+            commandId: derivedId(chatId, 'decision'),
+            digest: proposed.data.digest,
+            decision: 'approve',
+          });
+        } catch (error) {
+          if (!(error instanceof TableProposalError)) throw error;
+          outcome = needsApproval;
+        }
+        await options.runtime.transaction(workspaceId, executionCompatibility, async tx => {
+          await tx.client.query(
+            `INSERT INTO "${tx.schema}".tf_conversation_parts(conversation_id,message_id,ordinal,kind,text) VALUES($1,$2,1,'text',$3) ON CONFLICT DO NOTHING`,
+            [chatId, ids.response, `\n\n${outcome}`],
+          );
+          await notifyConversationChange(tx, { workspaceId, conversationId: chatId, turnId: ids.turn });
+        });
+      }
       return { chatId };
     },
   };

@@ -84,7 +84,7 @@ export function registerTableChanges(
     { readableFiles: humanReadableTableFiles },
     executionCompatibility,
   );
-  const recordRequests = createRecordRequests(dependencies.runtime);
+  const recordRequests = createRecordRequests(dependencies.runtime, { direct: true });
   const historyActorSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('human'), userId: z.string() }),
     z.object({ kind: z.literal('agent'), agentId: z.string() }),
@@ -132,7 +132,7 @@ export function registerTableChanges(
     };
   }
   const schemaHistory = createTableSchemaHistory(dependencies);
-  const schemaRevert = createTableSchemaRevert(dependencies);
+  const schemaRevert = createTableSchemaRevert({ ...dependencies, decide: decisions.decide });
   const params = z.object({ workspaceId: z.uuid(), chatId: z.uuid(), proposalId: z.uuid() });
   const validation = routeValidation({
     missing: 'Missing table proposal validator',

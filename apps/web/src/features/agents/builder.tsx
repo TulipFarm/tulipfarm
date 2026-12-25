@@ -4,19 +4,26 @@ import type { AgentSetupReceipt, SaveAgentSetupDraft, PublishAgentSetup } from '
 import { tableAccessProblem } from '@tulipfarm/agents/setup-contracts';
 import { Button } from '@tulipfarm/sprout/button';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
-import { Field } from '@tulipfarm/sprout/field';
+import { CheckboxField, Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter } from '@tulipfarm/sprout/form';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { useFeatureRead } from '@/lib/query';
 import { useTableWrite } from '@/features/tables/use-table-write';
 import { UnsavedChanges, WriteFeedback } from '@/features/tables/feedback';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { AgentModelPicker } from '@/features/models/agent-model-picker';
 import { AgentAvatarNameRow } from './agent-avatar-field';
 import { BuilderTriggers, defaultTriggerPrompt } from './builder-triggers';
 import { CoachAgentSuggestions, type AgentSuggestion } from './coach-agent-suggestions';
 import type { BuilderStep } from './builder-layout';
-import { builderDraft, parseBuilder, type BuilderDraft, type BuilderInitial } from './builder-draft';
+import {
+  builderDraft,
+  parseBuilder,
+  replacesChannelAgent,
+  type BuilderDraft,
+  type BuilderInitial,
+} from './builder-draft';
 import { InstructionImprovement } from './instruction-improvement';
 import { AgentRead } from './feedback';
 import { agentDraftErrors } from './draft';
@@ -66,6 +73,7 @@ export function AgentBuilder({
   onSettled?: (() => void) | undefined;
   compact?: boolean | undefined;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const [draft, setDraft] = useState(() => builderDraft(initial));
   const navigate = useNavigate();
   const [base, setBase] = useState(initial);
@@ -141,8 +149,12 @@ export function AgentBuilder({
   const dirty = JSON.stringify(draft) !== savedKey;
   const tableAccess = { teams: context.teams, previous: initial?.setup };
   const tableProblem = tableAccessProblem(context.teams, draft.access.scope, draft.access.enrollment, initial?.setup);
-  const effectiveDraft: BuilderDraft =
-    draft.triggers.length > 0 && !draft.prompt?.trim() ? { ...draft, prompt: defaultTriggerPrompt } : draft;
+  const replacing = draft.channels.filter(channel => replacesChannelAgent(channel, id));
+  const effectiveDraft: BuilderDraft = {
+    ...draft,
+    prompt: draft.triggers.length > 0 && !draft.prompt?.trim() ? defaultTriggerPrompt : draft.prompt,
+    channels: draft.channels.map(channel => ({ ...channel, replaceConsent: auto || channel.replaceConsent })),
+  };
   const parsed = parseBuilder(effectiveDraft, membershipId, true, id, tableAccess);
   const draftErrors = agentDraftErrors(draft.definition);
   const errors = showErrors ? draftErrors : {};
@@ -185,7 +197,9 @@ export function AgentBuilder({
       publicationId: crypto.randomUUID(),
       decision,
       consent: {
-        replaceChannels: draft.channels.filter(channel => channel.replaceConsent).map(channel => channel.channel),
+        replaceChannels: effectiveDraft.channels
+          .filter(channel => replacesChannelAgent(channel, id) && channel.replaceConsent)
+          .map(channel => channel.channel),
       },
     });
   }
@@ -272,9 +286,27 @@ export function AgentBuilder({
                 instructions={draft.definition.instructions}
                 source={draft.source}
                 disabled={locked || improving}
+                auto={auto}
                 onBusy={setImproving}
                 onApply={instructions => updateDefinition({ instructions })}
               />
+              {!auto &&
+                replacing.map(item => (
+                  <CheckboxField
+                    key={item.channel}
+                    id={`replace-${item.channel}`}
+                    label={`Replace the existing agent in Slack channel ${item.channel}`}
+                    helper="Existing threads keep their original agent."
+                    checked={item.replaceConsent}
+                    onCheckedChange={replaceConsent =>
+                      update({
+                        channels: draft.channels.map(channel =>
+                          channel.channel === item.channel ? { ...channel, replaceConsent } : channel,
+                        ),
+                      })
+                    }
+                  />
+                ))}
               <FormFooter
                 dirty={dirty && !terminal}
                 submit={{

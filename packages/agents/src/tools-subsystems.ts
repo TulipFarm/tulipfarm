@@ -27,7 +27,7 @@ import {
   getTask,
   listTasks,
   readableTasks,
-  taskNotSharedRefusal,
+  taskTableRefusal,
   taskOfKey,
   TaskToolError,
   taskValues,
@@ -81,6 +81,7 @@ export type ChatToolInvokeContext = {
   workspaceId: string;
   actor: HumanActor;
   callId: string;
+  task?: boolean;
   agentId?: string;
   deadlineAt?: number;
   signal?: AbortSignal;
@@ -699,8 +700,7 @@ export function createChatToolSubsystems(deps: {
           },
           sources: [],
         };
-      if (error instanceof TaskTableError && error.code === 'task-not-shared')
-        return { result: taskNotSharedRefusal, sources: [] };
+      if (error instanceof TaskTableError) return { result: taskTableRefusal(error), sources: [] };
       throw error;
     };
     const untrusted = async () =>
@@ -898,8 +898,8 @@ export function createChatToolSubsystems(deps: {
                     task.tableId,
                     task.rowId,
                     { body: call.body, mentions: call.mentions ?? [], attachmentIds },
+                    { agentId: context.agentId ?? null, typed: false },
                     context.callId,
-                    context.agentId,
                   );
                 }
                 return { key: task.key, posted: true, decision: 'workspace-policy' };
@@ -960,7 +960,7 @@ export function createChatToolSubsystems(deps: {
                 body: call.body,
                 mentions: call.mentions ?? [],
               },
-              context.agentId,
+              { id: context.callId, agentId: context.agentId ?? null },
             );
             return { result: { key: task.key, posted: true }, sources };
           }

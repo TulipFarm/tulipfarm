@@ -202,7 +202,7 @@ export async function replaceKeepMemory(keep: Keep, nextContent: string, expecte
       await keep.client.delete({ scope: keep.scope, path: keepProfilePath, expectedRevisionId });
     failed(written, 'write');
   }
-  return { previous, memory: await readKeepMemory(keep) };
+  return { previous, memory: { content: normalized, revision: written.value.seq * 2 } };
 }
 
 export async function undoKeepMemory(keep: Keep, expectedRevision: number) {

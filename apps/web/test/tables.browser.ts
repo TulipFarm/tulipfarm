@@ -1253,6 +1253,19 @@ try {
   await page.waitForURL(`${origin}/acme/chat/${chatId}`);
   assert.equal(revertRequests.length, 2);
   assert.equal(revertRequests[0], revertRequests[1], 'A retry reuses the same chat');
+  const autoReview = route =>
+    route.fulfill({
+      json: { mode: 'auto', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
+    });
+  await page.route('**/settings/action-review', autoReview);
+  await page.goto(`${origin}/acme/tables`);
+  await page.getByText('Support tickets', { exact: true }).click();
+  await page.getByRole('heading', { name: 'Support tickets', exact: true }).waitFor();
+  await openPanel('Schema history');
+  await schemas.getByRole('button', { name: 'Revert change', exact: true }).click();
+  await page.waitForURL(`${origin}/acme/chat/${chatId}`);
+  assert.equal(revertRequests.length, 3);
+  await page.unroute('**/settings/action-review', autoReview);
   schemaEntries = null;
   await page.goto(`${origin}/acme/tables`);
   await page.getByText('Support tickets', { exact: true }).click();

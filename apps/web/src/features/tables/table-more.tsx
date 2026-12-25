@@ -26,6 +26,7 @@ import { archiveMessage, type ArchiveKind, type ArchiveStatus, type DefinitionSt
 import { useTableChanges } from './changes';
 import { TableRequestError } from './request-state';
 import type { TableWorkspace } from './references';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 type Panel = 'deleted' | 'schema';
 
@@ -57,6 +58,7 @@ export function TableMore({
   changeFields?: boolean;
 }) {
   const navigate = useNavigate();
+  const { auto } = useAutoReview(api.workspaceId);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [archiving, setArchiving] = useState<ArchiveKind | null>(null);
   const applied = state.applied;
@@ -152,6 +154,7 @@ export function TableMore({
       </Sheet>
       {archiving && applied && (
         <ArchiveTable
+          auto={auto}
           kind={archiving}
           tableId={state.id}
           label={applied.definition.label}
@@ -201,6 +204,7 @@ export function UnarchiveTable({
   workspaceSlug: string;
   disabled: boolean;
 }) {
+  const { auto } = useAutoReview(api.workspaceId);
   const [open, setOpen] = useState(false);
   if (!state.canRestore || !state.applied) return null;
   return (
@@ -210,6 +214,7 @@ export function UnarchiveTable({
       </Button>
       {open && (
         <ArchiveTable
+          auto={auto}
           kind="restore"
           tableId={state.id}
           label={state.applied.definition.label}
@@ -245,6 +250,7 @@ const copy = {
 } as const;
 
 function ArchiveTable({
+  auto,
   kind,
   tableId,
   label,
@@ -253,6 +259,7 @@ function ArchiveTable({
   workspaceSlug,
   close,
 }: {
+  auto: boolean;
   kind: ArchiveKind;
   tableId: string;
   label: string;
@@ -325,6 +332,21 @@ function ArchiveTable({
       if (!signal.aborted) setPending(false);
     }
   };
+  const started = useRef(!auto);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void archive();
+  });
+  if (auto && !failure)
+    return (
+      <AlertDialog open>
+        <AlertDialogContent>
+          <AlertDialogTitle>{text.pending}</AlertDialogTitle>
+          <AlertDialogDescription>{label || 'This table'}</AlertDialogDescription>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
   return (
     <AlertDialog
       open

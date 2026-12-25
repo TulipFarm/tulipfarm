@@ -1,3 +1,4 @@
+import { chatDocumentText, type ChatDocument } from '@tulipfarm/conversations/rich-content';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -718,8 +719,13 @@ test('the public listener owns conversation reads and matches Fastify history', 
       assert.equal(value, '');
       return;
     }
-    const data = JSON.parse(value);
-    assert.deepEqual(data, JSON.parse(body));
+    const [data, reference] = [value, body].map(text => JSON.parse(text));
+    if (data.messages?.some((m: any) => m.parts.some((p: any) => p.kind.startsWith('layout')))) {
+      const page = value.replace(/,"digest":"[a-f0-9]{64}"\}$/, '}');
+      assert.equal(data.digest, createHash('sha256').update(page).digest('hex'));
+      data.digest = reference.digest;
+    }
+    assert.deepEqual(data, reference);
     return data;
   }
   const chats = table('tf_conversations');
@@ -909,6 +915,143 @@ test('the public listener owns conversation reads and matches Fastify history', 
   assert.equal(metadata.pinned, true);
   assert.equal((await compare(messages)).nextBefore, 4);
   for (const before of ['52', '1', '2147483647']) await compare(`${messages}?before=${before}`);
+  {
+    const parts = table('tf_conversation_parts');
+    const at = `conversation_id=$1 AND message_id=(SELECT id FROM ${table('tf_conversation_messages')} WHERE conversation_id=$1 AND sequence=$2)`;
+    const saved = (
+      await db.platform.query(`SELECT message_id,text FROM ${parts} WHERE ${at.replace('$2', '52')}`, [chat])
+    ).rows[0];
+    const createSurface = {
+      surfaceId: saved.message_id,
+      catalogId: 'sprout/basic@2',
+      components: [
+        { id: 'root', component: 'Column', children: ['plan', 'go'] },
+        {
+          id: 'plan',
+          component: 'Embed',
+          '@catalogId': 'tulipfarm/chat@2',
+          ref: { kind: 'plan', planId: randomUUID() },
+        },
+        {
+          id: 'go',
+          component: 'Button',
+          text: 'Go 🌷',
+          '@accessibility': { label: 'Go' },
+          action: {
+            event: {
+              name: 'go',
+              context: { zebra: 1, a: 1.5, big: 1e21, 10: true, 2: null, nested: { b: 2, a: [1] } },
+            },
+          },
+        },
+      ],
+      dataModel: { zebra: [1, 0.1, -0], a: { second: 2, first: 'one' } },
+    };
+    const layout = {
+      protocol: 'a2ui/1.0',
+      placement: 'chat',
+      title: 'Plan saved',
+      summary: 'Draft plan saved, not started.',
+      messages: [
+        { version: '1.0', createSurface },
+        { version: '1.0', updateDataModel: { surfaceId: saved.message_id, path: '/a', value: { longer: 1, b: 2 } } },
+      ],
+      slack: { blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Plan' } }] },
+    };
+    for (const value of [layout, { ...layout, slack: undefined, notice: 'layout-failed' }]) {
+      await db.platform.query(`UPDATE ${parts} SET kind='layout',text=$3,layout=$4 WHERE ${at}`, [
+        chat,
+        52,
+        'Draft plan saved, not started.\n\n[plan]',
+        JSON.stringify(value),
+      ]);
+      const shown = (await compare(messages)).messages.at(-2).parts[0];
+      assert.deepEqual(shown.layout, JSON.parse(JSON.stringify(value)));
+    }
+    for (const extra of [
+      {},
+      { context: { zebra: 1, a: 'x' } },
+      { context: { zebra: 1, a: 'x' }, labels: { zebra: 'Zebra', a: 'A' } },
+    ]) {
+      const action = {
+        messageId: saved.message_id,
+        name: 'go',
+        sourceComponentId: 'go',
+        ...extra,
+      };
+      await db.platform.query(`UPDATE ${parts} SET kind='layout-action',text=NULL,layout_action=$3 WHERE ${at}`, [
+        chat,
+        53,
+        JSON.stringify(action),
+      ]);
+      const shown = (await compare(messages)).messages.at(-1).parts[0];
+      assert.deepEqual(shown, { kind: 'layout-action', action: { context: {}, ...action } });
+    }
+    await db.platform.query(`UPDATE ${parts} SET kind='text',text=$3,layout=NULL WHERE ${at}`, [chat, 52, saved.text]);
+    await db.platform.query(`UPDATE ${parts} SET kind='text',text='hello 🌷',layout_action=NULL WHERE ${at}`, [
+      chat,
+      53,
+    ]);
+  }
+  {
+    const text = (value: string, ...marks: object[]) => ({
+      type: 'text',
+      text: value,
+      ...(marks.length ? { marks } : {}),
+    });
+    const paragraph = (...content: object[]) => ({ type: 'paragraph', content });
+    const item = (...content: object[]) => ({ type: 'listItem', content });
+    const link = { type: 'link', attrs: { href: 'https://example.com/a?b=1' } };
+    const blocks = {
+      marks: paragraph(...['bold', 'italic', 'strike', 'code'].map(type => text(type, { type }))),
+      link: paragraph(text('Read '), text('this', { type: 'bold' }, link), { type: 'hardBreak' }, text('now')),
+      files: paragraph(
+        { type: 'fileReference', attrs: { source: 'tulipfarm', id: randomUUID() } },
+        { type: 'fileReference', attrs: { source: 'google', id: 'google_file_reference_1' } },
+      ),
+      empty: { type: 'paragraph' },
+      heading: { type: 'heading', attrs: { level: 2 }, content: [text('Title')] },
+      quote: { type: 'blockquote', content: [paragraph(text('Quoted'))] },
+      bullets: {
+        type: 'bulletList',
+        content: [item(paragraph(text('One')), { type: 'bulletList', content: [item(paragraph(text('Nested')))] })],
+      },
+      ordered: { type: 'orderedList', attrs: { start: 3 }, content: [item(paragraph(text('Three', link)))] },
+      code: { type: 'codeBlock', attrs: { language: 'rust' }, content: [text('fn main() {}')] },
+      'plain code': { type: 'codeBlock', content: [text('ls')] },
+    };
+    const parts = table('tf_conversation_parts');
+    const at = `conversation_id=$1 AND message_id=(SELECT id FROM ${table('tf_conversation_messages')} WHERE conversation_id=$1 AND sequence=50)`;
+    const saved = (await db.platform.query(`SELECT text,rich_content FROM ${parts} WHERE ${at}`, [chat])).rows[0];
+    const store = (value: string, content: object) =>
+      db.platform.query(`UPDATE ${parts} SET text=$2,rich_content=$3 WHERE ${at}`, [
+        chat,
+        value,
+        JSON.stringify(content),
+      ]);
+    const write = async (content: object[], extra = {}) => {
+      const document = { version: 1 as const, doc: { type: 'doc' as const, content }, ...extra };
+      await store(chatDocumentText(document as ChatDocument), document);
+      return document;
+    };
+    const shown = (page: any) => page.messages.find((message: any) => message.sequence === 50).parts[0];
+    for (const [name, block] of Object.entries(blocks)) {
+      const document = await write([paragraph(text('Start')), block]);
+      assert.deepEqual(shown(await compare(messages)).content, document, name);
+    }
+    const everything = await write(Object.values(blocks), { accounts: { github: 'fixture' } });
+    assert.deepEqual(shown(await compare(messages)).content, everything);
+    const native = async () => {
+      const response = await history(messages, { headers: { origin, cookie: member.cookie } });
+      assert.equal(response.status, 200);
+      return shown(await response.json());
+    };
+    const unlabelled = await write([{ type: 'codeBlock', attrs: { language: null }, content: [text('ls')] }]);
+    assert.deepEqual((await native()).content, unlabelled);
+    await store('Still readable', { version: 1, doc: { type: 'doc', content: [{ type: 'unknown' }] } });
+    assert.deepEqual(await native(), { kind: 'text', text: 'Still readable' });
+    await store(saved.text, saved.rich_content);
+  }
   for (const before of ['bad', '0', '01', '2147483648', '2&before=3'])
     await compare(`${messages}?before=${before}`, 400);
   {
@@ -2625,6 +2768,65 @@ test('the public listener owns conversation reads and matches Fastify history', 
     await setSources([...cited]);
     const text = (await compare(messages)).messages.at(-2).parts[0].text;
     assert.match(text, shown ? /Answer/ : /hidden/, name);
+  }
+  {
+    const savedSkill = async (definition: object) => {
+      const skillId = randomUUID();
+      const revision = randomBytes(32).toString('hex');
+      await db.databaseAdmin.query('BEGIN');
+      await db.databaseAdmin.query('SET LOCAL session_replication_role=replica');
+      for (const [name, values] of [
+        [
+          'tf_workspace_skills',
+          { id: skillId, creator_id: member.mid, saved_revision: revision, active_revision: revision, enabled: true },
+        ],
+        ['tf_workspace_skill_revisions', { skill_id: skillId, revision, definition, author_id: member.mid }],
+        ['tf_workspace_skill_reviews', { skill_id: skillId, revision, reviewer_id: member.mid }],
+        ['tf_skill_person_grants', { skill_id: skillId, membership_id: member.mid, permission: 'read' }],
+      ] as const)
+        await db.databaseAdmin.query(
+          `INSERT INTO ${table(name)}(${Object.keys(values).join(',')}) VALUES(${Object.keys(values).map((_, index) => `$${index + 1}`)})`,
+          Object.values(values),
+        );
+      await db.databaseAdmin.query('COMMIT');
+      return { kind: 'workspace-skill', skillId, revision };
+    };
+    const pair = async () => {
+      const { skillId, revision } = await savedSkill({ sources: [] });
+      return [await savedAgent({ skills: [{ id: skillId, revision }] }, []), await savedSkill({ sources: [] })];
+    };
+    const cited = [];
+    for (let index = 0; index < 16; index++) cited.push(...(await pair()));
+    const trips: Record<string, number[]> = {};
+    const setStep = (sources: object[]) =>
+      db.platform.query(`UPDATE ${steps} SET sources=$2 WHERE call_id=$1`, [callId, JSON.stringify(sources)]);
+    const before = (await db.platform.query(`SELECT sources FROM ${steps} WHERE call_id=$1`, [callId])).rows[0].sources;
+    await setOutput({ ...output, sources: [] });
+    await setSources([]);
+    await setStep([]);
+    for (const [name, set] of [
+      ['personal reply', setSources],
+      ['receipt', setStep],
+    ] as const) {
+      for (const sources of [cited.slice(0, 2), cited]) {
+        await set(sources);
+        const page = await compare(messages);
+        assert.match(page.messages.at(-2).parts[0].text, /Answer/);
+        assert.notEqual(page.messages.at(-3).tools[0].presentation.label, 'Used a tool');
+        const start = roundTrips;
+        const response = await history(messages, { headers: { origin, cookie: member.cookie } });
+        assert.equal(response.status, 200);
+        await response.text();
+        const count = roundTrips - start;
+        t.diagnostic(`${name}: ${sources.length} agent and skill sources, ${count} round trips`);
+        (trips[name] ??= []).push(count);
+      }
+      await set([]);
+    }
+    await setStep(before);
+    await setOutput({ ...output, sources: [google] });
+    for (const [name, [few, many]] of Object.entries(trips))
+      assert.ok(many <= few + 1, `${name}: ${many} round trips for 32 agent and skill sources, ${few} for two`);
   }
   const citedTask = async (
     used: {

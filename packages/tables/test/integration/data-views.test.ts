@@ -160,6 +160,9 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
 
   const servedRelease = () => as(admin, tx => dataViewRelease(tx, appId));
 
+  await db.platform.query(
+    `UPDATE ${s}.tf_action_review SET mode='ask',rule='Ask first',interpretation='Ask first',actions=ARRAY['create-table'] WHERE id=1`,
+  );
   await t.test('a view serves nothing until it is shared and approved', async () => {
     await assert.rejects(list(), AccessDenied);
     assert.equal(await servedRelease(), null, 'no request handles before a view is shared');
@@ -491,6 +494,34 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
 
   const adaIds = async actor => (await list(actor)).records.map(record => record.id).sort();
   const adaPublished = [rows.adaPublic.id, rows.adaDraft.id].sort();
+
+  await t.test('in Auto an admin who shares a view approves it too', async () => {
+    const draft = () => ({
+      appId,
+      tableId: definition.id,
+      fieldIds: [fields.title.id],
+      predicate: { all: [] },
+      actions: ['read'],
+    });
+    const approverOf = async viewId =>
+      (await db.platform.query(`SELECT approved_by FROM ${s}.tf_app_data_view_grants WHERE view_id=$1`, [viewId]))
+        .rows[0].approved_by;
+    const shared = async () => {
+      const { id: viewId } = await as(admin, tx => createDataView(tx, admin, draft()));
+      await as(admin, tx => shareDataView(tx, admin, { appId, viewId }));
+      return approverOf(viewId);
+    };
+    const mode = async (value, rule, actions) =>
+      db.platform.query(`UPDATE ${s}.tf_action_review SET mode=$1,rule=$2,interpretation=$2,actions=$3 WHERE id=1`, [
+        value,
+        rule,
+        actions,
+      ]);
+    assert.equal(await shared(), null);
+    await mode('auto', null, []);
+    assert.equal(await shared(), ws.membershipId);
+    await mode('ask', 'Ask first', ['create-table']);
+  });
 
   await t.test('an approval keeps serving after the sharer and the approver leave or lose rights', async () => {
     await db.platform.query(`UPDATE ${s}.tf_memberships SET removed_at=now() WHERE id=$1`, [approver.membershipId]);

@@ -186,6 +186,10 @@ export function TriggerList({
     setItems(current => current.map(item => (item.id === id ? change(item) : item)));
     if (failure?.triggerId === id) setFailure(null);
   };
+  const remove = (item: Item) => {
+    setItems(current => current.filter(entry => entry.id !== item.id));
+    if (open === item.id) setOpen(null);
+  };
   const move = (index: number, by: number) =>
     setItems(current => {
       const next = [...current];
@@ -274,8 +278,7 @@ export function TriggerList({
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                if (removing) setItems(current => current.filter(item => item.id !== removing.id));
-                if (open === removing?.id) setOpen(null);
+                if (removing) remove(removing);
                 setRemoving(null);
               }}
             >
@@ -405,7 +408,7 @@ export function TriggerList({
                         size="icon-sm"
                         aria-label={`Remove ${name}`}
                         disabled={locked}
-                        onClick={() => setRemoving(item)}
+                        onClick={() => (auto ? remove(item) : setRemoving(item))}
                       >
                         <DeleteIcon aria-hidden="true" />
                       </Button>

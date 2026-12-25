@@ -5,7 +5,10 @@ import {
   BriefcaseIcon,
   ChatIcon,
   ChevronLeftIcon,
+  DeleteIcon,
   DownloadIcon,
+  EditIcon,
+  FolderMoveIcon,
   HistoryIcon,
   InfoIcon,
   LinkIcon,
@@ -19,6 +22,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
 import { FileContent, FileError, LoadingFile } from '@tulipfarm/sprout/file-viewer';
@@ -27,10 +31,20 @@ import { fileRenderers } from '@/features/files/viewer/renderers';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
-import { fileKeys, useFilesApi, useFilesChanges, type FileSummary, type ViewerSearch } from '@/features/files/api';
+import {
+  errorMessage,
+  fileKeys,
+  useFilesApi,
+  useFilesChanges,
+  type FileSummary,
+  type ViewerSearch,
+} from '@/features/files/api';
 import { DetailsDialog } from '@/features/files/details';
 import { VersionsDialog } from '@/features/files/versions';
 import { GenerationDetails } from '@/features/files/generation';
+import { trashFailure, useSetTrashed, type FileNotice } from '@/features/files/item-actions';
+import { MoveDialog, moveNotice, type MoveOutcome } from '@/features/files/move';
+import { RenameDialog } from '@/features/files/operations';
 import { copyLink, SharingDialog } from '@/features/files/sharing';
 import { UseInChatDialog } from '@/features/files/use-in-chat';
 import { AddToKnowledgeDialog } from '@/features/files/add-to-knowledge';
@@ -72,7 +86,9 @@ function Viewer({
 }) {
   const { workspaceSlug } = workspaceRoute.useParams();
   const api = useFilesApi(workspaceId);
-  const { concealed } = useFilesChanges();
+  const navigate = fileRoute.useNavigate();
+  const { changed, concealed } = useFilesChanges();
+  const saveTrashed = useSetTrashed(api);
   const read = useFeatureRead({ key: fileKeys.item(fileId), staleTime: 0, load: signal => api.read(fileId, signal) });
   const [denied, setDenied] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -80,10 +96,12 @@ function Viewer({
   const [recentUse, setRecentUse] = useState<'idle' | 'recording' | 'done' | 'failed'>('idle');
   const [download, setDownload] = useState<DownloadIcon>({ kind: 'idle' });
   const saving = useRef<AbortController | null>(null);
-  const [dialog, setDialog] = useState<'details' | 'versions' | 'share' | 'chat' | 'knowledge' | 'project' | null>(
-    null,
-  );
-  const [copied, setCopied] = useState<Awaited<ReturnType<typeof copyLink>>>(null);
+  const [dialog, setDialog] = useState<
+    'details' | 'versions' | 'share' | 'chat' | 'knowledge' | 'project' | 'rename' | 'move' | null
+  >(null);
+  const [notice, setNotice] = useState<FileNotice | null>(null);
+  const [trashing, setTrashing] = useState(false);
+  const mounted = useRef(false);
   const narrow = useIsMobile();
   const file = read.state.kind === 'ready' && !denied ? read.state.data : null;
   const deny = () => {
@@ -92,7 +110,13 @@ function Viewer({
     setContent({ kind: 'loading' });
     void concealed();
   };
-  useEffect(() => () => saving.current?.abort(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      saving.current?.abort();
+    };
+  }, []);
   useEffect(() => {
     if (!file || file.kind !== 'file') return;
     const controller = new AbortController();
@@ -143,6 +167,36 @@ function Viewer({
     } finally {
       if (saving.current === controller) saving.current = null;
     }
+  }
+
+  async function trash(item: FileSummary) {
+    setTrashing(true);
+    setNotice(null);
+    try {
+      await saveTrashed(item, true);
+      if (mounted.current)
+        await navigate({
+          to: '/$workspaceSlug/files',
+          params: { workspaceSlug },
+          search,
+          state: { trashedFile: item },
+          replace: true,
+        });
+    } catch (error) {
+      setTrashing(false);
+      setNotice({
+        kind: 'failed',
+        text: `“${item.name}”: ${trashFailure(error, errorMessage(error, 'Check your connection, then refresh the page.'))}`,
+      });
+    } finally {
+      void changed();
+    }
+  }
+  function moved(outcome: MoveOutcome | null) {
+    setDialog(null);
+    if (!outcome) return;
+    const failure = outcome.failed[0];
+    setNotice(failure ? { kind: 'failed', text: `“${failure.item.name}”: ${failure.message}` } : moveNotice(outcome));
   }
 
   const back = <Link to="/$workspaceSlug/files" params={{ workspaceSlug }} search={search} />;
@@ -270,30 +324,51 @@ function Viewer({
                   <HistoryIcon size="sm" aria-hidden="true" />
                   Versions
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void copyLink(workspaceSlug, item).then(setCopied)}>
+                <DropdownMenuItem onClick={() => void copyLink(workspaceSlug, item).then(setNotice)}>
                   <LinkIcon size="sm" aria-hidden="true" />
                   Copy link
                 </DropdownMenuItem>
                 {item.role === 'manager' && (
-                  <DropdownMenuItem onClick={() => setDialog('share')}>
-                    <ShareIcon size="sm" aria-hidden="true" />
-                    Share
-                  </DropdownMenuItem>
+                  <>
+                    <DropdownMenuItem onClick={() => setDialog('share')}>
+                      <ShareIcon size="sm" aria-hidden="true" />
+                      Share
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem disabled={trashing} onClick={() => setDialog('rename')}>
+                      <EditIcon size="sm" aria-hidden="true" />
+                      Rename
+                    </DropdownMenuItem>
+                    <DropdownMenuItem disabled={trashing} onClick={() => setDialog('move')}>
+                      <FolderMoveIcon size="sm" aria-hidden="true" />
+                      Move
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" disabled={trashing} onClick={() => void trash(item)}>
+                      <DeleteIcon size="sm" aria-hidden="true" />
+                      Move to trash
+                    </DropdownMenuItem>
+                  </>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
           </>
         }
       />
-      {copied?.kind === 'done' && (
-        <p role="status" className="text-sm text-foreground">
-          {copied.text}
+      {trashing && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Moving to Trash…
         </p>
       )}
-      {copied?.kind === 'failed' && (
+      {notice?.kind === 'done' && (
+        <p role="status" className="text-sm text-foreground wrap-anywhere">
+          {notice.text}
+        </p>
+      )}
+      {notice?.kind === 'failed' && (
         <Alert variant="destructive">
           <AlertDescription>
-            <span className="wrap-anywhere">{copied.text}</span>
+            <span className="wrap-anywhere">{notice.text}</span>
           </AlertDescription>
         </Alert>
       )}
@@ -314,6 +389,10 @@ function Viewer({
           onRestored={() => setAttempt(value => value + 1)}
           onClose={() => setDialog(null)}
         />
+      )}
+      {dialog === 'rename' && <RenameDialog api={api} item={item} done={setNotice} onClose={() => setDialog(null)} />}
+      {dialog === 'move' && (
+        <MoveDialog api={api} workspaceId={workspaceId} items={[item]} membershipId={membershipId} onClose={moved} />
       )}
       {dialog === 'knowledge' && (
         <AddToKnowledgeDialog workspaceId={workspaceId} items={[item]} onClose={() => setDialog(null)} />

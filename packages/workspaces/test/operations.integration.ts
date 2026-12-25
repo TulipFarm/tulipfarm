@@ -78,9 +78,18 @@ test(
       kind: 'create',
       values: { [label.id]: text('A-1'), [due.id]: { kind: 'date', value: '2020-01-01' }, [status.id]: text('Open') },
     });
+    const mode = value =>
+      pool.query(
+        `UPDATE "${workspace.names.schema}".tf_action_review SET mode=$1,rule=$2,interpretation=$2,actions=$3 WHERE id=1`,
+        [value, value === 'ask' ? 'Ask before creating tables' : null, value === 'ask' ? ['create-table'] : []],
+      );
+    await mode('ask');
     await runOperation(runtime, ws, id);
     const [pending] = await work();
     assert.equal(pending.state, 'review');
+    await mode('auto');
+    assert.equal((await work())[0].state, 'routed', 'Auto shows a draft as assigned work, without an approval');
+    await mode('ask');
     await command({ action: 'pause', generation: (await state()).generation });
     assert.equal((await work())[0].state, 'held');
     const paid = await mutate({ kind: 'update', expectedToken: created.token, values: { [status.id]: text('Paid') } });
@@ -108,5 +117,14 @@ test(
       (await work()).map(item => [item.workId, item.revision]),
       [[missed[0].workId, 1]],
     );
+    await mode('auto');
+    const act = async action => {
+      const [item] = await work();
+      await command({ generation: item.generation, workId: item.workId, workGeneration: item.workGeneration, action });
+    };
+    await act('include');
+    assert.equal((await work())[0].state, 'routed');
+    await act('complete');
+    assert.deepEqual(await work(), []);
   },
 );

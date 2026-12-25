@@ -8,8 +8,11 @@ import {
   currentTableRevisions,
   lockAuthorization,
   protectedSourceClosure,
+  requireLibraryFileReference,
+  requireMcpTaskRun,
   requirePersonalMemorySource,
   requireProtectedSource,
+  requireTulipFarmFileReference,
   reviewSourceClosure,
   savedDefinitionSources,
   sourceDependenciesSchema,
@@ -36,6 +39,7 @@ type DraftSourceOptions = {
   archivedTargets?: ReadonlySet<string> | undefined;
   latestTables?: boolean | undefined;
   draftingChatId?: string | undefined;
+  ownTaskFiles?: boolean | undefined;
 };
 
 export async function requireDraftSources(
@@ -55,6 +59,7 @@ export async function requireDraftSources(
     archivedTargets,
     latestTables = false,
     draftingChatId,
+    ownTaskFiles = false,
   }: DraftSourceOptions = {},
 ): Promise<void> {
   await currentMember(tx, actor);
@@ -76,6 +81,8 @@ export async function requireDraftSources(
     if (ownMemory && source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else if (slackTurn && source.kind === 'shared-slack-turn') await slackTurn(source.eventId);
     else if (privateConversation && source.kind === 'private-conversation') await privateConversation(source);
+    else if (ownTaskFiles && (source.kind === 'tulipfarm-file' || source.kind === 'library-file'))
+      await requireOwnTaskFile(tx, actor, source, runId);
     else {
       const ownChatRead = ownMemory && source.kind === 'github-personal' && source.origin !== 'task';
       await requireProtectedSource(
@@ -96,6 +103,18 @@ export async function requireDraftSources(
       else await requirePersonalDefinitionSources(tx, [{ ...source, revision: 'all-saved-revisions' }], actor);
     }
   }
+}
+
+async function requireOwnTaskFile(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  source: Extract<SourceDependency, { kind: 'tulipfarm-file' | 'library-file' }>,
+  runId?: string,
+) {
+  if (runId) await requireMcpTaskRun(tx, actor, runId);
+  const current = withCurrentFileAccessOnly(tx);
+  if (source.kind === 'library-file') await requireLibraryFileReference(current, actor, source);
+  else await requireTulipFarmFileReference(current, actor, source);
 }
 
 export function requireOwnDraftSources(
@@ -179,7 +198,7 @@ export async function requireTaskDefinitionSources(
         ]
       : [],
   );
-  const ownMemory = await ownerStartedTask(tx, owner, taskId);
+  const ownMemory = await ownerStartedTask(tx, owner, taskId, { viewing: !runId });
   await requireDraftSources(tx, owner, skills, new Set(), runId, { ownMemory });
   const definitions = await tx.client.query(
     `SELECT d.sources,d.conversation_id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${relation(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND s.definition_revision=$2 AND c.outcome->>'kind'='agent'`,
@@ -191,6 +210,7 @@ export async function requireTaskDefinitionSources(
     await requireDraftSources(tx, owner, sources, new Set(schemas.map(source => canonicalJson(source))), runId, {
       ownMemory,
       draftingChatId: row.conversation_id,
+      ownTaskFiles: true,
     });
     for (const tableId of new Set(schemas.map(source => source.tableId)))
       if (
@@ -226,6 +246,7 @@ export async function runAuthoredSources(
   tx: AgentTransaction,
   owner: HumanActor,
   runId: string,
+  viewing = false,
 ): Promise<ReadonlyMap<string, SourceDependency>> {
   const task = z
     .object({
@@ -243,7 +264,7 @@ export async function runAuthoredSources(
         )
       ).rows[0],
     );
-  if (!task || !(await ownerStartedTask(tx, owner, task.id))) return new Map();
+  if (!task || !(await ownerStartedTask(tx, owner, task.id, { viewing }))) return new Map();
   const definitions: SourceDependency[] = [
     { kind: 'agent-definition', agentId: task.agent_id, revision: task.definition_revision },
     ...task.skills
@@ -260,7 +281,7 @@ export async function requireTaskResultSources(
   runId: string,
   { execute, readOnly = false }: { execute: boolean; readOnly?: boolean },
 ) {
-  const authored = await runAuthoredSources(tx, owner, runId);
+  const authored = await runAuthoredSources(tx, owner, runId, readOnly);
   await requireDraftSources(tx, owner, [...authored.values()], new Set(), undefined, { ownMemory: true, readOnly });
   await requireDraftSources(tx, owner, sources, new Set(authored.keys()), execute ? runId : undefined, { readOnly });
 }

@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Disclosure } from '@/components/disclosure';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useCursorPages } from '@/lib/use-cursor-pages';
 import { DefinitionView } from './definition-view';
 import { TableRead } from './feedback';
@@ -164,8 +165,10 @@ function RevertChange({
   tableId,
   api,
   workspaceSlug,
+  auto,
 }: {
   entry: SchemaHistoryEntry;
+  auto: boolean;
   tableId: string;
   api: TableApi;
   workspaceSlug: string;
@@ -204,11 +207,12 @@ function RevertChange({
           }
         }}
       >
-        Propose revert
+        {auto ? 'Revert change' : 'Propose revert'}
       </Button>
       <p className="text-sm text-muted-foreground">
-        Opens a chat with a proposal that returns the table to the fields it had before this change. Nothing changes
-        until you approve it.
+        {auto
+          ? 'Returns the table to the fields it had before this change and opens a chat with the details. If values would be lost, you review it there first.'
+          : 'Opens a chat with a proposal that returns the table to the fields it had before this change. Nothing changes until you approve it.'}
       </p>
       {error && <p role="alert">{error}</p>}
     </div>
@@ -239,6 +243,7 @@ export function SchemaHistory({
   workspaceSlug: string;
 }) {
   const pages = useCursorPages();
+  const { auto } = useAutoReview(api.workspaceId);
   const read = useTableSchemaHistory(api, tableId, pages.after);
   const busy = read.state.kind === 'loading' || (read.state.kind === 'ready' && read.state.refreshing);
   return (
@@ -273,7 +278,7 @@ export function SchemaHistory({
                         <DefinitionView definition={entry.definition} title="Fields after this change" />
                       )}
                     </Disclosure>
-                    <RevertChange entry={entry} tableId={tableId} api={api} workspaceSlug={workspaceSlug} />
+                    <RevertChange entry={entry} tableId={tableId} api={api} workspaceSlug={workspaceSlug} auto={auto} />
                   </li>
                 ))}
               </ol>

@@ -138,8 +138,33 @@ test('cold chat routes read during admission, reuse those reads and never show t
   const hints = page =>
     page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}'), `tulipfarm:workspace-ids:${userId}`);
 
-  async function open(path, { hint, memberStatus = 200, discovery } = {}) {
+  async function open(
+    path,
+    { hint, memberStatus = 200, discovery, live, liveAfter = 600, messagesFail = false, bud } = {},
+  ) {
     const context = await browser.newContext();
+    if (live)
+      await context.addInitScript(
+        ({ events, liveAfter }) => {
+          window.EventSource = class extends EventTarget {
+            readyState = 0;
+            constructor(url) {
+              super();
+              if (!/\/conversations\/[^/]+\/events$/.test(String(url))) return;
+              setTimeout(() => {
+                if (this.readyState === 2) return;
+                this.readyState = 1;
+                this.dispatchEvent(new Event('open'));
+                for (const event of events) this.dispatchEvent(new MessageEvent(event, { data: '{}' }));
+              }, liveAfter);
+            }
+            close() {
+              this.readyState = 2;
+            }
+          };
+        },
+        { events: live, liveAfter },
+      );
     if (hint)
       await context.addInitScript(
         ([key, value]) => localStorage.setItem(key, value),
@@ -185,12 +210,15 @@ test('cold chat routes read during admission, reuse those reads and never show t
       if (path === `${base}/workspace-mcp/capabilities`) return route.fulfill({ json: { enabled: false } });
       if (path === `${base}/google-workspace/operations/proposals`)
         return route.fulfill({ json: { proposals: [], nextCursor: null } });
+      if (bud && path === `${base}/bud`) return route.fulfill({ json: bud });
       const shell = shellRead(request.method(), path, workspace);
       if (shell) return route.fulfill(shell);
       const chat = chats.find(chat => path.startsWith(`${base}/conversations/${chat.id}`));
       if (chat && path.endsWith('/events')) return;
       if (chats.some(chat => path === `${base}/github/chats/${chat.id}/selection`))
         return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });
+      if (messagesFail && chat && path.endsWith('/messages'))
+        return route.fulfill({ status: 500, json: { error: 'conversation-operation-failed' } });
       if (chat && path.endsWith('/messages'))
         return route.fulfill({ json: { messages: [message(chat)], nextBefore: null } });
       if (chat && path === `${base}/conversations/${chat.id}`) return route.fulfill({ json: chat });
@@ -198,6 +226,10 @@ test('cold chat routes read during admission, reuse those reads and never show t
       if (path === `${base}/projects`) return route.fulfill({ json: [] });
       if (path === `${base}/credits`) return route.fulfill({ json: credits });
       if (path === `${base}/model-catalog`) return route.fulfill({ json: chatCatalog });
+      if (path === `${base}/settings/action-review`)
+        return route.fulfill({
+          json: { mode: 'ask', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
+        });
       if (path === `${base}/integrations`) return route.fulfill({ json: { integrations: [] } });
       if (path === `${base}/operations/proposals`) return route.fulfill({ json: { proposals: [], nextCursor: null } });
       if (path === `${base}/system-package-installations`)
@@ -256,6 +288,101 @@ test('cold chat routes read during admission, reuse those reads and never show t
         assert.deepEqual(run.unexpected, []);
       } finally {
         run.membership.resolve();
+        await run.context.close();
+      }
+    });
+
+    for (const [name, live, reads] of [
+      ['reads messages once when nothing changed while live updates connected', ['current'], 1],
+      ['reads messages again when live updates report a change', ['current', 'changed'], 2],
+      ['reads messages again when the API cannot say whether anything changed', [], 2],
+    ])
+      await t.test(`an opened chat ${name}`, async () => {
+        const [chat] = chats;
+        const run = await open(`/${workspace.slug}/chat/${chat.id}`, { hint: workspace.id, live });
+        try {
+          run.membership.resolve();
+          await run.page.getByText(`Opened ${chat.title}`, { exact: true }).first().waitFor();
+          await delay(1500);
+          assert.equal(run.count(`/conversations/${chat.id}/messages`), reads);
+          assert.deepEqual(run.errors, []);
+        } finally {
+          await run.context.close();
+        }
+      });
+
+    await t.test('connecting live updates does not restart the tries of a failing chat', async () => {
+      const [chat] = chats;
+      const run = await open(`/${workspace.slug}/chat/${chat.id}`, {
+        hint: workspace.id,
+        live: ['current'],
+        liveAfter: 2500,
+        messagesFail: true,
+      });
+      try {
+        run.membership.resolve();
+        await run.started(`/conversations/${chat.id}/messages`);
+        for (let i = 0; i < 100 && run.count(`/conversations/${chat.id}/messages`) < 3; i++) await delay(200);
+        await delay(5000);
+        const reads = run.count(`/conversations/${chat.id}/messages`);
+        assert.ok(reads >= 3 && reads <= 4, `${reads} reads`);
+      } finally {
+        await run.context.close();
+      }
+    });
+
+    await t.test('Bud reads its chat only once it is opened', async () => {
+      const [chat, budChat] = chats;
+      const run = await open(`/${workspace.slug}/chat/${chat.id}`, {
+        hint: workspace.id,
+        live: ['current'],
+        bud: {
+          conversationId: budChat.id,
+          onboarding: 'completed',
+          bubblesEnabled: true,
+          snoozedUntil: null,
+          nudge: null,
+          preferences: [],
+        },
+      });
+      try {
+        run.membership.resolve();
+        await run.page.getByText(`Opened ${chat.title}`, { exact: true }).first().waitFor();
+        await delay(1500);
+        assert.equal(run.count(`/conversations/${budChat.id}/messages`), 0);
+        await run.page.getByRole('button', { name: 'Bud Personal agent', exact: true }).click();
+        await run.page.getByText(`Opened ${budChat.title}`, { exact: true }).first().waitFor();
+        assert.deepEqual(run.errors, []);
+      } finally {
+        await run.context.close();
+      }
+    });
+
+    await t.test('the chat list is saved for the next page load', async () => {
+      const run = await open(`/${workspace.slug}/chat`, { hint: workspace.id });
+      try {
+        run.membership.resolve();
+        await run.page.getByRole('link', { name: chats[0].title, exact: true }).first().waitFor();
+        const readSaved = () =>
+          run.page.evaluate(async () => {
+            const request = indexedDB.open('tulipfarm-query-cache');
+            const database = await new Promise<IDBDatabase>((resolve, reject) => {
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+            const read = database.transaction('index').objectStore('index').getAll();
+            return new Promise<string[]>((resolve, reject) => {
+              read.onsuccess = () => resolve(read.result.map(entry => entry.name));
+              read.onerror = () => reject(read.error);
+            });
+          });
+        let saved = await readSaved();
+        for (let i = 0; i < 40 && !saved.includes('chat-list'); i++) {
+          await delay(250);
+          saved = await readSaved();
+        }
+        assert.ok(saved.includes('chat-list'), `saved reads: ${saved.join(', ')}`);
+      } finally {
         await run.context.close();
       }
     });

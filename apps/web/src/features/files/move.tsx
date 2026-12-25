@@ -10,9 +10,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@tulipfarm/sprout/dialog';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { failedWrite, TableRequestError } from '@/features/tables/request-state';
 import { errorMessage, roleLabels, useFilesChanges, type FilesApi, type FileSummary } from './api';
 import { FolderBrowser, useFolderPlace, type FolderDestination, type FolderPlace } from './folder-browser';
+import type { FileNotice } from './item-actions';
 import { directoryNames, useDirectory, type FinalFocus } from './sharing';
 
 export type MoveDestination = FolderDestination;
@@ -33,8 +35,34 @@ type Names = ReturnType<typeof directoryNames>;
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
+export function moveNotice(outcome: MoveOutcome, verb: 'Moved' | 'Restored' = 'Moved'): FileNotice {
+  const { moved, failed, destination } = outcome;
+  if (failed.length)
+    return {
+      kind: 'partial',
+      text: `${plural(moved.length, 'item')} ${verb.toLowerCase()} to ${destination.label}. ${plural(failed.length, 'item')} need${failed.length === 1 ? 's' : ''} attention.`,
+      failures: failed,
+    };
+  const what = moved.length === 1 ? `“${moved[0]?.name}”` : plural(moved.length, 'item');
+  return { kind: 'done', text: `${verb} ${what} to ${destination.label}.` };
+}
+
+function keepsAccess(preview: MovePreview) {
+  const roles = (audience: MovePreview['subtree'][number]['before']['audience']) =>
+    audience
+      .map(entry => `${entry.membershipId}:${entry.role}`)
+      .sort()
+      .join();
+  return (
+    !preview.teamAccessChanges &&
+    preview.subtree.some(entry => entry.item.kind === 'readable' && entry.item.id === preview.source.id) &&
+    preview.subtree.every(entry => roles(entry.before.audience) === roles(entry.after.audience))
+  );
+}
+
 export function MoveDialog({
   api,
+  workspaceId,
   items,
   membershipId,
   finalFocus,
@@ -42,12 +70,14 @@ export function MoveDialog({
   verb = 'Move',
 }: {
   api: FilesApi;
+  workspaceId: string;
   items: FileSummary[];
   membershipId: string;
   finalFocus?: FinalFocus;
   onClose: (outcome: MoveOutcome | null) => void;
   verb?: 'Move' | 'Restore';
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const [place, setPlace] = useState<FolderPlace>({ section: 'mine', folder: null });
   const [step, setStep] = useState<Step>({ kind: 'browse' });
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
@@ -78,6 +108,11 @@ export function MoveDialog({
   async function review(destination: MoveDestination) {
     setStep({ kind: 'review', destination });
     await Promise.all(items.map(item => check(item, destination, false)));
+    const unchanged = items.every(item => {
+      const status = latest.current[item.id];
+      return status?.kind === 'ready' && keepsAccess(status.preview);
+    });
+    if (auto && unchanged) await commit(destination);
   }
   async function commit(destination: MoveDestination) {
     setAttempted(true);
@@ -152,7 +187,7 @@ export function MoveDialog({
         </DialogHeader>
         {step.kind === 'browse' ? (
           <Browser
-            verb={verb}
+            verb={auto ? verb : `Review ${verb.toLowerCase()}`}
             api={api}
             items={items}
             membershipId={membershipId}
@@ -235,7 +270,7 @@ function Browser({
   review,
   cancel,
 }: {
-  verb: 'Move' | 'Restore';
+  verb: string;
   api: FilesApi;
   items: FileSummary[];
   membershipId: string;
@@ -282,7 +317,7 @@ function Browser({
             if (destination) review(destination);
           }}
         >
-          {destination ? `Review ${verb.toLowerCase()} to ${destination.label}` : `Review ${verb.toLowerCase()}`}
+          {destination ? `${verb} to ${destination.label}` : verb}
         </Button>
       </DialogFooter>
     </>
@@ -343,6 +378,7 @@ export function AudienceChange({ preview, names }: { preview: MovePreview; names
     lost.length ? `Loses access: ${who(lost)}` : null,
     ...changed.map(([id, role]) => `${names.person(id) ?? 'One person'} changes to ${roleLabels[role].toLowerCase()}`),
     inside ? `Access also changes for ${plural(inside, 'item')} inside` : null,
+    preview.teamAccessChanges ? 'Team access changes, including for people who join a team later' : null,
   ].filter(line => line !== null);
   if (!lines.length) return <p className="text-sm text-muted-foreground">Who can open it stays the same.</p>;
   return (

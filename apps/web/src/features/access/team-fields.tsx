@@ -97,6 +97,7 @@ export function TeamConfirmation({
   title,
   description,
   busy,
+  auto = false,
   run,
   recovery,
 }: {
@@ -104,6 +105,7 @@ export function TeamConfirmation({
   title: string;
   description: string;
   busy: boolean;
+  auto?: boolean;
   run: () => ReturnType<GovernanceChange>;
   recovery?: ReactNode;
 }) {
@@ -112,17 +114,47 @@ export function TeamConfirmation({
   const [failure, setFailure] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const lock = useRef(false);
+  const submit = async () => {
+    if (lock.current) return;
+    lock.current = true;
+    setPending(true);
+    setFailure(null);
+    try {
+      const result = await run();
+      if (result === 'saved') setOpen(false);
+      else {
+        setOpen(true);
+        setFailure(
+          result === 'team-owns-tables'
+            ? 'This team owns tables and can’t be deleted.'
+            : result === 'team-owns-archived-tables'
+              ? 'This team owns archived tables and can’t be deleted. Unarchive them from Archived tables, then change their owning team in Table access.'
+              : result === 'team-owns-agents'
+                ? 'This team owns active agents and can’t be deleted.'
+                : result === 'team-owns-integrations'
+                  ? 'This team owns active integrations and can’t be deleted.'
+                  : 'We couldn’t confirm the change. Close this and reload access to check before trying again.',
+        );
+      }
+    } finally {
+      lock.current = false;
+      setPending(false);
+    }
+  };
   return (
     <Dialog
       open={open}
       onOpenChange={value => {
-        if (!lock.current) {
-          setOpen(value);
-          setFailure(null);
+        if (lock.current) return;
+        if (value && auto) {
+          void submit();
+          return;
         }
+        setOpen(value);
+        setFailure(null);
       }}
     >
-      <DialogTrigger ref={trigger} render={<Button variant="outline" disabled={busy} />}>
+      <DialogTrigger ref={trigger} render={<Button variant="outline" disabled={busy || (pending && !open)} />}>
         {label}
       </DialogTrigger>
       <DialogContent
@@ -144,36 +176,7 @@ export function TeamConfirmation({
           <Button variant="ghost" disabled={pending} onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button
-            variant="destructive"
-            disabled={busy || pending}
-            aria-busy={pending}
-            onClick={async () => {
-              if (lock.current) return;
-              lock.current = true;
-              setPending(true);
-              setFailure(null);
-              try {
-                const result = await run();
-                if (result === 'saved') setOpen(false);
-                else
-                  setFailure(
-                    result === 'team-owns-tables'
-                      ? 'This team owns tables and can’t be deleted.'
-                      : result === 'team-owns-archived-tables'
-                        ? 'This team owns archived tables and can’t be deleted. Unarchive them from Archived tables, then change their owning team in Table access.'
-                        : result === 'team-owns-agents'
-                          ? 'This team owns active agents and can’t be deleted.'
-                          : result === 'team-owns-integrations'
-                            ? 'This team owns active integrations and can’t be deleted.'
-                            : 'We couldn’t confirm the change. Close this and reload access to check before trying again.',
-                  );
-              } finally {
-                lock.current = false;
-                setPending(false);
-              }
-            }}
-          >
+          <Button variant="destructive" disabled={busy || pending} aria-busy={pending} onClick={() => void submit()}>
             {pending ? 'Saving…' : label}
           </Button>
         </div>

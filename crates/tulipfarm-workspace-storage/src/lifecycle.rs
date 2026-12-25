@@ -15,6 +15,7 @@ use tulipfarm_keyring::{
 use tulipfarm_object_storage::{ObjectStorageClient, SoulStorage, SoulStorageMode};
 use uuid::Uuid;
 
+use crate::audit::run_audit_purge;
 use crate::error::WorkspaceStorageError;
 use crate::hooks::{NoopProvisionHooks, ProvisionHooks, WorkspaceCreatedEvent};
 use crate::migrations::{Migration, assert_published_target, embedded_common_migrations};
@@ -453,6 +454,10 @@ impl WorkspaceMaintenance {
             self.hooks.on_workspace_created(event).await;
         }
         Ok(())
+    }
+
+    pub async fn run_audit_purge(self: Arc<Self>, shutdown: tokio::sync::watch::Receiver<bool>) {
+        run_audit_purge(&self.pool, shutdown).await;
     }
 
     pub async fn sweep_referrals(

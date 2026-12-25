@@ -305,6 +305,22 @@ export async function readConversationStreamAfter(
   }
 }
 
+export async function conversationStreamChangedWithin(streamKey: string, windowMs: number): Promise<boolean | null> {
+  const since = Date.now() - windowMs;
+  const url = configuredValkeyUrl();
+  if (!url) {
+    const latest = readMemoryStreamAfter(streamKey, '0', Infinity).at(-1);
+    return !!latest && Number(latest.id.split('-')[0]) >= since;
+  }
+  try {
+    const client = await getReadyPublisher(url);
+    if (!client) return null;
+    return (await client.xrange(streamKey, String(since), '+', 'COUNT', 1)).length > 0;
+  } catch {
+    return null;
+  }
+}
+
 export async function createRealtimeSubscriber(options?: { url?: string | undefined }): Promise<RealtimeSubscriber> {
   const url = configuredValkeyUrl(options?.url);
   if (!url) {

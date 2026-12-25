@@ -12,6 +12,7 @@ import type { FrameworkCall } from './tools.ts';
 import { taskFileReadResultSchema } from './contracts.ts';
 import { documentUpload } from './google-tools.ts';
 import { relation, type AgentTransaction } from './store.ts';
+import { tasksTableId } from './task-reminders.ts';
 import {
   agentQueryErrorSchema,
   agentQueryRecordListSchema,
@@ -249,11 +250,24 @@ const archivedTableSources = (result: unknown): SourceDependency[] =>
     .parse(result)
     .archivedTables.map(item => ({ kind: 'table-rows', tableId: item.id, revision: item.revision }));
 
+async function tasksReadSince(tx: AgentTransaction, runId: string | undefined): Promise<SourceDependency> {
+  const tableId = runId ? await tasksTableId(tx) : null;
+  if (!tableId) throw new AccessDenied();
+  const { id, revision } = await activeGeneration(tx, tableId);
+  const unchanged = await tx.client.query(
+    `SELECT 1 FROM ${relation(tx, 'tf_agent_runs')} r JOIN ${relation(tx, 'tf_table_generations')} g ON g.id=$2 WHERE r.id=$1 AND COALESCE(g.activated_at,g.created_at)<=r.created_at`,
+    [runId, id],
+  );
+  if (!unchanged.rowCount) throw new AccessDenied();
+  return { kind: 'table-rows', tableId, revision };
+}
+
 export async function resultSources(
   tx: AgentTransaction,
   call: FrameworkCall | McpProvenanceCall,
   result: unknown,
   actor?: HumanActor,
+  runId?: string,
 ): Promise<SourceDependency[]> {
   switch (call.tool) {
     case 'mcp.call':
@@ -560,14 +574,17 @@ export async function resultSources(
     case 'browser.handoff':
     case 'browser.signIn':
     case 'browser.upload':
+      throw new AccessDenied();
     case 'tasks.list':
     case 'tasks.get':
     case 'tasks.create':
     case 'tasks.update':
     case 'tasks.assign':
     case 'tasks.comment':
-    case 'tasks.remind':
-      throw new AccessDenied();
+    case 'tasks.remind': {
+      if (z.object({ error: z.string() }).safeParse(result).success) return [];
+      return [await tasksReadSince(tx, runId)];
+    }
     default: {
       const exhaustive: never = call;
       return exhaustive;

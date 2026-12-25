@@ -158,6 +158,37 @@ test('incomplete standalone packages report missing resources with exact evidenc
   assert.match(findings[1].message, /scripts\/report.py/);
 });
 
+test('example links do not block a package, while real missing files still do', () => {
+  const blocked = (...body) =>
+    inspectSkillFiles(
+      [
+        { path: 'SKILL.md', bytes: Buffer.from(body.join('\n')) },
+        { path: 'references/guide.md', bytes: Buffer.from('Guide') },
+      ],
+      true,
+    ).findings.map(({ line, message }) => [line, message.split('. ')[0].split(': ')[1]]);
+  const missing = [[1, 'references/missing.md']];
+  for (const example of [
+    ['```markdown', '- [Title](path/to/page)', '```'],
+    ['~~~', '```', '[Title](page.md)', '~~~'],
+    ['1. ```', '   [Title](page.md)', '   ```'],
+    ['````', '```', '[Title](page.md)', '````'],
+    ['Write `[Title](page.md)` for each row.'],
+    ['Write ``[`Title`](page.md)`` for each row.'],
+    ['Format each row as [Title](url).'],
+    ['Format each row as [Title](<URL>).'],
+    ['Read [`the guide`](references/guide.md).'],
+  ])
+    assert.deepEqual(blocked(...example), [], example.join('\n'));
+  assert.deepEqual(blocked('[`the guide`](references/missing.md)'), missing);
+  assert.deepEqual(blocked('A stray ` then [guide](references/missing.md)'), missing);
+  assert.deepEqual(blocked('```inline``` then [guide](references/missing.md)'), missing);
+  assert.deepEqual(blocked('```', '[Title](page.md)', '```', '[guide](references/missing.md)'), [
+    [4, 'references/missing.md'],
+  ]);
+  assert.deepEqual(blocked('```', 'Run `scripts/missing.py`', '```'), [[2, 'scripts/missing.py']]);
+});
+
 test('source failures distinguish rate limits, missing sources, and malformed fragments', async () => {
   for (const [status, content, error] of [
     [429, '', 'source-rate-limit'],

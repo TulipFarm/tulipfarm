@@ -102,6 +102,7 @@ import { createAgentLessonComposition } from './agent-lesson-composition.ts';
 import { createSocialPublisherComposition } from './social-publisher-composition.ts';
 import { createSecretsSweep } from './secrets-sweep.ts';
 import { createAppComposition, repeatFromStart } from './app-composition.ts';
+import { createAuditDeliverySweep } from './audit-delivery.ts';
 import { createResourceBilling } from './resource-billing.ts';
 import { createCreditAlerts } from './credit-alerts.ts';
 import { appEditingFromEnvironment, createAppBuildDispatcher } from './app-editing-composition.ts';
@@ -306,6 +307,20 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
       };
       const secretsJob = createBackgroundJob('secrets-expiry', 300);
       const secretsSweep = createSecretsSweep(coreResources.runtime, coreResources.readyTaskWorkspaces);
+      const auditSweep = createAuditDeliverySweep(coreResources.runtime, coreResources.readyTaskWorkspaces);
+      const auditJob = createBackgroundJob('audit-delivery', 60);
+      sweepTelemetry.push(auditJob);
+      appJobs.push(
+        repeatFromStart(
+          () =>
+            auditJob
+              .run(async () => {
+                if ((await auditSweep()).failed) throw new Error('Audit delivery unavailable');
+              })
+              .catch(() => Runtime.instance().logger.error('Audit delivery sweep failed')),
+          60_000,
+        ),
+      );
       sweepTelemetry.push(searchJob, namesJob, workflowSoulJob, secretsJob, ...(cleanupJob ? [cleanupJob] : []));
       appJobs.push(
         repeatFromStart(

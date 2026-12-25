@@ -73,6 +73,13 @@ test(
       await page.getByText('Preferences cleared.', { exact: true }).waitFor();
       await item('/profile.md').getByText('Empty', { exact: true }).waitFor();
 
+      await page.goto(`${url}?memoryScenario=auto`);
+      await edit('Career').click();
+      await page.getByRole('button', { name: 'Delete', exact: true }).click();
+      await page.getByText('Career deleted.', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('alertdialog').count(), 0, 'Auto deletes a memory file in one press');
+      await page.goto(url);
+
       const instruction = page.getByRole('textbox', { name: 'Tell Bud what to remember' });
       await instruction.fill('I lead Project Falcon');
       await page.getByRole('button', { name: 'Update memory', exact: true }).click();

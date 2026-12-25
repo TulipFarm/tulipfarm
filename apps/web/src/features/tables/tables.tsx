@@ -77,6 +77,7 @@ import { RecordEditor } from './record-editor';
 import { BulkRecordActions, BulkRecordDelete } from './bulk-record-actions';
 import { MemberDirectoryStatus } from './member-status';
 import { MemberProfilePanel } from './member-profile';
+import { useAutoConfirm, useAutoReview } from '@/features/settings/use-auto-review';
 
 const noControlShadow = { '--sprout-shadow-control': 'none' } as CSSProperties;
 
@@ -337,6 +338,7 @@ export function Records({
     shownRows.flatMap(record => record.unavailableFileIds),
   );
   const workspaceSlug = workspace.slug;
+  const { auto } = useAutoReview(api.workspaceId);
   const [selection, setSelection] = useState<RowSelection | null>(null);
   useEffect(() => {
     if (read.state.kind === 'unavailable') setSelection(null);
@@ -541,6 +543,7 @@ export function Records({
       />
     ) : selection.kind === 'delete' ? (
       <RecordDelete
+        auto={auto}
         key={`${selection.record.id}/${selection.record.token}`}
         record={selection.record}
         table={table}
@@ -553,6 +556,7 @@ export function Records({
       />
     ) : selection.kind === 'bulk-delete' ? (
       <BulkRecordDelete
+        auto={auto}
         records={selection.records}
         table={table}
         api={api}
@@ -1287,6 +1291,7 @@ function AddressedRecord({
   refresh: () => Promise<void>;
 }) {
   const read = useTableRow(api, table, recordId);
+  const { auto } = useAutoReview(api.workspaceId);
   const [selection, setSelection] = useState<{ kind: 'edit' | 'delete' | 'profile'; record: TableDataRow } | null>(
     null,
   );
@@ -1391,6 +1396,7 @@ function AddressedRecord({
       )}
       {!unavailable && selection?.kind === 'delete' && (
         <RecordDelete
+          auto={auto}
           record={selection.record}
           table={table}
           api={api}
@@ -1583,6 +1589,7 @@ function IncomingField({
 }
 
 function RecordDelete({
+  auto,
   record,
   table,
   api,
@@ -1592,6 +1599,7 @@ function RecordDelete({
   saved,
   refresh,
 }: {
+  auto: boolean;
   record: TableDataRow;
   table: TableDefinition;
   api: TableApi;
@@ -1603,6 +1611,20 @@ function RecordDelete({
 }) {
   const write = useRecordMutation(api, saved);
   const sending = write.state.kind === 'sending';
+  const remove = () =>
+    void write.submit({
+      kind: 'delete',
+      requestId: crypto.randomUUID(),
+      tableId: table.id,
+      revision: table.revision,
+      recordId: record.id,
+      expectedToken: record.token,
+    });
+  const open = useAutoConfirm(
+    auto && !disabled,
+    remove,
+    write.state.kind === 'rejected' || write.state.kind === 'uncertain',
+  );
   const dismiss = () => {
     if (sending) return;
     close();
@@ -1610,7 +1632,7 @@ function RecordDelete({
   };
   return (
     <AlertDialog
-      open
+      open={open}
       onOpenChange={open => {
         if (!open) dismiss();
       }}
@@ -1647,16 +1669,7 @@ function RecordDelete({
               variant="destructive"
               disabled={disabled || sending}
               aria-busy={sending}
-              onClick={() =>
-                void write.submit({
-                  kind: 'delete',
-                  requestId: crypto.randomUUID(),
-                  tableId: table.id,
-                  revision: table.revision,
-                  recordId: record.id,
-                  expectedToken: record.token,
-                })
-              }
+              onClick={remove}
             >
               {sending ? 'Deleting row…' : 'Delete row'}
             </AlertDialogAction>

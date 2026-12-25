@@ -21,9 +21,9 @@ pub use capabilities::{
 };
 pub use policy::{ReviewPolicy, read_review_policy, should_ask};
 pub use sources::{
-    ImportReference, SourceDependency, chat_erased, current_table_sources, require_no_mcp_derived,
-    require_skill_file_sources, require_table_files, require_table_import_reference,
-    require_table_sources, skill_file_sources,
+    ImportReference, SkillAccess, SourceAccess, SourceDependency, SourceRevision, chat_erased,
+    current_table_sources, require_no_mcp_derived, require_skill_file_sources, require_table_files,
+    require_table_import_reference, require_table_sources, skill_file_sources, source_access,
 };
 pub use tulipfarm_error::{DomainError, ErrorClass};
 
@@ -98,32 +98,12 @@ pub async fn require_agent_grant(
     agent_id: Uuid,
     permission: AgentPermission,
 ) -> Result<(), AccessError> {
-    agent_grant(tx, schema, actor, agent_id, permission, false).await
-}
-
-pub(crate) async fn require_agent_definition_read(
-    tx: &Transaction<'_>,
-    schema: &str,
-    actor: &HumanActor,
-    agent_id: Uuid,
-) -> Result<(), AccessError> {
-    agent_grant(tx, schema, actor, agent_id, AgentPermission::Read, true).await
-}
-
-async fn agent_grant(
-    tx: &Transaction<'_>,
-    schema: &str,
-    actor: &HumanActor,
-    agent_id: Uuid,
-    permission: AgentPermission,
-    include_deleted: bool,
-) -> Result<(), AccessError> {
     current_member(tx, schema, actor).await?;
     let granted = tx
         .query_opt(
             &format!(
                 "SELECT 1 FROM {} a \
-                 WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND ($4 OR a.deleted_at IS NULL) \
+                 WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND a.deleted_at IS NULL \
                    AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.agent_id = a.id AND gp.membership_id = $2 \
                          AND (gp.permission = $3 OR ($3 = 'read' AND gp.permission = 'manage'))) \
                      OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id \
@@ -134,7 +114,7 @@ async fn agent_grant(
                 qualified(schema, "tf_agent_grants"),
                 qualified(schema, "tf_member_teams"),
             ),
-            &[&agent_id, &actor.membership_id, &permission.as_str(), &include_deleted],
+            &[&agent_id, &actor.membership_id, &permission.as_str()],
         )
         .await?;
     granted.map(|_| ()).ok_or(AccessError::Denied)
@@ -230,12 +210,15 @@ pub async fn current_member(
     actor: &HumanActor,
 ) -> Result<Member, AccessError> {
     let row = tx
-        .query_opt(
+        .query_typed_opt(
             &format!(
                 "SELECT id, user_id, role FROM {} WHERE id = $1 AND user_id = $2 AND removed_at IS NULL",
                 qualified(schema, "tf_memberships")
             ),
-            &[&actor.membership_id, &actor.user_id],
+            &[
+                (&actor.membership_id, Type::UUID),
+                (&actor.user_id, Type::TEXT),
+            ],
         )
         .await?
         .ok_or(AccessError::Denied)?;

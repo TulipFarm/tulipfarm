@@ -66,6 +66,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs
 import { AgentBuilder } from '@/features/agents/builder';
 import { continueChatDraft, useBuilderInitial } from '@/features/agents/builder-initial';
 import { failedWrite, type WriteState } from '@/features/tables/request-state';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export function AgentsPage() {
   const { workspace, user } = workspaceRoute.useRouteContext();
@@ -819,6 +820,7 @@ function AgentEditWorkspace({
   onTab: (next: AgentEditTab, nextSub?: 'evals' | 'lessons') => Promise<void>;
 }) {
   const api = useAgentApi(workspaceId);
+  const { auto } = useAutoReview(workspaceId);
   const [snapshot, setSnapshot] = useState<{ context: AgentContext; detail: AgentDetail | null } | null>(null);
   const [removed, setRemoved] = useState<'archived' | 'deleted' | null>(null);
   const deleted = removed !== null;
@@ -1012,6 +1014,7 @@ function AgentEditWorkspace({
                             workspaceId={workspaceId}
                             slug={slug}
                             teams={snapshot.context.teams}
+                            inactiveRevision={detail.activations.length ? null : detail.definitionRevision}
                             concealed={!ready}
                             refresh={refresh}
                           >
@@ -1204,6 +1207,7 @@ function AgentEditWorkspace({
                               <div className="grid gap-6 border-t pt-6">
                                 <AgentArchive
                                   api={api}
+                                  auto={auto}
                                   id={id}
                                   concealed={!ready || !can('delete')}
                                   onArchived={() => setRemoved('archived')}
@@ -1211,6 +1215,7 @@ function AgentEditWorkspace({
                                 />
                                 <AgentDelete
                                   api={api}
+                                  auto={auto}
                                   id={id}
                                   concealed={!ready || !can('delete')}
                                   onDeleted={() => setRemoved('deleted')}

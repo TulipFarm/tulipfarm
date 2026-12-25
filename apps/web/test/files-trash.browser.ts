@@ -11,8 +11,8 @@ import { createWorkspaceFixture, serveWorkspaceShellEvent, workspaceShellReads }
 const shots = process.env.FILES_SCREENSHOTS ?? 'reports/check/files-browser';
 
 test(
-  'owners delete Trash items forever through failure and retry; folders holding others’ files are refused',
-  { timeout: 180000 },
+  'files move to Trash from their own page, and owners delete Trash items forever; folders holding others’ files are refused',
+  { timeout: 240000 },
   async () => {
     const f = await knowledgeFixture();
     let server, browser;
@@ -53,6 +53,7 @@ test(
         }),
       );
       const writes = [];
+      const faults = new Set();
       await context.route('**/v1/**', async route => {
         try {
           const request = route.request(),
@@ -72,6 +73,8 @@ test(
           if (await serveWorkspaceShellEvent(route, workspace)) return;
           if (path.startsWith(base)) {
             if (method !== 'GET') writes.push(`${method} ${path.slice(base.length)}`);
+            if (faults.delete(`${method} ${path.slice(base.length)}`))
+              return route.fulfill({ status: 503, json: { error: 'files-unavailable' }, headers: cors });
             const body = request.postDataBuffer();
             const response = await fetch(`${f.origin}${path}${url.search}`, {
               method,
@@ -265,6 +268,250 @@ test(
         'storage is released once the bytes are gone',
       );
       assert.equal(await page.getByRole('button', { name: 'Restore Supplier contracts' }).count(), 1);
+
+      const auto = route =>
+        route.fulfill({
+          json: { mode: 'auto', revision: 2, rule: null, interpretation: null, actions: [], canManage: true },
+          headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
+        });
+      const outdated = randomUUID();
+      assert.equal(
+        (
+          await f.call(
+            `${base}/${outdated}/content?${new URLSearchParams({ name: 'Outdated list.csv', mediaType: 'text/csv', parentId: 'null' })}`,
+            { method: 'PUT', body: Buffer.from('item,amount\nSeeds,40\n') },
+          )
+        ).status,
+        200,
+      );
+      assert.equal((await f.call(`${base}/${outdated}/trash`, { method: 'PUT', body: { trashed: true } })).status, 200);
+      await page.route('**/settings/action-review', auto);
+      await page.reload();
+      await page.getByRole('button', { name: 'Delete Outdated list.csv forever' }).click();
+      await text('“Outdated list.csv” was deleted forever.').waitFor();
+      assert.equal(await confirm.count(), 0, 'Auto deletes forever in one press');
+      await page.getByRole('button', { name: 'Delete Supplier contracts forever' }).click();
+      await confirm.getByText('“Supplier contracts” can’t be deleted forever yet').waitFor();
+      await confirm.getByRole('button', { name: 'Close' }).first().click();
+      await page.unroute('**/settings/action-review', auto);
+      await page.reload();
+      await page.getByRole('button', { name: 'Restore Supplier contracts' }).waitFor();
+
+      const budget = randomUUID(),
+        plans = randomUUID(),
+        roster = randomUUID();
+      const created = await f.call(`${base}/${plans}/folder`, {
+        method: 'PUT',
+        body: { name: 'Budget plans', parentId: null },
+      });
+      assert.equal(created.status, 200);
+      for (const [id, name, cookie] of [
+        [budget, 'Spring budget.csv', f.signed.owner.cookie],
+        [roster, 'Shift roster.csv', f.signed.admin.cookie],
+      ])
+        assert.equal(
+          (
+            await f.call(
+              `${base}/${id}/content?${new URLSearchParams({ name, mediaType: 'text/csv', parentId: 'null' })}`,
+              { method: 'PUT', cookie, body: Buffer.from('item,amount\nSeeds,40\n') },
+            )
+          ).status,
+          200,
+        );
+      const grantRoster = async role =>
+        assert.equal(
+          (
+            await f.call(`${base}/${roster}/sharing`, {
+              method: 'PUT',
+              cookie: f.signed.admin.cookie,
+              body: { subject: { kind: 'individual', id: f.workspace.membershipId }, role },
+            })
+          ).status,
+          200,
+        );
+      const summary = async id => (await f.call(`${base}/${id}`)).json();
+      const menu = page.getByRole('button', { name: 'More file actions' });
+      const menuItem = name => page.getByRole('menuitem', { name, exact: true });
+      const heading = name => page.getByRole('heading', { name, level: 1 });
+      const undo = page.getByRole('button', { name: 'Undo', exact: true });
+      const settledShot = async name => {
+        await page.waitForFunction(() =>
+          document
+            .getAnimations()
+            .every(
+              animation =>
+                animation.playState !== 'running' || animation.effect?.getComputedTiming().iterations === Infinity,
+            ),
+        );
+        await page.screenshot({ path: `${shots}/${name}.png` });
+      };
+      const undoFocused = async () => {
+        await undo.waitFor();
+        await page
+          .waitForFunction(() => document.activeElement?.textContent === 'Undo', null, { timeout: 2000 })
+          .catch(() => {});
+        assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Undo');
+      };
+
+      await page.goto(`${origin}/${workspace.slug}/files?sort=name&order=desc`);
+      await page.getByRole('link', { name: 'Spring budget.csv', exact: true }).click();
+      await heading('Spring budget.csv').waitFor();
+      await text('Seeds').waitFor();
+      await menu.click();
+      await menuItem('Share').waitFor();
+      await settledShot('file-page-menu-1280');
+      assert.deepEqual(await page.getByRole('menuitem').allTextContents(), [
+        'Add to Knowledge',
+        'Add to project',
+        'Details',
+        'Versions',
+        'Copy link',
+        'Share',
+        'Rename',
+        'Move',
+        'Move to trash',
+      ]);
+
+      await menuItem('Rename').click();
+      await page.getByLabel('Name', { exact: true }).fill('Summer budget.csv');
+      await page.getByRole('button', { name: 'Rename', exact: true }).click();
+      await text('Renamed to “Summer budget.csv”.').waitFor();
+      await heading('Summer budget.csv').waitFor();
+      await menu.click();
+      await menuItem('Move').click();
+      const move = page.getByRole('dialog', { name: 'Move “Summer budget.csv”' });
+      await move.getByRole('button', { name: 'Budget plans', exact: true }).click();
+      await move.getByRole('button', { name: 'Review move to “Budget plans”' }).click();
+      await move.getByRole('button', { name: 'Move 1 item' }).click();
+      await text('Moved “Summer budget.csv” to “Budget plans”.').waitFor();
+      await heading('Summer budget.csv').waitFor();
+      assert.equal((await summary(budget)).parentId, plans);
+
+      const plansFor = async role =>
+        assert.equal(
+          (
+            await f.call(`${base}/${plans}/sharing`, {
+              method: 'PUT',
+              body: { subject: { kind: 'individual', id: f.adminMembership }, role },
+            })
+          ).status,
+          200,
+        );
+      await page.route('**/settings/action-review', auto);
+      await page.reload();
+      await heading('Summer budget.csv').waitFor();
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Move to My files', exact: true }).click();
+      await text('Moved “Summer budget.csv” to My files.').waitFor();
+      assert.equal((await summary(budget)).parentId, null, 'Auto moves at once when nobody gains or loses access');
+      await settledShot('file-page-moved-auto-1280');
+      await plansFor('viewer');
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Budget plans', exact: true }).click();
+      await move.getByRole('button', { name: 'Move to “Budget plans”', exact: true }).click();
+      await move.getByText('Gains access: Ada Admin.').waitFor();
+      assert.equal((await summary(budget)).parentId, null, 'Auto still asks when the move changes access');
+      await settledShot('file-page-move-access-auto-1280');
+      await move.getByRole('button', { name: 'Move 1 item' }).click();
+      await text('Moved “Summer budget.csv” to “Budget plans”.').waitFor();
+      assert.equal((await summary(budget)).parentId, plans);
+      await plansFor(null);
+      const team = randomUUID();
+      await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Reviewers')`, [team]);
+      const teamAccess = async role =>
+        assert.equal(
+          (
+            await f.call(`${base}/${plans}/sharing`, {
+              method: 'PUT',
+              body: { subject: { kind: 'team', id: team }, role },
+            })
+          ).status,
+          200,
+        );
+      await teamAccess('viewer');
+      await menu.click();
+      await menuItem('Move').click();
+      await move.getByRole('button', { name: 'Move to My files', exact: true }).click();
+      await move.getByText('Team access changes, including for people who join a team later.').waitFor();
+      assert.equal((await summary(budget)).parentId, plans, 'Auto still asks when only a team without members changes');
+      await settledShot('file-page-move-team-auto-1280');
+      await move.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await teamAccess(null);
+      await page.unroute('**/settings/action-review', auto);
+      await page.reload();
+      await heading('Summer budget.csv').waitFor();
+
+      const filePage = page.url();
+      faults.add(`PUT /${budget}/trash`);
+      await menu.click();
+      await menuItem('Move to trash').click();
+      await page
+        .getByRole('alert')
+        .getByText(
+          '“Summer budget.csv”: We couldn’t confirm whether it moved to Trash. Files are being updated. Try again in a few minutes.',
+          { exact: true },
+        )
+        .waitFor();
+      assert.equal(page.url(), filePage, 'a failed move keeps the page open');
+      await heading('Summer budget.csv').waitFor();
+      assert.equal((await summary(budget)).trashed, false);
+      await settledShot('file-page-trash-failed-1280');
+
+      await menu.click();
+      await menuItem('Move to trash').click();
+      await text('“Summer budget.csv” moved to Trash.').waitFor();
+      await undoFocused();
+      assert.equal(new URL(page.url()).pathname, `/${workspace.slug}/files`);
+      assert.equal(new URL(page.url()).search, '?sort=name&order=desc', 'Files keeps the view the file opened from');
+      assert.equal(await page.getByRole('alert').count(), 0);
+      await settledShot('file-page-trashed-1280');
+      const trashedItems = (await f.call(`${base}/library?section=trash&query=&sort=name&order=asc`)).json().items;
+      assert.ok(
+        trashedItems.some(item => item.id === budget),
+        'the file is in Trash',
+      );
+      await undo.click();
+      await text('“Summer budget.csv” restored to its original location.').waitFor();
+      assert.deepEqual([(await summary(budget)).trashed, (await summary(budget)).parentId], [false, plans]);
+
+      await page.goto(`${origin}/${workspace.slug}/files?q=Summer&scope=all`);
+      await page.getByRole('link', { name: 'Summer budget.csv', exact: true }).click();
+      await heading('Summer budget.csv').waitFor();
+      await menu.click();
+      await menuItem('Move to trash').click();
+      await text('“Summer budget.csv” moved to Trash.').waitFor();
+      await undoFocused();
+      await page.getByRole('link', { name: 'Summer budget.csv', exact: true }).waitFor({ state: 'detached' });
+      await page.reload();
+      await text('Search results from all sources').waitFor();
+      assert.equal(await undo.count(), 0, 'reloading Files does not repeat an old message');
+
+      await grantRoster('editor');
+      await page.goto(`${origin}/${workspace.slug}/files/${roster}`);
+      await heading('Shift roster.csv').waitFor();
+      await menu.click();
+      await menuItem('Copy link').waitFor();
+      for (const name of ['Rename', 'Move', 'Move to trash', 'Share'])
+        assert.equal(await menuItem(name).count(), 0, `an editor is not offered ${name}`);
+      await grantRoster('manager');
+      await page.reload();
+      await menu.click();
+      await menuItem('Move to trash').waitFor();
+      await grantRoster('viewer');
+      await menuItem('Move to trash').click();
+      await page
+        .getByRole('alert')
+        .getByText('“Shift roster.csv”: This item is unavailable, or your access changed. It wasn’t moved to Trash.', {
+          exact: true,
+        })
+        .waitFor();
+      await heading('Shift roster.csv').waitFor();
+      await menu.click();
+      await menuItem('Copy link').waitFor();
+      await menuItem('Move to trash').waitFor({ state: 'detached' });
+      assert.equal((await summary(roster)).trashed, false);
       assert.deepEqual(errors, []);
       await context.close();
     } finally {

@@ -17,6 +17,7 @@ import { AccountRow, AccountSetup } from './accounts';
 import { SourceSetup } from './sources';
 import { Operations } from './operations';
 import { ProviderResult } from './result';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 type Collection<T> = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; data: T };
 type Administration =
@@ -61,6 +62,7 @@ export function AtlassianIntegrations({
   const catalogRead = useAtlassianCatalog(workspaceId, catalogId);
   const catalog =
     catalogRead.state.kind === 'ready' ? { sourceId: catalogId, data: catalogRead.state.data.data } : undefined;
+  const { auto } = useAutoReview(workspaceId);
   const [disableId, setDisableId] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const [history, setHistory] = useState(false);
@@ -274,7 +276,11 @@ export function AtlassianIntegrations({
                     </div>
                     {source.enabled && (
                       <div className="flex flex-wrap gap-2">
-                        <Button variant="outline" disabled={busy !== null} onClick={() => setDisableId(source.id)}>
+                        <Button
+                          variant="outline"
+                          disabled={busy !== null}
+                          onClick={() => (auto ? void sourceAction(source.id, 'disable') : setDisableId(source.id))}
+                        >
                           Disable {source.name.slice(0, 40)}
                         </Button>
                         {(source.binding.kind === 'jira' || source.binding.kind === 'confluence') && (

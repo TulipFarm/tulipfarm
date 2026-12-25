@@ -404,6 +404,11 @@ pub async fn verify_workspace_isolation(
                      AND p.proconfig = ARRAY['search_path=pg_catalog'] \
                      AND pg_get_function_identity_arguments(p.oid) = 'actor text, member uuid, expected integer, next_coding_memory_mib integer, next_browser_memory_mib integer, next_execution_memory_mib integer, next_coding_cpu_millis integer, next_browser_cpu_millis integer, next_execution_cpu_millis integer' \
                      AND NOT has_function_privilege($1,p.oid,'EXECUTE WITH GRANT OPTION')) \
+                   AND NOT ($1 = $3 AND n.nspname = $2 AND p.proowner = n.nspowner AND p.proname = 'tf_set_audit_policy' \
+                     AND p.prorettype = 'pg_catalog.bool'::regtype AND NOT p.proretset \
+                     AND p.proconfig = ARRAY['search_path=pg_catalog'] \
+                     AND NOT has_function_privilege($1,p.oid,'EXECUTE WITH GRANT OPTION') \
+                     AND pg_get_function_identity_arguments(p.oid) = 'actor text, member uuid, target uuid, assign boolean, days integer') \
                    AND NOT ($1 = $3 AND n.nspname = $2 AND p.proowner = n.nspowner AND p.proname = 'tf_set_execution_budgets' \
                      AND p.prorettype = 'pg_catalog.bool'::regtype AND NOT p.proretset \
                      AND p.proconfig = ARRAY['search_path=pg_catalog'] \

@@ -16,6 +16,7 @@ import {
   SourceAuthorizationUnavailable,
   resolveHuman,
   canAccessAsset,
+  type HumanActor,
   withRemoteSourceCheckMemo,
   withoutGitHubSourcesBefore,
 } from '@tulipfarm/access';
@@ -218,6 +219,8 @@ const decisionRejections = {
   'tool-limit': 'It made more than 8 tool calls in one step. Make at most 8.',
   'task-has-unfinished-proposal':
     'It ended the task while approved changes were still running. Continue with a tool call until they finish.',
+  'table-unavailable':
+    'It used a table this task cannot open. Do not call that table again. Work from the text already in the task, or say what you need.',
   'invalid-decision': 'It could not be read as a tool call or a reply. Make one tool call or write a plain reply.',
 } as const;
 type DecisionRejection = keyof typeof decisionRejections;
@@ -244,6 +247,20 @@ class TaskDecisionRejected extends Error {
         ? (cause.message as DecisionRejection)
         : 'invalid-decision';
   }
+}
+
+async function requireDecisionTables(
+  tx: Transaction,
+  scope: { owner: HumanActor; runId: string },
+  calls: readonly object[],
+) {
+  const tableIds = new Set(
+    calls.flatMap(call => ('tableId' in call && typeof call.tableId === 'string' ? [call.tableId] : [])),
+  );
+  for (const tableId of tableIds)
+    for (const actor of [scope.owner, { kind: 'agent' as const, runId: scope.runId }])
+      if (!(await canAccessAsset(tx, actor, tableId, 'table.row.read')))
+        throw new TaskDecisionRejected(new Error('table-unavailable'));
 }
 
 function rejectedFailureValue(rejection: TaskDecisionRejected) {
@@ -1675,10 +1692,7 @@ export function createTaskRuntime(
             incomplete = false;
           if (decision.kind === 'tool') {
             if (!taskReadAdmitted(c.definition, decision.call)) throw new AccessDenied();
-            if ('tableId' in decision.call && typeof decision.call.tableId === 'string')
-              for (const actor of [c.owner, { kind: 'agent' as const, runId: c.runId }])
-                if (!(await canAccessAsset(tx, actor, decision.call.tableId, 'table.row.read')))
-                  throw new AccessDenied();
+            await requireDecisionTables(tx, c, [decision.call]);
             callId = randomUUID();
             const sequence = z
               .number()
@@ -1719,12 +1733,13 @@ export function createTaskRuntime(
                 ).rows[0]?.sequence,
               );
             const calls = [];
+            await requireDecisionTables(
+              tx,
+              c,
+              decision.calls.map(selected => selected.call),
+            );
             for (const [index, selected] of decision.calls.entries()) {
               if (!taskReadAdmitted(c.definition, selected.call)) throw new AccessDenied();
-              if ('tableId' in selected.call && typeof selected.call.tableId === 'string')
-                for (const actor of [c.owner, { kind: 'agent' as const, runId: c.runId }])
-                  if (!(await canAccessAsset(tx, actor, selected.call.tableId, 'table.row.read')))
-                    throw new AccessDenied();
               const id = randomUUID();
               await createAgentExecutor({ runtime: c.local, telemetryRuntime: 'task' }).queueCall(
                 workspaceId,

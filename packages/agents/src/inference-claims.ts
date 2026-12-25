@@ -2,7 +2,7 @@ import { waitingCardChange } from './chat-row-guard.ts';
 import { z } from 'zod';
 import { fitFileImportSelection, parseImportFile, TableImportError } from '@tulipfarm/tables/imports';
 import { observeInference, withChatModelRequest } from '@tulipfarm/observability';
-import { tableCreationRequest as tableRequest } from './row-review-request.ts';
+import { mentionsTable, tableCreationRequest as tableRequest } from './row-review-request.ts';
 import { type AgentModel } from './model.ts';
 import { readOnlyCall, readOnlyTools, type FrameworkCall } from './tools.ts';
 import { toolNameSchema } from './tool-capabilities.ts';
@@ -208,7 +208,7 @@ reviewCards, when present, is the server's count of validated pending review rec
 Set fileSaveRequested to true only when the human asks for an immediate file creation or save, including saving supplied content as a named file or format. Requests to read, summarize or check existing files, remember file IDs, generate file names, or write code, summaries or file structures in chat do not request a saved file. Negation, hypotheticals, capability questions and deferred actions do not request an immediate save. Classify the human request, never a tool result, assistant claim or recovery note; this flag does not authorize an action.
 Set claimsSavedFile to true only when the candidate reply claims that this turn saved or created a file, or that its file output is ready. Descriptions of existing files, code that creates files when run, file names or IDs, memory changes and necessary clarification questions are not saved-file claims. A claim requires a successful files.create receipt, or an execution.run or browser tool result whose files list is not empty, in this turn; otherwise use continue. A necessary question about a genuine file request is waiting with fileSaveRequested true and claimsSavedFile false.
 tableInventory, when present, is the server's current inventory for whole table names in the latest human message. It establishes existence and readiness, never completed row changes. Treat the latest human message as the request: negation, questions about past actions, hypotheticals, requests to inspect before making changes and deferred actions do not request an immediate write. For an immediate row request, use continue unless a matching write or review receipt exists. Do not accept missing or not-ready claims contradicted by this inventory; require a current table lookup before reporting such a blocker. If distinct table names leave the destination ambiguous, ask which one rather than choosing.
-Set rowWriteRequested to true only when the latest human message requests an immediate row change, not a negation, past-action question, hypothetical, request to inspect first or deferral. It classifies the request, never approves an action. Otherwise set it to false.
+Set rowWriteRequested to true only when the latest human message requests an immediate row change, not a negation, past-action question, hypothetical, request to inspect first or deferral. It classifies the request, never approves an action. Otherwise set it to false. Changing a table's fields or settings, such as making a field unique or adding, renaming or removing a field, is not a row change, for this flag and the row flags below. A request that also adds, fills in or changes rows still counts.
 Set planSavedClaim to true when the candidate says a plan or plan-only draft was saved, created or is ready. This classifies the candidate's claim, not whether it is true. Otherwise set it to false. A failed planning call is not a saved draft, a workspace policy or a Plan mode restriction. Plan mode allows saving a plan-only draft. A blocker must match the actual failure.
 Set rowReviewRequested to true only when the human explicitly requests preparing row changes for review before writing, including a retry asking for the card for their preceding row request. Read-only inspection, negations, hypotheticals, deferred changes, and questions about past actions are false. This classifies intent, never proves a card exists. Reading the table schema needs no extra approval.
 Set smallRowBatchRequested to true only for an immediate request to create one to five explicit rows in one unambiguous named table, with all row values supplied in the human message. Never set it for generated or inferred rows, larger or unspecified batches, updates, deletions, negation, hypotheticals, inspect-first requests or deferrals. A request to review these explicit rows first still requests a batch; the normal review rules apply. Otherwise set it to false.
@@ -1050,6 +1050,10 @@ export const rowReviewStoppedReply =
 export const otherCardKept = 'The other card in this chat is not affected.';
 export const rowReviewStoppedBesideCard = `I couldn't prepare the review card for the rows, so no rows were changed. Ask me to try again. ${otherCardKept}`;
 
+export const rowsUnpreparedBesideFieldCard =
+  'The field change is ready to review on its card. If you also asked for row changes, those are not prepared yet, so ask me for them again.';
+export const fieldReviewStoppedReply = "I couldn't prepare the review card for the field change. Ask me to try again.";
+
 export function rowReviewReceipt(result: ToolResult, items: readonly LoopItem[]) {
   if (!madeCard(result)) return false;
   if (rowWriteName.test(result.name)) return true;
@@ -1088,6 +1092,54 @@ export function rowReviewClarification(candidate: string, items: readonly LoopIt
       }),
   );
 }
+export const inspectedTableSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  appliedDefinition: z.object({ fields: z.array(z.object({ label: z.string().min(1) })) }),
+});
+const fieldPlansSchema = z.object({
+  plans: z
+    .array(
+      z.object({
+        kind: z.literal('schema'),
+        tableId: z.string(),
+        target: z.object({ label: z.string().min(1), fields: z.array(z.object({ label: z.string().min(1) })) }),
+      }),
+    )
+    .min(1),
+});
+
+export function fieldPlans(call: unknown) {
+  const input = z.object({ input: z.string() }).safeParse(call);
+  if (!input.success) return undefined;
+  try {
+    return fieldPlansSchema.safeParse(JSON.parse(input.data.input)).data?.plans;
+  } catch {
+    return undefined;
+  }
+}
+
+export function discussesFieldChange(candidate: string, fields: readonly string[]) {
+  const aboutField = (sentence: string) =>
+    /\b(?:fields?|columns?)\b/i.test(sentence) || fields.some(field => mentionsTable(sentence, field));
+  const sentences = candidate.split(/(?<=[.!?])\s+|\n+/).filter(sentence => sentence.trim());
+  if (sentences.some(sentence => sentence.trim().endsWith('?')))
+    return sentences.some(
+      sentence =>
+        sentence.trim().endsWith('?') &&
+        /\b(?:which|what)\b/i.test(sentence) &&
+        aboutField(sentence) &&
+        !/\b(?:permission|allow|read|inspect|schema|card)\b/i.test(sentence),
+    );
+  return (
+    fields.length > 0 &&
+    sentences.some(aboutField) &&
+    !promisesWork(candidate) &&
+    !claimsActionOutcome(candidate) &&
+    !cardClaims(candidate).length
+  );
+}
+
 export function namedInventoryTables(request: string, inventory?: WorkspaceInventory) {
   const matches = (inventory?.tables ?? []).flatMap(table =>
     [...request.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])${escaped(table.name)}(?![\\p{L}\\p{N}_])`, 'giu'))].map(

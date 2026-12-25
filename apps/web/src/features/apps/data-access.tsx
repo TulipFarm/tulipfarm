@@ -30,6 +30,7 @@ import {
 import { DataViewForm } from './data-view-form';
 import { canEdit, formatDay } from './labels';
 import { useAppApi, useAppChanges, useAppDataViews } from './queries';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export function AppDataAccess({ app }: { app: AppDetail }) {
   const { workspace } = workspaceRoute.useRouteContext();
@@ -50,6 +51,7 @@ function DataAccess({ app, editor, admin }: { app: AppDetail; editor: boolean; a
   const directory = useMemberDirectory(workspace.id);
   const api = useAppApi(workspace.id);
   const changes = useAppChanges();
+  const { auto } = useAutoReview(workspace.id);
   const [creating, setCreating] = useState(false);
 
   const members = directory.state.kind === 'ready' ? directory.state.data : [];
@@ -108,8 +110,10 @@ function DataAccess({ app, editor, admin }: { app: AppDetail; editor: boolean; a
             Data access
           </h2>
           <p className="text-sm text-muted-foreground">
-            A data view lets this public app use chosen fields and rows from one table. An editor shares it, then a
-            workspace admin approves it.
+            A data view lets this public app use chosen fields and rows from one table.{' '}
+            {auto
+              ? 'It works as soon as a workspace admin shares it. When another editor shares it, an admin approves it.'
+              : 'An editor shares it, then a workspace admin approves it.'}
           </p>
         </div>
         {views.state.kind === 'ready' && views.state.data.length > 0 && create}
@@ -150,7 +154,7 @@ function ViewCard({
   const { workspace } = workspaceRoute.useRouteContext();
   const api = useAppApi(workspace.id);
   const changes = useAppChanges();
-  const confirm = useConfirmation();
+  const confirm = useConfirmation(workspace.id);
   const scope = useFeatureScope();
   const me = scope.kind === 'workspace' ? scope.membershipId : null;
   const [open, setOpen] = useState(false);
@@ -183,7 +187,11 @@ function ViewCard({
       action: 'Share',
       destructive: false,
       run: async () => {
-        const reason = await attempt(() => api.shareDataView(app.id, view.id), {
+        let approver: string | null = null;
+        const share = async () => {
+          approver = (await api.shareDataView(app.id, view.id)).approvedBy;
+        };
+        const reason = await attempt(share, {
           'not-found': async () => {
             const views = await api.dataViews(app.id, AbortSignal.timeout(15_000)).catch(() => []);
             const fresh = views.find(entry => entry.id === view.id);
@@ -191,7 +199,14 @@ function ViewCard({
           },
           forbidden: noAppEdit,
         });
-        if (reason === null) toast.add({ title: 'Shared. Waiting for a workspace admin to approve.', type: 'success' });
+        if (reason === null)
+          toast.add({
+            title:
+              approver === null
+                ? 'Shared. Waiting for a workspace admin to approve.'
+                : 'Shared. The app can now use this data view.',
+            type: 'success',
+          });
         return reason;
       },
     });

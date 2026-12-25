@@ -34,6 +34,7 @@ import { mcpPermissionSlotsSchema } from '@tulipfarm/workspaces/agent-document';
 import { mcpCallSchema, mcpExecutionResultSchema } from './mcp-contracts.ts';
 import { githubTaskCallSchema, githubTaskResultSchema } from './github-task-contracts.ts';
 import { knowledgeToolCallSchema, knowledgeToolResultSchema } from './knowledge-tool-contracts.ts';
+import { taskToolResultSchema } from './task-tool-contracts.ts';
 import { toolNameSchema } from './tool-capabilities.ts';
 import { browserCallSchemas, browserUploadCallSchema } from './browser-call-contracts.ts';
 import { codingRunCallSchema, taskCodingRunResultSchema } from './coding-run-contracts.ts';
@@ -425,6 +426,7 @@ export const toolResultSchema = z.union([
   agentStaleRevisionSchema,
   recordSchema,
   recordListSchema,
+  taskToolResultSchema,
   z.strictObject({
     kind: z.literal('relationship'),
     tableId: uuidSchema,

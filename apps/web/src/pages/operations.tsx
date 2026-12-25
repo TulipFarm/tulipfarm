@@ -178,13 +178,18 @@ export default function OperationsPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-6 px-5 py-8">
-        <Operations key={`${workspace.id}:${operationId ?? ''}`} slug={workspace.slug} id={operationId} />
+        <Operations
+          key={`${workspace.id}:${operationId ?? ''}`}
+          workspaceId={workspace.id}
+          slug={workspace.slug}
+          id={operationId}
+        />
       </div>
     </div>
   );
 }
 
-function Operations({ slug, id }: { slug: string; id: string | undefined }) {
+function Operations({ workspaceId, slug, id }: { workspaceId: string; slug: string; id: string | undefined }) {
   const navigate = useNavigate();
   const createId = useRef<string | null>(null);
   const submitting = useRef(false);
@@ -255,7 +260,7 @@ function Operations({ slug, id }: { slug: string; id: string | undefined }) {
         draft ? (
           <>
             <Draft key={draft.revision} draft={draft} busy={busy} save={save} />
-            {draft.preview && <OperationControls slug={slug} draft={draft} />}
+            {draft.preview && <OperationControls workspaceId={workspaceId} slug={slug} draft={draft} />}
           </>
         ) : (
           <p role="alert">This operation is unavailable.</p>

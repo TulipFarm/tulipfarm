@@ -16,12 +16,14 @@ import type { agentApi } from './api';
 
 export function AgentDelete({
   api,
+  auto,
   id,
   concealed,
   onDeleted,
   refresh,
 }: {
   api: ReturnType<typeof agentApi>;
+  auto: boolean;
   id: string;
   concealed: boolean;
   onDeleted: () => void;
@@ -38,7 +40,7 @@ export function AgentDelete({
       <Button
         variant="destructive"
         pendingLabel="Deleting agent…"
-        onClick={() => setConfirming(true)}
+        onClick={() => (auto ? void write.submit(id) : setConfirming(true))}
         state={
           write.state.kind === 'sending'
             ? { kind: 'busy' }
@@ -80,12 +82,14 @@ export function AgentDelete({
 
 export function AgentArchive({
   api,
+  auto,
   id,
   concealed,
   onArchived,
   refresh,
 }: {
   api: ReturnType<typeof agentApi>;
+  auto: boolean;
   id: string;
   concealed: boolean;
   onArchived: () => void;
@@ -102,7 +106,7 @@ export function AgentArchive({
       <Button
         variant="outline"
         pendingLabel="Archiving agent…"
-        onClick={() => setConfirming(true)}
+        onClick={() => (auto ? void write.submit(id) : setConfirming(true))}
         state={
           write.state.kind === 'sending'
             ? { kind: 'busy' }

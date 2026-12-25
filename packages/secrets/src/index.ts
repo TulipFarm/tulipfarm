@@ -1,4 +1,11 @@
 export * from './contracts.ts';
+export {
+  auditDestinationFor,
+  auditDestinationSchema,
+  auditSigningKeysSchema,
+  auditTestEndpoint,
+  sealAuditSigningKeys,
+} from './audit-signing.ts';
 export { placementDigest, secretKeyringSchema, type SecretKeyring } from './cipher.ts';
 export { applyPlacement, redactUrl, type OutgoingRequest } from './placement.ts';
 export { containsSecret } from './reflection.ts';

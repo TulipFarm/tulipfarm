@@ -7,6 +7,7 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { withMaintenanceTransaction } from '@tulipfarm/workspace-storage/provisioning';
 import { canManageIntegration } from '@tulipfarm/integrations/authorization';
@@ -320,7 +321,7 @@ export function createStore(options: WorkspaceMcpOptions) {
       name: row.name,
       endpoint: row.endpoint,
       serverIdentity: row.server_identity,
-      descriptorApproved: row.descriptor_approved,
+      descriptorApproved: row.descriptor_approved || (row.ownership === 'personal' && (await isAutoMode(tx))),
       lifecycle: row.lifecycle,
       authorizationEpoch: row.authorization_epoch,
       secretVersion: row.secret_version,

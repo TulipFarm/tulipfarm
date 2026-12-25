@@ -50,6 +50,7 @@ import { cardStatus } from './task-board';
 import { ActorMenu, ChipMenu, ParentMenu, type MenuChoice } from './task-chips';
 import { customTaskFields, TaskComposer } from './task-composer';
 import { keysByRow, taskOptions, useRefreshOnReturn, useTaskActivity, useTaskRows, useTasksTable } from './task-data';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { TaskAccessPrompt, TaskSharingPopover, TaskWatchButton } from './task-sharing';
 
 export function TaskView({
@@ -166,6 +167,7 @@ function TaskLoaded({
   const codeSessionsEnabled = useFlag('code-sessions');
   const [composing, setComposing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const { auto } = useAutoReview(workspace.id);
   const [pendingAssignee, setPendingAssignee] = useState<{ actor: Actor; name: string } | null>(null);
   const [grantingAssignee, setGrantingAssignee] = useState(false);
   const candidatesRead = useSharingCandidates(workspace.id);
@@ -183,7 +185,19 @@ function TaskLoaded({
     toast.add({ title: `${task.key} deleted`, type: 'success' });
     void navigate({ to: '/$workspaceSlug/tasks', params: { workspaceSlug: workspace.slug }, search: back });
   });
-  const editable = task.canEdit && table !== null && !update.locked;
+  const deleteTask = async () => {
+    if (!table) return;
+    const deleted = await remove.submit({
+      kind: 'delete',
+      requestId: crypto.randomUUID(),
+      tableId: table.id,
+      revision: table.revision,
+      recordId: task.rowId,
+      expectedToken: task.record.token,
+    });
+    if (!deleted) setConfirmDelete(true);
+  };
+  const editable = task.canEdit && table !== null && !update.locked && !grantingAssignee;
   const save = (values: TableValues) => {
     if (!table) return;
     void update.submit({
@@ -218,18 +232,21 @@ function TaskLoaded({
         candidatesRead.state.kind === 'ready'
           ? candidatesRead.state.data.people.find(p => p.membershipId === actor.id)
           : undefined;
-      setPendingAssignee({ actor, name: person?.name ?? 'this person' });
+      const pending = { actor, name: person?.name ?? 'this person' };
+      if (auto) void shareAndAssign(pending);
+      else setPendingAssignee(pending);
       return;
     }
     save({ [taskFields.assignee]: actor ? { kind: 'actor', actor } : null });
   };
 
-  const confirmShareAndAssign = async () => {
-    if (!pendingAssignee || pendingAssignee.actor.type !== 'member') return;
+  const shareAndAssign = async ({ actor, name }: { actor: Actor; name: string }) => {
+    if (grantingAssignee) return;
     setGrantingAssignee(true);
     try {
-      await taskSharingApi(workspace.id, task.tableId, task.rowId).grantMember(pendingAssignee.actor.id, 'write');
-      save({ [taskFields.assignee]: { kind: 'actor', actor: pendingAssignee.actor } });
+      await taskSharingApi(workspace.id, task.tableId, task.rowId).grantMember(actor.id, 'write');
+      save({ [taskFields.assignee]: { kind: 'actor', actor } });
+      if (auto) toast.add({ title: `Shared with ${name}`, type: 'success' });
       setPendingAssignee(null);
       await refreshAll();
     } catch {
@@ -279,7 +296,10 @@ function TaskLoaded({
                   <MoreIcon size="md" aria-hidden="true" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" size="menu">
-                  <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => (auto && table ? void deleteTask() : setConfirmDelete(true))}
+                  >
                     Delete task
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -477,17 +497,7 @@ function TaskLoaded({
             <AlertDialogAction
               variant="destructive"
               disabled={remove.locked || !table}
-              onClick={() =>
-                table &&
-                void remove.submit({
-                  kind: 'delete',
-                  requestId: crypto.randomUUID(),
-                  tableId: table.id,
-                  revision: table.revision,
-                  recordId: task.rowId,
-                  expectedToken: task.record.token,
-                })
-              }
+              onClick={() => void deleteTask()}
             >
               {remove.state.kind === 'sending' ? 'Deleting…' : 'Delete task'}
             </AlertDialogAction>
@@ -500,7 +510,7 @@ function TaskLoaded({
         actionLabel="assign"
         busy={grantingAssignee}
         onCancel={() => setPendingAssignee(null)}
-        onConfirm={() => void confirmShareAndAssign()}
+        onConfirm={() => pendingAssignee && void shareAndAssign(pendingAssignee)}
       />
     </div>
   );

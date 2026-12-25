@@ -689,6 +689,7 @@ export function InviteMembers({
           </Button>
         </div>
         <PolicyTable
+          workspaceId={page.workspaceId}
           label="Direct access policies for the people you’re inviting"
           subject="the invitees"
           rows={policyRows}

@@ -1,14 +1,14 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio_postgres::Transaction;
+use tokio_postgres::{Transaction, types::Type};
 use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
 
 use crate::{
-    AccessError, HumanActor, LockMode, can_access_table, current_member, lock_authorization,
-    require_table_creation,
+    AccessError, HumanActor, LockMode, TablePermission, current_member, lock_authorization,
+    require_table_creation, table_access,
 };
 
 pub type SourceDependency = Value;
@@ -96,41 +96,59 @@ pub async fn chat_erased(
 async fn role_reads(
     tx: &Transaction<'_>,
     schema: &str,
-    tables: &[&str],
+    tables: &'static [&'static str],
+    known: &mut HashMap<&'static [&'static str], bool>,
 ) -> Result<bool, AccessError> {
+    if let Some(allowed) = known.get(tables) {
+        return Ok(*allowed);
+    }
     let relations: Vec<String> = tables.iter().map(|name| qualified(schema, name)).collect();
-    Ok(tx
+    let allowed: bool = tx
         .query_one(
             "SELECT bool_and(has_table_privilege(name,'SELECT')) AS allowed FROM unnest($1::text[]) AS name",
             &[&relations],
         )
         .await?
-        .try_get("allowed")?)
+        .try_get("allowed")?;
+    known.insert(tables, allowed);
+    Ok(allowed)
 }
 
-async fn require_source_allowed(
+async fn require_sources_allowed(
     tx: &Transaction<'_>,
     schema: &str,
     actor: &HumanActor,
-    source: &SourceDependency,
+    sources: &[SourceDependency],
 ) -> Result<(), AccessError> {
+    if sources.is_empty() {
+        return Ok(());
+    }
     let source_fn = qualified(schema, "tf_table_source_allowed");
-    let allowed: bool = tx
+    let allowed: Option<bool> = tx
         .query_one(
-            &format!("SELECT {source_fn}($1,$2,$3) AS allowed"),
-            &[&actor.membership_id, &actor.user_id, source],
+            &format!(
+                "SELECT bool_and(coalesce({source_fn}($1,$2,source),false)) AS allowed FROM unnest($3::jsonb[]) AS source"
+            ),
+            &[&actor.membership_id, &actor.user_id, &sources],
         )
         .await?
         .try_get("allowed")?;
-    allowed.then_some(()).ok_or(AccessError::Denied)
+    (allowed == Some(true))
+        .then_some(())
+        .ok_or(AccessError::Denied)
 }
 
-async fn require_attached_file(
+async fn require_attached_files(
     tx: &Transaction<'_>,
     schema: &str,
     actor: &HumanActor,
-    source: &SourceDependency,
+    attached: Vec<SourceDependency>,
+    library: &mut Vec<SourceDependency>,
+    checked_by_function: &mut Vec<SourceDependency>,
 ) -> Result<(), AccessError> {
+    if attached.is_empty() {
+        return Ok(());
+    }
     let parts = qualified(schema, "tf_conversation_parts");
     let reads_chats: bool = tx
         .query_one(
@@ -140,47 +158,102 @@ async fn require_attached_file(
         .await?
         .try_get("allowed")?;
     if !reads_chats {
-        return require_source_allowed(tx, schema, actor, source).await;
+        checked_by_function.extend(attached);
+        return Ok(());
     }
-    let conversation_id = uuid_field(source, "conversationId")?;
-    let file_id = uuid_field(source, "fileId")?;
+    let mut chats = Vec::with_capacity(attached.len());
+    let mut files = Vec::with_capacity(attached.len());
+    for source in &attached {
+        chats.push(uuid_field(source, "conversationId")?);
+        files.push(uuid_field(source, "fileId")?);
+    }
     let messages = qualified(schema, "tf_conversation_messages");
-    let row = tx
-        .query_opt(
+    let missing = tx
+        .query(
             &format!(
-                "SELECT 1 FROM {parts} p \
-                 JOIN {messages} m ON m.id = p.message_id AND m.conversation_id = p.conversation_id \
-                 WHERE p.conversation_id = $1 AND p.kind = 'file' AND p.file_id = $2 \
-                   AND m.author_kind = 'human' AND m.membership_id = $3"
+                "SELECT DISTINCT f.conversation_id FROM unnest($1::uuid[],$2::uuid[]) AS f(conversation_id,file_id) \
+                 WHERE NOT EXISTS (SELECT 1 FROM {parts} p \
+                   JOIN {messages} m ON m.id = p.message_id AND m.conversation_id = p.conversation_id \
+                   WHERE p.conversation_id = f.conversation_id AND p.kind = 'file' AND p.file_id = f.file_id \
+                     AND m.author_kind = 'human' AND m.membership_id = $3)"
             ),
-            &[&conversation_id, &file_id, &actor.membership_id],
+            &[&chats, &files, &actor.membership_id],
         )
-        .await?;
-    if row.is_none()
-        && !chat_erased(tx, schema, conversation_id, actor.membership_id, false).await?
-    {
-        return Err(AccessError::Denied);
+        .await?
+        .iter()
+        .map(|row| row.try_get("conversation_id"))
+        .collect::<Result<Vec<Uuid>, _>>()?;
+    if !missing.is_empty() {
+        let conversations = qualified(schema, "tf_conversations");
+        let erased: i64 = tx
+            .query_one(
+                &format!(
+                    "SELECT count(*) AS erased FROM {conversations} c \
+                     WHERE c.id = ANY($1) AND to_jsonb(c)->>'erased_at' IS NOT NULL AND c.owner_membership_id = $2"
+                ),
+                &[&missing, &actor.membership_id],
+            )
+            .await?
+            .try_get("erased")?;
+        if usize::try_from(erased).ok() != Some(missing.len()) {
+            return Err(AccessError::Denied);
+        }
     }
-    require_library_file(tx, schema, actor, source).await
+    library.extend(attached);
+    Ok(())
 }
 
-async fn require_library_file(
+async fn require_library_files(
     tx: &Transaction<'_>,
     schema: &str,
     actor: &HumanActor,
-    source: &SourceDependency,
+    sources: &[SourceDependency],
 ) -> Result<(), AccessError> {
-    let file_id = uuid_field(source, "fileId")?;
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let files = sources
+        .iter()
+        .map(|source| uuid_field(source, "fileId"))
+        .collect::<Result<Vec<Uuid>, _>>()?;
     let file_fn = qualified(schema, "tf_table_file_allowed");
     let source_fn = qualified(schema, "tf_table_source_allowed");
-    let allowed: bool = tx
+    let allowed: Option<bool> = tx
         .query_one(
-            &format!("SELECT {file_fn}($1,$2,$3) OR {source_fn}($1,$2,$4) AS allowed"),
-            &[&actor.membership_id, &actor.user_id, &file_id, source],
+            &format!(
+                "SELECT bool_and(coalesce({file_fn}($1,$2,f.id) OR {source_fn}($1,$2,f.source),false)) AS allowed \
+                 FROM unnest($3::uuid[],$4::jsonb[]) AS f(id,source)"
+            ),
+            &[&actor.membership_id, &actor.user_id, &files, &sources],
         )
         .await?
         .try_get("allowed")?;
-    allowed.then_some(()).ok_or(AccessError::Denied)
+    (allowed == Some(true))
+        .then_some(())
+        .ok_or(AccessError::Denied)
+}
+
+async fn knowledge_sources(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    documents: &[SourceDependency],
+) -> Result<Vec<Option<Value>>, AccessError> {
+    if documents.is_empty() {
+        return Ok(Vec::new());
+    }
+    let knowledge_fn = qualified(schema, "tf_table_knowledge_sources");
+    tx.query(
+        &format!(
+            "SELECT {knowledge_fn}($1,$2,d.source) AS sources \
+             FROM unnest($3::jsonb[]) WITH ORDINALITY AS d(source,position) ORDER BY d.position"
+        ),
+        &[&actor.membership_id, &actor.user_id, &documents],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get("sources").map_err(AccessError::from))
+    .collect()
 }
 
 fn checked_dependency(source: &Value) -> Option<Value> {
@@ -195,6 +268,10 @@ fn checked_dependency(source: &Value) -> Option<Value> {
     }
 }
 
+fn kind_of(source: &Value) -> Option<&str> {
+    source.get("kind").and_then(Value::as_str)
+}
+
 pub async fn skill_file_sources(
     tx: &Transaction<'_>,
     schema: &str,
@@ -202,30 +279,36 @@ pub async fn skill_file_sources(
     sources: &[SourceDependency],
 ) -> Result<Vec<SourceDependency>, AccessError> {
     let skill_sources = qualified(schema, "tf_file_skill_sources");
-    let knowledge_fn = qualified(schema, "tf_table_knowledge_sources");
     let mut checked = Vec::new();
     let mut known: HashSet<Value> = sources.iter().cloned().collect();
     let mut visited = HashSet::new();
-    let mut pending: VecDeque<Value> = sources.iter().cloned().collect();
-    while let Some(source) = pending.pop_front() {
-        if !visited.insert(source.clone()) {
-            continue;
+    let mut pending: Vec<Value> = sources.to_vec();
+    while !pending.is_empty() {
+        let mut files = Vec::new();
+        let mut documents = Vec::new();
+        for source in std::mem::take(&mut pending) {
+            if !visited.insert(source.clone()) {
+                continue;
+            }
+            if visited.len() > 1000 {
+                return Err(AccessError::Denied);
+            }
+            match kind_of(&source) {
+                Some("file" | "tulipfarm-file" | "library-file") => {
+                    files.push(uuid_field(&source, "fileId")?);
+                }
+                Some("knowledge-document") => documents.push(source),
+                _ => {}
+            }
         }
-        if visited.len() > 1000 {
-            return Err(AccessError::Denied);
-        }
-        match source.get("kind").and_then(Value::as_str) {
-            Some("file" | "tulipfarm-file" | "library-file") => {
-                let file_id = uuid_field(&source, "fileId")?;
-                let Some(row) = tx
-                    .query_opt(
-                        &format!("SELECT sources FROM {skill_sources} WHERE file_id = $1"),
-                        &[&file_id],
-                    )
-                    .await?
-                else {
-                    continue;
-                };
+        if !files.is_empty() {
+            let rows = tx
+                .query(
+                    &format!("SELECT sources FROM {skill_sources} WHERE file_id = ANY($1)"),
+                    &[&files],
+                )
+                .await?;
+            for row in rows {
                 let Value::Array(dependencies) = row.try_get("sources")? else {
                     return Err(AccessError::Denied);
                 };
@@ -235,22 +318,14 @@ pub async fn skill_file_sources(
                     {
                         checked.push(source);
                     }
-                    pending.push_back(dependency);
+                    pending.push(dependency);
                 }
             }
-            Some("knowledge-document") => {
-                let nested: Option<Value> = tx
-                    .query_one(
-                        &format!("SELECT {knowledge_fn}($1,$2,$3) AS sources"),
-                        &[&actor.membership_id, &actor.user_id, &source],
-                    )
-                    .await?
-                    .try_get("sources")?;
-                if let Some(Value::Array(items)) = nested {
-                    pending.extend(items);
-                }
+        }
+        for nested in knowledge_sources(tx, schema, actor, &documents).await? {
+            if let Some(Value::Array(items)) = nested {
+                pending.extend(items);
             }
-            _ => {}
         }
     }
     Ok(checked)
@@ -272,11 +347,146 @@ pub async fn require_skill_file_sources(
             }
         });
     require_table_sources(tx, schema, workspace_id, actor, &table_rule).await?;
-    for source in own_rule {
-        let behind_file = json!({"kind": "skill-file-source", "source": source});
-        require_source_allowed(tx, schema, actor, &behind_file).await?;
+    let behind_files: Vec<Value> = own_rule
+        .into_iter()
+        .map(|source| json!({"kind": "skill-file-source", "source": source}))
+        .collect();
+    require_sources_allowed(tx, schema, actor, &behind_files).await
+}
+
+pub type SourceRevision = (Uuid, String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkillAccess {
+    pub usable: bool,
+    pub deleted: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SourceAccess {
+    pub agents: HashSet<SourceRevision>,
+    pub skills: HashMap<SourceRevision, SkillAccess>,
+}
+
+pub async fn source_access(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agents: &[SourceRevision],
+    skills: &[SourceRevision],
+) -> Result<SourceAccess, AccessError> {
+    lock_authorization(tx, schema, LockMode::Read, true).await?;
+    let (agents, skills) = tokio::try_join!(
+        agent_access(tx, schema, actor, agents),
+        skill_access(tx, schema, actor, skills, true),
+    )?;
+    Ok(SourceAccess { agents, skills })
+}
+
+fn split_revisions(sources: &[SourceRevision]) -> (Vec<Uuid>, Vec<&str>) {
+    sources
+        .iter()
+        .map(|(id, revision)| (*id, revision.as_str()))
+        .unzip()
+}
+
+async fn agent_access(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agents: &[SourceRevision],
+) -> Result<HashSet<SourceRevision>, AccessError> {
+    if agents.is_empty() {
+        return Ok(HashSet::new());
     }
-    Ok(())
+    let (ids, revisions) = split_revisions(agents);
+    tx.query_typed(
+        &format!(
+            "SELECT s.id, s.revision FROM unnest($3::uuid[], $4::text[]) s(id, revision) \
+             JOIN {} a ON a.id = s.id \
+             WHERE a.saved_revision IS NOT NULL \
+               AND EXISTS (SELECT 1 FROM {} WHERE id = $1 AND user_id = $2 AND removed_at IS NULL) \
+               AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.agent_id = a.id AND gp.membership_id = $1 \
+                     AND gp.permission IN ('read', 'manage')) \
+                 OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id \
+                     WHERE gt.agent_id = a.id AND gm.membership_id = $1 \
+                     AND gt.permission IN ('read', 'manage'))) \
+               AND EXISTS (SELECT 1 FROM {} r WHERE r.agent_id = a.id \
+                     AND (r.soul_revision = s.revision OR r.definition_revision = s.revision))",
+            qualified(schema, "tf_agents"),
+            qualified(schema, "tf_memberships"),
+            qualified(schema, "tf_agent_person_grants"),
+            qualified(schema, "tf_agent_grants"),
+            qualified(schema, "tf_member_teams"),
+            qualified(schema, "tf_agent_saved_revisions"),
+        ),
+        &[
+            (&actor.membership_id, Type::UUID),
+            (&actor.user_id, Type::TEXT),
+            (&ids, Type::UUID_ARRAY),
+            (&revisions, Type::TEXT_ARRAY),
+        ],
+    )
+    .await?
+    .iter()
+    .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+    .collect()
+}
+
+async fn skill_access(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    skills: &[SourceRevision],
+    reads_deleted: bool,
+) -> Result<HashMap<SourceRevision, SkillAccess>, AccessError> {
+    if skills.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (ids, revisions) = split_revisions(skills);
+    let deleted = if reads_deleted {
+        "s.deleted_at IS NOT NULL"
+    } else {
+        "false"
+    };
+    tx.query_typed(
+        &format!(
+            "SELECT r.id, r.revision, s.enabled AND EXISTS ( \
+                 SELECT 1 FROM {} v WHERE v.skill_id = s.id AND v.revision = r.revision), {deleted} \
+             FROM unnest($3::uuid[], $4::text[]) r(id, revision) \
+             JOIN {} s ON s.id = r.id \
+             WHERE EXISTS (SELECT 1 FROM {} WHERE id = $1 AND user_id = $2 AND removed_at IS NULL) \
+               AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.skill_id = s.id AND gp.membership_id = $1 \
+                     AND gp.permission IN ('read', 'manage')) \
+                 OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id \
+                     WHERE gt.skill_id = s.id AND gm.membership_id = $1 \
+                     AND gt.permission IN ('read', 'manage')))",
+            qualified(schema, "tf_workspace_skill_reviews"),
+            qualified(schema, "tf_workspace_skills"),
+            qualified(schema, "tf_memberships"),
+            qualified(schema, "tf_skill_person_grants"),
+            qualified(schema, "tf_skill_team_grants"),
+            qualified(schema, "tf_member_teams"),
+        ),
+        &[
+            (&actor.membership_id, Type::UUID),
+            (&actor.user_id, Type::TEXT),
+            (&ids, Type::UUID_ARRAY),
+            (&revisions, Type::TEXT_ARRAY),
+        ],
+    )
+    .await?
+    .iter()
+    .map(|row| {
+        Ok((
+            (row.try_get(0)?, row.try_get(1)?),
+            SkillAccess {
+                usable: row.try_get(2)?,
+                deleted: row.try_get(3)?,
+            },
+        ))
+    })
+    .collect()
 }
 
 pub async fn require_table_sources(
@@ -289,11 +499,19 @@ pub async fn require_table_sources(
     lock_authorization(tx, schema, LockMode::Read, true).await?;
     require_no_mcp_derived(tx, sources).await?;
 
-    let allowed_fn = qualified(schema, "tf_table_source_allowed");
-    let knowledge_fn = qualified(schema, "tf_table_knowledge_sources");
     let workflow_fn = qualified(schema, "tf_table_workflow_source");
     let ws_str = workspace_id.hyphenated().to_string().to_lowercase();
 
+    let mut tables = Vec::new();
+    let mut agents = Vec::new();
+    let mut skills = Vec::new();
+    let mut projects = Vec::new();
+    let mut private_tasks = Vec::new();
+    let mut attached = Vec::new();
+    let mut library = Vec::new();
+    let mut documents = Vec::new();
+    let mut checked_by_function = Vec::new();
+    let mut readable = HashMap::new();
     for source in sources {
         let Some(kind) = source.get("kind").and_then(Value::as_str) else {
             return Err(AccessError::Denied);
@@ -332,122 +550,45 @@ pub async fn require_table_sources(
                 }
             }
             "table" | "table-rows" | "table-schema" => {
-                let table_id = uuid_field(source, "tableId")?;
-                let catalog = qualified(schema, "tf_table_catalog");
-                let exists = tx
-                    .query_opt(
-                        &format!("SELECT 1 FROM {catalog} WHERE id = $1"),
-                        &[&table_id],
-                    )
-                    .await?;
-                if exists.is_none() {
-                    return Err(AccessError::Denied);
-                }
-                let can_read =
-                    can_access_table(tx, schema, actor, table_id, "table.row.read").await?;
-                let can_manage = kind == "table-schema"
-                    && can_access_table(tx, schema, actor, table_id, "table.schema.manage").await?;
-                if !can_read && !can_manage {
-                    return Err(AccessError::Denied);
-                }
+                tables.push((uuid_field(source, "tableId")?, kind == "table-schema"));
             }
             "project" => {
-                if !role_reads(tx, schema, &["tf_project_members"]).await? {
-                    require_source_allowed(tx, schema, actor, source).await?;
+                if !role_reads(tx, schema, &["tf_project_members"], &mut readable).await? {
+                    checked_by_function.push(source.clone());
                     continue;
                 }
-                let project_id = uuid_field(source, "projectId")?;
-                current_member(tx, schema, actor).await?;
-                let pm = qualified(schema, "tf_project_members");
-                let row = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT 1 FROM {pm} WHERE project_id = $1 AND membership_id = $2 AND removed_at IS NULL"
-                        ),
-                        &[&project_id, &actor.membership_id],
-                    )
-                    .await?;
-                if row.is_none() {
-                    return Err(AccessError::Denied);
-                }
+                projects.push(uuid_field(source, "projectId")?);
             }
             "agent-definition" => {
-                let agent_id = uuid_field(source, "agentId")?;
-                let revision = str_field(source, "revision")?;
-                crate::require_agent_definition_read(tx, schema, actor, agent_id).await?;
-                let saved_revisions = qualified(schema, "tf_agent_saved_revisions");
-                let rev_exists = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT 1 FROM {saved_revisions} WHERE agent_id = $1 AND (soul_revision = $2 OR definition_revision = $2)"
-                        ),
-                        &[&agent_id, &revision],
-                    )
-                    .await?;
-                if rev_exists.is_none() {
-                    return Err(AccessError::Denied);
-                }
+                agents.push((
+                    uuid_field(source, "agentId")?,
+                    str_field(source, "revision")?.to_owned(),
+                ));
             }
             "workspace-skill" => {
-                let skill_id = uuid_field(source, "skillId")?;
-                let revision = str_field(source, "revision")?;
-                current_member(tx, schema, actor).await?;
-                let skills = qualified(schema, "tf_workspace_skills");
-                let reviews = qualified(schema, "tf_workspace_skill_reviews");
-                let person_grants = qualified(schema, "tf_skill_person_grants");
-                let team_grants = qualified(schema, "tf_skill_team_grants");
-                let member_teams = qualified(schema, "tf_member_teams");
-                let row = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT s.enabled FROM {skills} s \
-                             JOIN {reviews} r ON r.skill_id = s.id \
-                             WHERE s.id = $1 AND r.revision = $2 \
-                               AND (EXISTS (SELECT 1 FROM {person_grants} gp WHERE gp.skill_id = s.id AND gp.membership_id = $3 AND gp.permission IN ('read', 'manage')) \
-                                 OR EXISTS (SELECT 1 FROM {team_grants} gt JOIN {member_teams} gm ON gm.team_id = gt.team_id WHERE gt.skill_id = s.id AND gm.membership_id = $3 AND gt.permission IN ('read', 'manage')))"
-                        ),
-                        &[&skill_id, &revision, &actor.membership_id],
-                    )
-                    .await?;
-                let Some(row) = row else {
-                    return Err(AccessError::Denied);
-                };
-                let enabled: bool = row.try_get("enabled")?;
-                if !enabled {
-                    return Err(AccessError::Denied);
-                }
+                skills.push((
+                    uuid_field(source, "skillId")?,
+                    str_field(source, "revision")?.to_owned(),
+                ));
             }
             "private-task" => {
-                if !role_reads(tx, schema, &["tf_agent_tasks"]).await? {
-                    require_source_allowed(tx, schema, actor, source).await?;
+                if !role_reads(tx, schema, &["tf_agent_tasks"], &mut readable).await? {
+                    checked_by_function.push(source.clone());
                     continue;
                 }
-                let task_id = uuid_field(source, "taskId")?;
-                current_member(tx, schema, actor).await?;
-                let tasks = qualified(schema, "tf_agent_tasks");
-                let row = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT id FROM {tasks} WHERE id = $1 AND owner_user_id = $2 AND owner_membership_id = $3"
-                        ),
-                        &[&task_id, &actor.user_id, &actor.membership_id],
-                    )
-                    .await?;
-                if row.is_none() {
-                    return Err(AccessError::Denied);
-                }
+                private_tasks.push(uuid_field(source, "taskId")?);
             }
             "tulipfarm-file" => {
                 if uuid_field(source, "membershipId")? != actor.membership_id {
                     return Err(AccessError::Denied);
                 }
-                require_attached_file(tx, schema, actor, source).await?;
+                attached.push(source.clone());
             }
             "library-file" => {
                 if uuid_field(source, "membershipId")? != actor.membership_id {
                     return Err(AccessError::Denied);
                 }
-                require_library_file(tx, schema, actor, source).await?;
+                library.push(source.clone());
             }
             "google-file" => {
                 if uuid_field(source, "membershipId")? != actor.membership_id {
@@ -457,10 +598,11 @@ pub async fn require_table_sources(
                     tx,
                     schema,
                     &["tf_conversation_parts", "tf_google_integrations"],
+                    &mut readable,
                 )
                 .await?
                 {
-                    require_source_allowed(tx, schema, actor, source).await?;
+                    checked_by_function.push(source.clone());
                     continue;
                 }
                 let conversation_id = uuid_field(source, "conversationId")?;
@@ -551,8 +693,8 @@ pub async fn require_table_sources(
                 if !relation_installed(tx, schema, "tf_mcp_integrations").await? {
                     return Err(AccessError::Denied);
                 }
-                if !role_reads(tx, schema, &["tf_mcp_integrations"]).await? {
-                    require_source_allowed(tx, schema, actor, source).await?;
+                if !role_reads(tx, schema, &["tf_mcp_integrations"], &mut readable).await? {
+                    checked_by_function.push(source.clone());
                     continue;
                 }
                 let mcp = qualified(schema, "tf_mcp_integrations");
@@ -581,30 +723,7 @@ pub async fn require_table_sources(
                 if source.get("workspaceId").and_then(Value::as_str) != Some(ws_str.as_str()) {
                     return Err(AccessError::Denied);
                 }
-                let row = tx
-                    .query_one(
-                        &format!("SELECT {knowledge_fn}($1,$2,$3) AS sources"),
-                        &[&actor.membership_id, &actor.user_id, source],
-                    )
-                    .await?;
-                let nested: Option<Value> = row.try_get("sources")?;
-                let Some(Value::Array(items)) = nested else {
-                    return Err(AccessError::Denied);
-                };
-                for item in &items {
-                    if item.get("kind").and_then(Value::as_str) != Some("knowledge-document") {
-                        let allowed: bool = tx
-                            .query_one(
-                                &format!("SELECT {allowed_fn}($1,$2,$3) AS allowed"),
-                                &[&actor.membership_id, &actor.user_id, item],
-                            )
-                            .await?
-                            .try_get("allowed")?;
-                        if !allowed {
-                            return Err(AccessError::Denied);
-                        }
-                    }
-                }
+                documents.push(source.clone());
             }
             "workflow-definition" | "workflow-provider" => {
                 let row = tx
@@ -626,26 +745,129 @@ pub async fn require_table_sources(
                         .as_str()
                         .and_then(|s| Uuid::parse_str(s).ok())
                         .ok_or(AccessError::Denied)?;
-                    if !can_access_table(tx, schema, actor, tid, "table.row.read").await? {
-                        return Err(AccessError::Denied);
-                    }
+                    tables.push((tid, false));
                 }
             }
-            _ => {
-                let allowed: bool = tx
-                    .query_one(
-                        &format!("SELECT {allowed_fn}($1,$2,$3) AS allowed"),
-                        &[&actor.membership_id, &actor.user_id, source],
-                    )
-                    .await?
-                    .try_get("allowed")?;
-                if !allowed {
-                    return Err(AccessError::Denied);
-                }
-            }
+            _ => checked_by_function.push(source.clone()),
         }
     }
-    Ok(())
+    for nested in knowledge_sources(tx, schema, actor, &documents).await? {
+        let Some(Value::Array(items)) = nested else {
+            return Err(AccessError::Denied);
+        };
+        checked_by_function.extend(
+            items
+                .into_iter()
+                .filter(|item| kind_of(item) != Some("knowledge-document")),
+        );
+    }
+    require_attached_files(
+        tx,
+        schema,
+        actor,
+        attached,
+        &mut library,
+        &mut checked_by_function,
+    )
+    .await?;
+    require_library_files(tx, schema, actor, &library).await?;
+    require_sources_allowed(tx, schema, actor, &checked_by_function).await?;
+    require_projects(tx, schema, actor, &projects).await?;
+    require_private_tasks(tx, schema, actor, &private_tasks).await?;
+    require_tables(tx, schema, actor, &tables).await?;
+    let readable = agent_access(tx, schema, actor, &agents).await?;
+    let usable = skill_access(tx, schema, actor, &skills, false).await?;
+    if agents.iter().all(|agent| readable.contains(agent))
+        && skills
+            .iter()
+            .all(|skill| usable.get(skill).is_some_and(|access| access.usable))
+    {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
+}
+
+async fn require_tables(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    tables: &[(Uuid, bool)],
+) -> Result<(), AccessError> {
+    if tables.is_empty() {
+        return Ok(());
+    }
+    let mut ids: Vec<Uuid> = tables.iter().map(|(id, _)| *id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let access = table_access(tx, schema, actor, &ids).await?;
+    let readable = tables.iter().all(|(id, schema_only)| {
+        access.get(id).is_some_and(|table| {
+            table.permissions.contains(&TablePermission::RowRead)
+                || (*schema_only && table.permissions.contains(&TablePermission::SchemaManage))
+        })
+    });
+    if readable {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
+}
+
+async fn require_projects(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    projects: &[Uuid],
+) -> Result<(), AccessError> {
+    if projects.is_empty() {
+        return Ok(());
+    }
+    current_member(tx, schema, actor).await?;
+    let readable: bool = tx
+        .query_one(
+            &format!(
+                "SELECT bool_and(EXISTS (SELECT 1 FROM {} p WHERE p.project_id = w.id AND p.membership_id = $1 AND p.removed_at IS NULL)) \
+                 FROM unnest($2::uuid[]) AS w(id)",
+                qualified(schema, "tf_project_members"),
+            ),
+            &[&actor.membership_id, &projects],
+        )
+        .await?
+        .try_get(0)?;
+    if readable {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
+}
+
+async fn require_private_tasks(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    tasks: &[Uuid],
+) -> Result<(), AccessError> {
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    current_member(tx, schema, actor).await?;
+    let readable: bool = tx
+        .query_one(
+            &format!(
+                "SELECT bool_and(EXISTS (SELECT 1 FROM {} t WHERE t.id = w.id AND t.owner_user_id = $1 AND t.owner_membership_id = $2)) \
+                 FROM unnest($3::uuid[]) AS w(id)",
+                qualified(schema, "tf_agent_tasks"),
+            ),
+            &[&actor.user_id, &actor.membership_id, &tasks],
+        )
+        .await?
+        .try_get(0)?;
+    if readable {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
 }
 
 pub async fn current_table_sources(
@@ -860,7 +1082,9 @@ mod tests {
                 );
                 CREATE TABLE "{schema}".tf_table_catalog (
                     id uuid PRIMARY KEY,
-                    owning_team_id uuid NOT NULL
+                    owning_team_id uuid NOT NULL,
+                    applied_revision text,
+                    target_revision text NOT NULL DEFAULT ''
                 );
                 CREATE TABLE "{schema}".tf_projects (
                     id uuid PRIMARY KEY,
