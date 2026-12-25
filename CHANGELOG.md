@@ -167,6 +167,8 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Agents can be drafted in chat on a coding plan model. Saving the draft
+  failed with `model-family-unavailable`.
 - A task assigned to an agent that can't open the task's table no longer fails
   with `authority-revoked`. The agent answers from the task itself and says it
   can't open the table. This affected every task assigned to Bud that made it
