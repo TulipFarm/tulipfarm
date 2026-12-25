@@ -6,6 +6,7 @@ import {
   asksForStepCards,
   asksToActivateAgent,
   asksToEditAgent,
+  asksToHoldPlan,
   asksToHoldSend,
 } from '../src/hold-phrases.ts';
 
@@ -84,6 +85,21 @@ test('asking for approval cards holds the change, and asking for none does not',
     'Archive both agents, but let me approve each change.',
     "Don't archive anything without an approval card.",
     "Don't archive them yet, and give me approval cards.",
+    'Archive the agent. I would like an approval card.',
+    'Show me a review card without applying the change.',
+    'Trash the ‘Old Clients’ folder, but show me a review card before deleting the clients’ files.',
+    'Archive the agent. The review card is not optional.',
+    'Archive the agent. Give me an approval card instead of applying it.',
+    'Archive ‘Old Clients’ and give me an approval card, don’t rush.',
+    'Create the triage agent, with approval cards for the change.',
+    'Archive the agent. Approval card please.',
+    'Do not archive the agent until I see a review card.',
+    "Don't archive the agent until you have shown me an approval card.",
+    'Never archive an agent unless I get an approval card.',
+    'Archive both agents. Please give me a card for each archive.',
+    'Create the triage agent with an approval card.',
+    'Create a triage agent, with an approval card first.',
+    "Archive the 'Old Intake' agent. Give me an approval card.",
   ])
     assert.equal(asksForPreview(text), true, text);
   for (const text of [
@@ -95,6 +111,14 @@ test('asking for approval cards holds the change, and asking for none does not',
     'Create a page that explains how approval cards work.',
     'Add a task: give me an approval card.',
     'Create an agent that sends me an approval card for each refund.',
+    'Create a workflow, with approval cards for manager sign-off.',
+    'Create a workflow with approval cards for manager sign-off.',
+    'Add a task titled ‘Show me a review card’.',
+    'Create a workflow, with approval cards for the finance team.',
+    "Archive the agent. A review card isn't needed.",
+    "Add a task titled 'Show me a review card'.",
+    'Archive the agent. A review card is not needed.',
+    "Archive the agent. Don't show me a review card before you do it.",
   ])
     assert.equal(asksForPreview(text), false, text);
 });
@@ -105,6 +129,8 @@ test('only a request about each step carries over to the steps of a saved plan',
     'Make a plan to archive both agents. Show me each change before you apply it.',
     'Make a plan to archive both agents. Let me review every step first.',
     'Plan the cleanup. I will approve each archive.',
+    'Make and run a plan to archive both agents. Please give me a card for each archive.',
+    'Make and run a plan to archive both agents. Show me a separate review card for each.',
   ])
     assert.equal(asksForStepCards(text), true, text);
   for (const text of [
@@ -114,6 +140,28 @@ test('only a request about each step carries over to the steps of a saved plan',
     'Plan the cleanup and list each step.',
   ])
     assert.equal(asksForStepCards(text), false, text);
+});
+
+test('asking to approve each step does not also hold the start of the plan', () => {
+  for (const text of [
+    'Make and run a plan to archive both agents. Show me each change before applying it.',
+    'Make and run a plan to archive both agents, and show me each change before applying it.',
+    'Make and run a plan to archive both agents. Please give me a card for each archive.',
+    'Make and run a plan to archive both agents. I will approve each archive.',
+    'Make and run a plan to archive both agents. Let me review each step first.',
+    'Make and run a plan to archive both agents. Show me each change, with its name, before applying it.',
+  ])
+    assert.equal(asksToHoldPlan(text), false, text);
+  for (const text of [
+    'Make a plan to archive both agents. Show me the plan before you start it.',
+    'Make a plan to archive both agents. Show me each step before you start.',
+    'Make a plan to archive both agents. Wait for my approval, and show me each change before applying it.',
+    'Make a plan to delete duplicate rows. Show me the full plan with each step before you make any changes.',
+    'Make a plan to archive both agents. Show me the plan first and each change before applying it.',
+    'Make a plan to archive both agents. Wait for my approval. Show me each change before applying it.',
+    'Make a plan to archive both agents. Do not create it yet, show me each step before saving it.',
+  ])
+    assert.equal(asksToHoldPlan(text), true, text);
 });
 
 test('ordinary words inside the content are not a hold', () => {
@@ -301,15 +349,26 @@ test('long pasted text is checked for a hold quickly', () => {
     'I want to see ',
     'give me an approval card with ',
     'separate approval ',
+    'do not update those rows ',
+    'do not send those rows ',
+    'draft an email ',
+    'before the update ',
+    'show me each change before ',
+    " 'clients' review ",
+    " 'a",
+    'give me a card ',
+    'until I see a card ',
+    'create a workflow, with approval cards ',
   ]) {
     const text = line.repeat(Math.ceil(48_000 / line.length));
-    let took = Infinity;
-    for (let run = 0; run < 5; run++) {
-      const started = performance.now();
-      asksForPreview(text);
-      asksForStepCards(text);
-      took = Math.min(took, performance.now() - started);
+    for (const check of [asksForPreview, asksForStepCards, asksToHoldPlan, asksToHoldSend]) {
+      let took = Infinity;
+      for (let run = 0; run < 5; run++) {
+        const started = performance.now();
+        check(text);
+        took = Math.min(took, performance.now() - started);
+      }
+      assert.ok(took < 40, `${check.name} on ${JSON.stringify(line)} took ${took.toFixed(1)} ms`);
     }
-    assert.ok(took < 40, `${JSON.stringify(line)} took ${took.toFixed(1)} ms`);
   }
 });

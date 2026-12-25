@@ -17,7 +17,7 @@ import {
   asksToEditAgent,
   asksToHoldSend,
   asksToKeepInactive,
-  asksToWait,
+  asksToHoldPlan,
   conditionalApprovalPhrase,
   withAgentNames,
 } from './hold-phrases.ts';
@@ -383,7 +383,7 @@ export async function planReviewRequested(
   actor: HumanActor,
 ) {
   const turn = await activeAuthoringTurn(tx, conversationId, turnId, actor, true);
-  if (await isAutoMode(tx)) return !!turn?.text && (asksToWait(turn.text) || holdsPlan.test(turn.text));
+  if (await isAutoMode(tx)) return !!turn?.text && (asksToHoldPlan(turn.text) || holdsPlan.test(turn.text));
   return (
     !!turn?.text &&
     (explicitPreviewOptOut.test(turn.text) ||

@@ -366,6 +366,14 @@ test('a failure after an approved change does not say nothing was changed', asyn
     [archive, { result: { error: 'access-denied' } }],
     [archive, { result: { status: 'failed' } }],
     [{ tool: 'api.request', method: 'GET', url: 'https://example.com' }, { status: 200 }],
+    [
+      { tool: 'api.request', method: 'POST', url: 'https://example.com' },
+      { status: 'sent', response: { status: 422 } },
+    ],
+    [
+      { tool: 'api.request', method: 'POST', url: 'https://example.com' },
+      { status: 'sent', response: { status: 307 } },
+    ],
   ]) {
     const untouched = await resume([call], [{ call, output }]);
     assert.match(untouched.result.text, /Nothing was changed/);

@@ -81,6 +81,10 @@ const stopSentences = {
   'plan-not-saved': "The plan wasn't saved.",
   'file-not-saved': "The file wasn't saved.",
 };
+const requestRefused = (output: unknown) => {
+  const response = z.object({ response: z.object({ status: z.number().int().min(300) }) });
+  return response.safeParse(output).success || z.object({ result: response }).safeParse(output).success;
+};
 export const workedEarlier = (prior: readonly { call: unknown; output: unknown }[] = []) =>
   prior.some(({ call, output }) => {
     const parsed = z.object({ tool: z.string(), method: z.string().optional() }).safeParse(call);
@@ -89,6 +93,7 @@ export const workedEarlier = (prior: readonly { call: unknown; output: unknown }
     return (
       isWorkTool(nativeToolName(parsed.data.tool)) &&
       !toolErrorCode(JSON.stringify(output) ?? '') &&
+      !requestRefused(output) &&
       !failed.safeParse(output).success &&
       !z.object({ result: failed }).safeParse(output).success
     );
@@ -628,7 +633,7 @@ const earlierCard = /\b(?:earlier|previous(?:ly)?|last (?:reply|message|turn)|be
 
 const createdVerb = '(?:just |already |also |now )?(?:[a-z]+ed|made|sent|put|set|left|shown|given)';
 const createdCard = new RegExp(
-  `\\b(?:(?:i|we)(?:['’]ve| have)?|have|has|were|was) ${createdVerb}\\b(?:(?!\\b(?:plans?|steps?)\\b(?!['’]|\\s+(?:approval|review|cards?)\\b)).)*\\b(?:cards?|reviews?|approvals?)\\b|\\bcards? (?:that |which )?(?:i|we)(?:['’]ve| have)? ${createdVerb}\\b`,
+  `\\b(?:(?:i|we)(?:['’]ve| have)?|have|has|were|was) ${createdVerb}\\b(?:(?!\\b(?:plans?|steps?)\\b(?!['’]|\\s+(?:approval|review|cards?)\\b)).)*\\b(?:cards?|reviews?|approvals?)\\b|\\bcards? (?:that |which )?(?:(?:i|we)(?:['’]ve| have)?|were|was|have been|has been) ${createdVerb}\\b`,
   'i',
 );
 const presentCard = /\b(?:now|already|above|below|here|remain|stay|still|open until)\b/i;
@@ -809,7 +814,7 @@ export function isWriteResult(result: ToolResult) {
 }
 
 function confirmedWrite(result: ToolResult) {
-  return isWriteResult(result) && isCompletedResult(result);
+  return isWriteResult(result) && isCompletedResult(result) && !requestRefused(toolResultValue(result.output));
 }
 
 export const wroteInReply = (items: readonly LoopItem[]) =>

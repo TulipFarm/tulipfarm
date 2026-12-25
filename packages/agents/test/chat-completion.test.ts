@@ -2788,6 +2788,7 @@ test('a saved plan does not back a claim that approval cards exist now', () => {
     'You will see the approval cards above.',
     'You’ll need to approve the approval cards already in this chat.',
     'You’ll see the two approval cards I generated for you.',
+    'You’ll receive the approval cards that were generated for the two archives.',
     'The approval cards are waiting for you and will remain open until you start the plan.',
     'The approval cards stay open until you approve or dismiss them.',
     'The plan has two approval cards waiting for you.',

@@ -1,5 +1,6 @@
 /* oxlint-disable tulipfarm/product-copy -- Patterns that match what people type, not application copy. */
-const quoted = /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`/g;
+const quoted =
+  /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`|(?<![\p{L}\p{N}_'’])['‘](?=\S)(?:[^'’‘\n]|(?<=\p{L})['’](?=\p{L}))*['’](?![\p{L}\p{N}_])/gu;
 const clause = String.raw`(?:(?!\bbut\b)[^.!?\n,;])*`;
 const afterColon = new RegExp(
   String.raw`(?<!\b(?:note|important|reminder|ps|fyi|rules?|please|also|clear|want|need|remember|first|wait|careful|one\s+thing))\s*:(?=\s)${clause}`,
@@ -47,7 +48,7 @@ const askedToShow = new RegExp(
   [
     String.raw`\blet\s+(?:me|us)\s+${aLook}\b`,
     String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like)\s+(?:to\s+)?${aLook}\b`,
-    String.raw`\b(?:show|send|give|tell)\s+(?:me|us|it\s+to\s+me)\b`,
+    String.raw`(?<!${waived})\b(?:show|send|give|tell)\s+(?:me|us|it\s+to\s+me)\b`,
     String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like|have)\s+to\s+(?:see|review|check|read|look|approve|confirm)\b`,
   ].join('|'),
   'i',
@@ -127,7 +128,6 @@ const preview = new RegExp(
     String.raw`\b(?:do|as|with)\s+a\s+dry[\s-]run\b|\bdry[\s-]run\s+(?:it|this|first|only)\b|\bwould\s+look\s+like\b`,
     String.raw`\b${negated}(?:sav|creat|publish|apply|commit|persist|add|insert)(?:e|ing)?\s+${pronoun}${clauseEnd}`,
     String.raw`\b(?:don['’]t|do\s+not)\s+(?:save|create|publish|apply|commit|persist)(?=\s*(?:[.,;!]|$)|\s+yet\b)`,
-    String.raw`\b(?:don['’]t|do\s+not)\s+(?:save|create|publish|apply|commit|persist|add|insert|update|change|delete|build|make)\b[^.!?\n,]*\byet\b`,
     String.raw`\b(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)\b`,
     String.raw`(?<!\bsend\w*\b[^.!?\n]{0,80})\bfor\s+(?:review|approval|confirmation)(?=\s+first\b|\s*(?:[.,!]|$))`,
   ].join('|'),
@@ -142,11 +142,9 @@ const outwardThing = String.raw`(?:(?:the|a|an|any|that|this)\s+)?(?:[\w-]+\s+)?
 const holdSend = new RegExp(
   [
     String.raw`\b${negated}(?:${outward}|${changing})(?:\s+${pronoun})?${clauseEnd}`,
-    String.raw`\b(?:don['’]t|do\s+not)\s+(?:\w+\s+)?(?:${outward}|${changing})\b[^.!?\n,]*\b(?:yet|for\s+now|right\s+now)\b`,
     String.raw`(?:^|[.,;!?\n]\s*|\b(?:but|and|so|please)\s+)(?:please\s+)?(?:don['’]t|do\s+not)\s+${outward}\b(?!\s+(?:any\s+)?(?:duplicates?|copies)\b)`,
     String.raw`\b(?:don['’]t|do\s+not|without)\s+(?:\w+\s+)?${changing}\s+${outwardThing}\b`,
     String.raw`\b(?:just|only)\s+(?:write|prepare|compose)\b|\bsav(?:e|ing)\s+(?:(?:it|this|that|the\s+\w+)\s+)?(?:as|to|in)\s+(?:(?:a|my|the)\s+)?drafts?\b`,
-    String.raw`\bdraft\s+(?:me\s+)?(?:an?|the)\s+(?:[\w-]+\s+){0,3}(?:e-?mail|reply|message|response)\b(?![\s\S]*\b(?:send|deliver|post\s+(?:it|this|that|them)|and\s+(?:post|publish|share))\b)`,
     String.raw`\bbefore\s+you\s+(?:send|post|publish|submit|merge)\b`,
     String.raw`\bI(?:['’]ll|\s+will)\s+(?:send|post|merge|submit|publish|share)(?:\s+(?:${pronoun}|the\s+(?:e-?mail|message|reply)))?(?=\s*(?:[.,;!]|$)|\s+(?:myself|later|tomorrow|when|once|after|from)\b)`,
     String.raw`\bhold\s+off(?:\s+(?:on\s+)?(?:\w+ing\s+)?(?:it|this|that|them|\w+ing))?(?=\s*(?:[.,;!?)]|$)|\s+(?:until|till|for\s+now)\b)`,
@@ -154,6 +152,20 @@ const holdSend = new RegExp(
   ].join('|'),
   'i',
 );
+
+const notChanging =
+  /\b(?:don['’]t|do\s+not)\s+(?:save|create|publish|apply|commit|persist|add|insert|update|change|delete|build|make)\b/i;
+const notSending = new RegExp(String.raw`\b(?:don['’]t|do\s+not)\s+(?:\w+\s+)?(?:${outward}|${changing})\b`, 'i');
+const notNow = /\b(?:yet|for\s+now|right\s+now)\b/i;
+const refusesForNow = (text: string, lead: RegExp, after: RegExp) =>
+  text.split(/[.!?\n,]+/).some(part => followedBy(part, lead, after));
+
+const draftedMessage = /\bdraft\s+(?:me\s+)?(?:an?|the)\s+(?:[\w-]+\s+){0,3}(?:e-?mail|reply|message|response)\b/gi;
+const thenSends = /\b(?:send|deliver|post\s+(?:it|this|that|them)|and\s+(?:post|publish|share))\b/i;
+const draftsMessageOnly = (text: string) => {
+  const last = [...text.matchAll(draftedMessage)].at(-1);
+  return !!last && !thenSends.test(text.slice(last.index + last[0].length));
+};
 
 export const conditionalApprovalPhrase =
   /\b(?:(?:after|once|until|till|unless|when|if|pending|await(?:ing)?|subject\s+to|(?<!(?:n['’]t|not|no|never)\s+)(?:needs?|requires?|get))\s+my\s+(?:approv|confirm|permission|review|sign[\s-]?off|go[\s-]?ahead|ok)|(?:after|once|until|till|unless|when|if)\s+I(?:['’]ve|\s+have)?\s+(?:approv|confirm|review|check|ok|sign|say))\w*/i;
@@ -187,39 +199,97 @@ const waitsForPerson = (text: string) => {
 
 const reviewCard = /\breview\s+cards?\b/i;
 const approvalCard =
-  /\b(?:give|giving|show|showing|send|sending|get|make|want|need|require|prepare|use|using|put|with|without|in)\s+(?:[\w'’-]+\s+){0,6}?approval\s+cards?\b(?=\s*(?:[.,;:!?)]|$)|\s+(?:for|first|before|to|so|and|please|on|per|when|instead|each)\b)/i;
+  /\b(?:give|giving|show|shown|showing|send|sending|get|getting|see|seen|make|want|need|like|love|require|prepare|provide|use|using|put|with|without|in|for)\s+(?:[\w'’-]+\s+){0,6}?approval\s+cards?\b(?=\s*(?:[.,;:!?)]|$)|\s+(?:for|first|before|to|so|and|please|on|per|when|instead|each)\b)/i;
+const bareApprovalCard =
+  /^\s*(?:please,?\s+)?(?:an?\s+)?(?:separate\s+|individual\s+)?approval\s+cards?\s*(?:please|first)?\s*$/i;
+const cardForMe =
+  /\b(?:(?:give|show|send|get|make)\s+(?:me|us)|I(?:['’]d|\s+would)?\s+(?:want|need|like))\s+(?:(?:an?|one|separate|individual|its\s+own)\s+){0,2}cards?\s+(?:for|per|on)\s+(?:each|every)\b/i;
 const separateCard =
-  /\b(?:(?:separate|individual|own)\s+(?:[\w-]+\s+)?approval\s+cards?|approval\s+cards?\s+(?:for|per|on)\s+(?:each|every)|(?:approve|review|confirm)\s+(?:each|every|individual)\s+(?:archive|action|change|step|operation|write))\b/i;
-const refusal = /\b(?:no|not|never|without|instead\s+of|skip(?:ping)?)\b|n['’]t\b/gi;
+  /\b(?:(?:separate|individual|own)\s+(?:[\w-]+\s+)?(?:approval|review)\s+cards?|(?:approval|review)\s+cards?\s+(?:for|per|on)\s+(?:each|every)|(?:approve|review|confirm)\s+(?:each|every|individual)\s+(?:archive|action|change|step|operation|write))\b/i;
+const refusal = /\b(?:no|not|never|without|instead\s+of|skip(?:ping)?)\b|n['’]t\b/i;
+const refusals = new RegExp(refusal.source, 'gi');
+const onlyAfter = /\b(?:until|till|unless|before)\b/i;
+const firstCard = /\bcards?\b/i;
 const clauseBreak = /[.!?\n,;:]+|\s[-–—]+\s|\b(?:and|but|then|so)\b/i;
 
 const buildsKind = /\b(?:creat|build|mak|design|writ|set\s+up)\w*\b/i;
-const describesBuild = (part: string) => buildsKind.test(part) && builtKind.test(part) && describedPart.test(part);
+const cardOnTheRequest =
+  /\bwith\s+(?:(?:an?|one|separate|individual|its\s+own)\s+)+(?:approval|review)\s+cards?\s*(?:$|first\b|please\b|for\s+(?:me|us)\b)/i;
+const describesBuild = (part: string) =>
+  buildsKind.test(part) && builtKind.test(part) && describedPart.test(part.replace(cardOnTheRequest, ' '));
+const buildDetail =
+  /,(?=\s*(?:with|including|that|which|where)\s+(?:[\w'’-]+\s+){0,3}(?:approval|review)\s+cards?\s+for\s+(?!(?:me|us|my|our|it|this|that|them|these|those|both|all|each|every|the\s+(?:agent|workflow|skill|automation|change|archive|step|action|save|setup|creation|activation)s?)\b))/gi;
 
-const asksInClause = (text: string, pattern: RegExp) =>
-  text.split(clauseBreak).some(part => pattern.test(part) && !describesBuild(part) && !refused(part));
+const cardNotNeeded = /^\s+(?:(?:is|are)\s+not|(?:is|are)n['’]t)\s+(?:needed|necessary|required)\b/i;
+const refused = (part: string) => {
+  const card = firstCard.exec(part);
+  const lead = part.slice(0, card?.index);
+  const count =
+    (lead.match(refusals)?.length ?? 0) +
+    (followedBy(lead, refusal, onlyAfter) ? 1 : 0) +
+    (card && cardNotNeeded.test(part.slice(card.index + card[0].length)) ? 1 : 0);
+  return count % 2 === 1;
+};
 
-const refused = (part: string) => (part.match(refusal)?.length ?? 0) % 2 === 1;
+const asksInClause = (text: string, ...patterns: RegExp[]) =>
+  text
+    .replace(buildDetail, ' ')
+    .split(clauseBreak)
+    .some(part => patterns.some(pattern => pattern.test(part)) && !describesBuild(part) && !refused(part));
 
-const asksForCard = (text: string) => asksInClause(withoutBuiltBehavior(instructions(text)), approvalCard);
+const asksForCard = (text: string) =>
+  asksInClause(withoutBuiltBehavior(instructions(text)), approvalCard, bareApprovalCard, cardForMe);
 
-export const asksForStepCards = (text: string) => {
-  const own = instructions(text);
+const asksAboutEachStep = (sentence: string) =>
+  asksInClause(sentence, separateCard, cardForMe) ||
+  (/\b(?:each|every|individual)\b/i.test(sentence) && waitsForPerson(sentence));
+
+export const asksForStepCards = (text: string) =>
+  instructions(text)
+    .split(/[.!?\n;]+/)
+    .some(asksAboutEachStep);
+
+const asksToSeeFirst = (text: string) => {
+  const own = withoutBuiltBehavior(instructions(text));
   return (
-    asksInClause(own, separateCard) ||
-    own.split(/[.!?\n;]+/).some(sentence => /\b(?:each|every|individual)\b/i.test(sentence) && waitsForPerson(sentence))
+    preview.test(own) ||
+    refusesForNow(own, notChanging, /\byet\b/i) ||
+    asksInClause(own, reviewCard) ||
+    asksPersonToCheck(own) ||
+    asksToDraftRows(own)
   );
 };
 
-export const asksToWait = (text: string) => {
-  if (waitsForPerson(text)) return true;
-  const own = withoutBuiltBehavior(instructions(text));
-  return preview.test(own) || asksInClause(own, reviewCard) || asksPersonToCheck(own) || asksToDraftRows(own);
+export const asksToWait = (text: string) => waitsForPerson(text) || asksToSeeFirst(text);
+
+const namesWholePlan =
+  /\b(?:yet|draft|preview)\b|\b(?:show|see|review|approve|check)\s+(?:me\s+|us\s+)?(?:the|this|your)\s+(?:[\w-]+\s+){0,2}plan\b/i;
+const startsWork = /\b(?:start|run|begin|execut)\w*\b/i;
+const aboutStepsOnly = (part: string) =>
+  asksAboutEachStep(part) && !namesWholePlan.test(part) && !followedBy(part, /\bbefore\b/i, startsWork);
+
+const withoutStepRequests = (sentence: string) => {
+  if (!asksAboutEachStep(sentence)) return sentence;
+  const parts = sentence.split(/([,;]|\b(?:and|but|then|so)\b)/i);
+  const kept = parts.filter(part => !aboutStepsOnly(part));
+  if (kept.length < parts.length) return kept.join('');
+  return aboutStepsOnly(sentence) ? '' : sentence;
 };
+
+export const asksToHoldPlan = (text: string) =>
+  asksToWait(
+    spoken(text)
+      .split(/(?<=[.!?\n;])/)
+      .map(withoutStepRequests)
+      .join(''),
+  );
 
 export const asksForPreview = (text: string) => asksToWait(text) || asksForCard(text);
 
-export const asksToHoldSend = (text: string) => waitsForPerson(text) || holdSend.test(instructions(text));
+export const asksToHoldSend = (text: string) => {
+  const own = instructions(text);
+  return waitsForPerson(text) || holdSend.test(own) || refusesForNow(own, notSending, notNow) || draftsMessageOnly(own);
+};
 
 export const asksToKeepInactive = (text: string) => inactive.test(instructions(text));
 
