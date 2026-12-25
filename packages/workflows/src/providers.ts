@@ -54,6 +54,34 @@ function credentialVersion(row: z.infer<typeof integrationRow>) {
 }
 export type ProviderOptions = { keyring?: IntegrationKeyring; providerFetch?: typeof fetch };
 
+async function integration(tx: AuthorizationTransaction, id: string) {
+  const row = (
+    await tx.client.query(
+      `SELECT c.*, (m.removed_at IS NULL) AS authorized FROM ${table(tx, 'tf_provider_integrations')} c JOIN ${table(tx, 'tf_memberships')} m ON m.id=c.membership_id WHERE c.id=$1`,
+      [idSchema.parse(id)],
+    )
+  ).rows[0];
+  if (!row) throw new AccessDenied();
+  return integrationRow.parse(row);
+}
+export async function authorizeProviderTrigger(
+  tx: AuthorizationTransaction,
+  trigger: ProviderTrigger,
+  membershipId: string,
+) {
+  return authorizeIntegration(tx, trigger.integrationId, membershipId, trigger.event === 'updated');
+}
+export async function authorizeIntegration(
+  tx: AuthorizationTransaction,
+  integrationId: string,
+  membershipId: string,
+  updated = false,
+) {
+  await requireGrant(tx, membershipId, integrationId, 'use', 'provider');
+  const row = await integration(tx, integrationId);
+  if (!row.enabled || !row.authorized || (updated && row.source.provider !== 'sheets')) throw new AccessDenied();
+  return row;
+}
 export function createWorkflowProviders(runtime: WorkflowRuntime, options: ProviderOptions = {}) {
   const cipher = credentialCipher(options.keyring);
   const adapters = createProviderAdapters(options.providerFetch);
@@ -73,30 +101,6 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
   ) {
     return workflowTransaction(runtime, workspaceId, operation, mode, user);
   }
-  async function integration(tx: AuthorizationTransaction, id: string) {
-    const row = (
-      await tx.client.query(
-        `SELECT c.*, (m.removed_at IS NULL) AS authorized FROM ${table(tx, 'tf_provider_integrations')} c JOIN ${table(tx, 'tf_memberships')} m ON m.id=c.membership_id WHERE c.id=$1`,
-        [idSchema.parse(id)],
-      )
-    ).rows[0];
-    if (!row) throw new AccessDenied();
-    return integrationRow.parse(row);
-  }
-  async function authorize(tx: AuthorizationTransaction, trigger: ProviderTrigger, membershipId: string) {
-    return authorizeIntegration(tx, trigger.integrationId, membershipId, trigger.event === 'updated');
-  }
-  async function authorizeIntegration(
-    tx: AuthorizationTransaction,
-    integrationId: string,
-    membershipId: string,
-    updated = false,
-  ) {
-    await requireGrant(tx, membershipId, integrationId, 'use', 'provider');
-    const row = await integration(tx, integrationId);
-    if (!row.enabled || !row.authorized || (updated && row.source.provider !== 'sheets')) throw new AccessDenied();
-    return row;
-  }
   async function credential(
     workspaceId: string,
     tx: AuthorizationTransaction,
@@ -114,7 +118,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
       user,
       async tx => {
         const actor = await workflowMember(tx, user);
-        const row = await authorize(tx, trigger, actor.membershipId);
+        const row = await authorizeProviderTrigger(tx, trigger, actor.membershipId);
         return { id: row.id, name: row.name, source: row.source };
       },
       'read',
@@ -133,7 +137,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
     trigger: Extract<Trigger, { kind: 'provider' }>,
   ) {
     const sponsor = await requireSponsor(tx, workflowId, revision);
-    await authorize(tx, trigger, sponsor.sponsor_membership_id);
+    await authorizeProviderTrigger(tx, trigger, sponsor.sponsor_membership_id);
     const cursor = providerCursorSchema.parse({ since: new Date().toISOString(), until: null, page: null });
     await tx.client.query(
       `INSERT INTO ${table(tx, 'tf_provider_polls')} (workflow_id,trigger_id,revision,integration_id,cursor,fence) VALUES ($1,$6,$2,$3,$4,$5) ON CONFLICT (workflow_id,trigger_id) DO UPDATE SET revision=$2,integration_id=$3,cursor=$4,fence=$5,next_poll=clock_timestamp(),last_success=NULL,error=NULL`,
@@ -363,7 +367,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
           .map(item => item.id);
         try {
           const sponsor = await requireSponsor(tx, workflowId);
-          const source = await authorize(tx, trigger, sponsor.sponsor_membership_id);
+          const source = await authorizeProviderTrigger(tx, trigger, sponsor.sponsor_membership_id);
           const pending = z
             .number()
             .parse(
@@ -417,7 +421,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
         async tx => {
           const sponsor = await requireSponsor(tx, claim.workflowId);
           if (sponsor.sponsorship_id !== claim.sponsor.sponsorship_id) return;
-          const source = await authorize(tx, claim.trigger, sponsor.sponsor_membership_id);
+          const source = await authorizeProviderTrigger(tx, claim.trigger, sponsor.sponsor_membership_id);
           if (source.generation !== claim.source.generation) return;
           const live = (
             await tx.client.query(
@@ -521,7 +525,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
     resources,
     status,
     activate,
-    authorize,
+    authorize: authorizeProviderTrigger,
     authorizeIntegration,
     credential,
     poll,

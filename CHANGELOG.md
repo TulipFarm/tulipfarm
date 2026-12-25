@@ -178,6 +178,12 @@ One version identifies all apps and images of a release.
   you approve it. Asking for rows "for me to review", "for me to check" or "for
   me to approve" does the same. Auto mode did not count these as a request to
   wait, so Bud could add the rows directly or say it couldn't make a card.
+- Agent runs started by a trigger or a workflow no longer show the internal
+  prompt as their title. The Agent runs list, the run's page, recent items and
+  the calendar show one title: the trigger's label, else the agent's name, or
+  the workflow's name for a workflow step. This includes runs that already
+  exist, and search finds runs by that title. A name the viewer cannot read is
+  not shown. Workspace migration 0188 adds two indexes for this.
 - When a table change finishes after Bud has replied, that reply now gets an
   update once every table change it started has ended. The update says whether
   they finished, partly finished, failed or did not finish, with a link to each

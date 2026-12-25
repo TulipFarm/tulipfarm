@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { workflowCalendarSchema } from '@tulipfarm/workflows/calendar-contracts';
-import { taskSummarySchema } from '@tulipfarm/agents/task-contracts';
+import { taskRequestTitle, taskSummarySchema, untitledTask } from '@tulipfarm/agents/task-contracts';
 import { parseCalendarRead } from '@tulipfarm/google-workspace/calendar-events';
 import { googleAppScopes, type GoogleStatus } from '@tulipfarm/google-workspace/public-contracts';
 import { googleApi, googleError, googleAccessLost } from '@/lib/google-workspace';
@@ -176,13 +176,15 @@ export const calendarApi = {
     const tasks = [];
     for (const task of result.tasks) {
       if (task.historyAvailable === false) continue;
+      const { id, status } = task;
+      if (task.title !== undefined && task.historyAvailable) {
+        tasks.push({ id, title: task.title, status });
+        continue;
+      }
       try {
-        const history = await taskApi(workspaceId).history(task.id, signal);
-        const text = history.messages
-          .find(message => message.role === 'owner')
-          ?.text.replace(/\s+/g, ' ')
-          .trim();
-        tasks.push({ id: task.id, title: text ? text.slice(0, 160) : 'Private agent task', status: task.status });
+        const history = await taskApi(workspaceId).history(id, signal);
+        const request = history.messages.find(message => message.role === 'owner')?.text ?? '';
+        tasks.push({ id, title: task.title ?? taskRequestTitle(request) ?? untitledTask, status });
       } catch (error) {
         if (error instanceof TableRequestError && [403, 404].includes(error.status)) continue;
         throw error;
