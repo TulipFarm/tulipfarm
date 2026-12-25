@@ -163,6 +163,7 @@ export function BulkRecordActions({
 }
 
 export function BulkRecordDelete({
+  auto,
   records,
   table,
   api,
@@ -170,6 +171,7 @@ export function BulkRecordDelete({
   close,
   refresh,
 }: {
+  auto: boolean;
   records: TableDataRow[];
   table: TableDefinition;
   api: TableApi;
@@ -187,7 +189,7 @@ export function BulkRecordDelete({
       expectedToken: record.token,
     })),
   );
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(auto);
   const [deleted, setDeleted] = useState(0);
   const [sending, setSending] = useState(false);
   const complete = deleted === requests.length;
@@ -199,6 +201,12 @@ export function BulkRecordDelete({
       if (started) void refresh();
     }
   };
+  const finished = useRef(false);
+  useEffect(() => {
+    if (!auto || !complete || sending || finished.current) return;
+    finished.current = true;
+    dismiss();
+  });
   return (
     <>
       <UnsavedChanges dirty={started && !complete} />
@@ -212,7 +220,9 @@ export function BulkRecordDelete({
           <AlertDialogTitle>
             {complete
               ? 'Rows deleted'
-              : `Delete ${requests.length} selected ${requests.length === 1 ? 'row' : 'rows'}?`}
+              : started
+                ? `Deleting ${requests.length} ${requests.length === 1 ? 'row' : 'rows'}`
+                : `Delete ${requests.length} selected ${requests.length === 1 ? 'row' : 'rows'}?`}
           </AlertDialogTitle>
           <AlertDialogDescription>
             Only the selected rows on this page will be deleted. Restore them from Deleted rows within 30 days. Deletion

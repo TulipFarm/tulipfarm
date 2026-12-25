@@ -39,6 +39,7 @@ import {
   type KnowledgeDocumentsLabels,
 } from './knowledge-provider-ui';
 import { ReadResult, useCommand } from './slack-knowledge-shared';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const productNames = { confluence: 'Confluence', jira: 'Jira' } as const;
 const itemNames = { confluence: ['page', 'pages'], jira: ['issue', 'issues'] } as const;
@@ -106,6 +107,7 @@ function SourceRow({
   changed: () => Promise<void>;
   checkStatus: () => Promise<void>;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [showDocuments, setShowDocuments] = useState(false);
   const refresh = useAccessRefresh({
@@ -237,7 +239,11 @@ function SourceRow({
               {source.canManage && (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" disabled={locked} onClick={() => setConfirmRemove(true)}>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={locked}
+                    onClick={() => (auto ? manage('remove') : setConfirmRemove(true))}
+                  >
                     Remove source
                   </DropdownMenuItem>
                 </>

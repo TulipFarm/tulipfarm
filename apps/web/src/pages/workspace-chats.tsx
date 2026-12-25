@@ -51,6 +51,7 @@ import { ConversationRead } from '@/features/chat/conversation-feedback';
 import { useChatOptimism, useConversationChanges, useConversationList, usePinnedChats } from '@/features/chat/queries';
 import { ProjectScopeSelect, useWorkspaceProjects } from '@/features/projects/project-scope';
 import { startNavigationMeasure } from '@/lib/navigation-performance';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export function WorkspaceChatsPage() {
   const { workspace, user, sessionId } = workspaceRoute.useRouteContext();
@@ -69,6 +70,7 @@ export function WorkspaceChatsPage() {
 function ConversationList({ api, projectId }: { api: ConversationApi; projectId: string | null }) {
   const { workspaceSlug } = workspaceRoute.useParams();
   const { workspace } = workspaceRoute.useRouteContext();
+  const { auto } = useAutoReview(workspace.id);
   const projects = useWorkspaceProjects(workspace.id);
   const projectList = projects.state.kind === 'ready' ? projects.state.data : [];
   const project = projectList.find(item => item.id === projectId);
@@ -315,7 +317,7 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
               {chat.archived ? 'Restore' : 'Archive'}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={() => setDeleting(chat)}>
+            <DropdownMenuItem variant="destructive" onClick={() => (auto ? void remove(chat) : setDeleting(chat))}>
               <DeleteIcon size="sm" aria-hidden="true" />
               Delete
             </DropdownMenuItem>

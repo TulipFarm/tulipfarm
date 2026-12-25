@@ -30,6 +30,7 @@ import { googleConcealKeys } from './google-knowledge-api';
 import { slackConcealKeys } from './slack-knowledge-api';
 import { atlassianConcealKeys } from './atlassian-knowledge-api';
 import { githubConcealKeys } from './github-knowledge-api';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const sourceKeys = [...googleConcealKeys, ...slackConcealKeys, ...atlassianConcealKeys, ...githubConcealKeys];
 
@@ -409,6 +410,7 @@ function IntentRow({
 }) {
   const api = useMemo(() => defaultKnowledgeApi(workspaceId), [workspaceId]);
   const { change } = useFeatureChanges();
+  const { auto } = useAutoReview(workspaceId);
   const [confirm, setConfirm] = useState(false);
   const [narrowing, setNarrowing] = useState(false);
   const [selecting, setSelecting] = useState(false);
@@ -479,6 +481,10 @@ function IntentRow({
             size="sm"
             disabled={command.locked}
             onClick={() => {
+              if (auto) {
+                void command.send('opt-out');
+                return;
+              }
               focus.current = 'confirm';
               setConfirm(true);
             }}

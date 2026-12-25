@@ -32,6 +32,7 @@ import {
 } from './knowledge-provider-ui';
 import { ReadResult, useCommand } from './slack-knowledge-shared';
 import { PrivateMark } from '@/components/private-mark';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const statusLabels = {
   queued: 'Queued for import',
@@ -99,6 +100,7 @@ function GitHubSourceRow({
   onReconnect?: ((id: string) => void) | undefined;
   accountBusy: boolean;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [showDocuments, setShowDocuments] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -296,7 +298,11 @@ function GitHubSourceRow({
                 Retry source
               </Button>
             )}
-            <Button variant="ghost" disabled={locked} onClick={() => setConfirmRemove(true)}>
+            <Button
+              variant="ghost"
+              disabled={locked}
+              onClick={() => (auto ? manage('remove') : setConfirmRemove(true))}
+            >
               Remove source
             </Button>
           </>

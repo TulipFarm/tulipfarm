@@ -62,6 +62,7 @@ import {
   type Preset,
   type TablePermission,
 } from './policies';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export type ScopeChoice = PolicyScope & { name: string };
 export type SaveResult = { ok: true } | { ok: false; message: string; checking?: Promise<SaveResult> };
@@ -373,6 +374,7 @@ export function PolicyEditor({
 }
 
 export function PolicyTable({
+  workspaceId,
   label,
   subject,
   rows,
@@ -383,6 +385,7 @@ export function PolicyTable({
   onRemove,
   empty,
 }: {
+  workspaceId: string;
   label: string;
   subject: string;
   rows: PolicyRow[];
@@ -397,6 +400,16 @@ export function PolicyTable({
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
+  const { auto } = useAutoReview(workspaceId);
+  const remove = async (row: PolicyRow) => {
+    if (pending) return;
+    setPending(true);
+    setFailure(null);
+    const result = await settled(await onRemove(row), setChecking);
+    setPending(false);
+    setRemoving(result.ok ? null : row);
+    if (!result.ok) setFailure(result.message);
+  };
   if (!rows.length) return <>{empty}</>;
   type Row = PolicyRow & { scopeKind: string; target: string; phrase: string; summary: string; grantedBy: string };
   const data: Row[] = rows.map(row => ({
@@ -498,6 +511,10 @@ export function PolicyTable({
                   aria-label={`Remove the policy on ${row.phrase} for ${subject}`}
                   variant="destructive"
                   onClick={() => {
+                    if (auto) {
+                      void remove(row);
+                      return;
+                    }
                     setFailure(null);
                     setRemoving(row);
                   }}
@@ -540,15 +557,7 @@ export function PolicyTable({
               variant="destructive"
               disabled={pending}
               aria-busy={pending}
-              onClick={async () => {
-                if (!removing || pending) return;
-                setPending(true);
-                setFailure(null);
-                const result = await settled(await onRemove(removing), setChecking);
-                setPending(false);
-                if (result.ok) setRemoving(null);
-                else setFailure(result.message);
-              }}
+              onClick={() => removing && void remove(removing)}
             >
               {checking ? 'Checking…' : 'Remove policy'}
             </Button>

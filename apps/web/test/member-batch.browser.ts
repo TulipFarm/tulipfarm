@@ -122,6 +122,7 @@ try {
   let items = [invitation('renew@example.com')];
   let dropAccess = false;
   let membershipWrites = 0;
+  let mode = 'ask';
   let loseResend = true;
   const resendAttempts = [];
   const resendReceipts = new Map();
@@ -242,6 +243,8 @@ try {
       json = { ok: true };
     } else if (path.endsWith('/link')) {
       json = { url: `${origin}/invite?token=${workspaceId}.${'a'.repeat(43)}` };
+    } else if (path.endsWith('/settings/action-review')) {
+      json = { mode, revision: 1, rule: null, interpretation: null, actions: [], canManage: true };
     } else {
       membershipWrites++;
       for (const list of ['members', 'directory']) {
@@ -279,6 +282,15 @@ try {
   await confirm.getByRole('button', { name: 'Make admin', exact: true }).click();
   await confirm.waitFor({ state: 'hidden' });
   assert.equal(snapshot.members[1].role, 'admin');
+  mode = 'auto';
+  await page.reload();
+  await actions('Bob').click();
+  await page.getByRole('menuitem', { name: 'Make Bob a member', exact: true }).click();
+  while (snapshot.members[1].role !== 'member') await setTimeout(50);
+  assert.equal(await confirm.count(), 0, 'Auto changes a role in one press');
+  assert.equal(membershipWrites, 2);
+  mode = 'ask';
+  await page.reload();
   await actions('Bob').click();
   await page.getByRole('menuitem', { name: 'Remove Bob from workspace', exact: true }).click();
   await confirm.getByText('including Operations', { exact: false }).waitFor();

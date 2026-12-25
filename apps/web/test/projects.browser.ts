@@ -298,6 +298,10 @@ function projectServer() {
     const shell = shellRead(method, path);
     if (shell) return route.fulfill(shell);
     if (method === 'GET' && path === `${base}/integrations`) return route.fulfill({ json: { integrations: [] } });
+    if (method === 'GET' && path === `${base}/settings/action-review`)
+      return route.fulfill({
+        json: { mode: 'ask', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
+      });
     if (method === 'GET' && path === `${base}/governance`)
       return route.fulfill({ status: 404, json: { error: 'not-found' } });
     state.unexpected.push(`${method} ${path}`);

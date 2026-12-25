@@ -35,6 +35,7 @@ import {
   useSubscriptions,
   type Subscription,
 } from './subscription-sharing';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 export const maxPlanAccounts = 5;
 
@@ -169,6 +170,7 @@ export function PlanAccounts({ workspaceId, connector }: { workspaceId: string; 
   const [asking, stopAsking] = useAskToShare(workspaceId, provider, owns, !connector.overlay);
   const [sharing, setSharing] = useState<Subscription | null>(null);
   const [models, setModels] = useState<Subscription | null>(null);
+  const { auto } = useAutoReview(workspaceId);
   const [confirming, setConfirming] = useState<PlanAccount | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const locked = connector.busy || connector.signingIn || saving !== null;
@@ -264,7 +266,10 @@ export function PlanAccounts({ workspaceId, connector }: { workspaceId: string; 
                       )}
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onClick={() => setConfirming(account)}>
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={() => (auto ? void remove(account) : setConfirming(account))}
+                    >
                       Disconnect
                     </DropdownMenuItem>
                   </DropdownMenuContent>

@@ -30,6 +30,7 @@ import { Textarea } from '@tulipfarm/sprout/textarea';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { settingsRequest } from './api';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const groups: Record<MemoryGroup, { title: string; hint: string; empty?: string }> = {
   you: { title: 'You', hint: 'About you and how you like Bud to work with you' },
@@ -92,6 +93,7 @@ export function describeChanges(changed: MemoryFileChange[], files: MemoryFile[]
 type Load = { kind: 'loading' } | { kind: 'load-error' } | { kind: 'unavailable' } | { kind: 'service-unavailable' };
 
 export function PersonalMemoryEditor({ workspaceId, workspaceName }: { workspaceId: string; workspaceName: string }) {
+  const { auto } = useAutoReview(workspaceId);
   const [files, setFiles] = useState<MemoryFileContent[] | null>(null);
   const [load, setLoad] = useState<Load | null>({ kind: 'loading' });
   const [editing, setEditing] = useState<string | null>(null);
@@ -185,6 +187,7 @@ export function PersonalMemoryEditor({ workspaceId, workspaceName }: { workspace
                       key={file.path}
                       path={path}
                       file={file}
+                      auto={auto}
                       editing={editing === file.path}
                       locked={editing !== null && editing !== file.path}
                       onEditing={next => {
@@ -284,6 +287,7 @@ type FileState =
 function MemoryFileItem({
   path,
   file,
+  auto,
   editing,
   locked,
   onEditing,
@@ -292,6 +296,7 @@ function MemoryFileItem({
 }: {
   path: string;
   file: MemoryFileContent;
+  auto: boolean;
   editing: boolean;
   locked: boolean;
   onEditing: (editing: boolean) => void;
@@ -511,7 +516,7 @@ function MemoryFileItem({
                     <Button
                       variant="ghost-destructive"
                       disabled={pending || state.kind === 'conflict'}
-                      onClick={() => setConfirming(true)}
+                      onClick={() => (auto ? void remove() : setConfirming(true))}
                     >
                       {you ? 'Clear' : 'Delete'}
                     </Button>

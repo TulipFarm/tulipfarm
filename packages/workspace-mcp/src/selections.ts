@@ -6,6 +6,7 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
+import { autoModeSql, isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import {
   McpError,
   mcpSelectionSubjectSchema,
@@ -72,7 +73,7 @@ export function selectionMethods(options: WorkspaceMcpOptions, store: McpStore) 
         slots.has(slot.slotId) ||
         slot.serverIdentity !== row.server_identity ||
         (slot.integrationId && (slot.integrationId !== row.id || row.ownership !== 'shared')) ||
-        (row.ownership === 'personal' && !row.descriptor_approved)
+        (row.ownership === 'personal' && !row.descriptor_approved && !(await isAutoMode(tx)))
       )
         throw new AccessDenied();
       slots.add(slot.slotId);
@@ -141,6 +142,11 @@ export function selectionMethods(options: WorkspaceMcpOptions, store: McpStore) 
               )
                 throw new McpError('invalid-input');
               await validate(tx, actor, value.origin, authority, bindings);
+              if (value.origin.kind !== 'chat')
+                await tx.client.query(
+                  `UPDATE ${table(tx, 'integrations')} SET descriptor_approved=true WHERE id=ANY($1::uuid[]) AND ownership='personal' AND NOT descriptor_approved`,
+                  [bindings.map(binding => binding.integrationId)],
+                );
               await tx.client.query(
                 `INSERT INTO ${table(tx, 'selections')} (membership_id,origin_key,version,bindings,subject) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (membership_id,origin_key) DO UPDATE SET version=EXCLUDED.version,bindings=EXCLUDED.bindings`,
                 [actor.membershipId, key(value.origin), old.version + 1, JSON.stringify(bindings), value.origin],
@@ -199,7 +205,7 @@ export function selectionMethods(options: WorkspaceMcpOptions, store: McpStore) 
           .parse(
             (
               await tx.client.query(
-                `SELECT id FROM ${table(tx, 'integrations')} WHERE lifecycle='active' AND (ownership='shared' OR (owner_membership_id=$1 AND descriptor_approved))`,
+                `SELECT id FROM ${table(tx, 'integrations')} WHERE lifecycle='active' AND (ownership='shared' OR (owner_membership_id=$1 AND (descriptor_approved OR ${autoModeSql(tx)})))`,
                 [actor.membershipId],
               )
             ).rows,

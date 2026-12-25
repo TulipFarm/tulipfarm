@@ -34,7 +34,7 @@ Public apps never access workspace tables directly from the browser. A `server` 
 You can't create, share or approve a data view. When the app needs one, name the table, the fields, the row rules and the actions it needs, and tell the user to open the app's page (Apps, then the app) and use its **Data access** section:
 
 1. An editor of the app selects **Create data view**, then **Share with this app**. They need Manage schema on the table, plus each row action the view allows.
-2. A workspace admin selects **Approve** there. Editors who aren't admins can't approve.
+2. A workspace admin selects **Approve** there. Editors who aren't admins can't approve. In Auto permission mode, a view that a workspace admin shares is approved at once, so there is no second step.
 3. An editor or a workspace admin can select **Stop sharing** at any time, which ends the app's access at once.
 
 - **Endpoint:** `POST ${process.env.TULIPFARM_API_URL}/v1/app-data/views/<viewId>/<operation>`

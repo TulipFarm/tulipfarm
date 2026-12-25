@@ -83,6 +83,15 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
   const listed = () => files.map(({ content: _content, ...entry }) => entry);
   const withContent = () => files.map(entry => ({ ...entry }));
   installMockFetch(async ({ url, path, method, init }) => {
+    if (scenario === 'auto' && path.endsWith('/settings/action-review'))
+      return Response.json({
+        mode: 'auto',
+        revision: 1,
+        rule: null,
+        interpretation: null,
+        actions: [],
+        canManage: true,
+      });
     if (/\/personal-memory\/(?:files(?:\/read)?|instruct)$/.test(path)) {
       if (scenario === 'denied') return Response.json({ error: 'personal-memory-not-found' }, { status: 404 });
       if (scenario === 'keep-unavailable')

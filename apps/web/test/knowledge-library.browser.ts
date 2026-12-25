@@ -396,6 +396,29 @@ test(
   },
 );
 
+test('Auto removes an entry in one press and asks only after a failed try', { timeout: 60000 }, async t => {
+  const { page, library, entries, requests } = await environment(t, { entries: [entry('Team handbook')] });
+  await page.route('**/settings/action-review', route =>
+    route.fulfill({
+      json: { mode: 'auto', revision: 1, rule: null, interpretation: null, actions: [], canManage: true },
+    }),
+  );
+  await page.reload();
+  const remove = library.getByRole('button', { name: 'Remove Team handbook', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Remove Team handbook?' });
+  await remove.waitFor();
+  entries[0].revisionId = randomUUID();
+  await remove.click();
+  await dialog.getByText(/This entry changed while you were working/).waitFor();
+  assert.equal(entries.length, 1);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.reload();
+  await remove.click();
+  await library.getByRole('heading', { name: 'Team handbook', exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await dialog.count(), 0);
+  assert.equal(requests.filter(request => request.path.endsWith('/remove')).length, 2);
+});
+
 test('another member sees no personal entries or search passages', { timeout: 60000 }, async t => {
   const env = await environment(t, { entries: [entry('Private handbook')], otherMember: true });
   const { page, library } = env;

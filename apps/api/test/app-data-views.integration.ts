@@ -118,6 +118,13 @@ test('members create, share, approve and revoke an app data view over HTTP', { t
     return id;
   };
 
+  const mode = (value, rule, actions) =>
+    db.platform.query(`UPDATE ${schema}.tf_action_review SET mode=$1,rule=$2,interpretation=$2,actions=$3 WHERE id=1`, [
+      value,
+      rule,
+      actions,
+    ]);
+  await mode('ask', 'Ask first', ['create-table']);
   let approvedAt;
   await t.test('a shared view serves the app only once an admin approves it', async () => {
     assert.equal((await http(reader, 'PUT', share())).status, 403);
@@ -203,6 +210,32 @@ test('members create, share, approve and revoke an app data view over HTTP', { t
       { sharedBy: listed.sharedBy, approvedBy: listed.approvedBy, blockers: listed.blockers },
       { sharedBy: null, approvedBy: null, blockers: ['not-approved'] },
     );
+  });
+
+  await t.test('in Auto an admin’s share is approved at once and a member’s share still waits', async () => {
+    await mode('auto', null, []);
+    const shared = await http(lead, 'PUT', share());
+    assert.deepEqual(
+      { approvedBy: shared.body.approvedBy, blockers: shared.body.blockers },
+      { approvedBy: membership.lead, blockers: [] },
+    );
+    assert.deepEqual(
+      (await read()).records.map(record => record.values),
+      hello,
+    );
+    assert.equal((await http(lead, 'DELETE', share())).status, 204);
+    await db.platform.query(`UPDATE ${schema}.tf_memberships SET role='member' WHERE id=$1`, [membership.lead]);
+    for (const permission of ['table.schema.manage', 'table.row.read'])
+      await db.platform.query(
+        `INSERT INTO ${schema}.tf_table_person_grants(membership_id,asset_id,permission) VALUES($1,$2,$3)`,
+        [membership.lead, definition.id, permission],
+      );
+    const waiting = await http(lead, 'PUT', share());
+    assert.equal(waiting.status, 200, JSON.stringify(waiting.body));
+    assert.deepEqual(waiting.body.blockers, ['not-approved']);
+    await assert.rejects(read(), AccessDenied);
+    assert.equal((await http(lead, 'DELETE', share())).status, 204);
+    await db.platform.query(`UPDATE ${schema}.tf_memberships SET role='admin' WHERE id=$1`, [membership.lead]);
   });
 
   await t.test('a disabled app reports that it is not serving', async () => {

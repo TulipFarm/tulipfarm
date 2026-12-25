@@ -71,7 +71,7 @@ export function AgentLessons({
     );
   return (
     <div className="grid gap-6">
-      <LessonList api={api} data={read.state.data} refresh={() => void read.refresh()} />
+      <LessonList workspaceId={workspaceId} api={api} data={read.state.data} refresh={() => void read.refresh()} />
       <Suggestions
         workspaceId={workspaceId}
         api={api}
@@ -84,7 +84,18 @@ export function AgentLessons({
   );
 }
 
-function LessonList({ api, data, refresh }: { api: LessonsApi; data: AgentLessonsData; refresh: () => void }) {
+function LessonList({
+  workspaceId,
+  api,
+  data,
+  refresh,
+}: {
+  workspaceId: string;
+  api: LessonsApi;
+  data: AgentLessonsData;
+  refresh: () => void;
+}) {
+  const { auto } = useAutoReview(workspaceId);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -196,7 +207,11 @@ function LessonList({ api, data, refresh }: { api: LessonsApi; data: AgentLesson
       )}
       {data.lessons.length > 0 && (
         <div>
-          <Button variant="outline" onClick={() => setClearing(true)}>
+          <Button
+            variant="outline"
+            state={busy === 'all' ? { kind: 'busy' } : { kind: 'ready' }}
+            onClick={() => (auto ? void act('all', api.clear) : setClearing(true))}
+          >
             Delete all lessons
           </Button>
         </div>

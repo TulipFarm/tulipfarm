@@ -66,6 +66,7 @@ import {
   useSecretsChanges,
 } from '@/features/secrets/queries';
 import { AddSecretDialog, SecretDialog, type SecretAction } from '@/features/secrets/secret-dialogs';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 
 type TypeFilter = 'all' | 'keys' | 'browser';
 
@@ -192,6 +193,7 @@ function Credentials({
   const [removingSite, setRemovingSite] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const { auto } = useAutoReview(workspaceId);
   const [bulkConfirm, setBulkConfirm] = useState<BulkConfirm | null>(null);
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
@@ -419,6 +421,11 @@ function Credentials({
     }
   };
 
+  const confirmBulk = (action: BulkConfirm) => {
+    setBulkConfirm(action);
+    if (auto) void runBulkAction(action);
+  };
+
   const hasFilters = filter !== 'all' || query.trim().length > 0;
 
   return (
@@ -541,7 +548,7 @@ function Credentials({
                     disabled={bulkRunning}
                     onClick={() => {
                       setBulkError(null);
-                      setBulkConfirm({ kind: 'logout', sites: selectedLogoutSites });
+                      confirmBulk({ kind: 'logout', sites: selectedLogoutSites });
                     }}
                   >
                     Log out ({selectedLogoutSites.length})
@@ -554,7 +561,7 @@ function Credentials({
                     disabled={bulkRunning}
                     onClick={() => {
                       setBulkError(null);
-                      setBulkConfirm({
+                      confirmBulk({
                         kind: 'delete',
                         secrets: selectedDeletableSecrets,
                         logins: selectedDeletableLogins,
@@ -936,7 +943,7 @@ function Credentials({
       {dialog?.source === 'browser' && dialog.action.kind === 'delete' && (
         <DeleteBrowserLoginDialog workspaceId={workspaceId} login={dialog.action.login} close={close} />
       )}
-      {bulkConfirm && (
+      {bulkConfirm && (!auto || bulkError) && (
         <BulkActionDialog
           action={bulkConfirm}
           running={bulkRunning}
