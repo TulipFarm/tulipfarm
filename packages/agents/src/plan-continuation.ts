@@ -12,7 +12,13 @@ import {
   pausePlanWork,
   persist,
 } from './plans.ts';
-import { planLifecycleSchema, planSpecificationSchema } from './plan-contracts.ts';
+import { settledPlanApprovals } from './plan-approvals.ts';
+import {
+  advancePlan,
+  applyPlanningPrerequisites,
+  planLifecycleSchema,
+  planSpecificationSchema,
+} from './plan-contracts.ts';
 import { boundRuntime } from './task-approval-gate.ts';
 
 type Transaction = AgentTransaction & { commonVersion: number };
@@ -37,9 +43,82 @@ async function activePlan(tx: Transaction, fence: ReplyFence, linked: boolean, l
     );
 }
 
+async function archiveDecisions(tx: AgentTransaction, fence: ReplyFence, planId: string) {
+  return (
+    await tx.client.query<{ task: string; decided: boolean; archived: string[] | null }>(
+      `SELECT a.task_key AS task, decision.draft_id IS NOT NULL AS decided,
+       CASE WHEN decision.outcome->>'kind'='agent-archive' THEN decision.outcome->'agentIds' END AS archived
+     FROM ${relation(tx, 'tf_agent_plan_attempts')} a
+     JOIN ${relation(tx, 'tf_agent_plans')} p ON p.id=a.plan_id
+     JOIN ${relation(tx, 'tf_agent_plan_tasks')} task ON task.plan_id=a.plan_id AND task.key=a.task_key
+     JOIN ${relation(tx, 'tf_chat_authoring_drafts')} d ON d.turn_id=a.turn_id AND d.conversation_id=p.conversation_id
+       AND d.membership_id=p.starter_membership_id AND d.user_id=p.starter_user_id
+     LEFT JOIN ${relation(tx, 'tf_chat_authoring_decisions')} decision
+       ON decision.draft_id=d.id AND decision.membership_id=d.membership_id
+     WHERE a.plan_id=$1 AND a.turn_id=$2 AND p.conversation_id=$3 AND a.coordinator AND a.status='yielded'
+       AND task.state IN ('waiting-approval','ready') AND d.proposal->>'kind'='agent-archive'
+       AND a.report->'checks' @> jsonb_build_array(jsonb_build_object('evidence',
+         jsonb_build_array(jsonb_build_object('callId',d.id))))
+       AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} later
+         WHERE later.plan_id=a.plan_id AND later.task_key=a.task_key AND later.generation>a.generation)`,
+      [planId, fence.turnId, fence.conversationId],
+    )
+  ).rows;
+}
+
+async function planSpecification(tx: AgentTransaction, planId: string) {
+  return planSpecificationSchema
+    .nullable()
+    .parse(
+      (await tx.client.query(`SELECT planning FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$1`, [planId])).rows[0]
+        ?.planning ?? null,
+    );
+}
+
+async function releaseArchived(tx: Transaction, fence: ReplyFence) {
+  const plan = await activePlan(tx, fence, true);
+  if (plan?.lifecycle !== 'active') return false;
+  const reviews = await archiveDecisions(tx, fence, plan.id);
+  const archived = new Set(reviews.filter(review => review.archived).map(review => review.task));
+  for (const review of reviews) if (!review.archived) archived.delete(review.task);
+  if (!archived.size) return false;
+  const actor = await turnRequester(tx, fence.conversationId, fence.turnId);
+  const applied = new Set(
+    (await settledPlanApprovals(tx, actor, { id: plan.id, chatId: fence.conversationId }))
+      .filter(item => archived.has(item.task) && item.applied && !item.declined && !item.failed)
+      .map(item => item.task),
+  );
+  if (!applied.size) return false;
+  const before = applyPlanningPrerequisites(
+    (await loadTasks(tx, plan.id)).map(toNode),
+    (await planSpecification(tx, plan.id)) ?? undefined,
+  );
+  const nodes = before.map(node =>
+    applied.has(node.key) ? { ...node, state: 'pending' as const, reason: null } : { ...node },
+  );
+  for (const change of advancePlan(nodes))
+    Object.assign(
+      nodes.find(node => node.key === change.key)!,
+      { state: change.to, reason: change.reason },
+    );
+  const version = plan.version + 1;
+  const changes = await persist(tx, plan.id, version, new Map(before.map(node => [node.key, node])), nodes);
+  await tx.client.query(
+    `UPDATE ${relation(tx, 'tf_agent_plans')} SET version=$2,updated_at=clock_timestamp() WHERE id=$1`,
+    [plan.id, version],
+  );
+  await tx.client.query(
+    `INSERT INTO ${relation(tx, 'tf_agent_plan_events')} (plan_id,version,actor,kind,changes) VALUES ($1,$2,'runtime','advanced',$3)`,
+    [plan.id, version, JSON.stringify(changes)],
+  );
+  await notifyPlanChange(tx, fence.workspaceId, { id: plan.id, chatId: fence.conversationId });
+  return true;
+}
+
 export const coordinatorContext: NonNullable<ConversationPlanning['context']> = async (tx, fence) => {
   const plan = await activePlan(tx, fence, false);
   if (!plan || !['draft', 'active', 'paused'].includes(plan.lifecycle)) return null;
+  if (plan.lifecycle === 'active') await releaseArchived(tx, fence);
   const actor = await turnRequester(tx, fence.conversationId, fence.turnId);
   const view = await createAgentPlans(boundRuntime(tx, fence.workspaceId))
     .read(fence.workspaceId, actor.userId, plan.id)
@@ -57,8 +136,10 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
         [plan.id, fence.turnId],
       )
     ).rows[0] ?? null;
-  const autoApplyNote =
-    plan.lifecycle === 'active' && view.approval && view.approval.revision === view.contentRevision
+  const decisions = plan.lifecycle === 'active' ? await archiveDecisions(tx, fence, plan.id) : [];
+  const autoApplyNote = decisions.length
+    ? ` Archive review decisions: ${JSON.stringify(decisions)}. For each decided task with archived IDs, claim that task again with plans.claim, verify the IDs using fresh reads including archived agents, then use plans.report with those fresh receipts. Never archive again. Leave undecided tasks waiting; report declined tasks as blocked.`
+    : plan.lifecycle === 'active' && view.approval && view.approval.revision === view.contentRevision
       ? ' This plan is approved and active: table, workflow, agent, and skill creations apply automatically without asking for per-step approval. Propose one table per tables.propose call so each applies immediately.'
       : '';
   const attemptNote = attempt
@@ -71,12 +152,7 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
 };
 
 async function unresolvedChecks(tx: Transaction, planId: string) {
-  const planning = planSpecificationSchema
-    .nullable()
-    .parse(
-      (await tx.client.query(`SELECT planning FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$1`, [planId])).rows[0]
-        ?.planning ?? null,
-    );
+  const planning = await planSpecification(tx, planId);
   const open = (planning?.prerequisites ?? []).filter(check => check.status !== 'verified' && !check.optional);
   const list = (checks: typeof open) => checks.map(check => `- ${check.title}: ${check.reason}`).join('\n');
   const questions = open.filter(check => check.userInput);
@@ -102,6 +178,7 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
   const state = z
     .object({
       calls: z.number().int(),
+      advanced: z.boolean(),
       previous: z.number().int(),
       slices: z.number().int(),
       incomplete: z.boolean(),
@@ -115,6 +192,10 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
         await tx.client.query(
           `SELECT
       (SELECT count(*)::integer FROM ${relation(tx, 'tf_conversation_tool_calls')} WHERE turn_id=t.id) AS calls,
+      EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_tool_calls')} c
+        JOIN ${relation(tx, 'tf_conversation_execution_steps')} s ON s.call_id=c.id
+        WHERE c.turn_id=t.id AND c.sequence>t.planning_sequence AND c.tool IN ('plans.claim','plans.report')
+          AND s.output->'result'->>'attemptId' IS NOT NULL) AS advanced,
       t.planning_sequence AS previous,t.planning_slices AS slices,
       EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_tool_calls')} c LEFT JOIN ${relation(tx, 'tf_conversation_execution_steps')} s ON s.call_id=c.id
         WHERE c.turn_id=t.id AND (c.status='running' OR s.output IS NULL)) AS incomplete,
@@ -132,7 +213,14 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
     );
   const budgetSpent = ended === 'plan-budget';
   const mayContinue = !budgetSpent && !state.newer && !state.incomplete;
-  if (mayContinue && state.ready && state.calls > state.previous && state.slices < 100) {
+  const released = mayContinue && state.waitingApproval && state.slices < 100 && (await releaseArchived(tx, fence));
+  const archiveReviews = mayContinue && state.waitingApproval ? await archiveDecisions(tx, fence, plan.id) : [];
+  const pendingArchive = archiveReviews.some(review => !review.decided);
+  const reviewed = archiveReviews.length > 0 && !pendingArchive;
+  if (
+    released ||
+    (mayContinue && (state.ready || (reviewed && state.advanced)) && state.calls > state.previous && state.slices < 100)
+  ) {
     await tx.client.query(
       `UPDATE ${relation(tx, 'tf_conversation_turns')} SET status='queued',generation=generation+1,
       attempts=0,lease_until=NULL,retry_at=NULL,planning_slices=planning_slices+1,planning_sequence=$2 WHERE id=$1`,
@@ -145,14 +233,14 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
     );
     return { kind: 'continue' };
   }
-  if (mayContinue && state.workers && !state.ready) {
+  if (mayContinue && (pendingArchive || (state.workers && !state.ready))) {
     await tx.client.query(
-      `UPDATE ${relation(tx, 'tf_conversation_turns')} SET status='waiting',lease_until=NULL,error_code='plan-worker-waiting',attempts=0 WHERE id=$1`,
-      [fence.turnId],
+      `UPDATE ${relation(tx, 'tf_conversation_turns')} SET status='waiting',lease_until=NULL,error_code='plan-worker-waiting',attempts=0,planning_sequence=$2 WHERE id=$1`,
+      [fence.turnId, pendingArchive ? state.calls : state.previous],
     );
     return { kind: 'continue' };
   }
-  if (mayContinue && state.waitingApproval && !state.ready) return { kind: 'complete' };
+  if (mayContinue && state.waitingApproval && !reviewed && !state.ready) return { kind: 'complete' };
   const version = plan.version + 1;
   const before = (await loadTasks(tx, plan.id)).map(toNode),
     nodes = before.map(node => ({ ...node }));

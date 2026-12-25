@@ -22,7 +22,7 @@ import {
   replaceAgentActivationSchema,
   savedAgentSchema,
 } from './saved-contracts.ts';
-import { requireAgentPermission, withHuman } from './saved-policy.ts';
+import { archivedAgent, requireAgentPermission, withHuman } from './saved-policy.ts';
 export { requireAgentPermission } from './saved-policy.ts';
 import { createAgentStore, currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { visiblePage } from './visible-page.ts';
@@ -82,6 +82,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
           return z.array(savedAgentSchema).parse(rows.rows);
         },
         item => requireAgentPermission(transaction, actor, item.id, 'read', { archived: input.archived }),
+        transaction.client,
       );
       return {
         agents: page.items,
@@ -132,11 +133,18 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
             ).rows,
           ),
         item => requireAgentPermission(tx, actor, item.id, 'read'),
+        tx.client,
       );
       return page.items;
     });
   }
 
+  async function home(workspaceId: string, user: string, agentId: string) {
+    const archived = await withHuman(runtime, workspaceId, user, 'read', (tx, actor) =>
+      archivedAgent(tx, actor, uuidSchema.parse(agentId)),
+    );
+    return archived ?? detail(workspaceId, user, agentId);
+  }
   async function detail(workspaceId: string, user: string, agentIdInput: string) {
     if (!readProjection) throw new AgentError('projection-reader-unavailable', 503);
     const agentId = uuidSchema.parse(agentIdInput);
@@ -492,7 +500,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
       if (state === 'archived') return { archived: true };
       const before = await definitionRecommendationAudience(transaction, 'agent', agentId);
       await transaction.client.query(
-        `UPDATE ${relation(transaction, 'tf_agents')} SET deleted_at = now(), archived_at = now(), enabled = false, policy_version = policy_version + 1 WHERE id = $1`,
+        `UPDATE ${relation(transaction, 'tf_agents')} SET deleted_at = now(), archived_at = clock_timestamp(), enabled = false, policy_version = policy_version + 1 WHERE id = $1`,
         [agentId],
       );
       await transaction.client.query(
@@ -546,6 +554,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
     list,
     recent,
     detail,
+    home,
     context,
     sharingCandidates,
     policy,

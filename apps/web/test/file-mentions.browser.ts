@@ -21,6 +21,25 @@ const file = (id, name, mediaType, size) => ({
 });
 const revenue = file('44444444-4444-4444-8444-444444444444', 'Q3 revenue summary.pdf', 'application/pdf', 428_000);
 
+const integration = {
+  integrationId: '55555555-5555-4555-8555-555555555555',
+  accountId: 'google-account',
+  generation: 1,
+};
+const forecast = {
+  id: 'drive-forecast',
+  name: 'Budget forecast',
+  mimeType: 'application/vnd.google-apps.spreadsheet',
+  viewedByMeTime: '2026-12-24T10:00:00.000Z',
+};
+const colleague = {
+  id: '66666666-6666-4666-8666-666666666666',
+  name: 'Priya Raman',
+  email: 'priya@example.test',
+  image: null,
+};
+const driveFolder = { id: 'drive-folder', name: 'Budget folder', mimeType: 'application/vnd.google-apps.folder' };
+
 test(
   'TipTap formats a message, inserts an inline workspace file, persists both, and opens the sent file in the canvas',
   { timeout: 120000 },
@@ -38,7 +57,9 @@ test(
     page.on('pageerror', error => errors.push(error.message));
     let chat = null;
     let history = [];
-    const searches = [];
+    const driveLists = [];
+    const fileSearches = [];
+    const drive = { hold: null, fail: 0 };
     const sends = [];
     try {
       await page.route('**/v1/**', async route => {
@@ -55,8 +76,29 @@ test(
         if (path.endsWith('/recommendations'))
           return route.fulfill({ status: 503, json: { error: 'recommendations-unavailable' } });
         if (path.endsWith('/model-catalog')) return route.fulfill({ json: chatCatalog });
-        if (path.endsWith('/google-workspace/availability')) return route.fulfill({ json: { configured: false } });
-        if (path.endsWith('/google-workspace')) return route.fulfill({ json: { status: 'disconnected' } });
+        if (path.endsWith('/google-workspace/availability')) return route.fulfill({ json: { configured: true } });
+        if (path.endsWith('/google-workspace'))
+          return route.fulfill({
+            json: {
+              status: 'connected',
+              ...integration,
+              email: 'owner@example.test',
+              scopes: ['drive.readonly', 'drive'].map(name => `https://www.googleapis.com/auth/${name}`),
+            },
+          });
+        if (path.endsWith('/google-workspace/operations/files/list')) {
+          const body = request.postDataJSON();
+          driveLists.push(body);
+          if (drive.hold) await drive.hold;
+          if (drive.fail > 0 && body.name === 'q3') {
+            drive.fail--;
+            return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+          }
+          const files = [driveFolder, forecast].filter(
+            item => !body.name || item.name.toLowerCase().includes(body.name.toLowerCase()),
+          );
+          return route.fulfill({ json: { files, incompleteSearch: false } });
+        }
         if (path.endsWith('/projects')) return route.fulfill({ json: [] });
         if (path.endsWith('/google-workspace/operations/proposals'))
           return route.fulfill({ json: { proposals: [], nextCursor: null } });
@@ -66,10 +108,14 @@ test(
         if (path.endsWith('/candidates')) return route.fulfill({ json: [] });
         if (path === `/v1/workspaces/${workspace.id}/files/suggestions`) {
           const query = url.searchParams.get('query') ?? '';
-          searches.push(query);
+          fileSearches.push(query);
+          if (query === '') assert.equal(url.searchParams.get('recent'), 'activity');
           return route.fulfill({
             json: {
-              items: query === '' || revenue.name.toLowerCase().includes(query.toLowerCase()) ? [revenue] : [],
+              items:
+                query === '' || revenue.name.toLowerCase().includes(query.toLowerCase())
+                  ? [{ ...revenue, activeAt: '2026-12-23T10:00:00.000Z' }]
+                  : [],
               next: null,
             },
           });
@@ -174,7 +220,7 @@ test(
           });
         if (method === 'GET' && path.endsWith('/workflows')) return route.fulfill({ json: [] });
         if (method === 'GET' && path.endsWith('/governance/directory'))
-          return route.fulfill({ json: { members: [], teams: [] } });
+          return route.fulfill({ json: { members: [colleague], teams: [] } });
         if (method === 'GET' && path.endsWith('/governance')) return route.fulfill({ json: governance });
         if (method === 'GET' && /\/github\/chats\/[\w-]+\/selection$/.test(path))
           return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });
@@ -191,14 +237,79 @@ test(
       const editor = page.getByRole('textbox', { name: 'Message' });
       await editor.click();
       assert.equal(await editor.getAttribute('aria-controls'), null);
+      const list = page.getByRole('listbox', { name: 'Files', exact: true });
+      const people = page.getByRole('listbox', { name: 'Agents and members' });
+      const option = name => list.getByRole('option').filter({ hasText: name });
+
+      let release;
+      drive.hold = new Promise(resolve => (release = resolve));
+      await editor.press('#');
+      await option(revenue.name).waitFor();
+      assert.equal(await list.locator('..').getByText('Searching').count(), 0, 'a slow Drive adds no loading row');
+      assert.equal(await option(forecast.name).count(), 0, 'local files do not wait for a slow Drive');
+      release();
+      drive.hold = null;
+      await option(forecast.name).waitFor();
+      assert.equal(await option(driveFolder.name).count(), 0);
+      assert.deepEqual(
+        (await list.getByRole('option').allTextContents()).map(text =>
+          text.includes(forecast.name) ? 'drive' : 'local',
+        ),
+        ['drive', 'local'],
+        'one list puts the most recently used file first',
+      );
+      assert.equal(await list.getByText('Google Drive', { exact: true }).count(), 1, 'Drive has no section heading');
+      await option(revenue.name).getByText('TulipFarm Files', { exact: true }).waitFor();
+      await option(forecast.name).getByText('Google Drive', { exact: true }).waitFor();
+      assert.deepEqual(driveLists.at(-1), { pageSize: 20, orderBy: 'recency desc', expectedIntegration: integration });
+
+      const fileSearchCount = fileSearches.length;
+      const driveSearchCount = driveLists.length;
+      const driveSearched = page.waitForRequest(
+        request => request.url().endsWith('/files/list') && request.postDataJSON().name === 'budget',
+      );
+      await editor.pressSequentially('budget');
+      await driveSearched;
+      await option(forecast.name).waitFor();
+      await option(revenue.name).waitFor({ state: 'detached' });
+      assert.deepEqual(fileSearches.slice(fileSearchCount), ['budget'], 'typing sends one debounced file search');
+      assert.deepEqual(
+        driveLists.slice(driveSearchCount).map(item => item.name),
+        ['budget'],
+        'typing sends one debounced Drive search',
+      );
+      await editor.press('Enter');
+      await list.waitFor({ state: 'detached' });
+      assert.equal((await editor.textContent()).replace(/\s+/g, ' ').trim().endsWith(forecast.name), true);
+
+      drive.fail = 1;
+      await editor.pressSequentially('#q3');
+      await option(revenue.name).waitFor();
+      await page.getByText('Couldn’t search Google Drive. Google didn’t respond.').waitFor();
+      await page.getByRole('button', { name: 'Retry Drive search' }).click();
+      await page.getByText('Couldn’t search Google Drive. Google didn’t respond.').waitFor({ state: 'detached' });
+      await option(revenue.name).waitFor();
+      await editor.pressSequentially(' @');
+      await people.getByRole('option').filter({ hasText: colleague.name }).waitFor();
+      assert.equal(await list.count(), 0, 'the later @ trigger owns the suggestions');
+      assert.equal(await people.getByRole('option').filter({ hasText: revenue.name }).count(), 0);
+      await editor.press('ControlOrMeta+a');
+      await editor.press('Backspace');
+      await people.waitFor({ state: 'detached' });
+      await editor.pressSequentially('# ');
+      await list.waitFor({ state: 'detached' });
+      await editor.press('ControlOrMeta+a');
+      await editor.press('Backspace');
+      await editor.press('Backspace');
+
       await editor.pressSequentially('**Important**');
       await editor.locator('strong').waitFor();
-      await editor.pressSequentially(' review @q');
-      const list = page.getByRole('listbox', { name: 'Files, agents, and members' });
+      const filesSearched = page.waitForRequest(request => request.url().endsWith('/files/suggestions?query=q'));
+      await editor.pressSequentially(' review #q');
       await list.waitFor();
       await list.getByRole('option').filter({ hasText: revenue.name }).waitFor();
       assert.equal(await editor.getAttribute('aria-controls'), await list.getAttribute('id'));
-      assert.ok(searches.includes('q'));
+      await filesSearched;
       await editor.press('Enter');
       await list.waitFor({ state: 'detached' });
       assert.match(await editor.textContent(), /Q3 revenue summary\.pdf/);
@@ -230,7 +341,7 @@ test(
 
       await page.goto(`${server.resolvedUrls.local[0]}${workspace.slug}`);
       await editor.click();
-      await editor.pressSequentially('@q');
+      await editor.pressSequentially('#q');
       await list.waitFor();
       await list.getByRole('option').filter({ hasText: revenue.name }).waitFor();
       await editor.press('Enter');

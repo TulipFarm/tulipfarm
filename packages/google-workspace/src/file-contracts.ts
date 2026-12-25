@@ -20,7 +20,7 @@ export const googleFileListRequestSchema = z.strictObject({
   name: z.string().max(500).optional(),
   pageToken: z.string().min(1).max(2048).optional(),
   pageSize: z.number().int().min(1).max(100).default(50),
-  orderBy: z.enum(['folder,name_natural', 'folder,modifiedTime desc']).default('folder,name_natural'),
+  orderBy: z.enum(['folder,name_natural', 'folder,modifiedTime desc', 'recency desc']).default('folder,name_natural'),
 });
 export const googleFileMetadataSchema = z.object({
   id: fileId,
@@ -32,6 +32,8 @@ export const googleFileMetadataSchema = z.object({
   parents: z.array(fileId).optional(),
   size: z.string().regex(/^\d+$/).optional(),
   modifiedTime: z.iso.datetime().optional(),
+  modifiedByMeTime: z.iso.datetime().optional(),
+  viewedByMeTime: z.iso.datetime().optional(),
   version: z.string().regex(/^\d+$/).optional(),
   trashed: z.boolean().optional(),
   shared: z.boolean().optional(),

@@ -14,7 +14,12 @@ import {
   type SendApiCallOptions,
 } from '@tulipfarm/api-calls';
 import { isOwnServiceUrl, ownServiceRefusal } from './own-service.ts';
-import { isAutoWorkspace, verifyChatPlanApproval, verifyChatPreApproval } from './chat-action-review.ts';
+import {
+  isAutoWorkspace,
+  planReviewRequested,
+  verifyChatPlanApproval,
+  verifyChatPreApproval,
+} from './chat-action-review.ts';
 import { withHuman } from './saved-policy.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { createFollowUps } from './follow-ups.ts';
@@ -534,6 +539,13 @@ export function createChatToolSubsystems(deps: {
         );
       } else if (call.tool === 'plans.create') {
         const { tool: _tool, ...input } = call;
+        if (
+          input.execution === 'execute' &&
+          (await withHuman(runtime, workspaceId, actor, 'read', tx =>
+            planReviewRequested(tx, origin.conversationId, origin.turnId, actor),
+          ))
+        )
+          input.execution = 'plan-only';
         receipt = await plans.create(workspaceId, actor.userId, origin.conversationId, callId, input, origin.turnId);
       } else {
         const { tool: _tool, planId, ...update } = call;

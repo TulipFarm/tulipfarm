@@ -58,7 +58,11 @@ const libraryQuery = z.strictObject({
   order: librarySortSchema.shape.direction.optional(),
   ...libraryFiltersSchema.shape,
 });
-const suggestionsQuery = z.strictObject({ query: z.string().max(255).optional(), after: uuidSchema.optional() });
+const suggestionsQuery = z.strictObject({
+  query: z.string().max(255).optional(),
+  after: uuidSchema.optional(),
+  recent: z.literal('activity').optional(),
+});
 const renameBody = z.strictObject({ name: fileNameSchema });
 const shareBody = z.strictObject({ subject: fileSubjectSchema, role: fileRoleSchema.nullable() });
 const destinationBody = z.strictObject({ parentId: uuidSchema.nullable() });
@@ -205,10 +209,11 @@ export function registerFiles(
       },
       request => {
         const { workspaceId } = workspaceParams.parse(request.params);
-        const { query, after } = suggestionsQuery.parse(request.query);
+        const { query, after, recent } = suggestionsQuery.parse(request.query);
         return service.suggestions(workspaceId, user(request), {
           query: query ?? '',
           ...(after === undefined ? {} : { after }),
+          ...(recent === undefined ? {} : { recent }),
         });
       },
     );

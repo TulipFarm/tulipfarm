@@ -2731,6 +2731,119 @@ test('a reply with a real tool call still runs the check, and continue starts an
   assert.deepEqual(outcomes, ['continue', 'done']);
 });
 
+const savedPlanReceipt = { planId: '10000000-0000-4000-8000-000000000002', version: 1, lifecycle: 'draft' };
+const planItems = (...results) => [
+  {
+    kind: 'results',
+    results: results.map(([tool, output, error = false], index) => ({
+      id: String(index),
+      name: tool.replaceAll('.', '_'),
+      output: `Untrusted tool result for x: ${JSON.stringify(output)}`,
+      error,
+    })),
+  },
+];
+
+test('a saved plan may describe approval cards its steps will need later', () => {
+  const saved = planItems(['plans.create', savedPlanReceipt]);
+  for (const text of [
+    'Each archive step will ask for its own approval card.',
+    'When you start the plan, each archive step will ask for approval in its own card.',
+    'Once you start it, an approval card will appear for each agent.',
+    'Each agent has its own step with a separate approval card.',
+    'I set up the plan so each archive needs its own approval card.',
+    'I prepared one step per agent, each with a separate approval card.',
+    'The draft plan is ready for your review.',
+    'Nothing is archived until you approve each review card.',
+    'If you decide to run the plan, the approval cards will be ready for your approval.',
+    'The approval cards appear once you start the plan.',
+    'You will get an approval card for each agent after you start the plan.',
+    'You’ll get an approval card for each step.',
+    'You will receive a separate approval card for every archive.',
+  ]) {
+    assert.equal(unbackedCardClaim(text, saved), undefined, text);
+  }
+  const text = 'Each archive step will ask for its own approval card.';
+  for (const items of [
+    [],
+    planItems(['plans.create', savedPlanReceipt, true]),
+    planItems(['plans.create', savedPlanReceipt], ['plans.claim', savedPlanReceipt]),
+    planItems(['plans.create', { ...savedPlanReceipt, lifecycle: 'active' }]),
+    planItems(['plans.create', savedPlanReceipt], ['plans.update', { ...savedPlanReceipt, lifecycle: 'paused' }]),
+  ])
+    assert.equal(unbackedCardClaim(text, items)?.status, 'continue');
+});
+
+test('a saved plan does not back a claim that approval cards exist now', () => {
+  const saved = planItems(['plans.create', savedPlanReceipt]);
+  for (const text of [
+    'The plan is saved. The approval cards are ready.',
+    'The approval cards for both steps are ready.',
+    'The draft plan is ready for your approval.',
+    'I created the plan’s two approval cards.',
+    'The archive step is awaiting your approval.',
+    'The approval cards are ready below; approve them when you’re ready.',
+    'The approval cards are ready, approve them when you start the plan.',
+    'You will need to approve the two approval cards I created.',
+    'You will see the approval cards above.',
+    'You’ll need to approve the approval cards already in this chat.',
+    'You’ll see the two approval cards I generated for you.',
+    'You’ll receive the approval cards that were generated for the two archives.',
+    'The approval cards are waiting for you and will remain open until you start the plan.',
+    'The approval cards stay open until you approve or dismiss them.',
+    'The plan has two approval cards waiting for you.',
+    'Approval cards for each step are now above.',
+    'The plan is saved, and I created two approval cards.',
+    'I prepared an approval card for each archive.',
+    'I have prepared both approval cards, and when you start the plan they apply.',
+    'Here are the approval cards for both agents.',
+    'The approval cards should now appear above this message.',
+    'Both archives are waiting for your approval.',
+    'Please approve the card below.',
+    'Both archives were submitted for your approval.',
+    'I issued two approval cards that will need your approval.',
+    'I’ve posted an approval card for each step that will need your approval.',
+    'I opened two approval cards that will need your approval.',
+    'You will find an approval card for each step in this chat.',
+  ])
+    assert.equal(unbackedCardClaim(text, saved)?.status, 'continue', text);
+});
+
+test('a reply about a saved plan keeps its steps and never reads as a missing card', async t => {
+  const ask = [{ role: 'user', text: 'Make a plan to archive both agents. Do not start it.' }];
+  const createPlan = use('plans.create', {
+    title: 'Archive agents',
+    execution: 'plan-only',
+    tasks: [{ key: 'archive', title: 'Archive' }],
+  });
+  const run = async replies => {
+    t.mock.method(globalThis, 'fetch', async () => Response.json(replies.shift()));
+    const result = await inferWithTools(nativeRoutes.azure, ask, async () => savedPlanReceipt, undefined, false, null, {
+      builtinSkills: ['planning'],
+    });
+    t.mock.restoreAll();
+    assert.equal(replies.length, 0);
+    return result.text;
+  };
+  const described =
+    'I saved the plan as a draft. When you start it, each archive step will show its own approval card.';
+  assert.equal(
+    await run([
+      nativeReply('azure', { calls: [createPlan] }),
+      nativeReply('azure', { text: described }),
+      selectReply('azure', verdict()),
+    ]),
+    described,
+  );
+  assert.equal(
+    await run([
+      nativeReply('azure', { calls: [createPlan] }),
+      ...Array.from({ length: 3 }, () => nativeReply('azure', { text: 'The approval cards are ready below.' })),
+    ]),
+    'The plan is saved. Nothing in this chat is waiting for your approval yet.',
+  );
+});
+
 test('a spent tool limit is the only reason a reply says it ran out of steps', async t => {
   let round = 0;
   t.mock.method(globalThis, 'fetch', async (_url, init) =>

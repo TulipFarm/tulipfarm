@@ -15,6 +15,7 @@ import {
   movePreviewSchema,
   type FileRole,
   type FileSubject,
+  type FileSuggestion,
   type FileSummary,
   type LibraryFilters,
   type LibraryItem,
@@ -147,6 +148,12 @@ export function filesApi(workspaceId: string) {
       if (after) search.set('after', after);
       return fileSuggestionsPageSchema.parse(await readJson(await send(`${base}/suggestions?${search}`, { signal })));
     },
+    recentActivity: async (signal: AbortSignal) =>
+      fileSuggestionsPageSchema.parse(
+        await readJson(
+          await send(`${base}/suggestions?${new URLSearchParams({ query: '', recent: 'activity' })}`, { signal }),
+        ),
+      ),
     recent: async (signal: AbortSignal, after?: string) =>
       fileSuggestionsPageSchema.parse(
         await readJson(await send(`${base}/recent${after ? `?${new URLSearchParams({ after })}` : ''}`, { signal })),
@@ -266,7 +273,7 @@ export function filesApi(workspaceId: string) {
   };
 }
 export type FilesApi = ReturnType<typeof filesApi>;
-export type { FileSummary };
+export type { FileSuggestion, FileSummary };
 export const roleLabels: Record<FileRole, string> = { viewer: 'Can view', editor: 'Can edit', manager: 'Can manage' };
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }),
   time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });

@@ -1,28 +1,17 @@
 import type { Editor, Range } from '@tiptap/core';
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FocusEvent,
-  type KeyboardEvent,
-  type RefObject,
-  type SyntheticEvent,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { FileAttachment, FileTypeIcon } from '@tulipfarm/sprout/attachment';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { Button } from '@tulipfarm/sprout/button';
 import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import { ResultCard } from '@tulipfarm/sprout/result-card';
 import { DocumentTextIcon } from '@tulipfarm/icons';
-import { MentionGroup, MentionList, MentionOption, MentionStatus } from '@tulipfarm/sprout/mention-list';
+import { MentionStatus } from '@tulipfarm/sprout/mention-list';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
-import { formatFileSize } from '@/lib/file-viewer';
 import { loadCollaborationDirectory } from '@/lib/governance';
 import { useFeatureRead, useFeatureScope } from '@/lib/query';
 import { agentApi } from '@/features/agents/api';
-import { fileKeys, fileUrl, useFilesApi, type FileSummary } from '@/features/files/api';
+import { fileKeys, fileUrl, useFilesApi, type FileSuggestion } from '@/features/files/api';
 import {
   googleBlock,
   googleFilesApi,
@@ -37,8 +26,10 @@ import { useOptionalCanvas } from './canvas-state';
 import {
   composerMentionExtension,
   EditorSuggestionPanel,
+  ownsSuggestion,
   fileReferenceExtension,
   suggestionExtension,
+  type EditorSuggestionItem,
   type EditorSuggestionState,
 } from './editor-extensions';
 import {
@@ -51,23 +42,17 @@ import {
   type FileReference,
 } from './draft-files';
 
-type Search<T> =
-  | { kind: 'idle' }
-  | { kind: 'loading' }
-  | { kind: 'ready'; items: T[] }
-  | { kind: 'error' }
-  | { kind: 'blocked' };
-type Option =
-  | { source: 'tulipfarm'; item: FileSummary }
-  | { source: 'google'; item: GoogleFileMetadata; binding: GoogleBinding };
+type DriveStatus = 'idle' | 'loading' | 'blocked' | 'error';
+type DriveResult = { status: Exclude<DriveStatus, 'loading'>; items: FileSuggestionItem[] };
 
-const resultLimit = 8;
-const googleResultLimit = 5;
-const localSearchDelayMs = 150;
+const recentLimit = 10;
+const googleResultLimit = 10;
+const slowSearchMs = 600;
+const searchDelayMs = 250;
 
 function searchDelay(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(resolve, localSearchDelayMs);
+    const timer = window.setTimeout(resolve, searchDelayMs);
     signal.addEventListener(
       'abort',
       () => {
@@ -78,6 +63,22 @@ function searchDelay(signal: AbortSignal) {
     );
   });
 }
+type FileSuggestionItem = EditorSuggestionItem & { activeAt: string | null };
+
+function byActivity(items: FileSuggestionItem[], limit: number) {
+  const time = (item: FileSuggestionItem) => (item.activeAt ? Date.parse(item.activeAt) : 0);
+  return [...items].sort((a, b) => time(b) - time(a)).slice(0, limit);
+}
+
+function driveActivity(file: GoogleFileMetadata) {
+  return (
+    [file.viewedByMeTime, file.modifiedByMeTime]
+      .filter(time => time !== undefined)
+      .sort()
+      .at(-1) ?? null
+  );
+}
+
 export const googleReadable = (file: Pick<GoogleFileMetadata, 'name' | 'mimeType'>) =>
   ['pdf', 'sheet', 'blob'].includes(googleType(file).view);
 
@@ -85,310 +86,6 @@ export function mentionAt(text: string, caret: number) {
   const match = /(?:^|\s)@([^\n@]{0,80})$/u.exec(text.slice(0, caret));
   const query = match?.[1];
   return query === undefined ? null : { start: caret - query.length - 1, end: caret, query };
-}
-
-export function useFileMentions(
-  draft: DraftTarget,
-  text: string,
-  setText: (text: string) => void,
-  input: RefObject<HTMLTextAreaElement | null>,
-) {
-  const scope = useFeatureScope();
-  if (scope.kind !== 'workspace') throw new Error('File references require workspace membership admission.');
-  const { workspaceId, membershipId } = scope;
-  const api = useFilesApi(workspaceId);
-  const listId = useId();
-  const [references, setReferences] = useState<FileReference[]>(() =>
-    readDraftFiles({ workspaceId, membershipId }, draft),
-  );
-  useEffect(() => {
-    writeDraftFiles({ workspaceId, membershipId }, draft, references);
-  }, [workspaceId, membershipId, draft, references]);
-  const [caret, setCaret] = useState<number | null>(null);
-  const [dismissed, setDismissed] = useState<number | null>(null);
-  const [search, setSearch] = useState<Search<FileSummary>>({ kind: 'loading' });
-  const [driveSearch, setDriveSearch] = useState<Search<GoogleFileMetadata>>({ kind: 'idle' });
-  const [active, setActive] = useState(0);
-  const [attempt, setAttempt] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
-  const mention = caret === null ? null : mentionAt(text, caret);
-  const open = mention !== null && mention.start !== dismissed;
-  const query = open ? mention.query.trim() : null;
-  const { access } = useDriveAccess(workspaceId, open);
-  const drive = access.kind === 'ready' ? access : null;
-  const google = useMemo(
-    () => drive && { binding: drive.binding, api: googleFilesApi(workspaceId, drive.binding, drive.scopes) },
-    [
-      workspaceId,
-      drive?.binding.integrationId,
-      drive?.binding.accountId,
-      drive?.binding.generation,
-      drive?.scopes.join(' '),
-    ],
-  );
-
-  useEffect(() => {
-    if (query === null) return;
-    const controller = new AbortController();
-    setSearch(current => (current.kind === 'ready' ? current : { kind: 'loading' }));
-    const timer = setTimeout(() => {
-      api.search(query, controller.signal).then(
-        items => {
-          setSearch({
-            kind: 'ready',
-            items: items
-              .filter(item => item.kind === 'file' && !item.trashed)
-              .sort((left, right) => left.name.localeCompare(right.name)),
-          });
-          setActive(0);
-        },
-        () => {
-          if (!controller.signal.aborted) setSearch({ kind: 'error' });
-        },
-      );
-    }, 150);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [api, query, attempt]);
-
-  useEffect(() => {
-    if (query === null || !google) return;
-    if (!query) {
-      setDriveSearch({ kind: 'idle' });
-      return;
-    }
-    const controller = new AbortController();
-    setDriveSearch(current => (current.kind === 'ready' ? current : { kind: 'loading' }));
-    const timer = setTimeout(() => {
-      google.api.list({ name: query, pageSize: 20 }, controller.signal).then(
-        page => {
-          setDriveSearch({ kind: 'ready', items: page.files.filter(googleReadable) });
-          setActive(0);
-        },
-        error => {
-          if (!controller.signal.aborted) setDriveSearch({ kind: googleBlock(error) ? 'blocked' : 'error' });
-        },
-      );
-    }, 300);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [google, query, attempt]);
-
-  const chosen = new Set(references.map(referenceKey));
-  const files: Option[] =
-    search.kind === 'ready'
-      ? search.items
-          .filter(item => !chosen.has(referenceKey({ source: 'tulipfarm', id: item.id })))
-          .slice(0, resultLimit)
-          .map(item => ({ source: 'tulipfarm', item }))
-      : [];
-  const driveFiles: Option[] =
-    google && driveSearch.kind === 'ready'
-      ? driveSearch.items
-          .filter(item => !chosen.has(referenceKey({ source: 'google', id: item.id })))
-          .slice(0, googleResultLimit)
-          .map(item => ({ source: 'google', item, binding: google.binding }))
-      : [];
-  const options = [...files, ...driveFiles];
-  const current = Math.min(active, Math.max(0, options.length - 1));
-  const optionId = (index: number) => `${listId}-option-${index}`;
-
-  function track(event: SyntheticEvent<HTMLTextAreaElement>) {
-    const { selectionStart, selectionEnd, value } = event.currentTarget;
-    const next = selectionStart === selectionEnd ? selectionStart : null;
-    setCaret(next);
-    if (next === null || !mentionAt(value, next)) setDismissed(null);
-  }
-
-  function select(option: Option) {
-    if (!mention) return;
-    if (references.length >= referenceLimit) {
-      setNotice(`Add up to ${referenceLimit} files per message. Remove one to add another.`);
-      return;
-    }
-    const added: FileReference =
-      option.source === 'tulipfarm'
-        ? {
-            source: 'tulipfarm',
-            id: option.item.id,
-            name: option.item.name,
-            mediaType: option.item.mediaType ?? '',
-            size: option.item.size,
-          }
-        : {
-            source: 'google',
-            id: option.item.id,
-            name: option.item.name,
-            mediaType: option.item.mimeType,
-            binding: option.binding,
-          };
-    setReferences(list => [...list, added]);
-    setNotice(null);
-    setText(text.slice(0, mention.start) + text.slice(mention.end));
-    setCaret(null);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.setSelectionRange(mention.start, mention.start);
-    });
-  }
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (!open || !mention || event.nativeEvent.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      setDismissed(mention.start);
-      return;
-    }
-    if (search.kind === 'error' && event.key === 'Enter') {
-      event.preventDefault();
-      setAttempt(value => value + 1);
-      return;
-    }
-    if (!options.length) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      setActive((current + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length);
-    } else if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
-      const item = options[current];
-      if (!item) return;
-      event.preventDefault();
-      select(item);
-    }
-  }
-
-  const retry = { label: 'Retry search', onAction: () => setAttempt(value => value + 1) };
-  const status =
-    search.kind === 'loading' ? (
-      <MentionStatus tone="loading">Searching your files…</MentionStatus>
-    ) : search.kind === 'error' ? (
-      <MentionStatus tone="error" action={retry}>
-        Couldn’t search Files. Check your connection, then retry.
-      </MentionStatus>
-    ) : search.kind !== 'ready' || files.length ? undefined : (
-      <MentionStatus tone="empty">
-        {search.items.length
-          ? 'Every matching file is already added.'
-          : query
-            ? `No files you can open match “${query}”.`
-            : 'No files yet. Upload one in Files to use it here.'}
-      </MentionStatus>
-    );
-  const driveStatus = !google ? undefined : driveSearch.kind === 'idle' ? (
-    <MentionStatus tone="empty">Type a name to search your Google Drive.</MentionStatus>
-  ) : driveSearch.kind === 'loading' ? (
-    <MentionStatus tone="loading">Searching Google Drive…</MentionStatus>
-  ) : driveSearch.kind === 'blocked' ? (
-    <MentionStatus tone="error">
-      Google Drive needs reconnecting. Reconnect it in Integrations to add Drive files.
-    </MentionStatus>
-  ) : driveSearch.kind === 'error' ? (
-    search.kind === 'error' ? (
-      <MentionStatus tone="error">Couldn’t search Google Drive. Google didn’t respond.</MentionStatus>
-    ) : (
-      <MentionStatus tone="error" action={{ label: 'Retry Drive search', onAction: retry.onAction }}>
-        Couldn’t search Google Drive. Google didn’t respond.
-      </MentionStatus>
-    )
-  ) : driveFiles.length ? undefined : (
-    <MentionStatus tone="empty">
-      {driveSearch.items.length
-        ? 'Every matching Drive file is already added.'
-        : `No Google Drive files you can read match “${query}”.`}
-    </MentionStatus>
-  );
-  const option = (entry: Option, index: number) => (
-    <MentionOption
-      key={referenceKey({ source: entry.source, id: entry.item.id })}
-      id={optionId(index)}
-      active={index === current}
-      onSelect={() => select(entry)}
-      title={entry.item.name}
-      media={
-        entry.source === 'tulipfarm' ? (
-          <FileTypeIcon name={entry.item.name} mediaType={entry.item.mediaType ?? ''} />
-        ) : (
-          <GoogleMentionIcon file={entry.item} />
-        )
-      }
-      description={
-        entry.source === 'google'
-          ? googleType(entry.item).label
-          : entry.item.size === null
-            ? undefined
-            : formatFileSize(entry.item.size)
-      }
-    />
-  );
-  return {
-    references,
-    notice,
-    remove: (reference: FileReference) => {
-      setReferences(list => list.filter(entry => referenceKey(entry) !== referenceKey(reference)));
-      setNotice(null);
-    },
-    clear: () => {
-      setReferences([]);
-      setNotice(null);
-      writeDraftFiles({ workspaceId, membershipId }, draft, []);
-    },
-    moveGoogleToNewChat: () => {
-      const moving = references.filter(reference => reference.source === 'google');
-      if (!addDraftFiles({ workspaceId, membershipId }, 'new', moving)) {
-        setNotice(
-          `Your new chat draft already has files. A message can reference up to ${referenceLimit}. Remove some there first.`,
-        );
-        return false;
-      }
-      setReferences(list => list.filter(reference => reference.source !== 'google'));
-      return true;
-    },
-    input: {
-      'aria-expanded': open,
-      'aria-autocomplete': 'list' as const,
-      'aria-controls': open ? listId : undefined,
-      'aria-activedescendant': open && options.length ? optionId(current) : undefined,
-      onKeyDown,
-      onSelect: track,
-      onBlur: (event: FocusEvent<HTMLTextAreaElement>) => {
-        if (!event.currentTarget.form?.contains(event.relatedTarget)) setCaret(null);
-      },
-    },
-    panel: open ? (
-      <MentionList
-        id={listId}
-        label="Files you can add"
-        status={
-          status || driveStatus ? (
-            <>
-              {status}
-              {driveStatus}
-            </>
-          ) : undefined
-        }
-        announcement={
-          options.length
-            ? `${options.length} ${options.length === 1 ? 'file' : 'files'} you can add. Use Up and Down to choose, Enter to add, Escape to close.`
-            : undefined
-        }
-      >
-        {google ? (
-          <>
-            {files.length > 0 && <MentionGroup label="Files">{files.map(option)}</MentionGroup>}
-            {driveFiles.length > 0 && (
-              <MentionGroup label="Google Drive">
-                {driveFiles.map((entry, index) => option(entry, files.length + index))}
-              </MentionGroup>
-            )}
-          </>
-        ) : (
-          files.map(option)
-        )}
-      </MentionList>
-    ) : null,
-  };
 }
 
 export function useRichFileMentions(
@@ -405,7 +102,9 @@ export function useRichFileMentions(
     readDraftFiles({ workspaceId, membershipId }, draft),
   );
   const [restored] = useState(references);
-  const [suggestion, setSuggestion] = useState<EditorSuggestionState>(null);
+  const [fileSuggestion, setFileSuggestion] = useState<EditorSuggestionState>(null);
+  const [peopleSuggestion, setPeopleSuggestion] = useState<EditorSuggestionState>(null);
+  const [driveStatus, setDriveStatus] = useState<DriveStatus>('idle');
   const [notice, setNotice] = useState<string | null>(null);
   const initialized = useRef(false);
   const { access } = useDriveAccess(workspaceId, true);
@@ -428,6 +127,10 @@ export function useRichFileMentions(
   } | null>(null);
   referencesRef.current = references;
   googleRef.current = google;
+  const knownFiles = useRef({ found: new Map<string, EditorSuggestionItem[]>(), last: [] as EditorSuggestionItem[] });
+  useEffect(() => {
+    knownFiles.current = { found: new Map(), last: [] };
+  }, [api, google]);
 
   useEffect(() => {
     writeDraftFiles({ workspaceId, membershipId }, draft, references);
@@ -473,18 +176,134 @@ export function useRichFileMentions(
     [],
   );
   const composerMentionNode = useMemo(() => composerMentionExtension(), []);
-  const suggestionExtensionValue = useMemo(
+  const fileSuggestions = useMemo(() => {
+    const insert = (editor: Editor, range: Range, reference: FileReference) => {
+      const current = referencesRef.current;
+      if (current.some(entry => referenceKey(entry) === referenceKey(reference))) {
+        editor.chain().focus().deleteRange(range).run();
+        return;
+      }
+      if (current.length >= referenceLimit) {
+        setNotice(`Add up to ${referenceLimit} files per message. Remove one to add another.`);
+        return;
+      }
+      referencesRef.current = [...current, reference];
+      setReferences(referencesRef.current);
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(range, [
+          { type: 'fileReference', attrs: { source: reference.source, id: reference.id } },
+          { type: 'text', text: ' ' },
+        ])
+        .run();
+    };
+    const localItem = (item: FileSuggestion): FileSuggestionItem => ({
+      id: `tulipfarm:${item.id}`,
+      group: 'Files',
+      title: item.name,
+      description: 'TulipFarm Files',
+      source: 'tulipfarm',
+      activeAt: item.activeAt,
+      media: <FileTypeIcon name={item.name} mediaType={item.mediaType ?? ''} />,
+      apply: (editor, range) =>
+        insert(editor, range, {
+          source: 'tulipfarm',
+          id: item.id,
+          name: item.name,
+          mediaType: item.mediaType ?? '',
+          size: item.size,
+        }),
+    });
+    const driveItem = (item: GoogleFileMetadata, binding: GoogleBinding): FileSuggestionItem => ({
+      id: `google:${item.id}`,
+      group: 'Files',
+      title: item.name,
+      description: 'Google Drive',
+      source: 'google',
+      activeAt: driveActivity(item),
+      media: <GoogleMentionIcon file={item} />,
+      apply: (editor, range) =>
+        insert(editor, range, { source: 'google', id: item.id, name: item.name, mediaType: item.mimeType, binding }),
+    });
+    const searchDrive = async (search: string, signal: AbortSignal): Promise<DriveResult> => {
+      const drive = googleRef.current;
+      if (!drive) return { status: 'idle', items: [] };
+      try {
+        const page = await drive.api.list(
+          { ...(search ? { name: search } : {}), pageSize: 20, orderBy: 'recency desc' },
+          signal,
+        );
+        return {
+          status: 'idle',
+          items: page.files
+            .filter(googleReadable)
+            .slice(0, googleResultLimit)
+            .map(item => driveItem(item, drive.binding)),
+        };
+      } catch (error) {
+        return { status: googleBlock(error) ? 'blocked' : 'error', items: [] };
+      }
+    };
+    return suggestionExtension({
+      key: 'file',
+      char: '#',
+      label: 'Files',
+      allowSpaces: true,
+      allow: query => !/^\s/u.test(query) && ownsSuggestion(query),
+      initial: query => {
+        const search = query.trim();
+        const { found, last } = knownFiles.current;
+        const needle = search.toLowerCase();
+        return found.get(search) ?? last.filter(item => item.title.toLowerCase().includes(needle));
+      },
+      items: async (query, signal, _editor, preview) => {
+        const search = query.trim();
+        setDriveStatus(current => (current === 'loading' || !googleRef.current ? 'idle' : current));
+        if (search) await searchDelay(signal);
+        const limit = search ? Infinity : recentLimit;
+        const known = knownFiles.current;
+        const drive = searchDrive(search, signal);
+        const localPage = (search ? api.suggestions(search, signal) : api.recentActivity(signal)).then(page =>
+          page.items.map(localItem),
+        );
+        let done = false;
+        const slow = window.setTimeout(() => {
+          if (signal.aborted) return;
+          setDriveStatus('loading');
+          void localPage.then(
+            local => {
+              if (signal.aborted || done) return;
+              if (!known.found.has(search)) preview(byActivity(local, limit));
+            },
+            () => undefined,
+          );
+        }, slowSearchMs);
+        const [local, result] = await Promise.all([localPage, drive]).finally(() => {
+          done = true;
+          window.clearTimeout(slow);
+        });
+        if (signal.aborted) return [];
+        setDriveStatus(result.status);
+        const items = byActivity([...local, ...result.items], limit);
+        known.found.set(search, items);
+        known.last = items;
+        return items;
+      },
+      onState: setFileSuggestion,
+    });
+  }, [api]);
+  const peopleSuggestions = useMemo(
     () =>
       suggestionExtension({
-        key: 'file',
+        key: 'mention',
         char: '@',
-        label: 'Files, agents, and members',
+        label: 'Agents and members',
         allowSpaces: true,
+        allow: ownsSuggestion,
         items: async (query, signal) => {
           const search = query.trim();
           if (search) await searchDelay(signal);
-          const currentGoogle = googleRef.current;
-          const currentReferences = referencesRef.current;
           const directoryPromise =
             directoryCacheRef.current?.workspaceId === workspaceId
               ? directoryCacheRef.current.promise
@@ -495,21 +314,12 @@ export function useRichFileMentions(
                     throw error;
                   }),
                 }).promise;
-          const [localResult, driveResult, agentsResult, directoryResult] = await Promise.allSettled([
-            api.suggestions(search, signal),
-            currentGoogle && search
-              ? currentGoogle.api.list({ name: search, pageSize: 5 }, signal)
-              : Promise.resolve({ files: [] as GoogleFileMetadata[] }),
+          const [agentsResult, directoryResult] = await Promise.allSettled([
             agents.list(signal, undefined, search),
             directoryPromise,
           ]);
           if (signal.aborted) return [];
-          if (localResult.status === 'rejected') throw localResult.reason;
-          const localItems = localResult.value.items;
-          const driveFiles =
-            driveResult.status === 'fulfilled'
-              ? driveResult.value.files.filter(googleReadable).slice(0, googleResultLimit)
-              : [];
+          if (agentsResult.status === 'rejected' && directoryResult.status === 'rejected') throw agentsResult.reason;
           const agentItems = agentsResult.status === 'fulfilled' ? agentsResult.value.agents.slice(0, 6) : [];
           const needle = search.toLowerCase();
           const memberItems =
@@ -524,81 +334,6 @@ export function useRichFileMentions(
                   .slice(0, 6)
               : [];
           return [
-            ...localItems.map(item => ({
-              id: `tulipfarm:${item.id}`,
-              group: 'Files',
-              title: item.name,
-              ...(item.size === null ? {} : { description: formatFileSize(item.size) }),
-              media: <FileTypeIcon name={item.name} mediaType={item.mediaType ?? ''} />,
-              apply: (editor: Editor, range: Range) => {
-                if (currentReferences.some(reference => reference.source === 'tulipfarm' && reference.id === item.id)) {
-                  editor.chain().focus().deleteRange(range).run();
-                  return;
-                }
-                if (currentReferences.length >= referenceLimit) {
-                  setNotice(`Add up to ${referenceLimit} files per message. Remove one to add another.`);
-                  return;
-                }
-                referencesRef.current = [
-                  ...referencesRef.current,
-                  {
-                    source: 'tulipfarm',
-                    id: item.id,
-                    name: item.name,
-                    mediaType: item.mediaType ?? '',
-                    size: item.size,
-                  },
-                ];
-                setReferences(referencesRef.current);
-                editor
-                  .chain()
-                  .focus()
-                  .insertContentAt(range, [
-                    { type: 'fileReference', attrs: { source: 'tulipfarm', id: item.id } },
-                    { type: 'text', text: ' ' },
-                  ])
-                  .run();
-              },
-            })),
-            ...driveFiles.map(item => ({
-              id: `google:${item.id}`,
-              group: 'Google Drive',
-              title: item.name,
-              description: googleType(item).label,
-              media: <GoogleMentionIcon file={item} />,
-              apply: (editor: Editor, range: Range) => {
-                if (
-                  !currentGoogle ||
-                  currentReferences.some(reference => reference.source === 'google' && reference.id === item.id)
-                ) {
-                  editor.chain().focus().deleteRange(range).run();
-                  return;
-                }
-                if (currentReferences.length >= referenceLimit) {
-                  setNotice(`Add up to ${referenceLimit} files per message. Remove one to add another.`);
-                  return;
-                }
-                referencesRef.current = [
-                  ...referencesRef.current,
-                  {
-                    source: 'google',
-                    id: item.id,
-                    name: item.name,
-                    mediaType: item.mimeType,
-                    binding: currentGoogle.binding,
-                  },
-                ];
-                setReferences(referencesRef.current);
-                editor
-                  .chain()
-                  .focus()
-                  .insertContentAt(range, [
-                    { type: 'fileReference', attrs: { source: 'google', id: item.id } },
-                    { type: 'text', text: ' ' },
-                  ])
-                  .run();
-              },
-            })),
             ...agentItems.map(agent => ({
               id: `agent:${agent.id}`,
               group: 'Agents',
@@ -638,14 +373,32 @@ export function useRichFileMentions(
             })),
           ];
         },
-        onState: setSuggestion,
+        onState: setPeopleSuggestion,
       }),
-    [api, agents, workspaceId],
+    [agents, workspaceId],
   );
   const extensions = useMemo(
-    () => [fileNode, composerMentionNode, suggestionExtensionValue],
-    [fileNode, composerMentionNode, suggestionExtensionValue],
+    () => [fileNode, composerMentionNode, fileSuggestions, peopleSuggestions],
+    [fileNode, composerMentionNode, fileSuggestions, peopleSuggestions],
   );
+  const suggestion = fileSuggestion ?? peopleSuggestion;
+  const driveNotice =
+    !fileSuggestion || fileSuggestion.failed ? undefined : access.kind === 'reconnect' || driveStatus === 'blocked' ? (
+      <MentionStatus tone="error">
+        Google Drive needs reconnecting. Reconnect it in Integrations to add Drive files.
+      </MentionStatus>
+    ) : driveStatus === 'error' ? (
+      <MentionStatus tone="error" action={{ label: 'Retry Drive search', onAction: fileSuggestion.retry }}>
+        Couldn’t search Google Drive. Google didn’t respond.
+      </MentionStatus>
+    ) : undefined;
+
+  const opening =
+    fileSuggestion?.loading &&
+    !fileSuggestion.failed &&
+    !fileSuggestion.items.length &&
+    !fileSuggestion.query.trim() &&
+    driveStatus !== 'loading';
 
   const deleteReference = (reference: FileReference) =>
     input.current
@@ -670,8 +423,18 @@ export function useRichFileMentions(
     notice,
     extensions,
     suggestion,
-    panel: suggestion ? (
-      <EditorSuggestionPanel state={suggestion} layout="command" empty="No matching files, agents, or members." />
+    panel: opening ? null : fileSuggestion ? (
+      <EditorSuggestionPanel
+        state={fileSuggestion}
+        layout="command"
+        empty={query =>
+          query.trim() ? `No files you can open match “${query.trim()}”.` : 'No files yet. Upload one to use it here.'
+        }
+        error={{ message: 'Couldn’t load your files. Check your connection, then retry.', retry: 'Retry' }}
+        notice={driveNotice}
+      />
+    ) : peopleSuggestion ? (
+      <EditorSuggestionPanel state={peopleSuggestion} layout="command" empty="No matching agents or members." />
     ) : null,
     attach: (added: readonly FileReference[]) => {
       const current = referencesRef.current;
@@ -695,17 +458,6 @@ export function useRichFileMentions(
       setNotice(null);
       initialized.current = true;
       writeDraftFiles({ workspaceId, membershipId }, draft, []);
-    },
-    typeTrigger: () => {
-      const editor = input.current?.editor();
-      if (!editor) return;
-      const { from } = editor.state.selection;
-      const before = editor.state.doc.textBetween(Math.max(0, from - 1), from, '\n', '\n');
-      editor
-        .chain()
-        .focus()
-        .insertContent(before && !/\s/.test(before) ? ' @' : '@')
-        .run();
     },
     moveGoogleToNewChat: () => {
       const moving = references.filter(reference => reference.source === 'google');

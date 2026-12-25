@@ -121,6 +121,140 @@ for (const [decision, status] of [
     }
   });
 
+for (const [settled, status, instruction] of [
+  ['accepted', 'applied', /save finished/],
+  ['failed', 'failed', /did not finish/],
+  ['preparing', 'saving', /still being saved/],
+])
+  test(`a draft confirmed in chat reports its ${settled} save only after checking it`, async t => {
+    const draftId = '55555555-5555-4555-8555-555555555555';
+    const command = { commandId: member, agentId, status: 'preparing', savedRevision: null };
+    const executed = [];
+    const { result, requests } = await replay(
+      t,
+      [{ calls: [use('drafts.decide', { draftId, decision: 'save' })] }, { text: 'Here is where the agent stands.' }],
+      async call => {
+        executed.push(call.tool);
+        if (call.tool !== 'agents.status')
+          return {
+            draftId,
+            decision: 'save',
+            status: 'applied',
+            outcome: { kind: 'agent', receipt: command },
+            url: `/sample/agents/${agentId}`,
+            instruction: 'The pending card has been applied.',
+          };
+        assert.deepEqual(call, { tool: 'agents.status', commandId: member, setup: false });
+        if (settled === 'preparing' || executed.length < 3) return command;
+        return { ...command, status: settled, savedRevision: settled === 'accepted' ? revision : null };
+      },
+      {
+        messages: [{ role: 'user', text: 'Save it. Do not activate it.' }],
+        completion: { status: 'completed', reason: 'Reported.' },
+        builtinSkills: [],
+      },
+    );
+    assert.equal(executed.filter(tool => tool === 'drafts.decide').length, 1);
+    assert.ok(executed.filter(tool => tool === 'agents.status').length >= 2);
+    const shown = requests[1].messages.find(message => message.role === 'tool').content;
+    const seen = JSON.parse(shown.slice(shown.indexOf('{')));
+    assert.equal(seen.status, status);
+    assert.equal(seen.outcome.receipt.status, settled);
+    assert.match(seen.instruction, instruction);
+    assert.match(result.text, /where the agent stands/);
+  });
+
+for (const [code, blocked, reason] of [
+  ['setup-access-denied', 'blocked', /required permission is missing/],
+  ['activation-scope-exceeds-limits', 'blocked', /exceeds the agent’s limits/],
+  ['linked-workflow-archived', 'conflict', /workflow is archived/],
+])
+  test(`an activation confirmed in chat and blocked by ${code} tells the model why`, async t => {
+    const draftId = '55555555-5555-4555-8555-555555555555';
+    const command = { commandId: member, agentId, status: 'accepted', savedRevision: revision };
+    const setup = {
+      commandId: '33333333-3333-4333-8333-333333333333',
+      agentId,
+      status: 'preparing',
+      savedRevision: null,
+      activationId: '44444444-4444-4444-8444-444444444444',
+      version: 1,
+      digest: 'b'.repeat(64),
+      error: null,
+    };
+    const { requests } = await replay(
+      t,
+      [{ calls: [use('drafts.decide', { draftId, decision: 'activate' })] }, { text: 'Here is what blocks it.' }],
+      async call =>
+        call.tool === 'agents.status'
+          ? {
+              ...setup,
+              status: blocked,
+              savedRevision: revision,
+              ...(blocked === 'blocked' ? { setupError: code, error: null } : { error: code }),
+            }
+          : {
+              draftId,
+              decision: 'activate',
+              status: 'applied',
+              outcome: { kind: 'agent', receipt: command, setupReceipt: setup },
+              url: `/sample/agents/${agentId}`,
+              instruction: 'The pending card has been applied.',
+            },
+      {
+        messages: [{ role: 'user', text: 'Activate it.' }],
+        completion: { status: 'completed', reason: 'Reported.' },
+        builtinSkills: [],
+      },
+    );
+    const shown = requests[1].messages.find(message => message.role === 'tool').content;
+    const seen = JSON.parse(shown.slice(shown.indexOf('{')));
+    assert.equal(seen.status, blocked);
+    assert.match(seen.instruction, reason);
+  });
+
+test('activation follows the original setup past definition acceptance without another write', async t => {
+  const setup = {
+    commandId: '33333333-3333-4333-8333-333333333333',
+    agentId,
+    version: 1,
+    digest: 'b'.repeat(64),
+    status: 'preparing',
+    savedRevision: null,
+    activationId: '44444444-4444-4444-8444-444444444444',
+    error: null,
+  };
+  let writes = 0;
+  let reads = 0;
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context')] },
+      { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+      { text: 'The agent is being saved.' },
+    ],
+    async call => {
+      if (call.tool === 'agents.context') return context;
+      if (call.tool === 'agents.draft') {
+        writes++;
+        return {
+          decision: 'workspace-policy',
+          status: 'saving',
+          agentId,
+          receipt: { commandId: member, agentId, status: 'accepted', savedRevision: revision },
+          setupReceipt: setup,
+        };
+      }
+      assert.deepEqual(call, { tool: 'agents.status', commandId: setup.commandId, setup: true });
+      return ++reads < 4 ? setup : { ...setup, status: 'active', savedRevision: revision };
+    },
+    { completion: { status: 'waiting', reason: 'The agent is being saved.' } },
+  );
+  assert.match(result.text, /saved and active/i);
+  assert.equal(writes, 1);
+  assert.equal(reads, 4);
+});
+
 test('an agent that was only saved is reported as inactive with the reason', async t => {
   const { result } = await replay(
     t,
@@ -201,6 +335,218 @@ test('a matching setup receipt preserves a saved definition when activation is b
   assert.doesNotMatch(reply({ ...blocked, commandId: member }), /The agent instructions were saved/);
 });
 
+test('a failure after an approved change does not say nothing was changed', async t => {
+  const archive = { tool: 'agents.archive', agentIds: [member] };
+  const list = { tool: 'agents.list', archived: true };
+  const resume = (priorToolCalls: unknown[], priorToolResults: unknown[]) =>
+    replay(
+      t,
+      [
+        { calls: [use('agents.list', { archived: true })] },
+        ...Array.from({ length: 6 }, () => ({ text: 'Let me check the archived agents now.' })),
+      ],
+      async () => ({ error: 'internal-error' }),
+      {
+        builtinSkills: [],
+        messages: [{ role: 'user', text: 'Start the plan and archive the agent.' }],
+        priorToolCalls,
+        priorToolResults,
+        completion: { status: 'continue', reason: 'The archive result was not confirmed.' },
+      },
+    );
+  const applied = await resume(
+    [archive],
+    [{ call: archive, output: { result: { status: 'review-required', draftId: member, agentIds: [member] } } }],
+  );
+  assert.match(applied.result.text, /failed because of an error in TulipFarm/);
+  assert.match(applied.result.text, /Anything approved or saved earlier in this request still applies/);
+  assert.doesNotMatch(applied.result.text, /Nothing was changed/);
+  for (const [call, output] of [
+    [list, { agents: [] }],
+    [archive, { result: { error: 'access-denied' } }],
+    [archive, { result: { status: 'failed' } }],
+    [{ tool: 'api.request', method: 'GET', url: 'https://example.com' }, { status: 200 }],
+    [
+      { tool: 'api.request', method: 'POST', url: 'https://example.com' },
+      { status: 'sent', response: { status: 422 } },
+    ],
+    [
+      { tool: 'api.request', method: 'POST', url: 'https://example.com' },
+      { status: 'sent', response: { status: 307 } },
+    ],
+  ]) {
+    const untouched = await resume([call], [{ call, output }]);
+    assert.match(untouched.result.text, /Nothing was changed/);
+  }
+});
+
+test('a resumed reply describes its own decided cards truthfully', async t => {
+  const archive = { tool: 'agents.archive', agentIds: [member] };
+  const plan = '66666666-6666-4666-8666-666666666666';
+  const report = { planId: plan, attemptId: member, report: { outcome: 'passed', summary: 'Done.', checks: [] } };
+  const resume = async (
+    texts: string[],
+    {
+      status = 'completed',
+      waiting = 0,
+      open = 0,
+      planned = false,
+      earlier = true,
+      verdict = '',
+      untracked = false,
+    } = {},
+  ) => {
+    const seen = await replay(
+      t,
+      [
+        { calls: [planned ? use('plans.report', report) : use('agents.list', { archived: true })] },
+        ...texts.map(text => ({ text })),
+      ],
+      async () =>
+        planned
+          ? { planId: plan, attemptId: member, version: 12, task: 'verify', lifecycle: 'completed' }
+          : { agents: [{ id: member, name: 'Helper' }] },
+      {
+        builtinSkills: [],
+        messages: [{ role: 'user', text: 'Archive the agent.' }],
+        ...(earlier
+          ? {
+              priorToolCalls: [archive],
+              priorToolResults: [
+                {
+                  call: archive,
+                  output: { result: { status: 'review-required', draftId: member, agentIds: [member] } },
+                },
+                ...(untracked
+                  ? [{ call: { tool: 'integrations.connect' }, output: { result: { status: 'connect-card' } } }]
+                  : []),
+              ],
+            }
+          : {}),
+        waitingCards: async () => waiting,
+        requestCards: async (ids: readonly string[]) => {
+          assert.deepEqual(ids, [member]);
+          return { open, uncounted: waiting ? 0 : open };
+        },
+        completion: { status, reason: verdict || 'Checked.' },
+      },
+    );
+    return seen.result.text;
+  };
+  const denied = /No (?:new )?approval card was made/;
+
+  for (const text of [
+    'Helper is archived. It went through its own approval card.',
+    'Helper is archived. You approved it on its own review card.',
+    'Helper is archived. The archive had a separate approval card, and that card was approved.',
+    'I created an approval card for each agent, and you approved both.',
+    'I prepared an approval card for each agent, and both are now archived.',
+    'I sent two approval cards. Both were approved.',
+    'I prepared an approval card for Helper, but you declined it.',
+    'Both archive cards were created and approved.',
+    'Helper was archived after you approved its review card.',
+  ])
+    assert.equal(await resume([text, 'Rewritten.', 'Rewritten.']), text);
+
+  const finished = await resume(Array(3).fill('The archive review card is still waiting for you.'), {
+    planned: true,
+    status: 'continue',
+  });
+  assert.equal(finished, 'The plan is complete. All tasks have been verified.');
+
+  for (const text of [
+    'The approval card is waiting for you.',
+    'You can approve it on the review card.',
+    'I prepared a new approval card for the archive.',
+    'Review the approval card below to archive Ledger.',
+    'Click the approval card to finish archiving Ledger.',
+    'I also added an approval card for Ledger.',
+    'I created a new approval card for the change you approved.',
+    'I prepared an approval card for Ledger. Helper was approved.',
+    'I prepared an approval card for Ledger, and you approved Helper.',
+    'I created an approval card for Ledger. It will be archived after you approve it.',
+    'I prepared an approval card for Ledger. You can approve it there and it will be archived.',
+    'Ledger will be archived when you approve the review card.',
+    'Here is the approval card to get Ledger archived.',
+    'Helper is archived, and I prepared an approval card for Ledger.',
+  ]) {
+    const corrected = await resume(Array(3).fill(text));
+    assert.doesNotMatch(corrected, denied);
+    assert.match(corrected, /^Nothing in this chat is waiting for your approval\./);
+    assert.match(corrected, /approved earlier in this request still applies/);
+  }
+
+  const open = 'The archive has its own approval card, and it is waiting for you.';
+  for (const waiting of [0, 1])
+    for (const text of [open, 'I prepared a new approval card for the archive.'])
+      assert.equal(await resume([text, 'Rewritten.', 'Rewritten.'], { waiting, open: 1 }), text);
+
+  const unrelated = await resume(Array(3).fill('I prepared a new approval card for Ledger.'), { waiting: 1 });
+  assert.match(unrelated, /^A card in this chat is still waiting for your approval\./);
+
+  const connect = 'The connection card is ready for you.';
+  assert.equal(await resume([connect, 'Rewritten.', 'Rewritten.'], { untracked: true }), connect);
+
+  for (const text of [
+    'I prepared an approval card for Ledger. Approve it to create the agent.',
+    'The approval card is ready for you.',
+  ])
+    assert.equal(
+      await resume(Array(3).fill(text), { untracked: true }),
+      'Anything you approved earlier in this request still applies. Check the cards in this chat for anything still open.',
+    );
+
+  const invented = await resume(Array(3).fill('The approval card is ready for you.'), { earlier: false });
+  assert.match(invented, denied);
+});
+
+test('skipping a missing table question ends the lookup without another model request', async t => {
+  const lookup = { tool: 'tables.definitions', name: 'Missing' };
+  const choice = { tool: 'present.choice', prompt: 'Did you mean another table?' };
+  const { result, requests } = await replay(t, [], async () => assert.fail('no further tools'), {
+    builtinSkills: [],
+    priorToolCalls: [lookup, choice],
+    priorToolResults: [
+      { call: lookup, output: { tables: [] } },
+      { call: choice, output: { status: 'cancelled' } },
+    ],
+  });
+  assert.equal(requests.length, 0);
+  assert.match(result.text, /skipped/i);
+  assert.doesNotMatch(result.text, /ran out of steps/i);
+});
+
+test('Skip does not report an earlier miss after a successful table lookup', async t => {
+  const lookup = { tool: 'tables.definitions', name: 'Orders' };
+  const choice = { tool: 'present.choice', prompt: 'Which rows?' };
+  const { result, requests } = await replay(t, [], async () => assert.fail('no further tools'), {
+    builtinSkills: [],
+    priorToolCalls: [lookup, lookup, choice],
+    priorToolResults: [
+      { call: lookup, output: { tables: [] } },
+      { call: lookup, output: { tables: [{ name: 'Orders' }] } },
+      { call: choice, output: { status: 'cancelled' } },
+    ],
+  });
+  assert.equal(requests.length, 0);
+  assert.match(result.text, /skipped/i);
+  assert.doesNotMatch(result.text, /couldn't find|missing table/i);
+});
+
+test('a skipped clarification preserves a confirmed missing-table result', () => {
+  const reply = unfinishedReplyFor([
+    {
+      kind: 'results',
+      results: [
+        { name: 'schema_inspect', output: JSON.stringify({ error: 'table-not-found' }), readOnly: true },
+        { name: 'present_choice', output: JSON.stringify({ status: 'cancelled' }), readOnly: true },
+      ],
+    },
+  ]);
+  assert.match(reply, /no visible table/i);
+  assert.doesNotMatch(reply, /ran out of steps/i);
+});
+
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
   test(`${model} fills omitted workflow guards from this turn and normalizes null optional setup fields`, async t => {
     const input = draftInput();
@@ -239,6 +585,10 @@ test('a context read for another agent cannot fill missing guards, and field err
       body => {
         assert.match(JSON.stringify(body.messages), /input.*expectedWorkflowRevision/);
         assert.match(JSON.stringify(body.messages), /input.*expectedWorkflowGeneration/);
+        assert.equal(body.tool_choice.function.name, 'agents_context');
+        return { calls: [use('agents.context')] };
+      },
+      body => {
         assert.equal(body.tool_choice.function.name, 'agents_draft');
         return {
           calls: [
@@ -259,23 +609,26 @@ test('a context read for another agent cannot fill missing guards, and field err
     },
   );
   assert.equal(result.text, ready);
-  assert.deepEqual(executed, ['agents.context', 'agents.draft']);
+  assert.deepEqual(executed, ['agents.context', 'agents.context', 'agents.draft']);
 });
 
 test('a prior-turn context receipt cannot fill missing draft guards', async t => {
-  let executed = false;
+  const executed = [];
   const { result } = await replay(
     t,
     [
       { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
       body => {
         assert.match(JSON.stringify(body.messages), /expectedWorkflowRevision/);
-        return { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] };
+        assert.equal(body.tool_choice.function.name, 'agents_context');
+        return { calls: [use('agents.context')] };
       },
+      { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+      { text: ready },
     ],
-    async () => {
-      executed = true;
-      return receipt;
+    async call => {
+      executed.push(call.tool);
+      return call.tool === 'agents.context' ? context : receipt;
     },
     {
       messages: [
@@ -285,8 +638,8 @@ test('a prior-turn context receipt cannot fill missing draft guards', async t =>
       ],
     },
   );
-  assert.equal(result.text, invalidStopped);
-  assert.equal(executed, false);
+  assert.equal(result.text, ready);
+  assert.deepEqual(executed, ['agents.context', 'agents.draft']);
 });
 
 test('one validation repair remains after forced context and draft preparation', async t => {
@@ -308,6 +661,88 @@ test('one validation repair remains after forced context and draft preparation',
   );
   assert.equal(result.text, ready);
   assert.equal(requests.length, 5);
+});
+
+test('a missing progress label does not spend the one draft repair', async t => {
+  const input = draftInput();
+  input.setup.scope = [{ assetId: agentId, permissions: ['table.row.read'] }];
+  input.setup.limits = input.setup.scope;
+  const unlabelled = (tool, args = {}) => {
+    const call = use(tool, args);
+    delete call.input.activity;
+    return call;
+  };
+  const drafts = [];
+  const { result, requests } = await replay(
+    t,
+    [
+      { calls: [unlabelled('agents.context')] },
+      { calls: [unlabelled('agents.draft', { agent: 'new', input })] },
+      { text: ready },
+    ],
+    async call => {
+      if (call.tool === 'agents.context') return context;
+      drafts.push(call.input.setup);
+      return receipt;
+    },
+  );
+  assert.equal(result.text, ready);
+  assert.equal(requests.length, 3);
+  assert.equal(drafts.length, 1);
+  assert.deepEqual(drafts[0].limits, input.setup.scope);
+  assert.deepEqual(drafts[0].scope, input.setup.scope);
+});
+
+for (const [name, agent, limits] of [
+  ['partial limits on a new agent', 'new', [{ assetId: member, permissions: ['table.row.read'] }]],
+  ['empty limits on a new agent', 'new', []],
+  ['empty limits on an existing agent', { id: agentId, savedRevision: revision }, []],
+])
+  test(`${name} are returned for correction instead of being widened`, async t => {
+    const input = draftInput();
+    input.setup.scope = [{ assetId: agentId, permissions: ['table.row.read'] }];
+    input.setup.limits = limits;
+    const executed = [];
+    const { result } = await replay(
+      t,
+      [
+        { calls: [use('agents.context', agent === 'new' ? {} : { agentId })] },
+        { calls: [use('agents.draft', { agent, input })] },
+        { calls: [use('agents.draft', { agent, input })] },
+      ],
+      async call => {
+        executed.push(call.tool);
+        return context;
+      },
+    );
+    assert.equal(result.text, invalidStopped);
+    assert.deepEqual(executed, ['agents.context']);
+  });
+
+test('an invalid draft sent before setup details are read refreshes context before its one repair', async t => {
+  const input = { ...draftInput(), definition: { ...draftInput().definition, name: null } };
+  const executed = [];
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context'), use('agents.draft', { agent: 'new', input })] },
+      body => {
+        assert.equal(body.tool_choice.function.name, 'agents_context');
+        return { calls: [use('agents.context')] };
+      },
+      body => {
+        assert.equal(body.tool_choice.function.name, 'agents_draft');
+        return { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] };
+      },
+      { text: ready },
+    ],
+    async call => {
+      executed.push(call.tool);
+      return call.tool === 'agents.context' ? context : receipt;
+    },
+  );
+  assert.equal(result.text, ready);
+  assert.deepEqual(executed, ['agents.context', 'agents.draft']);
 });
 
 test('a dispatched validation error returns field paths for one repair without rereading context', async t => {
@@ -335,6 +770,95 @@ test('a dispatched validation error returns field paths for one repair without r
   );
   assert.equal(result.text, ready);
   assert.equal(attempts, 2);
+});
+
+test('skipping a blocked team choice ends the turn without asking again or saving', async t => {
+  const draft = { tool: 'agents.draft', agent: 'new', input: draftInput() };
+  const choice = { tool: 'present.choice', prompt: "Which team should provide the agent's table access?" };
+  const blocked = {
+    error: 'agent-table-access-unavailable',
+    repairable: true,
+    details: { reason: 'enrolled-team-grant-incompatible' },
+  };
+  const { result, requests } = await replay(t, [], async () => assert.fail('no further tools'), {
+    priorToolCalls: [draft, choice],
+    priorToolResults: [
+      { call: draft, output: blocked },
+      { call: choice, output: { status: 'cancelled' } },
+    ],
+  });
+  assert.equal(requests.length, 0);
+  assert.match(result.text, /skipped/i);
+});
+
+test('matching enrollment resumes the exact blocked draft without asking the model to retry', async t => {
+  const input = draftInput();
+  input.setup.enrollment = [member];
+  const draft = { tool: 'agents.draft', agent: 'new', input };
+  const teams = [
+    { id: member, name: 'Operations' },
+    { id: agentId, name: 'Admin' },
+  ];
+  const choice = {
+    tool: 'present.choice',
+    prompt: "Which team should provide the agent's table access?",
+    choices: teams.map(team => ({ id: team.id, label: team.name })),
+    searchable: false,
+  };
+  const blocked = {
+    error: 'agent-table-access-unavailable',
+    repairable: true,
+    details: { reason: 'enrolled-team-grant-incompatible', compatibleTeams: teams },
+  };
+  const calls = [];
+  const { result, requests } = await replay(
+    t,
+    [],
+    async call => {
+      calls.push(call);
+      return receipt;
+    },
+    {
+      priorToolCalls: [draft, choice],
+      priorToolResults: [
+        { call: draft, output: blocked },
+        { call: choice, output: { status: 'answered', answer: { kind: 'choices', choiceIds: [member] } } },
+      ],
+    },
+  );
+  assert.deepEqual(calls, [draft]);
+  assert.equal(requests.length, 0);
+  assert.match(result.text, /review/i);
+});
+
+test('ambiguous agent enrollment presents the compatible teams without selecting one', async t => {
+  const calls = [];
+  const teams = [
+    { id: 'admin', name: 'Admin' },
+    { id: 'ops', name: 'Operations' },
+  ];
+  await replay(
+    t,
+    [{ calls: [use('agents.context')] }, { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] }],
+    async call => {
+      calls.push(call);
+      if (call.tool === 'agents.context') return context;
+      if (call.tool === 'present.choice') return { status: 'cancelled' };
+      return {
+        error: 'agent-table-access-unavailable',
+        repairable: true,
+        details: { reason: 'enrolled-team-grant-incompatible', compatibleTeams: teams },
+      };
+    },
+  );
+  assert.deepEqual(
+    calls.map(call => call.tool),
+    ['agents.context', 'agents.draft', 'present.choice'],
+  );
+  assert.deepEqual(
+    calls.at(-1).choices,
+    teams.map(team => ({ id: team.id, label: team.name })),
+  );
 });
 
 for (const error of ['agent-table-access-unavailable', 'agent-team-assignment-required', 'draft-stale'])
@@ -865,6 +1389,7 @@ for (const permissionMode of ['auto', 'ask'] as const)
       ],
       async call => {
         if (call.tool === 'agents.context') return context;
+        if (call.tool === 'present.choice') return { status: 'cancelled' };
         return attempts++
           ? receipt
           : {
@@ -872,7 +1397,10 @@ for (const permissionMode of ['auto', 'ask'] as const)
               repairable: true,
               details: {
                 reason: 'enrolled-team-grant-incompatible',
-                compatibleTeams: [{ name: 'Admin' }, { name: 'Operations' }],
+                compatibleTeams: [
+                  { id: member, name: 'Admin' },
+                  { id: agentId, name: 'Operations' },
+                ],
               },
             };
       },

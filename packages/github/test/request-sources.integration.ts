@@ -117,15 +117,14 @@ test('review requests over many GitHub search results open, survive unavailable 
       if (url.pathname.startsWith('/search/')) return Response.json(issues(url.search.includes('second') ? 31 : 1));
       return Response.json({ url: url.href, number: Number(url.pathname.split('/').at(-1)) });
     };
-    const requests = createConversationRequests(
-      withGitHubSourceAuthorization(f.runtime, {
-        INTEGRATION_CREDENTIAL_KEY_ID: 'test',
-        INTEGRATION_CREDENTIAL_KEY: f.keyring.keys.test,
-        GITHUB_OAUTH_CLIENT_ID: f.configuration.clientId,
-        GITHUB_OAUTH_CLIENT_SECRET: f.configuration.clientSecret,
-        GITHUB_OAUTH_REDIRECT_URI: f.configuration.redirectUri,
-      }),
-    );
+    const guarded = withGitHubSourceAuthorization(f.runtime, {
+      INTEGRATION_CREDENTIAL_KEY_ID: 'test',
+      INTEGRATION_CREDENTIAL_KEY: f.keyring.keys.test,
+      GITHUB_OAUTH_CLIENT_ID: f.configuration.clientId,
+      GITHUB_OAUTH_CLIENT_SECRET: f.configuration.clientSecret,
+      GITHUB_OAUTH_REDIRECT_URI: f.configuration.redirectUri,
+    });
+    const requests = createConversationRequests(guarded);
     const read = () => requests.read(f.one.id, actor.userId, chatId, requestId);
     const state = async () =>
       (
@@ -150,6 +149,18 @@ test('review requests over many GitHub search results open, survive unavailable 
     assert.deepEqual(await calls(), { batches: 2, rereads: 60 }, 'the separate GraphQL quota does not block access');
     mode = 'batch-hangs';
     assert.deepEqual(await calls(), { batches: 2, rereads: 60 }, 'a stalled batch leaves time for single checks');
+
+    const together = count =>
+      guarded.transaction(f.one.id, { minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, tx =>
+        Promise.allSettled(Array.from({ length: count }, () => tx.requireGitHubSource(actor, sources[0]))),
+      );
+    const failed = results => results.flatMap(result => (result.status === 'rejected' ? [String(result.reason)] : []));
+    assert.deepEqual(failed(await together(40)), [], 'items sharing one source use one check between them');
+    assert.equal(rereads, 150, 'forty callers reread the thirty search results once');
+    mode = 'revoked';
+    assert.equal(failed(await together(40)).length, 40, 'every item sharing a revoked source is denied');
+    mode = 'ok';
+    rereads = 120;
 
     mode = 'rate-limited';
     rereads = 0;

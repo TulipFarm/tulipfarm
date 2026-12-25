@@ -16,6 +16,8 @@ export type EditorSuggestionItem = {
   group?: string;
   title: string;
   description?: string;
+  keepDescription?: boolean;
+  source?: 'tulipfarm' | 'google';
   media?: ReactNode;
   apply: (editor: Editor, range: Range) => void;
 };
@@ -45,6 +47,8 @@ function renderSuggestionItems(state: NonNullable<EditorSuggestionState>) {
         media={item.media}
         title={item.title}
         description={item.description}
+        data-source={item.source}
+        data-keep-description={item.keepDescription}
       />
     ));
   }
@@ -67,6 +71,8 @@ function renderSuggestionItems(state: NonNullable<EditorSuggestionState>) {
           media={item.media}
           title={item.title}
           description={item.description}
+          data-source={item.source}
+          data-keep-description={item.keepDescription}
         />
       ))}
     </MentionGroup>
@@ -78,12 +84,14 @@ export function EditorSuggestionPanel({
   layout = 'default',
   loading = 'Searching…',
   empty,
+  notice,
   error = { message: 'Couldn’t load suggestions. Check your connection, then retry.', retry: 'Retry' },
 }: {
   state: NonNullable<EditorSuggestionState>;
   layout?: 'default' | 'command';
   loading?: string;
   empty: string | ((query: string) => string);
+  notice?: ReactNode;
   error?: { message: string; retry: string };
 }) {
   const status = state.failed ? (
@@ -99,7 +107,14 @@ export function EditorSuggestionPanel({
     <MentionList
       id={`${state.key}-suggestions`}
       label={state.label}
-      status={status}
+      status={
+        status || notice ? (
+          <>
+            {status}
+            {notice}
+          </>
+        ) : undefined
+      }
       announcement={
         state.items.length
           ? `${state.items.length} ${state.items.length === 1 ? 'option' : 'options'}. Use Up and Down to choose, Enter to select, Escape to close.`
@@ -109,7 +124,13 @@ export function EditorSuggestionPanel({
       {renderSuggestionItems(state)}
     </MentionList>
   );
-  return layout === 'command' ? <div className="slash-command-panel">{list}</div> : list;
+  return layout === 'command' ? (
+    <div className="slash-command-panel" data-picker={state.key}>
+      {list}
+    </div>
+  ) : (
+    list
+  );
 }
 
 export function fileReferenceExtension(resolve: (source: string, id: string) => FileNodeMetadata | null) {
@@ -210,6 +231,9 @@ export const keepFocusExtension = Extension.create({
   },
 });
 
+const laterTrigger = /\s[@#/]/u;
+export const ownsSuggestion = (query: string) => !laterTrigger.test(query);
+
 export function suggestionExtension(options: {
   key: string;
   char: string;
@@ -217,13 +241,24 @@ export function suggestionExtension(options: {
   allowSpaces?: boolean;
   debounce?: number;
   allow?: (query: string) => boolean;
-  items: (query: string, signal: AbortSignal, editor: Editor) => Promise<EditorSuggestionItem[]>;
+  initial?: (query: string, editor: Editor) => EditorSuggestionItem[];
+  items: (
+    query: string,
+    signal: AbortSignal,
+    editor: Editor,
+    preview: (items: EditorSuggestionItem[]) => void,
+  ) => Promise<EditorSuggestionItem[]>;
   onState: (state: EditorSuggestionState) => void;
 }) {
   return Extension.create({
     name: `${options.key}Suggestion`,
     addProseMirrorPlugins() {
       let failed = false;
+      let showPreview: (query: string, items: EditorSuggestionItem[]) => void = () => {};
+      const load = (query: string, signal: AbortSignal, editor: Editor) =>
+        options.items(query, signal, editor, items => {
+          if (!signal.aborted) showPreview(query, items);
+        });
       return [
         Suggestion<EditorSuggestionItem>({
           editor: this.editor,
@@ -239,7 +274,7 @@ export function suggestionExtension(options: {
           items: async ({ query, signal, editor }) => {
             failed = false;
             try {
-              return await options.items(query, signal, editor);
+              return await load(query, signal, editor);
             } catch (error) {
               if (!signal.aborted) failed = true;
               throw error;
@@ -262,12 +297,13 @@ export function suggestionExtension(options: {
               retrying = controller;
               failed = false;
               publish();
-              options.items(props.query, controller.signal, props.editor).then(
+              load(props.query, controller.signal, props.editor).then(
                 items => {
                   if (retrying !== controller || !current) return;
                   retrying = null;
+                  const highlighted = current.items[active]?.id;
                   current = { ...current, items };
-                  active = 0;
+                  highlight(highlighted);
                   publish();
                 },
                 () => {
@@ -277,6 +313,25 @@ export function suggestionExtension(options: {
                   publish();
                 },
               );
+            };
+            const show = (props: SuggestionProps<EditorSuggestionItem>) => {
+              const highlighted = current?.query === props.query ? current.items[active]?.id : undefined;
+              current =
+                props.loading && options.initial
+                  ? { ...props, items: options.initial(props.query, props.editor) }
+                  : props;
+              highlight(highlighted);
+              publish();
+            };
+            const highlight = (id: string | undefined) => {
+              active = Math.max(0, current?.items.findIndex(item => item.id === id) ?? 0);
+            };
+            showPreview = (query, items) => {
+              if (current?.query !== query) return;
+              const highlighted = current.items[active]?.id;
+              current = { ...current, items };
+              highlight(highlighted);
+              publish();
             };
             const publish = () => {
               if (!current) return;
@@ -299,15 +354,11 @@ export function suggestionExtension(options: {
             return {
               onStart: props => {
                 stopRetry();
-                current = props;
-                active = 0;
-                publish();
+                show(props);
               },
               onUpdate: props => {
                 stopRetry();
-                current = props;
-                active = 0;
-                publish();
+                show(props);
               },
               onKeyDown: ({ event }: SuggestionKeyDownProps) => {
                 if (event.key === 'Escape') {

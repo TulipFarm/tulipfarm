@@ -200,6 +200,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.deepEqual(read.result.results, [{ key: 'examples', result: 'Three examples.' }]);
     assert.deepEqual(read.result.withheld, ['pricing']);
     assert.deepEqual(read.sources, [chatSource, chatSource]);
+    assert.equal(read.result.plan.lifecycle, 'active');
 
     let sequence = 1;
     const reply = () =>
@@ -231,7 +232,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     };
     await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     await say('Approved');
-    const draft = (await call(otherChat, { ...outline, execution: 'plan-only' })).result;
+    await say('Make a plan. Do not start it; I will start it myself.');
+    const draft = (await call(otherChat, { ...outline, execution: 'execute' })).result;
     assert.equal(draft.lifecycle, 'draft');
     assert.match(draft.instruction, /once the person approves it/);
     let version = draft.version;

@@ -249,7 +249,7 @@ export const scenarios: Scenario[] = [
       await ensureChats(context, workspace, user, { count: 4, turns: 6, key: 'long' });
       const mia = context.manifest.users[people.member.email]!;
       await ensureChats(context, workspace, mia, { count: 2, turns: 2, key: 'member' });
-      for (const name of ['workflow', 'knowledge', 'default-knowledge', 'files'])
+      for (const name of ['workflow', 'knowledge', 'default-knowledge', 'files', 'google-drive'])
         await runGenerator(context, target, name, {});
       await runGenerator(context, target, 'tasks', { count: '3' });
       await context.runtime.transaction(workspace.id, commonCompatibility, ({ client, schema }) =>

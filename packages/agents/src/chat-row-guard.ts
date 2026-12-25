@@ -231,7 +231,7 @@ export async function chatRowReview(
                 SELECT max(decision.created_at) FROM ${relation(tx, 'tf_chat_authoring_drafts')} draft
                 JOIN ${relation(tx, 'tf_chat_authoring_decisions')} decision ON decision.draft_id=draft.id
                 WHERE draft.conversation_id=$1 AND draft.proposal->>'kind'='row' AND draft.proposal->'input'->>'tableId'=$4
-                  AND decision.outcome->>'kind' IN ('row','dismissed','rejected')
+                  AND decision.outcome->>'kind' IN ('row','dismissed','rejected','unavailable')
               ),'-infinity'::timestamptz)))`,
         [origin.conversationId, origin.turnId, callId, call.tableId, call.expectedAppliedRevision],
       )

@@ -4,6 +4,7 @@ import { googleAgentOperationSchema, googleOperationCatalog } from '@tulipfarm/g
 import { chatCallSchema, discoverTools, frameworkCallSchema, type FrameworkCall, type ToolName } from './tools.ts';
 import type { AppKind } from '@tulipfarm/apps';
 import { compactSchema } from './compact-schema.ts';
+import { toolActivityLabels } from '@tulipfarm/conversations/tool-activity';
 import { type McpModelCatalog } from './mcp-contracts.ts';
 import { setupScopeWithinLimits } from './setup-contracts.ts';
 
@@ -401,6 +402,8 @@ function nativeTools(
       if (tool === 'browser.handoff') input = browserHandoffArguments(input);
       if (tool === 'coding.run') input = codingRunArguments(input);
       if (tool === 'google.propose' || tool === 'google.read') input = googleArguments(tool, input);
+      if ((tool === 'agents.context' || tool === 'agents.draft') && object(input) && input.activity === undefined)
+        input = { ...input, activity: toolActivityLabels[tool] };
       const fields = activityFieldsSchema.safeParse(input);
       if (!fields.success)
         return {

@@ -16,7 +16,7 @@ import {
 } from './file-contracts.ts';
 
 const fields =
-  'id,name,mimeType,parents,size,modifiedTime,version,trashed,shared,owners(displayName,emailAddress,me),capabilities(canDownload,canCopy),webViewLink';
+  'id,name,mimeType,parents,size,modifiedTime,modifiedByMeTime,viewedByMeTime,version,trashed,shared,owners(displayName,emailAddress,me),capabilities(canDownload,canCopy),webViewLink';
 const drive = 'https://www.googleapis.com/drive/v3/files';
 const errorSchema = z.object({
   error: z.object({

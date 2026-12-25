@@ -23,6 +23,7 @@ import {
   agentPolicySchema,
   saveAgentSchema,
   agentDetailSchema,
+  archivedAgentSchema,
   replaceAgentActivationSchema,
 } from '@tulipfarm/agents/saved-contracts';
 import { readVerifiedProjection } from '@tulipfarm/workspaces/soul-revisions';
@@ -424,14 +425,20 @@ export function registerAgents(
         return commands.commandStatus(params.workspaceId, user(request), params.commandId);
       },
     );
+    const agentView = z.object({ view: z.literal('home').optional() });
     routes.get(
       `${base}/:agentId`,
       {
-        schema: schema('getAgentV1', agent, agentDetailSchema),
+        schema: {
+          ...schema('getAgentV1', agent, z.union([agentDetailSchema, archivedAgentSchema])),
+          querystring: json(agentView),
+        },
       },
       request => {
         const p = agent.parse(request.params);
-        return service.detail(p.workspaceId, user(request), p.agentId);
+        return agentView.parse(request.query).view === 'home'
+          ? service.home(p.workspaceId, user(request), p.agentId)
+          : service.detail(p.workspaceId, user(request), p.agentId);
       },
     );
     routes.put(

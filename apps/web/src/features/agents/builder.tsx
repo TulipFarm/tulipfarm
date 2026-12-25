@@ -87,12 +87,19 @@ export function AgentBuilder({
   const [appliedSuggestionId, setAppliedSuggestionId] = useState<string | null>(null);
   const [triggerResetKey, setTriggerResetKey] = useState(0);
   const submitIntent = useRef<'save' | null>(null);
+  const prepared = useRef<SaveAgentSetupDraft | null>(null);
   const [savingDraft, setSavingDraft] = useState(false);
   const changed = useAgentChanges();
   const write = useTableWrite(
     async (operation: Operation) => {
       setSavingDraft(operation.decision === 'save');
-      const staged = await api.saveSetupDraft(id, operation.draft);
+      const { draft } = operation;
+      if (prepared.current?.requestId !== draft.requestId) {
+        prepared.current = base
+          ? draft
+          : { ...draft, expectedSoulRevision: (await api.context(AbortSignal.timeout(15000))).currentSoulRevision };
+      }
+      const staged = await api.saveSetupDraft(id, prepared.current);
       setBase(staged);
       onPersisted();
       return api.publishSetup(id, {

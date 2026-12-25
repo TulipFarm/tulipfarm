@@ -81,7 +81,28 @@ const stopSentences = {
   'plan-not-saved': "The plan wasn't saved.",
   'file-not-saved': "The file wasn't saved.",
 };
-export function unfinishedReplyFor(items: readonly LoopItem[], stop: keyof typeof stopSentences): string {
+const requestRefused = (output: unknown) => {
+  const response = z.object({ response: z.object({ status: z.number().int().min(300) }) });
+  return response.safeParse(output).success || z.object({ result: response }).safeParse(output).success;
+};
+export const workedEarlier = (prior: readonly { call: unknown; output: unknown }[] = []) =>
+  prior.some(({ call, output }) => {
+    const parsed = z.object({ tool: z.string(), method: z.string().optional() }).safeParse(call);
+    if (!parsed.success || parsed.data.tool.startsWith('plans.') || readOnlyCall(parsed.data)) return false;
+    const failed = z.object({ status: z.enum(['failed', 'cancelled']) });
+    return (
+      isWorkTool(nativeToolName(parsed.data.tool)) &&
+      !toolErrorCode(JSON.stringify(output) ?? '') &&
+      !requestRefused(output) &&
+      !failed.safeParse(output).success &&
+      !z.object({ result: failed }).safeParse(output).success
+    );
+  });
+export function unfinishedReplyFor(
+  items: readonly LoopItem[],
+  stop: keyof typeof stopSentences,
+  earlierWork = false,
+): string {
   const outcomes = new Map<string, string | undefined>();
   let changed = false;
   const setupCommands = new Map<string, string>();
@@ -89,10 +110,20 @@ export function unfinishedReplyFor(items: readonly LoopItem[], stop: keyof typeo
   let incompleteSetup = false;
   let missingLookup = false;
   let onlyLookup = true;
+  let skippedQuestion = false;
   for (const item of items)
     if (item.kind === 'results')
       for (const result of item.results) {
         let code = toolErrorCode(result.output);
+        if (
+          result.name === nativeToolName('present.choice') &&
+          !result.error &&
+          !code &&
+          z.object({ status: z.literal('cancelled') }).safeParse(toolResultValue(result.output)).success
+        ) {
+          skippedQuestion = true;
+          continue;
+        }
         if (!result.error && result.executionStatus !== 'skipped') {
           if (result.name === nativeToolName('agents.draft')) {
             const save = automaticAgentSaveSchema.safeParse(toolResultValue(result.output)).data;
@@ -127,6 +158,8 @@ export function unfinishedReplyFor(items: readonly LoopItem[], stop: keyof typeo
   if (onlyLookup && missingLookup && !changed)
     return 'I found no visible table matching the lookup. Check the table ID or share its name so I can look again.';
   const failed = [...outcomes].filter((entry): entry is [string, string] => entry[1] !== undefined);
+  if (skippedQuestion && !changed && !savedAgent && !failed.length)
+    return 'The question was skipped. I stopped without making changes.';
   const codes = new Set(failed.map(([, code]) => code));
   const cause = (code: string) =>
     code === 'internal-error'
@@ -145,7 +178,9 @@ export function unfinishedReplyFor(items: readonly LoopItem[], stop: keyof typeo
         ? 'The agent instructions were saved.'
         : changed
           ? 'Some changes were saved before I stopped.'
-          : 'Nothing was changed.',
+          : earlierWork
+            ? 'Anything approved or saved earlier in this request still applies.'
+            : 'Nothing was changed.',
     codes.has('internal-error')
       ? 'Please try again. If it fails again, contact TulipFarm support.'
       : codes.has('access-denied')
@@ -596,6 +631,72 @@ const claimNegated =
   /\b(?:no|not|never|nothing|none|cannot|unable|without|instead of)\b|n['’]t\b|\b(?:can|could|would|did|was|is|are|were|has|have|will)not\b/i;
 const earlierCard = /\b(?:earlier|previous(?:ly)?|last (?:reply|message|turn)|before this)\b/i;
 
+const createdVerb = '(?:just |already |also |now )?(?:[a-z]+ed|made|sent|put|set|left|shown|given)';
+const createdCard = new RegExp(
+  `\\b(?:(?:i|we)(?:['’]ve| have)?|have|has|were|was) ${createdVerb}\\b(?:(?!\\b(?:plans?|steps?)\\b(?!['’]|\\s+(?:approval|review|cards?)\\b)).)*\\b(?:cards?|reviews?|approvals?)\\b|\\bcards? (?:that |which )?(?:(?:i|we)(?:['’]ve| have)?|were|was|have been|has been) ${createdVerb}\\b`,
+  'i',
+);
+const presentCard = /\b(?:now|already|above|below|here|remain|stay|still|open until)\b/i;
+const readyState = /\b(?:ready|waiting|awaiting|pending)\b/i;
+const futureCard =
+  /\b(?:will|would|needs?|requires?|asks?)\b|['’]ll\b|\beach\b.*\b(?:with|has|gets)\b.*\b(?:own|separate|individual)\b/i;
+const readerActs =
+  /\byou(?:['’]ll| will| would| need| can)\b(?! (?:then |also |each )?(?:get|receive|be (?:asked|shown|given|sent))\b).*\bcards?\b/i;
+const draftReview = /^\s*(?:(?:the|your|this|a)\s+)?(?:(?:saved|draft|new)\s+)*(?:plan|draft)\s+is\b/i;
+const startsPlan = String.raw`[^,;:]*\b(?:start|run|begin|reach|proceed|resume|approve)`;
+const planStartBefore = new RegExp(String.raw`\b(?:when|once|after|if|until|unless|as soon as)\b${startsPlan}`, 'i');
+const planStartAfter = new RegExp(String.raw`\b(?:when|once|after|if|as soon as)\b${startsPlan}`, 'i');
+
+export function planCompleted(items: readonly LoopItem[]) {
+  let completed = false;
+  for (const item of items)
+    if (item.kind === 'results')
+      for (const result of item.results) {
+        if (result.error || toolErrorCode(result.output)) continue;
+        if (['plans_create', 'plans_update', 'plans_start', 'plans_claim', 'plans_report'].includes(result.name))
+          completed = z
+            .object({ planId: z.uuid(), lifecycle: z.literal('completed') })
+            .safeParse(toolResultValue(result.output)).success;
+      }
+  return completed;
+}
+
+export function draftPlanSaved(items: readonly LoopItem[]) {
+  let saved = false;
+  for (const item of items)
+    if (item.kind === 'results')
+      for (const result of item.results) {
+        if (result.error || toolErrorCode(result.output)) continue;
+        if (result.name === 'plans_create' || result.name === 'plans_update')
+          saved = z
+            .object({ planId: z.uuid(), lifecycle: z.literal('draft') })
+            .safeParse(toolResultValue(result.output)).success;
+        if (result.name === 'plans_start' || result.name === 'plans_claim') saved = false;
+      }
+  return saved;
+}
+
+function awaitsPlanStart(text: string, clause: string) {
+  const sentence = text.split(/(?<=[.!?;])\s+|\n+/).find(part => part.includes(clause.trim()));
+  if (!sentence) return false;
+  const at = sentence.indexOf(clause.trim());
+  const attached = sentence.slice(at).split(/[,;:–—]/)[0]!;
+  return planStartAfter.test(attached) || planStartBefore.test(sentence.slice(0, at + clause.trim().length));
+}
+
+function describesPlannedCard(text: string, clause: string) {
+  if (createdCard.test(clause) || presentCard.test(clause)) return false;
+  if (!cardWord.test(clause) && draftReview.test(clause)) return true;
+  if (awaitsPlanStart(text, clause)) return true;
+  return !readyState.test(clause) && !readerActs.test(clause) && futureCard.test(clause);
+}
+
+export function claimedCards(candidate: string, items: readonly LoopItem[]) {
+  if (cardInReply(items)) return [];
+  const claims = cardClaims(candidate);
+  return draftPlanSaved(items) ? claims.filter(claim => !describesPlannedCard(candidate, claim)) : claims;
+}
+
 const clauses = (sentences: string[]) =>
   sentences
     .flatMap(sentence => sentence.split(/[;:,–—]|\s(?:but|and|so|then|while|because|until|unless|once)\s/i))
@@ -727,7 +828,7 @@ export function isWriteResult(result: ToolResult) {
 }
 
 function confirmedWrite(result: ToolResult) {
-  return isWriteResult(result) && isCompletedResult(result);
+  return isWriteResult(result) && isCompletedResult(result) && !requestRefused(toolResultValue(result.output));
 }
 
 export const wroteInReply = (items: readonly LoopItem[]) =>
@@ -756,16 +857,78 @@ export function waitingCardCount(items: readonly LoopItem[], counted = 0) {
   return Math.max(counted, refused ? 1 : 0);
 }
 
-export function unbackedCardClaim(candidate: string, items: readonly LoopItem[], counted = 0) {
+export function earlierReviewCards(prior: readonly { call: unknown; output: unknown }[] = []) {
+  const ids = new Set<string>();
+  let untracked = 0;
+  for (const { call, output } of prior) {
+    const tool = z.object({ tool: z.string() }).safeParse(call);
+    const saved = z.object({ result: z.unknown() }).safeParse(output);
+    const receipt = tool.success
+      ? reviewCardReceipt(nativeToolName(tool.data.tool), saved.success ? saved.data.result : output)
+      : undefined;
+    if (receipt?.id && !receipt.installsItself) ids.add(receipt.id);
+    else if (receipt) untracked++;
+  }
+  return { ids: [...ids], untracked, made: ids.size + untracked };
+}
+
+const decided = 'approved|declined|dismissed|rejected|decided|applied|archived|restored|completed?|finished|done';
+const decidedCard = new RegExp(String.raw`\b(?:${decided}|went through|gone through)\b`, 'i');
+const undecided =
+  /\b(?:will|would|can|could|should|to (?:get|have|be|finish|complete|archive|restore|approve|apply))\b|(?:'|’)ll\b|\b(?:once|when|after|if|until|as soon as) (?:you|it|they|that|this|the \w+) (?:\w+ )?(?:approve|confirm|accept|decide|review|is|are)\b/i;
+const freshCard = /\b(?:new|just|also|another|now)\b/i;
+const asksForDecision =
+  /^(?:please |you can |you(?:'|’)ll need to |go )?(?:review|approve|open|see|check|click|use|press|tap|confirm|find)\b|\b(?:for your (?:review|approval)|needs? (?:your )?approval)\b/i;
+const refersBack = /^(?:both|all|each|they|it|you|that|those|these|the cards?)\b/i;
+const decidedByReader =
+  /\byou(?:(?:'|’)ve| have)?(?: \w+)? (?:approved|declined|dismissed|rejected)(?: (?:it|them|both|all|each|that|those|these|the (?:cards?|two|changes?))\b|\s*[.!,;]|\s*$)/i;
+const decidedReference = new RegExp(
+  String.raw`\b(?:both|all|each|they|it|these|those|which|that|the cards?)\b[^.,;]*\b(?:${decided})\b|^[\s,]*(?:(?:and|then) )?(?:(?:was|were) )?(?:${decided})\b`,
+  'i',
+);
+
+function describesDecidedCard(text: string, claim: string) {
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/);
+  const at = sentences.findIndex(sentence => sentence.includes(claim));
+  const sentence = sentences[at];
+  if (!sentence || undecided.test(sentence) || readyState.test(claim) || asksForDecision.test(claim)) return false;
+  const created = newCardClaim.test(claim);
+  if (created && freshCard.test(claim)) return false;
+  if (!created && decidedCard.test(claim)) return true;
+  const next = sentences[at + 1] ?? '';
+  return [
+    sentence.slice(sentence.indexOf(claim) + claim.length),
+    refersBack.test(next) && !undecided.test(next) ? next : '',
+  ].some(rest => decidedByReader.test(rest) || decidedReference.test(rest));
+}
+
+const untrackedCard = /\b(?:(?:dis)?connect\w*|sign[- ]?in|install\w*)\b/i;
+
+export type EarlierCards = { made: number; untracked: number; open: number };
+
+export function unbackedCardClaim(
+  candidate: string,
+  items: readonly LoopItem[],
+  counted = 0,
+  earlier: EarlierCards = { made: 0, untracked: 0, open: 0 },
+) {
+  if (earlier.open) return undefined;
   const waiting = waitingCardCount(items, counted);
-  const claims = cardClaims(candidate).filter(claim => !waiting || newCardClaim.test(claim));
-  if (!claims.length || cardInReply(items)) return undefined;
+  const claims = claimedCards(candidate, items).filter(
+    claim =>
+      (!waiting || newCardClaim.test(claim)) &&
+      !(earlier.untracked && untrackedCard.test(claim) && !/\bapproval\b/i.test(claim)) &&
+      !(earlier.made && describesDecidedCard(candidate, claim)),
+  );
+  if (!claims.length) return undefined;
   const quoted = `"${claims[0]!.slice(0, 80)}"`;
   return {
     status: 'continue' as const,
-    reason: (waiting
-      ? `The reply says this reply made a new card (${quoted}), but no tool call in this reply made one. A card from earlier in this chat is still waiting for approval: point the person to that card, or make the change with a tool that returns a review.`
-      : `The reply says a review or approval card exists (${quoted}), but no tool call in this reply created one. Make the change with a tool that returns a review, or say plainly that no card was created and why.`
+    reason: (earlier.made
+      ? `The reply says a review or approval card is open (${quoted}), but no card this request made is known to be open. State the recorded outcome, or make any further change with a tool that returns a review.`
+      : waiting
+        ? `The reply says this reply made a new card (${quoted}), but no tool call in this reply made one. A card from earlier in this chat is still waiting for approval: point the person to that card, or make the change with a tool that returns a review.`
+        : `The reply says a review or approval card exists (${quoted}), but no tool call in this reply created one. Make the change with a tool that returns a review, or say plainly that no card was created and why.`
     ).slice(0, 300),
   };
 }
@@ -794,7 +957,17 @@ export function presentsBrowserHandoff(candidate: string, items: readonly LoopIt
   );
 }
 
-export function noCardReply(waiting = 0, card?: { table: string; summary: string }) {
+export function noCardReply(
+  waiting = 0,
+  card?: { table: string; summary: string },
+  earlier = { made: 0, untracked: 0 },
+) {
+  if (earlier.untracked && !waiting)
+    return 'Anything you approved earlier in this request still applies. Check the cards in this chat for anything still open.';
+  if (earlier.made && !waiting)
+    return 'Nothing in this chat is waiting for your approval. Anything you approved earlier in this request still applies.';
+  if (earlier.made)
+    return `${waiting === 1 ? 'A card' : `${waiting} cards`} in this chat ${waiting === 1 ? 'is' : 'are'} still waiting for your approval. Approve or dismiss ${waiting === 1 ? 'it' : 'them'} there.`;
   if (card && waiting)
     return `No new approval card was made. An earlier card to ${card.summary} "${card.table.slice(0, 80)}" is still waiting for your approval in this chat. Approve or dismiss it there.`;
   if (!waiting) return 'No approval card was made, and nothing in this chat is waiting for your approval.';

@@ -171,6 +171,8 @@ One version identifies all apps and images of a release.
   returning 503. A reply is hidden when its GitHub source was renamed or
   deleted, and the rest of the chat still loads. A step no longer shows as
   running when the chat page can't read the saved reply.
+- Agents can be drafted in chat on a coding plan model. Saving the draft
+  failed with `model-family-unavailable`.
 - A task assigned to an agent that can't open the task's table no longer fails
   with `authority-revoked`. The agent answers from the task itself and says it
   can't open the table. This affected every task assigned to Bud that made it

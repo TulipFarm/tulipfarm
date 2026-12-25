@@ -14,11 +14,12 @@ import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { createAgentSetup } from '../src/setup.ts';
 import { policyWrite } from '../src/chat-action-review.ts';
-import { ambiguousTableEnrollment } from '../src/data-scope.ts';
+import { ambiguousTableEnrollment, requestedTableRead } from '../src/data-scope.ts';
 import { createAgentAuthoring } from '../src/authoring.ts';
 import { createSavedAgentService } from '../src/saved-service.ts';
 import { AgentError } from '../src/saved-contracts.ts';
 import { createConversations } from '../../conversations/src/index.ts';
+import { createConversationRequests } from '../../conversations/src/requests.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
 import { createChatTools } from '../src/tools.ts';
@@ -797,6 +798,101 @@ test('table enrollment keeps existing teams when a different manager or admin sa
   );
 });
 
+test('unchanged activation uses the accepted definition even with an unrelated workspace revision', async t => {
+  const f = await environment(t);
+  const service = createAgentSetup(f.runtime);
+  const original = await f.input();
+  const first = await service.saveDraft(f.w.id, f.user, f.agentId, original);
+  const save = await service.publish(f.w.id, f.user, f.agentId, f.decision(first, 'save'));
+  await f.accept(service, save);
+  const saved = await service.advance(f.w.id, f.user, save.commandId);
+  const state = await f.state();
+  const next = await service.saveDraft(
+    f.w.id,
+    f.user,
+    f.agentId,
+    await f.input({
+      expectedVersion: first.version,
+      expectedSavedRevision: saved.savedRevision,
+      expectedPolicyVersion: state.agent.policy_version,
+      expectedSoulRevision: original.expectedSoulRevision,
+      setup: original.setup,
+    }),
+  );
+  const command = await service.publish(f.w.id, f.user, f.agentId, f.decision(next));
+  const active = await service.advance(f.w.id, f.user, command.commandId);
+  assert.equal(active.status, 'active');
+  assert.equal(active.savedRevision, saved.savedRevision);
+  assert.equal(
+    (await f.db.platform.query(`SELECT id FROM ${f.table('tf_agent_commands')} WHERE agent_id=$1`, [f.agentId]))
+      .rowCount,
+    1,
+  );
+});
+
+test('another manager can activate an unchanged agent that was saved from a private chat', async t => {
+  const f = await environment(t);
+  const service = createAgentSetup(f.runtime);
+  const original = await f.input();
+  original.setup.policy.personGrants.push({ membershipId: f.w.membershipId, permissions: ['read', 'edit', 'manage'] });
+  const first = await service.saveDraft(f.w.id, f.user, f.agentId, original);
+  const save = await service.publish(f.w.id, f.user, f.agentId, f.decision(first));
+  await f.accept(service, save);
+  const saved = await service.advance(f.w.id, f.user, save.commandId);
+  const chats = createConversations(f.runtime),
+    chatId = randomUUID(),
+    draftId = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId, commandId: randomUUID() });
+  const sent = await chats.send(f.w.id, f.user, chatId, {
+    messageId: randomUUID(),
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Save this agent.' }],
+  });
+  const definition = await service.definitionCommand(f.w.id, f.user, save.commandId);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'agents.draft','completed')`,
+    [draftId, chatId, sent.turnId],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,'{}',$6,'[]')`,
+    [draftId, chatId, sent.turnId, f.member, f.user, 'a'.repeat(64)],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,'{}',$4)`,
+    [draftId, f.member, randomUUID(), { kind: 'agent', receipt: { commandId: definition.commandId } }],
+  );
+  const state = await f.state();
+  const next = await service.saveDraft(
+    f.w.id,
+    f.w.userId,
+    f.agentId,
+    await f.input({
+      expectedSavedRevision: saved.savedRevision,
+      expectedPolicyVersion: state.agent.policy_version,
+      expectedActivationIds: state.activations,
+      setup: original.setup,
+    }),
+  );
+  const command = await service.publish(f.w.id, f.w.userId, f.agentId, f.decision(next));
+  const own = await service.definitionCommand(f.w.id, f.w.userId, command.commandId);
+  assert.equal((await f.worker.prepare(f.w.id, own.commandId)).status, 'accepted');
+  assert.equal((await service.advance(f.w.id, f.w.userId, command.commandId)).status, 'active');
+});
+
+test('an archived target does not occupy the setup queue after definition acceptance', async t => {
+  const f = await environment(t);
+  const service = createAgentSetup(f.runtime);
+  const draft = await service.saveDraft(f.w.id, f.user, f.agentId, await f.input());
+  const command = await service.publish(f.w.id, f.user, f.agentId, f.decision(draft));
+  assert.deepEqual(await service.pending(f.w.id), [{ id: command.commandId, user_id: f.user }]);
+  await f.accept(service, command);
+  await f.db.platform.query(`UPDATE ${f.table('tf_agents')} SET archived_at=now(),deleted_at=now() WHERE id=$1`, [
+    f.agentId,
+  ]);
+  assert.deepEqual(await service.pending(f.w.id), []);
+  await assert.rejects(service.advance(f.w.id, f.user, command.commandId), AccessDenied);
+});
+
 test('draft choices persist inactive; publication has one Soul write and one activation across retries', async t => {
   const f = await environment(t),
     service = createAgentSetup(f.runtime);
@@ -975,7 +1071,7 @@ for (const resume of ['new-stage', 'fresh-page'])
     assert.deepEqual((await f.state()).activations, [activated.activationId]);
     assert.equal((await f.state()).workflows.length, 1);
     assert.equal((await f.state()).workflows[0].definition.name, 'Setup helper');
-    assert.equal(f.writes(), resume === 'new-stage' ? 2 : 1);
+    assert.equal(f.writes(), 1);
     assert.deepEqual(await resumed.advance(f.w.id, f.user, command.commandId), activated);
     assert.equal((await resumed.publish(f.w.id, f.user, f.agentId, decision)).commandId, command.commandId);
     assert.equal((await f.state()).workflows.length, 1);
@@ -1340,6 +1436,57 @@ test('publication resume rechecks removed membership after Soul accepted the def
   assert.deepEqual((await f.state()).workflows, []);
 });
 
+test('team clarification restores only a single explicitly requested and currently granted table read', async t => {
+  const f = await environment(t);
+  const { teamId, scope, customers } = await tableSetup(f);
+  const actor = { kind: 'human', userId: f.user, membershipId: f.member };
+  const request =
+    'Create and activate an agent. Give it read-only access to the Customers table. I approve saving and activating it now.';
+  const resolve = (text = request, limits = scope, enrollment = [teamId], choice = 'Use Operations', supplied = []) =>
+    f.runtime.transaction(f.w.id, commonCompatibility, tx =>
+      requestedTableRead(tx, actor, text, choice, limits, enrollment, supplied),
+    );
+  assert.deepEqual(await resolve(), scope);
+  const supplied = value => resolve(request, scope, [teamId], 'Use Operations', value);
+  assert.deepEqual(await supplied(scope), scope);
+  assert.deepEqual(
+    await resolve('Create an agent with read-only access to the Customers table.', scope, [teamId], '', scope),
+    scope,
+  );
+  const named = 'Create an agent named Order Helper with read-only access to the Customers table';
+  assert.deepEqual(await resolve(named, scope, [teamId], '', scope), scope);
+  assert.deepEqual(await resolve(named), scope);
+  assert.equal(await resolve(named.replace('Customers', 'Orders')), undefined);
+  assert.equal(await resolve(named.replace('Helper with', 'Helper but not with')), undefined);
+  assert.equal(await resolve(named, scope, [teamId, randomUUID()]), undefined);
+  assert.deepEqual(
+    await resolve('Update the agent with read-only access to the Customers table.', scope, [teamId], '', scope),
+    scope,
+  );
+  assert.equal(
+    await resolve('Do not create an agent with read-only access to the Customers table.', scope, [teamId], '', scope),
+    undefined,
+  );
+  assert.equal(await supplied([{ ...scope[0], assetId: randomUUID() }]), undefined);
+  assert.equal(await supplied([{ ...scope[0], permissions: ['table.row.read', 'table.row.update'] }]), undefined);
+  assert.equal(await supplied([...scope, ...scope]), undefined);
+  assert.equal(await resolve(request.replace('Customers', 'Orders')), undefined);
+  assert.equal(await resolve(`Do not give it read-only access to the Customers table.`), undefined);
+  assert.equal(await resolve(`${request} Give it read-only access to the Orders table.`), undefined);
+  assert.equal(await resolve(request, [...scope, ...scope]), undefined);
+  assert.equal(
+    await resolve(request, [{ assetId: customers.tableId, permissions: ['table.row.read', 'table.row.update'] }]),
+    undefined,
+  );
+  assert.equal(await resolve(request, scope, [teamId, randomUUID()]), undefined);
+  assert.equal(await resolve(request, scope, [teamId], 'Use Support'), undefined);
+  await f.db.platform.query(`DELETE FROM ${f.table('tf_grants')} WHERE team_id=$1 AND asset_id=$2`, [
+    teamId,
+    customers.tableId,
+  ]);
+  assert.equal(await resolve(), undefined);
+});
+
 test('agent intent stays with the human creation request across schedule clarification', async t => {
   const f = await environment(t);
   const data = await tableSetup(f);
@@ -1354,7 +1501,7 @@ test('agent intent stays with the human creation request across schedule clarifi
     [other, data.customers.tableId],
   );
   const chats = createConversations(f.runtime);
-  const check = async (messages, enrollment = data.teamId) => {
+  const check = async (messages, enrollment = data.teamId, review = false) => {
     const conversationId = randomUUID();
     await chats.create(f.w.id, f.user, { chatId: conversationId, commandId: randomUUID() });
     let decision;
@@ -1374,10 +1521,19 @@ test('agent intent stays with the human creation request across schedule clarifi
               'create-agent',
               {},
               async (_, tx, revision, activate, choice) => {
+                assert.equal(review, false);
                 const blocked = await ambiguousTableEnrollment(tx, ctx.actor, data.scope, [enrollment], choice);
                 decision = { activate, allowed: !blocked };
                 return { revision };
               },
+              review
+                ? {
+                    validate: async (tx, { choice }) => {
+                      const blocked = await ambiguousTableEnrollment(tx, ctx.actor, data.scope, [enrollment], choice);
+                      decision = { review: true, allowed: !blocked };
+                    },
+                  }
+                : undefined,
             ),
           );
         return { text: question ?? 'Done.', sources: [] };
@@ -1386,7 +1542,20 @@ test('agent intent stays with the human creation request across schedule clarifi
     return decision;
   };
   const request = 'Create an agent that counts customers and activate it.';
+  assert.deepEqual(await check([['Create an agent that counts customers. Wait for my review.']], data.teamId, true), {
+    review: true,
+    allowed: false,
+  });
   const schedule = 'What time should it run?';
+  const reviewChoice = [
+    [
+      'Create an agent that counts customers. Prepare it for my review.',
+      "Which team should provide the agent's table access?",
+    ],
+    ['Use the Operations team for the table access.'],
+  ];
+  assert.deepEqual(await check(reviewChoice, data.teamId, true), { review: true, allowed: true });
+  assert.deepEqual(await check(reviewChoice, other, true), { review: true, allowed: false });
   const chain = [[request, 'Which team should the agent use?'], ['Use Operations.', schedule], ['Daily at 9 AM UTC.']];
   assert.deepEqual(await check(chain), { activate: true, allowed: true });
   assert.deepEqual(await check(chain, other), { activate: true, allowed: false });
@@ -1398,7 +1567,11 @@ test('agent intent stays with the human creation request across schedule clarifi
   });
   assert.deepEqual(await check([[request, schedule], ['9 AM UTC.']]), { activate: true, allowed: false });
   assert.deepEqual(await check([['Operations.']]), { activate: true, allowed: false });
-  for (const answer of ['Operations', "Use the Operations team for the agent's table access."]) {
+  for (const answer of [
+    'Operations',
+    "Use the Operations team for the agent's table access.",
+    'Use the Operations team for the table access.',
+  ]) {
     assert.deepEqual(
       await check([
         [
@@ -1408,6 +1581,25 @@ test('agent intent stays with the human creation request across schedule clarifi
         [answer],
       ]),
       { activate: true, allowed: true },
+    );
+  }
+  const accessQuestion = "Which team should provide the agent's table access? Choose one: Operations, Support.";
+  const combined =
+    'Create and activate an agent named Reader with instructions: Read only; never change data. Give it read-only access to the Customers table.';
+  assert.deepEqual(await check([[combined, accessQuestion], ['Operations']]), { activate: true, allowed: true });
+  assert.deepEqual(
+    await check([
+      [combined, accessQuestion],
+      ['Use the Operations team for the table access.', accessQuestion],
+      ['Operations'],
+    ]),
+    { activate: true, allowed: true },
+  );
+  assert.deepEqual(await check([[`${combined} Do not activate it.`]]), { activate: false, allowed: false });
+  for (const suffix of ['Do not save it.', 'Prepare it for my review.']) {
+    assert.equal(
+      await check([[`Create an agent but do not activate it. ${suffix}`, schedule], ['9 AM UTC.']]),
+      undefined,
     );
   }
   assert.deepEqual(
@@ -1472,9 +1664,207 @@ test('agent intent stays with the human creation request across schedule clarifi
     false,
     'Ask mode never activates without being told to',
   );
+  assert.equal(
+    (await check([['Create and activate an agent using Operations. You have my approval.']])).activate,
+    true,
+    'Ask mode activates when told to',
+  );
 });
 
-test('private chat saves and activates a personal agent with proposed access in Auto mode', async t => {
+test('a clear team answer counts however the model worded its team question', async t => {
+  const f = await environment(t);
+  const data = await tableSetup(f);
+  const other = randomUUID();
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Support')`, [other]);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id,role) VALUES($1,$2,'manager')`,
+    [f.member, other],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$2,'table.row.read')`,
+    [other, data.customers.tableId],
+  );
+  const chats = createConversations(f.runtime);
+  const requests = createConversationRequests(f.runtime);
+  const teams = [
+    { id: data.teamId, label: 'Operations (read only)', recommended: true },
+    { id: other, label: 'Support (full access)' },
+  ];
+  const asked = "Two teams can supply read access to the Customers table. Which should the agent's access come from?";
+  const create = 'Create an agent named Reader that can only read Customers.';
+  const allowed = async (
+    reply,
+    { prompt = asked, choices = teams, enrollment = data.teamId, request = create, card = '' } = {},
+  ) => {
+    const conversationId = randomUUID();
+    await chats.create(f.w.id, f.user, { chatId: conversationId, commandId: randomUUID() });
+    const send = text =>
+      chats.send(f.w.id, f.user, conversationId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text }],
+      });
+    let decision;
+    const draft = executeTool =>
+      executeTool('agents.draft', false, ctx =>
+        policyWrite(
+          ctx.runtime,
+          { link: async () => '/test' },
+          ctx,
+          'create-agent',
+          {},
+          async (_, tx, revision, __, choice) => {
+            decision = !(await ambiguousTableEnrollment(tx, ctx.actor, data.scope, [enrollment], choice));
+            return { revision };
+          },
+        ),
+      );
+    const call = { tool: 'present.choice', prompt, choices };
+    const executor = createConversationExecutor(f.runtime, async ({ executeTool, priorToolResults }) => {
+      if (!priorToolResults?.length)
+        await executeTool('present.choice', false, async () => assert.fail('the server asks the question'), [], call);
+      if (typeof reply !== 'string') await draft(executeTool);
+      return { text: 'Done.', sources: [] };
+    });
+    const { turnId } = await send(request);
+    const work = { workspaceId: f.w.id, conversationId, turnId, generation: 0 };
+    await executor.process(work);
+    const { id } = (
+      await f.db.platform.query(`SELECT id FROM ${f.table('tf_conversation_requests')} WHERE turn_id=$1`, [turnId])
+    ).rows[0];
+    const input = { commandId: randomUUID(), expectedRevision: 1 };
+    if (typeof reply === 'string') await requests.cancel(f.w.id, f.user, conversationId, id, input);
+    else await requests.answer(f.w.id, f.user, conversationId, id, randomUUID(), { ...input, answer: reply });
+    const { generation } = (
+      await f.db.platform.query(`SELECT generation FROM ${f.table('tf_conversation_turns')} WHERE id=$1`, [turnId])
+    ).rows[0];
+    await executor.process({ ...work, generation });
+    if (typeof reply === 'string') {
+      const next = await send(reply);
+      const later = createConversationExecutor(f.runtime, async ({ executeTool, priorToolResults }) => {
+        if (card && !priorToolResults?.length)
+          await executeTool('present.choice', false, async () => assert.fail('the server asks the question'), [], {
+            ...call,
+            prompt: "Which team should provide the agent's table access?",
+          });
+        await draft(executeTool);
+        return { text: 'Done.', sources: [] };
+      });
+      const following = { ...work, turnId: next.turnId };
+      await later.process(following);
+      if (card) {
+        const waiting = (
+          await f.db.platform.query(`SELECT id FROM ${f.table('tf_conversation_requests')} WHERE turn_id=$1`, [
+            next.turnId,
+          ])
+        ).rows[0];
+        await requests.answer(f.w.id, f.user, conversationId, waiting.id, randomUUID(), {
+          commandId: randomUUID(),
+          expectedRevision: 1,
+          answer: picked(card),
+        });
+        const resumed = (
+          await f.db.platform.query(`SELECT generation FROM ${f.table('tf_conversation_turns')} WHERE id=$1`, [
+            next.turnId,
+          ])
+        ).rows[0];
+        await later.process({ ...following, generation: resumed.generation });
+      }
+    }
+    assert.notEqual(decision, undefined, 'the draft was checked');
+    return decision;
+  };
+  const sentence = 'Use the Operations team for the table access.';
+  const typed = text => ({ kind: 'text', text });
+  const picked = id => ({ kind: 'choices', choiceIds: [id] });
+  const enrolled =
+    'Two teams can supply read access to the Customers table. Which should the agent be enrolled through?';
+
+  assert.equal(await allowed(sentence), true);
+  assert.equal(await allowed(sentence, { prompt: enrolled }), true);
+  assert.equal(await allowed('Operations'), true);
+  assert.equal(await allowed(typed(sentence)), true, 'an answer typed into the question card counts');
+  assert.equal(await allowed(typed('Operations')), true);
+  assert.equal(await allowed(picked(data.teamId)), true);
+  assert.equal(await allowed(picked(other), { enrollment: other }), true);
+  assert.equal(
+    await allowed(picked(data.teamId), {
+      choices: [
+        { id: data.teamId, label: 'Support (full access)' },
+        { id: other, label: 'Operations' },
+      ],
+    }),
+    true,
+    'the picked id decides the team, not the label the model wrote',
+  );
+
+  assert.equal(await allowed(sentence, { enrollment: other }), false);
+  assert.equal(await allowed(typed(sentence), { enrollment: other }), false);
+  assert.equal(await allowed(picked(data.teamId), { enrollment: other }), false);
+  for (const text of [
+    "Don't use the Operations team for the table access.",
+    'Use the Operations or Support team for the table access.',
+    'Should it use the Operations team?',
+    'Use “Operations” as the title.',
+    'Use the Operations team for another agent.',
+  ]) {
+    assert.equal(await allowed(text), false, text);
+    assert.equal(await allowed(typed(text)), false, `card: ${text}`);
+  }
+  const notify = 'Which of these teams should get the daily summary?';
+  assert.equal(
+    await allowed('Operations', { prompt: notify }),
+    false,
+    'a team named for another purpose is not consent',
+  );
+  assert.equal(await allowed(typed('Operations'), { prompt: notify }), false);
+  assert.equal(await allowed(picked(data.teamId), { prompt: notify }), false);
+  for (const question of [
+    'Which team should get the daily summary?',
+    'Which team should be notified about table access requests?',
+    'Which team should not get table access?',
+    'Which of these teams should lose read access to the Customers table?',
+    'Which team should receive the daily digest?',
+    'Which team should own the Customers table?',
+    'Which team should handle table access requests?',
+    'Which team should be blocked from table access?',
+    'Which team should provide read access to Mia?',
+    'Which team should the person reviewing Mia’s agent use for table access?',
+    'Which team should the reports agent use for table access?',
+    'Which team should the agent use? It will post the daily digest there.',
+  ]) {
+    assert.equal(await allowed('Operations', { prompt: question }), false, question);
+    assert.equal(await allowed(typed('Operations'), { prompt: question }), false, `card: ${question}`);
+    assert.equal(await allowed(picked(data.teamId), { prompt: question }), false, `picked: ${question}`);
+  }
+  for (const question of [
+    'Which team should the new agent use for table access?',
+    'Which team should provide read access to Customers?',
+  ]) {
+    assert.equal(await allowed('Operations', { prompt: question }), true, question);
+    assert.equal(await allowed(typed('Operations'), { prompt: question }), true, `card: ${question}`);
+    assert.equal(await allowed(picked(data.teamId), { prompt: question }), true, `picked: ${question}`);
+  }
+  const unrecognised = 'Which team should Reader use for table access?';
+  assert.equal(await allowed('Operations', { prompt: unrecognised }), false);
+  assert.equal(
+    await allowed('Operations', { prompt: unrecognised, card: data.teamId }),
+    true,
+    'a team picked on the card the server asked next counts',
+  );
+  assert.equal(await allowed('Operations', { prompt: unrecognised, card: other }), false, 'the picked team decides');
+  const roles = [
+    { id: 'lead', label: 'Operations' },
+    { id: 'member', label: 'Something else' },
+  ];
+  assert.equal(
+    await allowed('Operations', { prompt: 'Who on the team should have access?', choices: roles }),
+    false,
+    'the question must offer real teams',
+  );
+});
+
+test('private chat saves and activates a new personal agent without model-supplied review versions in Auto mode', async t => {
   const f = await environment(t);
   const chats = createConversations(f.runtime);
   const chatId = randomUUID();
@@ -1482,17 +1872,13 @@ test('private chat saves and activates a personal agent with proposed access in 
   const sent = await chats.send(f.w.id, f.user, chatId, {
     messageId: randomUUID(),
     commandId: randomUUID(),
-    parts: [{ kind: 'text', text: 'Create a helper agent that uses model 5.5 from my Copilot plan.' }],
+    parts: [{ kind: 'text', text: 'Create and activate a helper agent that uses model 5.5 from my Copilot plan.' }],
   });
   const { definition, owningTeamId, ...setup } = f.setup();
   const input = {
     definition,
     owningTeamId,
     setup,
-    expectedPolicyVersion: 0,
-    expectedActivationIds: [],
-    expectedWorkflowRevision: null,
-    expectedWorkflowGeneration: null,
     expectedSoulRevision: await f.head(),
   };
   let result;
@@ -1527,6 +1913,52 @@ test('private chat saves and activates a personal agent with proposed access in 
     { enabled: true, policy_version: 2 },
   );
 
+  const activationChat = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId: activationChat, commandId: randomUUID() });
+  const activationTurn = await chats.send(f.w.id, f.user, activationChat, {
+    messageId: randomUUID(),
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: `Activate the saved agent ${definition.name} now. I approve activation.` }],
+  });
+  const savedRevision = (
+    await f.db.platform.query(`SELECT saved_revision FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])
+  ).rows[0].saved_revision;
+  const head = await f.head();
+  let refusal;
+  await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    refusal = await executeTool('agents.draft', false, ctx =>
+      createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
+        {
+          ...ctx,
+          origin: {
+            ...ctx.origin,
+            sources: [{ kind: 'agent-definition', agentId: result.agentId, revision: savedRevision }],
+          },
+        },
+        {
+          tool: 'agents.draft',
+          agent: { id: result.agentId, savedRevision },
+          input: {
+            ...input,
+            expectedSoulRevision: head,
+            expectedPolicyVersion: 2,
+            expectedActivationIds: [result.setupReceipt.activationId],
+            expectedWorkflowRevision: null,
+            expectedWorkflowGeneration: null,
+            definition: { ...definition, instructions: 'Unrequested edits.' },
+          },
+        },
+      ),
+    );
+    return { text: 'Checked activation.', sources: [] };
+  }).process({ workspaceId: f.w.id, conversationId: activationChat, turnId: activationTurn.turnId, generation: 0 });
+  assert.equal(refusal.error, 'definition-changed');
+  assert.equal(
+    (await f.db.platform.query(`SELECT id FROM ${f.table('tf_agent_commands')} WHERE agent_id=$1`, [result.agentId]))
+      .rowCount,
+    1,
+  );
+
   const externalSourceChatId = randomUUID();
   await chats.create(f.w.id, f.user, { chatId: externalSourceChatId, commandId: randomUUID() });
   const externalSourceSent = await chats.send(f.w.id, f.user, externalSourceChatId, {
@@ -1546,11 +1978,15 @@ test('private chat saves and activates a personal agent with proposed access in 
         {
           tool: 'agents.draft',
           agent: 'new',
-          input: { ...input, expectedSoulRevision: nextSoulRevision },
+          input: {
+            ...input,
+            definition: { ...definition, name: 'Tech helper' },
+            expectedSoulRevision: nextSoulRevision,
+          },
         },
       ),
     );
-    return { text: 'Saved and activated.', sources: [] };
+    return { text: 'Saved.', sources: [] };
   }).process({
     workspaceId: f.w.id,
     conversationId: externalSourceChatId,
@@ -1564,6 +2000,7 @@ test('private chat saves and activates a personal agent with proposed access in 
     (await coordinator.advance(f.w.id, f.user, externalSourceResult.setupReceipt.commandId)).status,
     'active',
   );
+  assert.ok(externalSourceResult.setupReceipt.activationId);
 
   const previewChatId = randomUUID();
   await chats.create(f.w.id, f.user, { chatId: previewChatId, commandId: randomUUID() });
@@ -1586,61 +2023,77 @@ test('private chat saves and activates a personal agent with proposed access in 
   }).process({ workspaceId: f.w.id, conversationId: previewChatId, turnId: previewSent.turnId, generation: 0 });
   assert.equal(previewResult.status, 'review-required');
 
-  const updateChatId = randomUUID();
-  await chats.create(f.w.id, f.user, { chatId: updateChatId, commandId: randomUUID() });
-  const savedAgent = (
-    await f.db.platform.query(`SELECT saved_revision,policy_version FROM ${f.table('tf_agents')} WHERE id=$1`, [
-      result.agentId,
-    ])
-  ).rows[0];
-  const activeIds = (
-    await f.db.platform.query(
-      `SELECT id FROM ${f.table('tf_agent_activations')} WHERE agent_id=$1 AND revoked_at IS NULL ORDER BY id`,
-      [result.agentId],
-    )
-  ).rows.map(row => row.id);
-  const updateSent = await chats.send(f.w.id, f.user, updateChatId, {
-    messageId: randomUUID(),
-    commandId: randomUUID(),
-    parts: [{ kind: 'text', text: 'Update the helper agent to use concise answers and activate it.' }],
-  });
-  const updateSoulRevision = await f.head();
-  let updateResult;
-  await createConversationExecutor(f.runtime, async ({ executeTool }) => {
-    updateResult = await executeTool('agents.draft', false, ctx =>
-      createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
+  for (const activate of [false, true]) {
+    const updateChatId = randomUUID();
+    await chats.create(f.w.id, f.user, { chatId: updateChatId, commandId: randomUUID() });
+    const savedAgent = (
+      await f.db.platform.query(`SELECT saved_revision,policy_version FROM ${f.table('tf_agents')} WHERE id=$1`, [
+        result.agentId,
+      ])
+    ).rows[0];
+    const activeIds = (
+      await f.db.platform.query(
+        `SELECT id FROM ${f.table('tf_agent_activations')} WHERE agent_id=$1 AND revoked_at IS NULL ORDER BY id`,
+        [result.agentId],
+      )
+    ).rows.map(row => row.id);
+    const updateSent = await chats.send(f.w.id, f.user, updateChatId, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [
         {
-          ...ctx,
-          origin: {
-            ...ctx.origin,
-            sources: [{ kind: 'agent-definition', agentId: result.agentId, revision: savedAgent.saved_revision }],
-          },
+          kind: 'text',
+          text: activate
+            ? `Update the ${definition.name} agent to use brief answers and activate it.`
+            : 'Update the helper agent to use concise answers.',
         },
-        {
-          tool: 'agents.draft',
-          agent: { id: result.agentId, savedRevision: savedAgent.saved_revision },
-          input: {
-            ...input,
-            expectedPolicyVersion: savedAgent.policy_version,
-            expectedActivationIds: activeIds,
-            definition: { ...definition, instructions: 'Give concise answers.' },
-            expectedSoulRevision: updateSoulRevision,
+      ],
+    });
+    const updateSoulRevision = await f.head();
+    let updateResult;
+    await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      updateResult = await executeTool('agents.draft', false, ctx =>
+        createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
+          {
+            ...ctx,
+            origin: {
+              ...ctx.origin,
+              sources: [{ kind: 'agent-definition', agentId: result.agentId, revision: savedAgent.saved_revision }],
+            },
           },
-        },
-      ),
+          {
+            tool: 'agents.draft',
+            agent: { id: result.agentId, savedRevision: savedAgent.saved_revision },
+            input: {
+              ...input,
+              expectedPolicyVersion: savedAgent.policy_version,
+              expectedActivationIds: activeIds,
+              expectedWorkflowRevision: null,
+              expectedWorkflowGeneration: null,
+              definition: { ...definition, instructions: activate ? 'Give brief answers.' : 'Give concise answers.' },
+              expectedSoulRevision: updateSoulRevision,
+            },
+          },
+        ),
+      );
+      return { text: 'Updated.', sources: [] };
+    }).process({ workspaceId: f.w.id, conversationId: updateChatId, turnId: updateSent.turnId, generation: 0 });
+    assert.equal(updateResult.status, 'saving');
+    assert.equal(updateResult.decision, 'workspace-policy');
+    assert.ok(updateResult.setupReceipt);
+    assert.equal((await f.worker.prepare(f.w.id, updateResult.receipt.commandId)).status, 'accepted');
+    assert.equal(
+      (await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status,
+      'active',
+      'an edit in Auto keeps a running agent running',
     );
-    return { text: 'Updated and activated.', sources: [] };
-  }).process({ workspaceId: f.w.id, conversationId: updateChatId, turnId: updateSent.turnId, generation: 0 });
-  assert.equal(updateResult.status, 'saving');
-  assert.equal(updateResult.decision, 'workspace-policy');
-  assert.ok(updateResult.setupReceipt);
-  assert.equal((await f.worker.prepare(f.w.id, updateResult.receipt.commandId)).status, 'accepted');
-  assert.equal((await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status, 'active');
-  assert.equal(
-    (await f.db.platform.query(`SELECT enabled FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])).rows[0]
-      ?.enabled,
-    true,
-  );
+    assert.ok(updateResult.setupReceipt.activationId);
+    assert.equal(
+      (await f.db.platform.query(`SELECT enabled FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])).rows[0]
+        ?.enabled,
+      true,
+    );
+  }
 });
 
 test('chat activates a saved agent that was never active only when asked to by name', async t => {

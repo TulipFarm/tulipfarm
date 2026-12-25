@@ -28,6 +28,36 @@ import { requireNoMcpDerived } from '@tulipfarm/access';
 import { pinnedLearning } from './learning-rollout.ts';
 import { ownerStartedTask } from './owner-started.ts';
 
+export async function archivedEvidenceTargets(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  chatId: string,
+  sources: readonly SourceDependency[],
+) {
+  const ids = sources.flatMap(source => (source.kind === 'agent-definition' ? [source.agentId] : []));
+  if (!ids.length) return;
+  const { rows } = await tx.client.query<{ id: string }>(
+    `SELECT g.id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d
+     JOIN ${relation(tx, 'tf_chat_authoring_decisions')} a ON a.draft_id=d.id AND a.membership_id=d.membership_id
+     JOIN ${relation(tx, 'tf_agents')} g ON g.id=ANY($1::uuid[]) AND g.archived_at IS NOT NULL
+     WHERE d.conversation_id=$2 AND d.membership_id=$3 AND d.user_id=$4
+       AND d.proposal->>'kind'='agent-archive' AND a.outcome->>'kind'='agent-archive'
+       AND d.proposal->'input'->'agents' @> jsonb_build_array(jsonb_build_object('id',g.id))
+       AND a.outcome->'agentIds' ? g.id::text AND g.archived_at <= a.created_at`,
+    [ids, chatId, actor.membershipId, actor.userId],
+  );
+  return new Set(rows.map(row => row.id));
+}
+
+export async function archivedRestoreTargets(tx: AgentTransaction, actor: HumanActor, agentIds: readonly string[]) {
+  const { rows } = await tx.client.query<{ id: string }>(
+    `SELECT id FROM ${relation(tx, 'tf_agents')} WHERE id=ANY($1::uuid[]) AND archived_at IS NOT NULL`,
+    [agentIds],
+  );
+  for (const { id } of rows) await requireAgentPermission(tx, actor, id, 'read', { archived: true });
+  return rows.map(row => row.id);
+}
+
 type DraftSourceOptions = {
   publicOnly?: boolean | undefined;
   ownMemory?: boolean | undefined;
@@ -294,16 +324,15 @@ export async function requireCommandDraftSources(tx: AgentTransaction, actor: Hu
   for (const row of rows.rows) {
     if (row.membership_id !== actor.membershipId || row.user_id !== actor.userId) throw new AccessDenied();
     await requireNoMcpDerived(tx, row.sources);
+    const conversationId = z.uuid().parse(row.conversation_id);
+    const sources = sourceDependenciesSchema.parse(row.sources);
     await requireDraftSources(
       withCurrentFileAccessOnly(tx),
       actor,
-      [
-        { kind: 'private-conversation', conversationId: z.uuid().parse(row.conversation_id) },
-        ...sourceDependenciesSchema.parse(row.sources),
-      ],
+      [{ kind: 'private-conversation', conversationId }, ...sources],
       new Set(),
       undefined,
-      { ownMemory: true },
+      { ownMemory: true, archivedTargets: await archivedEvidenceTargets(tx, actor, conversationId, sources) },
     );
   }
 }

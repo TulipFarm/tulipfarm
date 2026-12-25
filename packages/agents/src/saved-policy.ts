@@ -6,12 +6,21 @@ import {
   requireAgentGrant,
   requireTeamMember,
 } from '@tulipfarm/access';
-import { type AgentStorage, type AgentTransaction } from './store.ts';
-import { agentPermissionSchema } from './saved-contracts.ts';
+import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
+import { agentPermissionSchema, archivedAgentSchema } from './saved-contracts.ts';
 import { requirePersonalDefinitionSources } from './personal-definition-sources.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 export const savedAgentCompatibility = commonCompatibility;
+export async function archivedAgent(transaction: AgentTransaction, actor: HumanActor, agentId: string) {
+  const result = await transaction.client.query(
+    `SELECT id, display_name AS name, TRUE AS archived FROM ${relation(transaction, 'tf_agents')} WHERE id=$1 AND archived_at IS NOT NULL AND saved_revision IS NOT NULL`,
+    [agentId],
+  );
+  if (!result.rows.length) return null;
+  await requireAgentPermission(transaction, actor, agentId, 'read', { archived: true });
+  return archivedAgentSchema.parse(result.rows[0]);
+}
 export function withHuman<T>(
   runtime: AgentStorage,
   workspaceId: string,

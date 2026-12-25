@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { closeUnavailableDraft } from './activity.ts';
 
 import { z } from 'zod';
+import { enrollmentRepair } from './tool-recovery.ts';
 
 import {
   AccessDenied,
@@ -54,6 +55,7 @@ import {
   type ReplyRenderInput,
 } from './layout-contracts.ts';
 import type { RendererCall } from './events.ts';
+import { accessTeamQuestion } from './team-question.ts';
 
 export type ConversationRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 export type RuntimeTransaction = Parameters<Parameters<ConversationRuntime['transaction']>[2]>[0];
@@ -110,6 +112,70 @@ export async function ownerTeamChoices(tx: AuthorizationTransaction, actor: Huma
   choices.sort((a, b) => Number(b.label === 'Everyone') - Number(a.label === 'Everyone'));
   if (choices[0]?.label === 'Everyone') choices[0] = { ...choices[0], recommended: true };
   return choices;
+}
+type TeamChoice = { id: string; label: string; recommended?: boolean | undefined };
+
+export async function namedTeamChoices(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  choices: TeamChoice[],
+  prompt: string,
+) {
+  const asksForTeam = accessTeamQuestion(prompt) !== undefined;
+  if (!asksForTeam && !choices.some(choice => uuidSchema.safeParse(choice.id).success)) return choices;
+  const teams = z
+    .array(z.object({ id: z.uuid(), name: z.string(), member: z.boolean() }))
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT t.id, t.name, EXISTS (SELECT 1 FROM ${table(tx, 'tf_member_teams')} mt WHERE mt.team_id = t.id AND mt.membership_id = $1) AS member
+             FROM ${table(tx, 'tf_teams')} t ORDER BY length(t.name) DESC, t.id`,
+          [actor.membershipId],
+        )
+      ).rows,
+    )
+    .map(team => ({ ...team, label: teamLabel(team.name) }));
+  if (!asksForTeam && !choices.some(choice => teams.some(team => team.id === choice.id))) return choices;
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const names = (name: string, text: string) =>
+    new RegExp(`(?<![\\p{L}\\p{N}_])${escape(name)}(?![\\p{L}\\p{N}_])`, 'iu').test(text);
+  const described = (label: string) => {
+    for (const team of teams)
+      for (const name of new Set([team.label, team.name])) {
+        const rest = new RegExp(`^(?:the )?${escape(name)}(?: team)?(\\s*[(:,–—-].*)?$`, 'iu').exec(label.trim());
+        if (!rest) continue;
+        const alone = !teams.some(other => other.id !== team.id && names(other.label, rest[1] ?? ''));
+        const detail = rest[1]?.trim() ?? '';
+        const access = !detail || /^\([^()]*\b(?:access|read[- ]only|read)\b[^()]*\)$/i.test(detail);
+        return { team, alone, access, detail, exact: alone && name === team.label };
+      }
+    return;
+  };
+  const corrected = choices.map(choice => {
+    const own = teams.find(team => team.id === choice.id);
+    const meant = described(choice.label);
+    if (!own) return { choice, meant: meant?.alone && meant.access && meant.team.member ? meant : undefined };
+    const { recommended, ...rest } = choice;
+    const label = meant?.exact && meant.team.id === own.id;
+    return {
+      choice: {
+        ...rest,
+        label: label ? choice.label : own.member ? own.label : 'Team (name hidden)',
+        ...(recommended !== undefined && (!recommended || !meant || meant.team.id === own.id) && { recommended }),
+      },
+      detail: label ? meant.detail : '',
+    };
+  });
+  const offered = new Map(
+    corrected.flatMap(({ choice, detail }) => (detail === undefined ? [] : [[choice.id, detail]])),
+  );
+  return corrected.flatMap(({ choice, meant }): TeamChoice[] => {
+    if (!meant) return [choice];
+    const detail = offered.get(meant.team.id);
+    if (detail !== undefined) return detail && meant.detail && detail !== meant.detail ? [choice] : [];
+    offered.set(meant.team.id, meant.detail);
+    return [{ ...choice, id: meant.team.id, label: meant.exact ? choice.label : meant.team.label }];
+  });
 }
 export const modelPartText = `CASE p.kind WHEN 'layout-action' THEN E'\\n\\n[Layout action] The person used a control in your reply instead of typing: ' || (to_jsonb(p)->'layout_action')::text ELSE p.text END`;
 export const failureFallbacks: Readonly<Record<string, string>> = {
@@ -241,6 +307,7 @@ export type ConversationReply = (input: {
   codingRuns?: boolean;
   builtinSkills?: readonly string[];
   waitingCards?: () => Promise<number>;
+  requestCards?: (ids: readonly string[]) => Promise<{ open: number; uncounted: number }>;
   waitingRowCards?: () => Promise<{ table: string; input: unknown }[]>;
   retainedSources?: SourceDependency[];
   previewSources?: () => SourceDependency[];
@@ -339,6 +406,22 @@ const rolledBackWrite = z.object({
   result: z.strictObject({ error: z.literal(rolledBackWriteResult.error) }),
 });
 
+export function enrollmentRepairId(steps: readonly z.infer<typeof executionStepSchema>[]) {
+  if (
+    steps.at(-1)?.tool !== 'present.choice' ||
+    steps.at(-1)?.status !== 'completed' ||
+    steps.at(-2)?.tool !== 'agents.draft' ||
+    steps.at(-2)?.status !== 'blocked'
+  )
+    return;
+  const index = enrollmentRepair(
+    steps.map(step => ({
+      call: step.call,
+      output: z.object({ result: z.unknown() }).safeParse(step.output).data?.result,
+    })),
+  );
+  return steps[index]?.call_id;
+}
 export function canRetryRolledBackWrite(continued: boolean, step: z.infer<typeof executionStepSchema>) {
   return continued && step.status === 'failed' && step.call !== null && rolledBackWrite.safeParse(step.output).success;
 }
@@ -580,7 +663,13 @@ export type EndedReply = 'turn-superseded' | 'plan-budget';
 export type ConversationPlanning = {
   readOnlyCall?: (call: { tool: string; method?: unknown }) => boolean;
   allowsResearch(name: string, call: unknown): boolean;
-  authorizeTool?: (tx: RuntimeTransaction, fence: ReplyFence, name: string, callId: string) => Promise<void>;
+  authorizeTool?: (
+    tx: RuntimeTransaction,
+    fence: ReplyFence,
+    name: string,
+    callId: string,
+    call?: unknown,
+  ) => Promise<void>;
   recordToolTime?: (tx: RuntimeTransaction, callId: string, elapsedMilliseconds: number) => Promise<void>;
   context?: (tx: RuntimeTransaction, fence: ReplyFence) => Promise<string | null>;
   finish?: (
@@ -616,7 +705,12 @@ export type ConversationSecrets = {
   list(tx: AuthorizationTransaction, membershipId: string, conversationId: string): Promise<unknown>;
 };
 
-export async function readableDrafts(tx: RuntimeTransaction, fence: ReplyFence, actor: HumanActor, turnId?: string) {
+export async function readableDrafts(
+  tx: RuntimeTransaction,
+  fence: ReplyFence,
+  actor: HumanActor,
+  { turnId, closeUnreadable = true }: { turnId?: string; closeUnreadable?: boolean } = {},
+) {
   const rows = z
     .array(
       z.object({
@@ -636,16 +730,18 @@ export async function readableDrafts(tx: RuntimeTransaction, fence: ReplyFence, 
       ).rows,
     );
   let readable = 0;
+  const agentDraftIds: string[] = [];
   for (const draft of rows)
     try {
       await requireChatReviewSources(tx, actor, draft.sources, draft.kind === 'row');
+      if (draft.kind === 'agent' && draft.turn_id !== fence.turnId) agentDraftIds.push(draft.id);
       readable++;
     } catch (error) {
       if (error instanceof SourceAuthorizationUnavailable) throw error;
       if (!(error instanceof AccessDenied)) throw error;
-      await closeUnavailableDraft(tx, { ...fence, turnId: draft.turn_id }, actor, draft.id);
+      if (closeUnreadable) await closeUnavailableDraft(tx, { ...fence, turnId: draft.turn_id }, actor, draft.id);
     }
-  return { readable, unavailable: rows.length - readable };
+  return { readable, unavailable: rows.length - readable, agentDraftIds };
 }
 
 export async function loadRootConversation(

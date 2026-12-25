@@ -77,6 +77,43 @@ function compatibleTableTeams(
     .map(({ id, name }) => ({ id, name: teamLabel(name) }));
 }
 
+export async function requestedTableRead(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  text: string,
+  choice: string,
+  limits: Scope,
+  enrollment: readonly string[],
+  supplied: Scope = [],
+): Promise<Scope | undefined> {
+  const [limit] = limits;
+  if (
+    !limit ||
+    limits.length !== 1 ||
+    enrollment.length !== 1 ||
+    limit.permissions.length !== 1 ||
+    limit.permissions[0] !== 'table.row.read' ||
+    supplied.length > 1 ||
+    (supplied.length === 1 &&
+      (supplied[0]?.assetId !== limit.assetId ||
+        supplied[0].permissions.length !== 1 ||
+        supplied[0].permissions[0] !== 'table.row.read')) ||
+    text.match(/\bread[- ]only access to\b/gi)?.length !== 1
+  )
+    return;
+  const name =
+    /(?:^|[.!;]\s+)(?:give it|(?:please )?(?:create|update) (?:an?|the) agent(?: named(?: (?!and |or |but |not |without |with )[\p{L}\p{N}_-]+)+)? with) read[- ]only access to the ([\p{L}\p{N}_ -]+) table(?:[.!]|$)/iu.exec(
+      text,
+    )?.[1];
+  if (!name) return;
+  const { tables } = await readEffectiveCapabilities(tx, actor, [limit.assetId]);
+  const [table] = tables;
+  if (table?.name?.toLowerCase() !== name.toLowerCase() || !table.permissions.includes('table.row.read')) return;
+  const team = table.teams.find(entry => entry.id === enrollment[0] && entry.permissions.includes('table.row.read'));
+  if (!team || (!supplied.length && choice.split('\n').at(-1) !== `Use ${team.name}`)) return;
+  return [{ assetId: table.id, permissions: ['table.row.read'] }];
+}
+
 export async function ambiguousTableEnrollment(
   tx: AgentTransaction,
   actor: HumanActor,
