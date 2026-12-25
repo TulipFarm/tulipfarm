@@ -1600,7 +1600,7 @@ export function ConversationDetail({
                                     <ToolActivity
                                       key="activity"
                                       variant="transcript"
-                                      items={toolActivityItems(message.tools, { admin })}
+                                      items={toolActivityItems(message.tools, { admin, uncertain: read.uncertain })}
                                       active={
                                         thinking &&
                                         !read.uncertain &&
@@ -1753,7 +1753,7 @@ export function ConversationDetail({
                                 <ToolActivity
                                   key="activity"
                                   variant="transcript"
-                                  items={toolActivityItems(incoming.tools, { admin })}
+                                  items={toolActivityItems(incoming.tools, { admin, uncertain: read.uncertain })}
                                   active={thinking && !read.uncertain}
                                   activityLabel={activityLabel}
                                   onToggle={() => inspectActivity(thinking)}

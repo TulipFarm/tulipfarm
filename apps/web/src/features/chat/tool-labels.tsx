@@ -61,7 +61,7 @@ export function failedDetail(tool: string) {
   return 'Failed or interrupted. Check whether anything changed before you ask again.';
 }
 
-export type Viewer = { admin?: boolean };
+export type Viewer = { admin?: boolean; uncertain?: boolean };
 
 const tableAccessStep = 'Ask a workspace admin to grant it to you or your team in Members & teams, then ask again.';
 const rowPermissions: [RegExp, string][] = [
@@ -110,7 +110,12 @@ const recovered = new Set(['completed', 'waiting']);
 
 export function toolActivityItems(tools: Tool[], viewer: Viewer = {}): ToolActivityItem[] {
   const visible = visibleActivityTools(tools);
-  const items = visible.map(tool => toolActivityItem(tool, viewer));
+  const items = visible.map(tool => {
+    const item = toolActivityItem(tool, viewer);
+    return viewer.uncertain && (item.status === 'running' || item.status === 'queued')
+      ? { ...item, status: 'unknown' as const, detail: "We couldn't confirm whether this step finished." }
+      : item;
+  });
   const retried = new Set<number>();
   const denied = new Set<number>();
   items.forEach((item, index) => {

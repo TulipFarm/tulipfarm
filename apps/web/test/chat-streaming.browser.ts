@@ -324,6 +324,35 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
     }
 
     await scenario(
+      'a running step stops claiming to work when its saved reply cannot be read, then shows the reply',
+      async ({ page, state, history, complete, open }) => {
+        history[0].tools = [
+          { id: randomUUID(), tool: 'agents.list', status: 'running', startedAt: new Date().toISOString() },
+        ];
+        state.events = { status: 200, body: '' };
+        await open();
+        await page.getByText('Listing agents').first().waitFor();
+        history[0].tools[0].status = 'completed';
+        complete('Your agents are ready.');
+        state.historyStatus = 503;
+        const failedReads = state.historyReads;
+        await delay(20_000);
+        const notice = page.getByText("We couldn't confirm whether this reply finished.");
+        assert.equal(await notice.count(), 0, 'one failed check is not shown as a problem');
+        await notice.waitFor({ timeout: 70_000 }).catch(() => {});
+        await screenshot(page, 'unreadable-running-reply');
+        assert.ok(state.historyReads - failedReads >= 3, 'the page kept checking');
+        assert.equal(await notice.count(), 1, 'the page says it cannot confirm the reply');
+        assert.equal(await page.locator('li[aria-busy="true"]').count(), 0, 'no reply is marked busy');
+        assert.equal(await page.getByText(/Working/).count(), 0, 'nothing still claims to be working');
+        state.historyStatus = 200;
+        await page.getByText('Your agents are ready.').waitFor();
+        assert.equal(await notice.count(), 0);
+        await screenshot(page, 'readable-again-reply');
+      },
+    );
+
+    await scenario(
       'quick real SSE call start-complete and the next call render without a history snapshot',
       async ({ page, state, turnId, open }) => {
         const first = randomUUID(),

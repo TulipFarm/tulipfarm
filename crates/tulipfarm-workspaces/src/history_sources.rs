@@ -1,4 +1,5 @@
 use crate::{EntryError, entry::operation_error};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -197,32 +198,6 @@ impl GitHubCheck {
                     repository: Some((row.try_get(1)?, row.try_get(2)?)),
                 }))
             }
-        }
-    }
-
-    fn provider_calls(&self) -> usize {
-        let (operation, targets) = match &self.binding {
-            Binding::Batch { targets, .. } => return targets.iter().map(WriteTarget::calls).sum(),
-            Binding::Personal { proof, .. } => {
-                if proof.transport == Transport::OfficialMcp {
-                    return 5;
-                }
-                if let Some(list) = &proof.project_list {
-                    return 1 + list.projects.len();
-                }
-                if let Some(id) = &proof.project_identity {
-                    return 1 + id.repositories.len();
-                }
-                (&proof.operation, &proof.access_targets)
-            }
-            Binding::Team { proof, .. } if matches!(proof.operation, Read::Comments { .. }) => {
-                return 2;
-            }
-            Binding::Team { proof, .. } => (&proof.operation, &proof.access_targets),
-        };
-        match operation {
-            Read::PullChecks { .. } | Read::PullStatus { .. } => 2,
-            _ => targets.as_ref().map_or(1, |v| v.len().max(1)),
         }
     }
 }
@@ -427,6 +402,182 @@ pub enum Transport {
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Read {
+    #[serde(rename = "file.list")]
+    FileList {
+        owner: String,
+        repo: String,
+        path: String,
+        #[serde(
+            rename = "ref",
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        reference: Option<String>,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "branch.read")]
+    Branch {
+        owner: String,
+        repo: String,
+        branch: String,
+    },
+    #[serde(rename = "pull.list")]
+    PullList {
+        owner: String,
+        repo: String,
+        state: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "pull.review-comments")]
+    ReviewComments {
+        owner: String,
+        repo: String,
+        number: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "commit.checks")]
+    CommitChecks {
+        owner: String,
+        repo: String,
+        #[serde(rename = "ref")]
+        reference: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "commit.status")]
+    CommitStatus {
+        owner: String,
+        repo: String,
+        #[serde(rename = "ref")]
+        reference: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "release.list")]
+    Releases {
+        owner: String,
+        repo: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "release.read")]
+    Release {
+        owner: String,
+        repo: String,
+        id: u64,
+    },
+    #[serde(rename = "release.assets")]
+    ReleaseAssets {
+        owner: String,
+        repo: String,
+        id: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "actions.runs")]
+    Runs {
+        owner: String,
+        repo: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "actions.workflows")]
+    Workflows {
+        owner: String,
+        repo: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "actions.workflow")]
+    Workflow {
+        owner: String,
+        repo: String,
+        id: u64,
+    },
+    #[serde(rename = "actions.jobs")]
+    Jobs {
+        owner: String,
+        repo: String,
+        id: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "actions.artifacts")]
+    Artifacts {
+        owner: String,
+        repo: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "actions.logs")]
+    JobLogs {
+        owner: String,
+        repo: String,
+        id: u64,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        tail: Option<bool>,
+    },
+    #[serde(rename = "discussion.list")]
+    Discussions {
+        owner: String,
+        repo: String,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "discussion.categories")]
+    DiscussionCategories {
+        owner: String,
+        repo: String,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "project.item")]
+    ProjectItem {
+        owner: String,
+        owner_type: String,
+        number: u64,
+        item_id: String,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "project.item-field")]
+    ProjectItemField {
+        owner: String,
+        owner_type: String,
+        number: u64,
+        item_id: String,
+        field_name: String,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
     #[serde(rename = "discussion.search")]
     DiscussionSearch {
         query: String,
@@ -712,29 +863,66 @@ pub enum Read {
 }
 
 impl Read {
+    pub fn access_only(&self) -> bool {
+        matches!(
+            self,
+            Self::FileList { .. }
+                | Self::Branch { .. }
+                | Self::Diff { .. }
+                | Self::PullList { .. }
+                | Self::ReviewComments { .. }
+                | Self::CommitChecks { .. }
+                | Self::CommitStatus { .. }
+                | Self::Releases { .. }
+                | Self::Release { .. }
+                | Self::ReleaseAssets { .. }
+                | Self::Runs { .. }
+                | Self::Workflows { .. }
+                | Self::Workflow { .. }
+                | Self::Jobs { .. }
+                | Self::Artifacts { .. }
+                | Self::JobLogs { .. }
+        )
+    }
     fn permissions(&self) -> &'static [&'static str] {
         match self {
             Self::Discussion { .. }
             | Self::DiscussionComments { .. }
             | Self::DiscussionReplies { .. }
-            | Self::DiscussionSearch { .. } => &["github.discussions.read"],
+            | Self::DiscussionSearch { .. }
+            | Self::Discussions { .. }
+            | Self::DiscussionCategories { .. } => &["github.discussions.read"],
             Self::Issue { .. } | Self::Comments { .. } | Self::IssueSearch { .. } => {
                 &["github.issues.read"]
             }
             Self::Pull { .. }
             | Self::PullSearch { .. }
+            | Self::PullList { .. }
             | Self::Threads { .. }
             | Self::ThreadComments { .. }
             | Self::Reviews { .. }
             | Self::PullComments { .. } => &["github.pulls.read"],
-            Self::Files { .. } | Self::Diff { .. } | Self::Commits { .. } => {
-                &["github.pulls.read", "github.code.read"]
-            }
+            Self::Files { .. }
+            | Self::Diff { .. }
+            | Self::Commits { .. }
+            | Self::ReviewComments { .. } => &["github.pulls.read", "github.code.read"],
             Self::PullChecks { .. } | Self::PullStatus { .. } | Self::Shipping { .. } => {
                 &["github.pulls.read", "github.actions.read"]
             }
-            Self::ReleaseAsset { .. } => &["github.releases.read"],
-            Self::Run { .. } | Self::Artifact { .. } => &["github.actions.read"],
+            Self::ReleaseAsset { .. }
+            | Self::Releases { .. }
+            | Self::Release { .. }
+            | Self::ReleaseAssets { .. } => &["github.releases.read"],
+            Self::Run { .. }
+            | Self::Artifact { .. }
+            | Self::Runs { .. }
+            | Self::Workflows { .. }
+            | Self::Workflow { .. }
+            | Self::Jobs { .. }
+            | Self::Artifacts { .. }
+            | Self::JobLogs { .. }
+            | Self::CommitChecks { .. }
+            | Self::CommitStatus { .. } => &["github.actions.read"],
             _ => &["github.code.read"],
         }
     }
@@ -757,6 +945,8 @@ impl Read {
                 | Self::FileContent { .. }
                 | Self::ProjectList { .. }
                 | Self::ProjectItems { .. }
+                | Self::ProjectItem { .. }
+                | Self::ProjectItemField { .. }
                 | Self::ProjectFields { .. }
         ) {
             return !team && targets.is_none() && self.valid();
@@ -814,7 +1004,126 @@ impl Read {
                 && s.bytes()
                     .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
         };
+        let id = |n: &u64| (1..=9007199254740991).contains(n);
+        let node = |s: &str| {
+            (1..=256).contains(&s.len())
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_=-".contains(&b))
+        };
+        let git_ref = |s: &str| s.len() <= 256 && s.split('/').all(safe);
         let (owner, repo, valid) = match self {
+            Self::FileList {
+                owner,
+                repo,
+                path,
+                reference,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                paging(page, per_page)
+                    && path.chars().count() <= 1024
+                    && (path.is_empty() || path.split('/').all(segment))
+                    && !path.chars().any(|c| c.is_control() || c == '\\')
+                    && reference.as_deref().is_none_or(git_ref),
+            ),
+            Self::Branch {
+                owner,
+                repo,
+                branch,
+            } => (owner, repo, git_ref(branch)),
+            Self::PullList {
+                owner,
+                repo,
+                state,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                paging(page, per_page) && matches!(state.as_str(), "open" | "closed" | "all"),
+            ),
+            Self::CommitChecks {
+                owner,
+                repo,
+                reference,
+                page,
+                per_page,
+            }
+            | Self::CommitStatus {
+                owner,
+                repo,
+                reference,
+                page,
+                per_page,
+            } => (owner, repo, paging(page, per_page) && git_ref(reference)),
+            Self::Release { owner, repo, id: n }
+            | Self::Workflow { owner, repo, id: n }
+            | Self::JobLogs {
+                owner, repo, id: n, ..
+            } => (owner, repo, id(n)),
+            Self::ReleaseAssets {
+                owner,
+                repo,
+                id: n,
+                page,
+                per_page,
+            }
+            | Self::Jobs {
+                owner,
+                repo,
+                id: n,
+                page,
+                per_page,
+            }
+            | Self::ReviewComments {
+                owner,
+                repo,
+                number: n,
+                page,
+                per_page,
+            } => (owner, repo, id(n) && paging(page, per_page)),
+            Self::Discussions {
+                owner,
+                repo,
+                per_page,
+                after,
+            }
+            | Self::DiscussionCategories {
+                owner,
+                repo,
+                per_page,
+                after,
+            } => (
+                owner,
+                repo,
+                (1..=30).contains(per_page)
+                    && after
+                        .as_ref()
+                        .is_none_or(|s| (1..=1024).contains(&s.chars().count())),
+            ),
+            Self::ProjectItem {
+                owner,
+                owner_type,
+                number,
+                item_id,
+                per_page,
+                after,
+            }
+            | Self::ProjectItemField {
+                owner,
+                owner_type,
+                number,
+                item_id,
+                per_page,
+                after,
+                ..
+            } => {
+                return valid_project(owner, owner_type, *number, *per_page, after.as_deref())
+                    && node(item_id)
+                    && !matches!(self, Self::ProjectItemField { field_name, .. } if !(1..=256).contains(&field_name.chars().count()));
+            }
             Self::DiscussionSearch {
                 query,
                 per_page,
@@ -870,6 +1179,30 @@ impl Read {
                 )
             }
             Self::Branches {
+                owner,
+                repo,
+                page,
+                per_page,
+            }
+            | Self::Releases {
+                owner,
+                repo,
+                page,
+                per_page,
+            }
+            | Self::Runs {
+                owner,
+                repo,
+                page,
+                per_page,
+            }
+            | Self::Workflows {
+                owner,
+                repo,
+                page,
+                per_page,
+            }
+            | Self::Artifacts {
                 owner,
                 repo,
                 page,
@@ -1129,6 +1462,18 @@ impl Proof {
                 number,
                 ..
             }
+            | Read::ProjectItem {
+                owner,
+                owner_type,
+                number,
+                ..
+            }
+            | Read::ProjectItemField {
+                owner,
+                owner_type,
+                number,
+                ..
+            }
             | Read::ProjectFields {
                 owner,
                 owner_type,
@@ -1149,6 +1494,8 @@ impl Proof {
             Read::Discussion { .. }
             | Read::DiscussionComments { .. }
             | Read::DiscussionReplies { .. }
+            | Read::Discussions { .. }
+            | Read::DiscussionCategories { .. }
             | Read::Shipping { .. }
             | Read::Threads { .. }
             | Read::ThreadComments { .. } => Transport::Graphql,
@@ -1202,12 +1549,15 @@ fn digest(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+const MAX_SOURCES: usize = 64;
+const CONCURRENT_SOURCES: usize = 6;
+
 #[derive(Default)]
 pub(crate) struct Checks {
     outcomes: HashMap<GitHubCheck, Decision>,
     pending: Vec<GitHubCheck>,
     unavailable: bool,
-    provider_calls: usize,
+    sources: usize,
     deadline: Option<tokio::time::Instant>,
 }
 
@@ -1220,8 +1570,8 @@ impl Checks {
         if self.pending.contains(&key) {
             return Decision::Revoked;
         }
-        self.provider_calls += key.provider_calls();
-        if self.provider_calls > 32 {
+        self.sources += 1;
+        if self.sources > MAX_SOURCES {
             self.unavailable = true;
         } else {
             self.pending.push(key);
@@ -1247,14 +1597,17 @@ impl Checks {
         let deadline = *self
             .deadline
             .get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(10));
-        tokio::time::timeout_at(deadline, async {
-            for key in self.pending.drain(..) {
+        let checks = futures_util::stream::iter(std::mem::take(&mut self.pending))
+            .map(|key| async move {
                 let decision = authority.check(&key).await;
-                self.outcomes.insert(key, decision);
-            }
-        })
-        .await
-        .map_err(|_| HistoryError::Unavailable)?;
+                (key, decision)
+            })
+            .buffer_unordered(CONCURRENT_SOURCES)
+            .collect::<Vec<_>>();
+        let decisions = tokio::time::timeout_at(deadline, checks)
+            .await
+            .map_err(|_| HistoryError::Unavailable)?;
+        self.outcomes.extend(decisions);
         Ok(self)
     }
 }
@@ -2686,6 +3039,8 @@ impl Policy {
                                     | Read::ProjectFields { .. }
                                     | Read::ProjectList { .. }
                                     | Read::ProjectItems { .. }
+                                    | Read::ProjectItem { .. }
+                                    | Read::ProjectItemField { .. }
                             ) =>
                     {
                         self.checks.unavailable = true;

@@ -34,6 +34,7 @@ import { credentialCipher as teamCipher } from '../../../packages/integrations/s
 import { readMigrations } from '../../database/src/migrations.ts';
 import { apiBinary } from '../src/api-binary.ts';
 import { mintAccessToken } from '../src/access-token-secret.ts';
+import { logsOrigin, personalReadCases, readCasesProvider, runReadCases, teamReadCases } from './history-read-cases.ts';
 import { seedReceipts, sitesDomain } from './history-receipt-cases.ts';
 import { rustFront } from './rust-front.ts';
 import { chatSchema } from '@tulipfarm/conversations/contracts';
@@ -227,6 +228,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
     commits: { nodes: [{ commit: { oid: run.head_sha, statusCheckRollup: null } }] },
   };
   const mcpMethods: string[] = [];
+  const readCases = readCasesProvider();
   const provider = createServer(async (req, res) => {
     if (!providerAvailable) return res.destroy();
     const path = req.url!;
@@ -296,6 +298,8 @@ test('the public listener owns conversation reads and matches Fastify history', 
       let raw = '';
       for await (const chunk of req) raw += chunk;
       const { variables, query } = JSON.parse(raw);
+      const reply = await readCases.answer(path, { variables, query });
+      if (reply) return send(reply.status, reply.body);
       if (variables.id === 'P2') return send(200, { errors: [{ type: 'NOT_FOUND' }] });
       if (variables.commentId === 'C2' || /result:\s*comments\(/.test(query)) {
         const repository = { id: 'R1', name: 'history', databaseId: 123, owner: { id: 'O1', login: 'fixture' } };
@@ -381,6 +385,13 @@ test('the public listener owns conversation reads and matches Fastify history', 
       return send(200, { data: { target: { result: { id: 'D1', number: 1, title: 'Discussion', repository } } } });
     }
     if (req.method !== 'GET') return send(405, {});
+    const reply = await readCases.answer(path);
+    if (reply?.location) res.setHeader('location', reply.location);
+    if (reply?.text) {
+      res.writeHead(reply.status, { 'content-type': 'text/plain' });
+      return res.end(reply.text);
+    }
+    if (reply) return send(reply.status, reply.body ?? {});
     if (path === '/user') return send(200, { id: 1, login: 'fixture', type: 'User' });
     if (path === '/orgs/fixture') return send(200, { id: 2, login: 'fixture', type: 'Organization' });
     if (path === '/repos/fixture/fork')
@@ -500,12 +511,16 @@ test('the public listener owns conversation reads and matches Fastify history', 
   t.mock.method(globalThis, 'fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const target = new URL(input instanceof Request ? input.url : input);
     if (target.hostname === '127.0.0.1') return http(input, init);
+    if (target.origin === logsOrigin) return new Response('log line');
     assert.equal(
       target.origin,
       target.pathname === '/mcp/' ? 'https://api.githubcopilot.com' : 'https://api.github.com',
     );
     if (!providerAvailable) throw new TypeError('Provider unavailable');
-    return http(`http://127.0.0.1:${address.port}${target.pathname}${target.search}`, { ...init, redirect: 'error' });
+    return http(`http://127.0.0.1:${address.port}${target.pathname}${target.search}`, {
+      ...init,
+      redirect: target.pathname.endsWith('/logs') ? 'manual' : 'error',
+    });
   });
   const profile = old.NATIVE_PROFILE === 'release' ? 'release' : 'debug';
   const binary = (name: string) =>
@@ -2502,17 +2517,30 @@ test('the public listener owns conversation reads and matches Fastify history', 
     source({ operation: search, accessTargets: [github(1).proof.operation, github(2).proof.operation] }),
   ]);
   assert.deepEqual(await compare(messages), granted);
-  assert.deepEqual(providerCalls.slice(-2), ['/repos/fixture/history/issues/1', '/repos/fixture/history/issues/2']);
+  assert.deepEqual(providerCalls.slice(-2).sort(), [
+    '/repos/fixture/history/issues/1',
+    '/repos/fixture/history/issues/2',
+  ]);
   await setSources([source({ operation: { kind: 'file.read', ...repo, path: 'a b.txt', ref: 'main' } })]);
   assert.deepEqual(await compare(messages), granted);
-  const beforeDenied = providerCalls.length;
+  const readContext = {
+    setSources,
+    providerCalls,
+    rust: () => history(messages, { headers: { cookie: member.cookie }, signal: AbortSignal.timeout(20_000) }),
+    fastify: () => fetch(baseline + messages, { headers: { cookie: member.cookie } }),
+  };
+  readCases.state.active = true;
+  const readFailures = await runReadCases('personal', personalReadCases(source, projectIdentity), readContext);
+  readCases.state.active = false;
+  assert.deepEqual(readFailures, []);
   await setSources([
     source({ operation: search, accessTargets: Array(30).fill(github(1).proof.operation) }),
     github(1),
     github(2),
     github(3),
   ]);
-  await protectedPage(503);
+  assert.match((await compare(messages)).messages.at(-2).parts[0].text, /selected GitHub account/);
+  const beforeDenied = providerCalls.length;
   for (const invalid of [
     source({ transport: 'official-mcp' }),
     source({ transport: 'graphql' }),
@@ -2640,6 +2668,14 @@ test('the public listener owns conversation reads and matches Fastify history', 
   ]);
   assert.deepEqual(await compare(messages), granted);
   assert.deepEqual(providerCalls.slice(-2), ['/graphql', '/graphql']);
+  await db.platform.query(
+    `INSERT INTO ${teamGrants}(integration_id,source_id,team_id,permission) SELECT $1,$2,$3,unnest($4::text[])`,
+    [integration, sourceId, team, ['github.code.read', 'github.releases.read']],
+  );
+  Object.assign(readCases.state, { active: true, repo: 'fixture/history' });
+  const teamFailures = await runReadCases('team', teamReadCases(teamSource), readContext);
+  readCases.state.active = false;
+  assert.deepEqual(teamFailures, []);
   teamProbe = false;
   await setSources([root]);
   await dependencies([teamSource(comments)]);
