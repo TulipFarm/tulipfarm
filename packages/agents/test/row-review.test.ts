@@ -899,10 +899,11 @@ for (const permissionMode of ['auto', 'ask'])
     });
   }
 
-test('drafting rows for me to review needs a row card even after Bud says it cannot make one', async t => {
+test('drafting rows needs a row card even after Bud says it cannot make one', async t => {
   for (const request of [
     'Draft three rows for me to review in Customers: Harbour Foods, Leeds; Pine Bakery, York; Lake Tools, Hull.',
     'Draft three rows for me to review for Customers: Ada, Grace, Lin.',
+    'Draft three rows in Customers: Ada, Grace, Lin.',
   ])
     for (const permissionMode of ['auto', 'ask'])
       for (const intent of [true, undefined]) {
