@@ -173,6 +173,12 @@ One version identifies all apps and images of a release.
   the workflow's name for a workflow step. This includes runs that already
   exist, and search finds runs by that title. A name the viewer cannot read is
   not shown. Workspace migration 0188 adds two indexes for this.
+- When a table change finishes after Bud has replied, that reply now gets an
+  update once every table change it started has ended. The update says whether
+  they finished, partly finished, failed or did not finish, with a link to each
+  finished table. If an attempt is interrupted, the reply says the change has
+  not finished yet and points to its card.
+  Before, the chat kept saying the table was still pending.
 - The menu on a file's own page now has **Rename**, **Move** and **Move to
   trash** for people who can manage the file. After moving a file to Trash, you
   return to Files with a message and **Undo**. If it can't be moved, the page
