@@ -227,6 +227,8 @@ import {
   presentsNewCard,
   presentsBrowserHandoff,
   noCardReply,
+  earlierReviewCards,
+  planCompleted,
   heldBackWrites,
   heldBackReply,
   toolResultValue,
@@ -535,6 +537,7 @@ export async function inferWithTools(
   let readOnlyFileRecovery = false;
   let fileSaveRequested = false;
   let cardClaimed = false;
+  const earlierCards = earlierReviewCards(tools?.priorToolResults);
   let workToolUsed = calls > 0 || Boolean(tools?.priorToolCalls?.length);
   let planCreationAttempted = false;
   let planCreated = false;
@@ -935,27 +938,10 @@ export async function inferWithTools(
   }
   let pendingSave: z.infer<typeof automaticAgentSaveSchema> | undefined;
   const approvalFallback = (waiting: number, card?: { table: string; summary: string }) => {
-    if (
-      !waiting &&
-      items
-        .slice(-1)
-        .some(
-          item =>
-            item.kind === 'results' &&
-            item.results.some(
-              result =>
-                result.name === 'plans_report' &&
-                !result.error &&
-                z
-                  .object({ planId: z.uuid(), attemptId: z.uuid(), lifecycle: z.literal('completed') })
-                  .safeParse(toolResultValue(result.output)).success,
-            ),
-        )
-    )
-      return 'The plan is complete. All tasks have been verified.';
+    if (!waiting && planCompleted(items)) return 'The plan is complete. All tasks have been verified.';
     if (!waiting && draftPlanSaved(items))
       return 'The plan is saved. Nothing in this chat is waiting for your approval yet.';
-    return noCardReply(waiting, card);
+    return noCardReply(waiting, card, earlierCards);
   };
   const finish = async (
     text: string,
@@ -976,7 +962,7 @@ export async function inferWithTools(
           : written
             ? otherCard
               ? `${written} That change has no review card. ${otherCardKept}`
-              : `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
+              : `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0, undefined, earlierCards)}`
             : fieldCard
               ? rowsUnpreparedBesideFieldCard
               : otherCard
@@ -2699,7 +2685,9 @@ export async function inferWithTools(
           : [];
       const rowCards = cardsForRequest(waitingRows, request);
       const otherTableSkipped = rowCards.length ? undefined : rowRequestSkipped(items, request, rowCards, waitingRows);
-      const unbacked = otherTableSkipped ? undefined : (importUnbacked ?? unbackedCardClaim(candidate, items, waiting));
+      const unbacked = otherTableSkipped
+        ? undefined
+        : (importUnbacked ?? unbackedCardClaim(candidate, items, waiting, earlierCards));
       const claimChecked = !(otherTableSkipped || tools?.priorCalls || tools?.priorToolCalls?.length);
       const dataUnbacked = claimChecked
         ? unbackedWriteClaim(candidate, wroteInReply(items), !fileCheckNeeded)
@@ -3180,7 +3168,7 @@ export async function inferWithTools(
           return finish(heldBackReply(held, request), true);
         if (
           !otherTableSkipped &&
-          (unbacked || (cardClaimed && waiting && !cardInReply(items)) || (misdescribed && waiting))
+          (unbacked || (cardClaimed && waiting && !earlierCards && !cardInReply(items)) || (misdescribed && waiting))
         )
           return finish(
             [writtenRows(items), approvalFallback(waiting, held ?? rowCards[0])].filter(Boolean).join(' '),

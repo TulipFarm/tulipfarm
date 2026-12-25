@@ -647,6 +647,20 @@ const startsPlan = String.raw`[^,;:]*\b(?:start|run|begin|reach|proceed|resume|a
 const planStartBefore = new RegExp(String.raw`\b(?:when|once|after|if|until|unless|as soon as)\b${startsPlan}`, 'i');
 const planStartAfter = new RegExp(String.raw`\b(?:when|once|after|if|as soon as)\b${startsPlan}`, 'i');
 
+export function planCompleted(items: readonly LoopItem[]) {
+  let completed = false;
+  for (const item of items)
+    if (item.kind === 'results')
+      for (const result of item.results) {
+        if (result.error || toolErrorCode(result.output)) continue;
+        if (['plans_create', 'plans_update', 'plans_start', 'plans_claim', 'plans_report'].includes(result.name))
+          completed = z
+            .object({ planId: z.uuid(), lifecycle: z.literal('completed') })
+            .safeParse(toolResultValue(result.output)).success;
+      }
+  return completed;
+}
+
 export function draftPlanSaved(items: readonly LoopItem[]) {
   let saved = false;
   for (const item of items)
@@ -843,16 +857,36 @@ export function waitingCardCount(items: readonly LoopItem[], counted = 0) {
   return Math.max(counted, refused ? 1 : 0);
 }
 
-export function unbackedCardClaim(candidate: string, items: readonly LoopItem[], counted = 0) {
+export const earlierReviewCards = (prior: readonly { call: unknown; output: unknown }[] = []) =>
+  prior.filter(({ call, output }) => {
+    const tool = z.object({ tool: z.string() }).safeParse(call);
+    const saved = z.object({ result: z.unknown() }).safeParse(output);
+    return (
+      tool.success && reviewCardReceipt(nativeToolName(tool.data.tool), saved.success ? saved.data.result : output)
+    );
+  }).length;
+
+const openCard = /\b(?:for your (?:review|approval)|needs? (?:your )?approval|approve|open|see|check)\b/i;
+const decidedCard = /\b(?:approved|declined|dismissed|rejected|decided|applied)\b/i;
+const saysCardOpen = (claim: string) =>
+  readyState.test(claim) ||
+  (!decidedCard.test(claim) && (openCard.test(claim) || readerActs.test(claim) || newCardClaim.test(claim)));
+
+export function unbackedCardClaim(candidate: string, items: readonly LoopItem[], counted = 0, earlierCards = 0) {
   const waiting = waitingCardCount(items, counted);
-  const claims = claimedCards(candidate, items).filter(claim => !waiting || newCardClaim.test(claim));
+  if (waiting && earlierCards) return undefined;
+  const claims = claimedCards(candidate, items).filter(claim =>
+    earlierCards ? saysCardOpen(claim) : !waiting || newCardClaim.test(claim),
+  );
   if (!claims.length) return undefined;
   const quoted = `"${claims[0]!.slice(0, 80)}"`;
   return {
     status: 'continue' as const,
-    reason: (waiting
-      ? `The reply says this reply made a new card (${quoted}), but no tool call in this reply made one. A card from earlier in this chat is still waiting for approval: point the person to that card, or make the change with a tool that returns a review.`
-      : `The reply says a review or approval card exists (${quoted}), but no tool call in this reply created one. Make the change with a tool that returns a review, or say plainly that no card was created and why.`
+    reason: (earlierCards
+      ? `The reply says a review or approval card is open (${quoted}), but every card this request made has been decided. State the recorded outcome, or make any further change with a tool that returns a review.`
+      : waiting
+        ? `The reply says this reply made a new card (${quoted}), but no tool call in this reply made one. A card from earlier in this chat is still waiting for approval: point the person to that card, or make the change with a tool that returns a review.`
+        : `The reply says a review or approval card exists (${quoted}), but no tool call in this reply created one. Make the change with a tool that returns a review, or say plainly that no card was created and why.`
     ).slice(0, 300),
   };
 }
@@ -881,7 +915,11 @@ export function presentsBrowserHandoff(candidate: string, items: readonly LoopIt
   );
 }
 
-export function noCardReply(waiting = 0, card?: { table: string; summary: string }) {
+export function noCardReply(waiting = 0, card?: { table: string; summary: string }, earlierCards = 0) {
+  if (earlierCards && !waiting)
+    return 'Nothing in this chat is waiting for your approval. Anything you approved earlier in this request still applies.';
+  if (earlierCards)
+    return `${waiting === 1 ? 'A card' : `${waiting} cards`} in this chat ${waiting === 1 ? 'is' : 'are'} still waiting for your approval. Approve or dismiss ${waiting === 1 ? 'it' : 'them'} there.`;
   if (card && waiting)
     return `No new approval card was made. An earlier card to ${card.summary} "${card.table.slice(0, 80)}" is still waiting for your approval in this chat. Approve or dismiss it there.`;
   if (!waiting) return 'No approval card was made, and nothing in this chat is waiting for your approval.';

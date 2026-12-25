@@ -380,6 +380,77 @@ test('a failure after an approved change does not say nothing was changed', asyn
   }
 });
 
+test('a resumed reply describes its own decided cards truthfully', async t => {
+  const archive = { tool: 'agents.archive', agentIds: [member] };
+  const plan = '66666666-6666-4666-8666-666666666666';
+  const report = { planId: plan, attemptId: member, report: { outcome: 'passed', summary: 'Done.', checks: [] } };
+  const resume = async (
+    texts: string[],
+    { status = 'completed', waiting = 0, planned = false, earlier = true, verdict = '' } = {},
+  ) => {
+    const seen = await replay(
+      t,
+      [
+        { calls: [planned ? use('plans.report', report) : use('agents.list', { archived: true })] },
+        ...texts.map(text => ({ text })),
+      ],
+      async () =>
+        planned
+          ? { planId: plan, attemptId: member, version: 12, task: 'verify', lifecycle: 'completed' }
+          : { agents: [{ id: member, name: 'Helper' }] },
+      {
+        builtinSkills: [],
+        messages: [{ role: 'user', text: 'Archive the agent.' }],
+        ...(earlier
+          ? {
+              priorToolCalls: [archive],
+              priorToolResults: [
+                {
+                  call: archive,
+                  output: { result: { status: 'review-required', draftId: member, agentIds: [member] } },
+                },
+              ],
+            }
+          : {}),
+        waitingCards: async () => waiting,
+        completion: { status, reason: verdict || 'Checked.' },
+      },
+    );
+    return seen.result.text;
+  };
+  const denied = /No (?:new )?approval card was made/;
+
+  for (const text of [
+    'Helper is archived. It went through its own approval card.',
+    'Helper is archived. You approved it on its own review card.',
+    'Helper is archived. The archive had a separate approval card, and that card was approved.',
+  ])
+    assert.equal(await resume([text, 'Rewritten.', 'Rewritten.']), text);
+
+  const finished = await resume(Array(3).fill('The archive review card is still waiting for you.'), {
+    planned: true,
+    status: 'continue',
+  });
+  assert.equal(finished, 'The plan is complete. All tasks have been verified.');
+
+  for (const text of [
+    'The approval card is waiting for you.',
+    'You can approve it on the review card.',
+    'I prepared a new approval card for the archive.',
+  ]) {
+    const corrected = await resume(Array(3).fill(text));
+    assert.doesNotMatch(corrected, denied);
+    assert.match(corrected, /^Nothing in this chat is waiting for your approval\./);
+    assert.match(corrected, /approved earlier in this request still applies/);
+  }
+
+  const open = 'The archive has its own approval card, and it is waiting for you.';
+  assert.equal(await resume([open, 'Rewritten.', 'Rewritten.'], { waiting: 1 }), open);
+
+  const invented = await resume(Array(3).fill('The approval card is ready for you.'), { earlier: false });
+  assert.match(invented, denied);
+});
+
 test('skipping a missing table question ends the lookup without another model request', async t => {
   const lookup = { tool: 'tables.definitions', name: 'Missing' };
   const choice = { tool: 'present.choice', prompt: 'Did you mean another table?' };
