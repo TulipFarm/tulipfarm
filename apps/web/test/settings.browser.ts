@@ -114,6 +114,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       let raw = '';
       for await (const chunk of request) raw += chunk;
       const input = raw ? JSON.parse(raw) : undefined;
+      if (path === `${base}/exports` && request.method === 'GET') return send({ latest: null });
       if (path.startsWith(`${base}/audit`) && current.audit) {
         return current.audit(
           request.method,
@@ -832,7 +833,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       await page.goto(`${origin}/acme/settings`);
       await page.getByRole('status', { name: 'Loading workspace settings', exact: true }).waitFor();
       await nav(page).getByRole('link', { name: 'Code', exact: true }).waitFor();
-      assert.equal(await nav(page).getByRole('link').count(), 13);
+      assert.equal(await nav(page).getByRole('link').count(), 14);
       f.readGate.release();
       await page.getByLabel('Workspace name', { exact: true }).waitFor();
       assert.equal(
@@ -986,7 +987,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       assert.equal(await page.getByLabel('Workspace name', { exact: true }).count(), 0);
       assert.equal(await page.getByLabel('Workspace ID', { exact: true }).count(), 0);
       assert.equal(await nav(page).getByRole('link', { name: 'Code', exact: true }).count(), 0);
-      assert.equal(await nav(page).getByRole('link').count(), 12);
+      assert.equal(await nav(page).getByRole('link').count(), 13);
       f.settingsStatus = 200;
       await page.getByRole('button', { name: 'Reload workspace settings' }).click();
       await page.getByLabel('Workspace name', { exact: true }).waitFor();
