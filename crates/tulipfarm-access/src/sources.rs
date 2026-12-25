@@ -370,6 +370,8 @@ pub async fn require_table_sources(
     let mut tables = Vec::new();
     let mut agents = Vec::new();
     let mut skills = Vec::new();
+    let mut projects = Vec::new();
+    let mut private_tasks = Vec::new();
     let mut attached = Vec::new();
     let mut library = Vec::new();
     let mut documents = Vec::new();
@@ -420,20 +422,7 @@ pub async fn require_table_sources(
                     checked_by_function.push(source.clone());
                     continue;
                 }
-                let project_id = uuid_field(source, "projectId")?;
-                current_member(tx, schema, actor).await?;
-                let pm = qualified(schema, "tf_project_members");
-                let row = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT 1 FROM {pm} WHERE project_id = $1 AND membership_id = $2 AND removed_at IS NULL"
-                        ),
-                        &[&project_id, &actor.membership_id],
-                    )
-                    .await?;
-                if row.is_none() {
-                    return Err(AccessError::Denied);
-                }
+                projects.push(uuid_field(source, "projectId")?);
             }
             "agent-definition" => {
                 agents.push((
@@ -452,20 +441,7 @@ pub async fn require_table_sources(
                     checked_by_function.push(source.clone());
                     continue;
                 }
-                let task_id = uuid_field(source, "taskId")?;
-                current_member(tx, schema, actor).await?;
-                let tasks = qualified(schema, "tf_agent_tasks");
-                let row = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT id FROM {tasks} WHERE id = $1 AND owner_user_id = $2 AND owner_membership_id = $3"
-                        ),
-                        &[&task_id, &actor.user_id, &actor.membership_id],
-                    )
-                    .await?;
-                if row.is_none() {
-                    return Err(AccessError::Denied);
-                }
+                private_tasks.push(uuid_field(source, "taskId")?);
             }
             "tulipfarm-file" => {
                 if uuid_field(source, "membershipId")? != actor.membership_id {
@@ -661,6 +637,8 @@ pub async fn require_table_sources(
     .await?;
     require_library_files(tx, schema, actor, &library).await?;
     require_sources_allowed(tx, schema, actor, &checked_by_function).await?;
+    require_projects(tx, schema, actor, &projects).await?;
+    require_private_tasks(tx, schema, actor, &private_tasks).await?;
     require_tables(tx, schema, actor, &tables).await?;
     require_agent_definitions(tx, schema, actor, &agents).await?;
     require_workspace_skills(tx, schema, actor, &skills).await
@@ -685,6 +663,62 @@ async fn require_tables(
                 || (*schema_only && table.permissions.contains(&TablePermission::SchemaManage))
         })
     });
+    if readable {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
+}
+
+async fn require_projects(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    projects: &[Uuid],
+) -> Result<(), AccessError> {
+    if projects.is_empty() {
+        return Ok(());
+    }
+    current_member(tx, schema, actor).await?;
+    let readable: bool = tx
+        .query_one(
+            &format!(
+                "SELECT bool_and(EXISTS (SELECT 1 FROM {} p WHERE p.project_id = w.id AND p.membership_id = $1 AND p.removed_at IS NULL)) \
+                 FROM unnest($2::uuid[]) AS w(id)",
+                qualified(schema, "tf_project_members"),
+            ),
+            &[&actor.membership_id, &projects],
+        )
+        .await?
+        .try_get(0)?;
+    if readable {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
+}
+
+async fn require_private_tasks(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    tasks: &[Uuid],
+) -> Result<(), AccessError> {
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    current_member(tx, schema, actor).await?;
+    let readable: bool = tx
+        .query_one(
+            &format!(
+                "SELECT bool_and(EXISTS (SELECT 1 FROM {} t WHERE t.id = w.id AND t.owner_user_id = $1 AND t.owner_membership_id = $2)) \
+                 FROM unnest($3::uuid[]) AS w(id)",
+                qualified(schema, "tf_agent_tasks"),
+            ),
+            &[&actor.user_id, &actor.membership_id, &tasks],
+        )
+        .await?
+        .try_get(0)?;
     if readable {
         Ok(())
     } else {

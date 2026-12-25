@@ -435,7 +435,13 @@ test(
     );
     assert.equal(
       await transaction(tx =>
-        deliverComment(tx, tableId, row.id, { membershipId: ws.membershipId, agentId: null }, 'Use the blue pallets'),
+        deliverComment(
+          tx,
+          tableId,
+          row.id,
+          { membershipId: ws.membershipId, agentId: null, agentWritten: false },
+          'Use the blue pallets',
+        ),
       ),
       true,
     );
@@ -708,7 +714,14 @@ test("an assigned agent is handed the row's description and comment files", { ti
     [taskId],
   );
   await transaction(tx =>
-    deliverComment(tx, tableId, row.id, { membershipId: ws.membershipId, agentId: null }, 'See this', [after]),
+    deliverComment(
+      tx,
+      tableId,
+      row.id,
+      { membershipId: ws.membershipId, agentId: null, agentWritten: false },
+      'See this',
+      [after],
+    ),
   );
   const [message] = await query(`SELECT sources FROM ${s}.tf_agent_task_messages WHERE task_id=$1 AND sequence=1`, [
     taskId,

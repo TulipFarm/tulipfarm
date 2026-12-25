@@ -37,7 +37,7 @@ import {
   type EvidenceClaim,
 } from './assignment-evidence.ts';
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
-import { isRoundTypedByOwner, isRowPrivateToOwner } from './owner-started.ts';
+import { isRoundTypedByOwner, isRowPrivateToOwner, lockRowSharing } from './owner-started.ts';
 import { createRowClarification, clarificationDraftFor, parseClarificationBlock } from './task-clarifications.ts';
 import {
   cancelRowWaitConditions,
@@ -347,18 +347,23 @@ async function postNote(
   );
 }
 
+async function parentRowOf(tx: AgentTransaction, row: { table_id: string; row_id: string }): Promise<string | null> {
+  const generation = await activeGeneration(tx, row.table_id);
+  const parent = (await readRecord(tx, generation, row.row_id))?.values[taskFields.parent];
+  return parent?.kind === 'relationship' ? (parent.recordIds[0] ?? null) : null;
+}
+
 async function notifyDelegatorAgent(
   tx: AgentTransaction,
   assignment: { table_id: string; row_id: string; agent_id: string },
   state: 'waiting' | 'done' | 'failed',
   sourceId: string,
   reply: string,
-  privateTo: string | null,
+  privacy: { ownerMembershipId: string; parentRowId: string | null } | null,
 ): Promise<boolean> {
   const generation = await activeGeneration(tx, assignment.table_id);
   const record = await readRecord(tx, generation, assignment.row_id);
-  const parentField = record?.values[taskFields.parent];
-  const parentRowId = parentField?.kind === 'relationship' ? (parentField.recordIds[0] ?? null) : null;
+  const parentRowId = privacy ? privacy.parentRowId : await parentRowOf(tx, assignment);
   if (!parentRowId || parentRowId === assignment.row_id) return false;
   const parentAssignment = (
     await tx.client.query<{ table_id: string; row_id: string; agent_id: string; sponsor_membership_id: string }>(
@@ -398,11 +403,11 @@ async function notifyDelegatorAgent(
     ).rows[0]?.display_name ?? 'an agent';
   const label = childTitle ? `${childKey} ("${childTitle}")` : childKey;
   const readable =
-    privateTo === null ||
+    privacy === null ||
     (await isRowPrivateToOwner(tx, {
       tableId: assignment.table_id,
       rowId: parentRowId,
-      ownerMembershipId: privateTo,
+      ownerMembershipId: privacy.ownerMembershipId,
     }));
   const trimmedSummary = (readable ? reply : neutralSummaries[state]).slice(0, 2000);
   const body =
@@ -742,12 +747,19 @@ export function createRowAssignments(options: {
             ).rows[0],
           );
         const privateTo = (await isRoundTypedByOwner(tx, taskId)) ? row.owner_member : null;
+        const privacy =
+          privateTo === null ? null : { ownerMembershipId: privateTo, parentRowId: await parentRowOf(tx, row) };
+        if (
+          privacy &&
+          !(await lockRowSharing(tx, row.table_id, [row.row_id, ...(privacy.parentRowId ? [privacy.parentRowId] : [])]))
+        )
+          continue;
         const withheld =
-          privateTo !== null &&
+          privacy !== null &&
           !(await isRowPrivateToOwner(tx, {
             tableId: row.table_id,
             rowId: row.row_id,
-            ownerMembershipId: privateTo,
+            ownerMembershipId: privacy.ownerMembershipId,
           }));
         const rawReply = reply?.text ?? '';
         const { draft: clarificationDraft, text: replyWithoutClarification } = parseClarificationBlock(rawReply);
@@ -862,7 +874,7 @@ export function createRowAssignments(options: {
         await syncRunState(tx, row.table_id, row.row_id, state);
         if (state === 'waiting' && !retry) {
           const summary = (held ? reason : visibleNote || reason) || 'Waiting for a person';
-          const wokeDelegator = await notifyDelegatorAgent(tx, row, 'waiting', taskId, summary, privateTo);
+          const wokeDelegator = await notifyDelegatorAgent(tx, row, 'waiting', taskId, summary, privacy);
           if (!wokeDelegator) await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
           await enqueueTaskOriginUpdate(tx, {
             tableId: row.table_id,
@@ -874,7 +886,7 @@ export function createRowAssignments(options: {
         }
         if (state === 'done' || state === 'failed') {
           const summary = visibleNote || (state === 'done' ? 'Done' : (reason ?? 'Failed'));
-          const wokeDelegator = await notifyDelegatorAgent(tx, row, state, taskId, summary, privateTo);
+          const wokeDelegator = await notifyDelegatorAgent(tx, row, state, taskId, summary, privacy);
           if (!wokeDelegator) {
             await notifySponsor(
               tx,
@@ -1192,7 +1204,7 @@ export async function deliverComment(
   tx: AgentTransaction,
   tableId: string,
   rowId: string,
-  author: { membershipId: string; agentId: string | null },
+  author: { membershipId: string; agentId: string | null; agentWritten: boolean },
   body: string,
   attachmentIds: readonly string[] = [],
 ) {
@@ -1213,7 +1225,11 @@ export async function deliverComment(
     authorLabel = name ? `agent ${name}` : `agent ${authorAgentId}`;
   }
   const text = `New comment on the row from ${authorLabel}:\n${body.slice(0, 20000)}${attachmentIds.length ? `\n[files: ${attachmentIds.join(', ')}, attached to this message]` : ''}`;
-  const writer = authorAgentId ? { agentId: authorAgentId } : { membershipId: author.membershipId };
+  const writer = authorAgentId
+    ? { agentId: authorAgentId }
+    : author.agentWritten
+      ? 'unknown'
+      : { membershipId: author.membershipId };
   if (await sendToWorkingTask(tx, tableId, rowId, writer, text, attachmentIds)) return true;
   return wakeRow(tx, tableId, rowId);
 }

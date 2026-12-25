@@ -175,8 +175,10 @@ One version identifies all apps and images of a release.
   you assign it a task on the board. Before, only tasks started from chat or
   the agent's page ran. This does not cover a task that is shared, or that
   another person or agent wrote, assigned, changed, commented on or added a file
-  to. If you share the task while the agent works, the agent stops using your
-  private content and its reply is not posted to the shared task.
+  to. A comment an agent posts for you from a chat counts as the agent's, even
+  if you approved it. If you share the task while the agent works, the agent
+  stops using your private content and its reply is not posted to the shared
+  task.
 - You can open the result of your own run when the agent carries your memory
   and GitHub content. When a run can't be opened, the page no longer tells its
   owner that only the owner can view it.

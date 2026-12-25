@@ -709,6 +709,7 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             names.uuid,
             [&admin_actor, &member],
             team_id,
+            &names.custom_owner,
         )
         .await?;
         advance_timeout_recovery(
@@ -2593,6 +2594,7 @@ async fn wide_workspace_creation(
     workspace_id: Uuid,
     [actor, other]: [&HumanActor; 2],
     team_id: Uuid,
+    custom_owner: &str,
 ) -> TestResult {
     let t = |name: &str| qualified(schema, name);
     let person = actor.membership_id;
@@ -2610,7 +2612,8 @@ async fn wide_workspace_creation(
     }
     let ids = |values: &[String]| format!("unnest('{{{}}}'::uuid[]) AS id", values.join(","));
     let (tables, agents, skills) = (ids(&tables), ids(&agents), ids(&skills));
-    let wide = wide_sources(platform, schema, workspace_id, [actor, other]).await?;
+    let mut wide = wide_sources(platform, schema, workspace_id, [actor, other]).await?;
+    let mut owned_sources = wide.readable.clone();
     sources.extend(wide.readable);
     platform
         .batch_execute(&format!(
@@ -2638,6 +2641,33 @@ async fn wide_workspace_creation(
             saved = t("tf_agent_saved_revisions"),
         ))
         .await?;
+    let agent = Uuid::parse_str(sources[1]["agentId"].as_str().ok_or("Expected an agent")?)?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,agent_id,definition_revision,scope) VALUES($1,$1,$2,'[]')",
+                t("tf_agent_activations")
+            ),
+            &[&agent, &revision],
+        )
+        .await?;
+    let private_task = |id: &Uuid| json!({"kind": "private-task", "taskId": id});
+    let runs: Vec<Uuid> = (0..450).map(|_| Uuid::new_v4()).collect();
+    let their_run = Uuid::new_v4();
+    for (ids, owner) in [(&runs[..], actor), (&[their_run][..], other)] {
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {}(id,owner_user_id,owner_membership_id,agent_id,activation_id,definition_revision,skills,scope,limits,flow_id) \
+                     SELECT id,$2,$3,$4,$4,$5,'[]','[]','{{}}',id FROM unnest($1::uuid[]) AS id",
+                    t("tf_agent_tasks")
+                ),
+                &[&ids, &owner.user_id, &owner.membership_id, &agent, &revision],
+            )
+            .await?;
+    }
+    owned_sources.extend(runs.iter().map(private_task));
+    wide.refused.push(private_task(&their_run));
     let upstream: Config = migration_url.parse()?;
     let Host::Tcp(host) = &upstream.get_hosts()[0] else {
         return Err("Expected a TCP host".into());
@@ -2659,14 +2689,40 @@ async fn wide_workspace_creation(
         json!({"kind": "workspace-skill", "skillId": missing, "revision": revision}),
         json!({"kind": "workspace-skill", "skillId": sources[2]["skillId"], "revision": missing_revision}),
     ];
-    for extra in std::iter::once(None).chain(refused.into_iter().chain(wide.refused).map(Some)) {
+    let owned = wide
+        .refused
+        .iter()
+        .filter(|source| matches!(source["kind"].as_str(), Some("project" | "private-task")));
+    let direct: Vec<_> = std::iter::once(None)
+        .chain(owned.cloned().map(Some))
+        .map(|extra| (true, extra))
+        .collect();
+    let owner_tables = format!("{}, {}", t("tf_project_members"), t("tf_agent_tasks"));
+    let mut granted = false;
+    let cases = std::iter::once(None)
+        .chain(refused.into_iter().chain(wide.refused).map(Some))
+        .map(|extra| (false, extra))
+        .chain(direct);
+    for (reads_owners, extra) in cases {
+        if reads_owners && !granted {
+            platform
+                .batch_execute(&format!(
+                    "GRANT SELECT ON {owner_tables} TO \"{custom_owner}\""
+                ))
+                .await?;
+            granted = true;
+        }
         let definition: TableDefinition = serde_json::from_value(json!({
             "formatVersion": 2, "id": Uuid::new_v4(), "owningTeamId": team_id, "label": "Wide table",
             "fields": [{"id": Uuid::new_v4(), "label": "Title", "kind": "text", "required": false, "maxLength": 1000}],
             "uniqueKeys": [],
         }))?;
         let plans = creation_plans(&[&definition])?;
-        let mut carried = sources.clone();
+        let mut carried = if reads_owners {
+            owned_sources.clone()
+        } else {
+            sources.clone()
+        };
         carried.extend(extra.clone());
         let proposal_id = seed_sourced_proposal(
             platform,
@@ -2680,7 +2736,7 @@ async fn wide_workspace_creation(
         .await?;
         let outcome = advance_table_proposal(&url, &workspace, proposal_id, &config).await?;
         if extra.is_none() {
-            assert_eq!(outcome, AdvanceOutcome::Publish);
+            assert_eq!(outcome, AdvanceOutcome::Publish, "{reads_owners}");
         } else {
             assert_eq!(outcome, AdvanceOutcome::Blocked, "{extra:?}");
             let code: String = platform
@@ -2696,6 +2752,11 @@ async fn wide_workspace_creation(
             assert_eq!(code, "access-denied", "{extra:?}");
         }
     }
+    platform
+        .batch_execute(&format!(
+            "REVOKE SELECT ON {owner_tables} FROM \"{custom_owner}\""
+        ))
+        .await?;
     Ok(())
 }
 

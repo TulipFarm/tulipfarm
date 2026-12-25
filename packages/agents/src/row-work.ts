@@ -871,10 +871,23 @@ export function createRowWork(
       tableId: string,
       rowId: string,
       value: unknown,
-      authorAgentId?: string,
+      agentCall?: { id: string; agentId: string | null },
     ) =>
       as(workspaceId, userId, async (tx, actor) => {
-        await postComment(tx, actor, tableId, rowId, commentInputSchema.parse(value), undefined, authorAgentId);
+        const posted =
+          agentCall &&
+          (await tx.client.query(`SELECT 1 FROM ${relation(tx, 'tf_row_thread_items')} WHERE id=$1`, [agentCall.id]))
+            .rowCount;
+        if (!posted)
+          await postComment(
+            tx,
+            actor,
+            tableId,
+            rowId,
+            commentInputSchema.parse(value),
+            { agentId: agentCall?.agentId ?? null, agentWritten: Boolean(agentCall) },
+            agentCall?.id,
+          );
         return readThread(tx, actor, tableId, rowId);
       }),
 
@@ -1509,23 +1522,23 @@ export async function postComment(
   tableId: string,
   rowId: string,
   input: z.infer<typeof commentInputSchema>,
+  { agentId, agentWritten }: { agentId: string | null; agentWritten: boolean },
   id: string = randomUUID(),
-  authorAgentId?: string,
 ) {
   await requireRowWrite(tx, actor, tableId, rowId);
   const mentions = await rowReaders(tx, tableId, rowId, input.mentions);
   await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_membership_id,author_agent_id,body,mentions) VALUES($1,$2,$3,'comment',$4,$5,$6,$7)`,
-    [id, tableId, rowId, authorAgentId ? null : actor.membershipId, authorAgentId ?? null, input.body, mentions],
+    [id, tableId, rowId, agentId ? null : actor.membershipId, agentId, input.body, mentions],
   );
-  if (!authorAgentId) await autoWatchTask(tx, tableId, rowId, actor.membershipId, 'commented');
+  if (!agentId) await autoWatchTask(tx, tableId, rowId, actor.membershipId, 'commented');
   await setRowAttachments(tx, actor.membershipId, { tableId, rowId, itemId: id }, input.attachmentIds);
   await notifyMentions(tx, actor, tableId, rowId, id, mentions);
   await deliverComment(
     tx,
     tableId,
     rowId,
-    { membershipId: actor.membershipId, agentId: authorAgentId ?? null },
+    { membershipId: actor.membershipId, agentId, agentWritten },
     input.body,
     input.attachmentIds,
   );

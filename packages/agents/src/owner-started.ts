@@ -1,4 +1,5 @@
 import type { HumanActor } from '@tulipfarm/access';
+import { lockCatalogs, lockIdentities } from '@tulipfarm/tables/store';
 import { hasAssignmentEvidence, relation, type AgentTransaction } from './store.ts';
 
 const compatibility = { minimum: 105 };
@@ -52,6 +53,19 @@ export async function isRowPrivateToOwner(
   ).rowCount;
 }
 
+export async function lockRowSharing(tx: AgentTransaction, tableId: string, rowIds: string[]): Promise<boolean> {
+  if (!supportsAssignments(tx)) return true;
+  await lockCatalogs(tx, [tableId]);
+  await lockIdentities(
+    tx,
+    rowIds.map(recordId => ({ tableId, recordId })),
+  );
+  const rows = `FROM ${relation(tx, 'tf_task_access')} WHERE table_id=$1 AND row_id=ANY($2::uuid[])`;
+  const locked = await tx.client.query(`SELECT 1 ${rows} ORDER BY row_id FOR UPDATE SKIP LOCKED`, [tableId, rowIds]);
+  const present = await tx.client.query(`SELECT 1 ${rows}`, [tableId, rowIds]);
+  return locked.rowCount === present.rowCount;
+}
+
 export async function isRoundTypedByOwner(tx: AgentTransaction, taskId: string): Promise<boolean> {
   if (!supported(tx)) return false;
   return !!(
@@ -85,7 +99,8 @@ export async function ownerAssignedRow(
           WHERE i.table_id=$1 AND i.row_id=$2
             AND ((i.author_membership_id=$4
                 OR (i.author_agent_id=$3 AND (t.owner_membership_id=$4 OR (i.agent_task_id IS NULL AND i.kind='event')))) IS NOT TRUE
-              OR i.event->>'untrusted'='true'))
+              OR i.event->>'untrusted'='true'
+              OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_tool_calls')} c WHERE c.id=i.id)))
         AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_row_attachments')} f
           WHERE f.table_id=$1 AND f.row_id=$2 AND f.creator_membership_id IS DISTINCT FROM $4)
         ${
