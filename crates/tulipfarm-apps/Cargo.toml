@@ -24,3 +24,8 @@ thiserror.workspace = true
 tulipfarm-db.workspace = true
 tulipfarm-keyring.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio-postgres.workspace = true
+url.workspace = true

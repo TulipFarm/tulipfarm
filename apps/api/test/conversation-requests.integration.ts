@@ -78,7 +78,8 @@ test(
         409,
       );
       assert.deepEqual((await http(path)).body.response.answer, { kind: 'text', text: 'Tuesday' });
-      assert.deepEqual((await http('/messages')).body.messages.at(-1).parts, [
+      const history = await http('/messages/pages', 'POST', { count: 1, before: null, known: [null] });
+      assert.deepEqual(history.body.pages[0].value.messages.at(-1).parts, [
         { kind: 'response', responseId: accepted.body.responseId },
       ]);
       const executor = createConversationExecutor(f.runtime, reverseReply);

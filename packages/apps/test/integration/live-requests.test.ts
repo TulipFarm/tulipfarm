@@ -2,15 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import {
-  closeRequestHandle,
-  mintRequestHandle,
-  renewRequestHandle,
-  requestHandleKey,
-  resolveRequestHandle,
-  sweepExpiredRequestHandles,
-  verifyRequestHandle,
-} from '../../src/store/index.ts';
+import { requestHandleKey, resolveRequestHandle, verifyRequestHandle } from '../../src/store/index.ts';
+import { closeRequestHandle, mintRequestHandle } from '../gateway-fixture.ts';
 import {
   fixture,
   loadPlatformBaseline,
@@ -40,7 +33,7 @@ async function setup(t) {
 
 test('a handle resolves to its request until the request closes', { timeout: 120000 }, async t => {
   const { platform, request } = await setup(t);
-  const { handle } = await mintRequestHandle(platform, key, request);
+  const handle = await mintRequestHandle(platform, key, request);
   assert.match(handle, /^tfr_[A-Za-z0-9_-]{64}$/);
   assert.deepEqual(await resolve(platform, handle), request);
 
@@ -58,41 +51,18 @@ test('a handle resolves to its request until the request closes', { timeout: 120
 
   await closeRequestHandle(platform, handle);
   assert.equal(await resolve(platform, handle), null);
-  await closeRequestHandle(platform, handle);
-  assert.deepEqual((await platform.query('SELECT count(*)::int AS left FROM app.app_live_requests')).rows, [
-    { left: 0 },
-  ]);
 });
 
-test('an expired handle stays dead, and renewing an open one extends it by a minute', { timeout: 120000 }, async t => {
+test('an expired handle does not resolve', { timeout: 120000 }, async t => {
   const { platform, request, expire } = await setup(t);
-  const lapsed = (await mintRequestHandle(platform, key, request)).handle;
-  const open = (await mintRequestHandle(platform, key, request)).handle;
-
-  await expire(lapsed, -1);
-  assert.equal(await resolve(platform, lapsed), null);
-  assert.equal(await renewRequestHandle(platform, lapsed), false);
-  assert.equal(await resolve(platform, lapsed), null);
-
-  await expire(open, 5);
-  assert.equal(await renewRequestHandle(platform, open), true);
-  const remaining = await platform.query(
-    `SELECT round(extract(epoch FROM expires_at - clock_timestamp()))::int AS seconds FROM app.app_live_requests
-     WHERE handle_sha256 = sha256(convert_to($1, 'UTF8'))`,
-    [open],
-  );
-  assert.deepEqual(remaining.rows, [{ seconds: 60 }]);
-
-  assert.equal(await sweepExpiredRequestHandles(platform), 1);
-  assert.deepEqual(await resolve(platform, open), request);
-  assert.deepEqual((await platform.query('SELECT count(*)::int AS left FROM app.app_live_requests')).rows, [
-    { left: 1 },
-  ]);
+  const handle = await mintRequestHandle(platform, key, request);
+  await expire(handle, -1);
+  assert.equal(await resolve(platform, handle), null);
 });
 
 test('a handle resolves only as the app it was minted for', { timeout: 120000 }, async t => {
   const { platform, request } = await setup(t);
-  const { handle } = await mintRequestHandle(platform, key, request);
+  const handle = await mintRequestHandle(platform, key, request);
   const signed = verifyRequestHandle(key, handle);
   assert.deepEqual(await resolveRequestHandle(platform, signed), request);
   assert.equal(await resolveRequestHandle(platform, { ...signed, appId: randomUUID() }), null);

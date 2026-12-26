@@ -286,7 +286,7 @@ for (const isolated of [false, true]) {
     }
     let index = 0;
     for (const { path, method, operation } of signedIn) {
-      if (operation.operationId === 'getConversationV1' || operation.operationId === 'listChatPlansV1') {
+      if (['getConversationV1', 'getConversationMessagesV1', 'listChatPlansV1'].includes(operation.operationId)) {
         assert.equal(registered.has(operation.operationId), false);
         continue;
       }

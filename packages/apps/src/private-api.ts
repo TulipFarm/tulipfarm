@@ -56,12 +56,6 @@ export type PrivateAppViewerClaim = {
 
 export const privateAppViewerTtlSeconds = 60;
 
-export function signPrivateAppViewer(secret: Buffer, claim: PrivateAppViewerClaim): string {
-  const payload = Buffer.from(JSON.stringify(claim), 'utf8').toString('base64url');
-  const signature = createHmac('sha256', secret).update(payload).digest('base64url');
-  return `${payload}.${signature}`;
-}
-
 export function verifyPrivateAppViewer(
   secret: Buffer,
   header: unknown,

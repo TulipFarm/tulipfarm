@@ -437,6 +437,8 @@ jobs:
         run: cargo test --test postgres -p tulipfarm-access
       - name: Run referral payout PostgreSQL tests
         run: cargo test --test referrals -p tulipfarm-workspace-storage
+      - name: Run app request handle PostgreSQL tests
+        run: cargo test --test live_requests -p tulipfarm-apps
       - name: Verify local database status
         run: cargo test -p tulipfarm-database --test status -- --ignored
 

@@ -14,12 +14,6 @@ export type DraftHost = {
   | { readonly state: 'stopped' }
 );
 
-export type DraftServer =
-  | { readonly state: 'stopped' }
-  | { readonly state: 'starting' }
-  | { readonly state: 'ready'; readonly hostRef: string }
-  | { readonly state: 'failed'; readonly failure: AppFailure };
-
 export const draftHostStartMinutes = 10;
 
 type DraftHostRow = {
@@ -32,16 +26,12 @@ type DraftHostRow = {
   opened_at: Date;
 };
 
-export function draftServerOf(row: {
-  state: DraftHost['state'];
-  host_ref: string | null;
-  failure: AppFailure | null;
-}): DraftServer {
+function draftHostState(row: DraftHostRow) {
   switch (row.state) {
     case 'ready':
-      return { state: 'ready', hostRef: row.host_ref! };
+      return { state: 'ready', hostRef: row.host_ref! } as const;
     case 'failed':
-      return { state: 'failed', failure: row.failure! };
+      return { state: 'failed', failure: row.failure! } as const;
     default:
       return { state: row.state };
   }
@@ -52,7 +42,7 @@ const draftHostOf = (row: DraftHostRow): DraftHost => ({
   generation: Number(row.generation),
   buildId: row.build_id as AppBuildId,
   openedAt: row.opened_at.toISOString(),
-  ...draftServerOf(row),
+  ...draftHostState(row),
 });
 
 export async function readDraftHost(tx: AppTransaction, appId: AppId, lock = false): Promise<DraftHost | null> {

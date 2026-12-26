@@ -5,7 +5,7 @@ import { registerFlagSubjectResolver } from '@tulipfarm/observability';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import { isolatedStorageEnabled, workspaceRuntime } from '@tulipfarm/workspaces/storage';
-import { registerHealth, registerRoot } from './health.ts';
+import { registerLiveness } from './health.ts';
 import { createTemporalClient } from './temporal.ts';
 import { registerObservability } from './observability.ts';
 import { apiServerOptions } from './server-options.ts';
@@ -24,12 +24,9 @@ export function buildJobsApp(options: { agentModel?: ModelContinuity | null } = 
   app.addHook('onClose', async () => {
     await temporal.connection.close();
   });
-  app.register(async routes => {
-    registerRoot(routes);
-  });
   app.register(
     async v1 => {
-      registerHealth(v1, temporal);
+      registerLiveness(v1);
       const pool = createIdentityPool(v1);
       registerFlagSubjectResolver(apiFlagSubjects(pool));
       registerOfficialSkillsSync(v1, pool);

@@ -20,7 +20,15 @@ test(
     sdk.start();
     process.env.TEMPORAL_TASK_QUEUE = `telemetry-test-${randomUUID()}`;
     const { buildApp } = await import('../../api/src/app.ts');
+    const { createTemporalClient } = await import('../../api/src/temporal.ts');
     const app = buildApp();
+    const temporal = createTemporalClient();
+    app.get('/v1/health', () =>
+      temporal.client.workflow.execute('healthCheck', {
+        taskQueue: process.env.TEMPORAL_TASK_QUEUE!,
+        workflowId: `telemetry-test-${randomUUID()}`,
+      }),
+    );
     const connection = await NativeConnection.connect({ address: process.env.TEMPORAL_ADDRESS ?? '127.0.0.1:7233' });
     try {
       const worker = await Worker.create({
@@ -62,6 +70,7 @@ test(
       assert.doesNotMatch(JSON.stringify(exported), /SECRET|temporalWorkflowId|temporalActivityId|run_id/);
     } finally {
       await app.close();
+      await temporal.connection.close();
       await connection.close();
       await sdk.shutdown();
     }

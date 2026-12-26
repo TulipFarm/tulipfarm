@@ -13,7 +13,7 @@ const sourceRoots = [
   'apps/render-worker/src',
   'apps/browser-host/src',
   'apps/database/src',
-  'apps/gateway/src',
+  'apps/gateway-rs/src',
   ...readdirSync(join(root, 'packages'))
     .filter(name => name !== 'secrets')
     .map(name => `packages/${name}/src`),
@@ -176,7 +176,7 @@ function sourceFiles() {
     for (const name of readdirSync(directory)) {
       const path = join(directory, name);
       if (statSync(path).isDirectory()) walk(path);
-      else if (/\.(?:ts|mts)$/.test(name) && !name.endsWith('.d.ts')) files.push(path);
+      else if (/\.(?:ts|mts|rs)$/.test(name) && !name.endsWith('.d.ts')) files.push(path);
     }
   };
   for (const directory of sourceRoots) if (existsSync(join(root, directory))) walk(join(root, directory));

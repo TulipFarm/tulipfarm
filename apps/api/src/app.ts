@@ -82,7 +82,7 @@ function nativeOperation({
 }: {
   response: Record<number, object>;
   body?: object;
-  parameters?: { name: string; in: 'path'; required: boolean; schema: object }[];
+  parameters?: { name: string; in: 'path' | 'query'; required: boolean; schema: object }[];
   responseDescription?: string;
   operationId: string;
   summary: string;
@@ -112,7 +112,38 @@ function nativeOperation({
   };
 }
 
-function conversationOperations() {
+const pagedHistory = z.object({
+  post: z.object({
+    responses: z.object({
+      200: z.object({
+        content: z.object({
+          'application/json': z.object({
+            schema: z.object({
+              properties: z.object({
+                pages: z.object({
+                  items: z.object({
+                    properties: z.object({
+                      digest: z.looseObject({}),
+                      value: z.looseObject({ properties: z.looseObject({}), required: z.array(z.string()) }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    }),
+  }),
+});
+
+function conversationHistory(pages: unknown) {
+  const { digest, value } =
+    pagedHistory.parse(pages).post.responses[200].content['application/json'].schema.properties.pages.items.properties;
+  return { ...value, properties: { ...value.properties, digest }, required: [...value.required, 'digest'] };
+}
+
+function conversationOperations(history: object) {
   const json = (schema: z.ZodType) => z.toJSONSchema(schema, { target: 'openapi-3.0', io: 'input' });
   const parameters = ['workspaceId', 'chatId'].map(name => ({
     name,
@@ -132,6 +163,20 @@ function conversationOperations() {
       responseDescription: 'Default Response',
       response: {
         200: json(chatSchema),
+        ...conversationErrorResponses,
+      },
+    }),
+    messages: nativeOperation({
+      operationId: 'getConversationMessagesV1',
+      summary: 'Read ordered private messages',
+      tags: ['Conversations'],
+      parameters: [
+        { name: 'before', in: 'query', required: false, schema: { type: 'string', pattern: '^[1-9]\\d{0,9}$' } },
+        ...parameters,
+      ],
+      responseDescription: 'Default Response',
+      response: {
+        200: history,
         ...conversationErrorResponses,
       },
     }),
@@ -194,12 +239,15 @@ export function buildApp(
       });
       const chat = '/v1/workspaces/{workspaceId}/conversations/{chatId}';
       if (appPlatform) {
-        const { detail, plans } = conversationOperations();
+        const { detail, messages, plans } = conversationOperations(
+          conversationHistory(openapi.paths[`${chat}/messages/pages`]),
+        );
         const planRead = openapi.paths['/v1/workspaces/{workspaceId}/agent-plans/{planId}']?.get;
         const conflict = planRead?.responses?.[409];
         if (!conflict) throw new Error('Missing agent plan conflict response');
         plans.responses[409] = conflict;
         (openapi.paths[chat] ??= {}).get = detail;
+        (openapi.paths[`${chat}/messages`] ??= {}).get = messages;
         (openapi.paths[`${chat}/plans`] ??= {}).get = plans;
       }
       return openapi;

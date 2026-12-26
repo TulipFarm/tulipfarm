@@ -70,7 +70,7 @@ fn resolve_version_path(env: &HashMap<String, String>) -> PathBuf {
     if local.exists() {
         return local;
     }
-    PathBuf::from("apps/gateway/version.json")
+    PathBuf::from("apps/gateway-rs/version.json")
 }
 
 pub async fn run(app_host: Arc<dyn AppHost>) -> anyhow::Result<()> {

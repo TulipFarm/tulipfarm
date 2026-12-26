@@ -294,8 +294,6 @@ test('bounded history reads reauthorize every page before validating reuse, reda
   assert.equal(metadataReads, 1);
   assert.deepEqual(reads, [null, 201, 151, 101, 51]);
   const known = first.json().pages.map(page => page.digest);
-  const single = await app.inject({ method: 'GET', url: `${base}/messages` });
-  assert.equal(single.json().digest, known[0], 'a first-page read can seed incremental validation');
   const continuation = await read({ before: 201, count: 1 });
   assert.equal(continuation.statusCode, 200);
   assert.equal(continuation.json().chat, undefined);

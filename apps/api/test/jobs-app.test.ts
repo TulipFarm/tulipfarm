@@ -26,13 +26,12 @@ test('neither app loads the Office, tokenizer or image libraries at startup', as
   assert.deepEqual([...loaded], []);
 });
 
-test('the jobs app answers health checks and serves no request routes', async () => {
+test('the jobs app answers liveness checks and serves no request routes', async () => {
   const { buildJobsApp } = await import('../src/jobs-app.ts');
   const app = buildJobsApp({ agentModel: null });
   try {
-    assert.equal((await app.inject('/')).statusCode, 200);
     assert.equal((await app.inject('/v1/health/live')).statusCode, 200);
-    for (const url of ['/v1/workspaces', '/v1/me', '/v1/auth/get-session', '/documentation/json'])
+    for (const url of ['/', '/v1/health', '/v1/workspaces', '/v1/me', '/v1/auth/get-session', '/documentation/json'])
       assert.equal((await app.inject(url)).statusCode, 404, url);
   } finally {
     await app.close();

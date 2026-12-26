@@ -73,20 +73,3 @@ export function appRouteFromRow(row: unknown): AppRoute | null {
     ? { ...common, kind: 'server' }
     : { ...common, kind: 'static', releaseId: parsed.release_id };
 }
-
-export type CurrentAppRoute = {
-  readonly workspaceId: string;
-  readonly appId: AppId;
-  readonly route: AppRoute | null;
-};
-
-export async function readCurrentAppRoute(platform: SqlClient, name: string): Promise<CurrentAppRoute | null> {
-  const [row] = (
-    await platform.query<{ workspace_id: string; app_id: string }>(
-      `SELECT workspace_id, app_id, ${appRouteColumns} FROM app.app_hostnames WHERE name = $1 AND state = 'current'`,
-      [name],
-    )
-  ).rows;
-  if (!row) return null;
-  return { workspaceId: row.workspace_id, appId: row.app_id as AppId, route: appRouteFromRow(row) };
-}

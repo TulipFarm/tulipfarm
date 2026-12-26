@@ -28,8 +28,7 @@ apps/
   database/          Database CLI (`pnpm db`), dev/self-host setup, platform migrations
   database-rs/       Rust database CLI (`status --env local` only)
   dev-seed/          Local dev seed (`pnpm seed`) and session CLI (`pnpm dev:session`)
-  gateway/           App/MCP HTTP gateway service
-  gateway-rs/        Rust gateway for live, preview and public apps
+  gateway-rs/        Rust gateway for draft, live and public apps
   browser-host/      Browser session host (Playwright/Chromium)
   render-worker/     Document/media render worker (Playwright/Chromium)
   storage-worker-rs/ Rust Temporal worker for workspace storage: provisioning, migrations and cleanup sweeps

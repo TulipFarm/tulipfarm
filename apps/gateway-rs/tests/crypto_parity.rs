@@ -29,6 +29,16 @@ fn verifies_node_js_request_handle_vector_and_rejects_tampering()
     assert_eq!(verified.minted_at, 1_800_000_000);
     assert_eq!(verified.handle, node_vector);
 
+    for position in 4..node_vector.len() {
+        let mut tampered = node_vector.as_bytes().to_vec();
+        tampered[position] = if tampered[position] == b'A' {
+            b'B'
+        } else {
+            b'A'
+        };
+        assert!(key.verify(std::str::from_utf8(&tampered)?).is_none());
+    }
+
     let signed = key.sign(expected_app_id);
     assert_eq!(signed.len(), 68);
     assert!(signed.starts_with("tfr_"));
