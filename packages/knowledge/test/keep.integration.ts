@@ -632,6 +632,26 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.equal(w.keep.calls.length, before, 'an actor with nothing readable never reaches Keep');
     });
 
+    await t.test('a long list of readable documents is one search, or several on an earlier Keep', async () => {
+      const w = await setup();
+      const doc = await w.note('supplier payment deadline', 'Supplier policy');
+      await w.drain();
+      const index = createKnowledgeKeepIndex({ client: () => w.keep.client });
+      const readable = [...Array.from({ length: 2400 }, () => randomUUID()), doc.documentId];
+      const searched = async () => {
+        w.keep.calls.length = 0;
+        const hits = await index.search(w.ws.id, 'supplier', readable);
+        assert.deepEqual(
+          hits.map(hit => hit.documentId),
+          [doc.documentId],
+        );
+        return w.keep.calls.map(call => call.sourceIds.length);
+      };
+      assert.deepEqual(await searched(), [2401]);
+      w.keep.state.sourceLimit = 1000;
+      assert.deepEqual(await searched(), [2401, 1000, 1000, 401]);
+    });
+
     await t.test('hits that fail current authorization or name an old publication are dropped', async () => {
       let removeDuringSearch = null;
       const w = await setup({
@@ -642,7 +662,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             assert.equal(workspaceId, ws.id);
             const hits = documentIds.map((documentId, rank) => ({
               documentId,
-              publicationId: rank === 0 ? randomUUID() : current.get(documentId),
+              publicationId: documentId === docs[0].documentId ? randomUUID() : current.get(documentId),
               ordinal: 0,
               score: 10 - rank,
             }));
@@ -735,6 +755,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         assert.equal(found.sources[0].documentId, doc.documentId);
         const stranger = await w.member();
         assert.deepEqual((await ask(w, 'supplier settlement', stranger)).result.hits, []);
+        const longListHits = await createKnowledgeKeepIndex({ client: () => live }).search(
+          w.ws.id,
+          'supplier settlement',
+          [...Array.from({ length: 2400 }, () => randomUUID()), doc.documentId],
+        );
+        assert.equal(longListHits[0].documentId, doc.documentId);
 
         await w.note('supplier prepayment waived for partners', 'Supplier policy', doc.documentId, doc.revisionId);
         assert.deepEqual(

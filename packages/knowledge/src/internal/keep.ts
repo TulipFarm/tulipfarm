@@ -7,6 +7,7 @@ import {
   keepFailureLabel as failure,
   keepForgetSourcesLimit,
   keepKnowledgeAllowlistLimit,
+  keepKnowledgeEarlierAllowlistLimit,
   keepWorkspaceKnowledgeScope,
   type KeepClient,
   type KeepKnowledgeEpisode,
@@ -57,20 +58,24 @@ export function createKnowledgeKeepIndex({
       const keep = client();
       if (!keep) throw new KnowledgeSearchUnavailable('not-configured');
       const allowed = new Set(documentIds);
-      const batches: string[][] = [];
-      for (let start = 0; start < documentIds.length; start += keepKnowledgeAllowlistLimit)
-        batches.push(documentIds.slice(start, start + keepKnowledgeAllowlistLimit));
-      const results = await Promise.all(
-        batches.map(sourceIds =>
-          keep.searchKnowledge({
-            scope: keepWorkspaceKnowledgeScope(workspaceId),
-            query,
-            sourceIds,
-            limit: searchLimit,
-            budgetTokens: searchBudgetTokens,
-          }),
-        ),
-      );
+      const searchInBatches = (size: number) =>
+        Promise.all(
+          Array.from({ length: Math.ceil(documentIds.length / size) }, (_, index) =>
+            keep.searchKnowledge({
+              scope: keepWorkspaceKnowledgeScope(workspaceId),
+              query,
+              sourceIds: documentIds.slice(index * size, (index + 1) * size),
+              limit: searchLimit,
+              budgetTokens: searchBudgetTokens,
+            }),
+          ),
+        );
+      let results = await searchInBatches(keepKnowledgeAllowlistLimit);
+      if (
+        documentIds.length > keepKnowledgeEarlierAllowlistLimit &&
+        results.some(result => result.status === 'rejected' && result.code === 'invalid')
+      )
+        results = await searchInBatches(keepKnowledgeEarlierAllowlistLimit);
       const hits: KnowledgeIndexHit[] = [];
       for (const result of results) {
         if (result.status !== 'ok') {

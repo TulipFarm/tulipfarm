@@ -65,6 +65,7 @@ import { webhookTriggers } from '@/features/workflows/webhook-status';
 import { useAutoReview } from '@/features/settings/use-auto-review';
 import { TriggerList } from '@/features/workflows/trigger-list';
 import { CodingStepAccounts } from '@/features/workflows/coding-step-accounts';
+import { StepMachineSizes } from '@/features/workflows/step-machine-sizes';
 import {
   knownTriggers,
   liveTriggers,
@@ -1127,6 +1128,21 @@ function WorkflowPage({
                       />
                       <div className="empty:hidden">
                         <CodingStepAccounts
+                          key={`${selected.id}/${selected.revision}`}
+                          workspaceId={workspaceId}
+                          workflow={selected}
+                          blocked={blocked}
+                          onDenied={deny}
+                          onSaved={(workflow, notice) => {
+                            selection.observed(workflow);
+                            void changes.saved(workflow.id);
+                            setError('');
+                            setMessage(notice);
+                          }}
+                        />
+                      </div>
+                      <div className="empty:hidden">
+                        <StepMachineSizes
                           key={`${selected.id}/${selected.revision}`}
                           workspaceId={workspaceId}
                           workflow={selected}

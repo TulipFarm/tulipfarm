@@ -21,13 +21,14 @@ const hit = (documentId, ordinal, score, metadata = { documentId, publicationId:
   },
 });
 
-test('Keep index splits large allowlists, keeps only allowed mapped hits and merges by score', async () => {
+test('Keep index splits large allowlists for an earlier Keep, keeps only allowed mapped hits and merges by score', async () => {
   const ids = Array.from({ length: 2500 }, () => randomUUID());
   const outsider = randomUUID();
   const calls = [];
   const index = createKnowledgeKeepIndex({
     client: () => ({
       searchKnowledge: async input => {
+        if (input.sourceIds.length > 1000) return { status: 'rejected', code: 'invalid' };
         calls.push(input);
         const first = input.sourceIds[0];
         return {

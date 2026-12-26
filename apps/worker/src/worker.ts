@@ -133,10 +133,7 @@ if (role !== 'knowledge') {
         resolveCpuMillis: executionCpuMillis,
       });
       coding = { backend, configuration };
-      snippets = createExecutionSnippetClient(backend, configuration, {
-        resolveMemoryMiB: executionMemoryMiB,
-        resolveCpuMillis: executionCpuMillis,
-      });
+      snippets = createExecutionSnippetClient(backend, configuration);
       skillClient = createExecutionSkillClient(backend, configuration, {
         resolveMemoryMiB: executionMemoryMiB,
         resolveCpuMillis: executionCpuMillis,
