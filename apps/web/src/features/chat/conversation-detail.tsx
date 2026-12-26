@@ -90,10 +90,10 @@ import { MemoryChanges } from './memory-change';
 import { QuestionDock, usePendingQuestion, useShownRequest } from './pending-question';
 import { usePlanAccount } from './plan-account';
 import { ChatPlans } from './plans';
-import { replyProgress } from './progress-messages';
+import { currentWork, readsAsAnswer, replyProblems } from './progress-messages';
 import { useConversationHistory, useConversationInteraction } from './queries';
 import { turnLabels } from './reply-footer';
-import { ReplyProgress } from './reply-progress';
+import { ReplyProblems } from './reply-problems';
 import { RichMessage } from './rich-message';
 import { SentSkill } from './skill-picker';
 import { useSlashCommandPicker } from './slash-commands';
@@ -101,7 +101,7 @@ import { OperationsHome } from '@/features/operations/operations-home';
 import { OperationExamples } from '@/features/operations/operation-prompt';
 import { useOperationsOverview } from '@/features/workflows/queries';
 import { StartingTasks } from './starting-tasks';
-import { isHiddenTool, progressLabel } from './tool-progress';
+import { isHiddenTool } from './tool-progress';
 import { showAllMeetingsPrompt, UpcomingMeetings } from './upcoming-meetings';
 import { useConversationStream } from './use-conversation-stream';
 import { HomeWelcome } from './welcome';
@@ -930,16 +930,14 @@ export function ConversationDetail({
     : undefined;
   const currentTool = activityTools.find(tool => (tool.activityStatus ?? tool.status) === 'running');
   const working = (thinking || incomingTurns.length > 0) && !read.uncertain;
-  const progress = useMemo(() => replyProgress(data?.messages ?? [], { admin }), [data?.messages, admin]);
-  const replyIndex = turn ? (data?.messages.findIndex(message => message.turn?.id === turn.id) ?? -1) : -1;
-  const lastProgress = replyIndex < 0 ? undefined : progress.slice(replyIndex).flat().at(-1)?.text;
-  const currentLabel =
-    currentTool && (!status || status === 'tool')
-      ? currentTool.narration
-        ? 'Working'
-        : (progressLabel(currentTool) ?? activity.label)
-      : activity.label;
-  const activityLabel = useRotatingLabel(working ? (currentLabel === lastProgress ? 'Working' : currentLabel) : null);
+  const problems = useMemo(() => replyProblems(data?.messages ?? [], { admin }), [data?.messages, admin]);
+  const turnTools = data?.messages.find(message => !!turn && message.turn?.id === turn.id)?.tools ?? [];
+  const work = currentWork(turnTools) ?? currentWork(currentTool ? [currentTool] : []);
+  const workLabel = !status || status === 'thinking' || status === 'tool' ? work : null;
+  const activityLabel = useRotatingLabel(working ? (workLabel ?? activity.label) : null);
+  const writing =
+    !currentTool && status !== 'tool' && (status !== 'thinking' || readsAsAnswer(narration)) ? narration : '';
+  const replyText = answerText || writing;
   const live = !!narration;
   useEffect(() => {
     if (live) void GitHubChatResponse.preload();
@@ -1013,16 +1011,16 @@ export function ConversationDetail({
         <span className="sr-only">TulipFarm said</span>
         <LayoutPreview chatId={chatId} turnId={turn.id} json={layoutJson} />
       </li>
-    ) : working || answerText || narration ? (
+    ) : working || replyText ? (
       <li key="live-reply" aria-busy={!read.uncertain} className="space-y-2">
-        {(answerText || narration) && (
+        {replyText && (
           <Message align="start">
             <MessageContent>
               <span className="sr-only">TulipFarm said</span>
               <AssistantText
                 workspaceId={workspace.id}
                 chatId={chatId}
-                text={answerText || narration}
+                text={replyText}
                 streaming={!read.uncertain}
                 rowViews={entryDetails(messages, modelFamilies).rowViews[at] ?? []}
               />
@@ -1057,9 +1055,6 @@ export function ConversationDetail({
         )}
       </li>
     ) : null;
-  const progressBubbles = (index: number) => (
-    <ReplyProgress workspaceId={workspace.id} chatId={chatId} messages={progress[index] ?? []} />
-  );
   const trailingReply = (messages: ConversationMessage[]) =>
     replyAfter === null ? liveReply(messages, messages.length - 1) : null;
   const agentEmpty = !!agent && empty && !compact;
@@ -1585,14 +1580,14 @@ export function ConversationDetail({
                                         </Button>
                                       </div>
                                     )}
-                                    {message.turn && progressBubbles(index)}
+                                    {message.turn && <ReplyProblems problems={problems[index] ?? []} />}
                                     <MemoryChanges tools={message.tools} />
                                     {message.parts.map((part, index) =>
                                       part.kind === 'request' ? (
                                         <InteractionCard key={index} api={api} chatId={chatId} reference={part} />
                                       ) : null,
                                     )}
-                                    {!message.turn && progressBubbles(index)}
+                                    {!message.turn && <ReplyProblems problems={problems[index] ?? []} />}
                                     {message.tools.map(tool => {
                                       const replyTurn = message.turn;
                                       return tool.tool === 'agents.delegate' ? (

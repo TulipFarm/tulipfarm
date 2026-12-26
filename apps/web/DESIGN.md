@@ -834,19 +834,18 @@ Chat owns progress, outcome summaries, questions, and review entry points.
 Canvas is an optional detailed view, not a second activity feed. If a Canvas view
 reads like a chat message, redesign it.
 
-- Show work as chat messages, never as tool calls. What the assistant writes
-  before a step stays in the chat as its own message, in order, above the final
-  answer. Progress and answers use the same muted bubble. When it writes nothing,
-  show one plain activity per kind of work, such as “Fetching all agents”.
+- Keep work apart from messages. A muted bubble is always something the assistant
+  is telling the person: an answer or a problem. Work is one quiet line without a
+  bubble. Never show the model's reasoning.
+- While a reply is running, that line names the current step in plain words, such
+  as “Checking the Orders table”, and the next step replaces it. Remove it when
+  the answer starts or the reply stops or waits for someone. It leaves no record.
 - Do not list calls, counts, step numbers, tool names, code, or fetched pages.
   Internal skill reads, plan updates, and the step that asks a question never
   appear.
-- While a reply is running, end it with one quiet indicator that names the current
-  activity. Do not repeat the message above it. Remove it when the answer starts
-  or the reply waits for someone.
 - When the reply stops, failed, denied, and unconfirmed steps become a message
   with the cause and the next step. Drop one that a later call got past.
-- Work done after an answered question appears below that question.
+- Problems from work after an answered question appear below that question.
 - Keep result summaries and review entry points in the chat. Render each review
   controller once. Keep the approval and question docks. Plans are a chat-scoped
   block, not assigned to a message without source evidence.

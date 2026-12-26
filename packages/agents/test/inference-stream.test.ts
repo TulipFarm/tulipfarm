@@ -601,7 +601,7 @@ test('reasoning tags a chat-completions model leaks never reach streamed text, s
   assert.deepEqual(updates.at(-1), { step: 1, text: 'Done now.' });
 });
 
-test('a step with no sentence is described by the activity of each kind of tool it calls', async t => {
+test('a step with no sentence saves the activity phrase of each work call', async t => {
   const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', model: 'grok-fast' };
   const round = (text, calls = []) =>
     streamed(
@@ -656,7 +656,7 @@ test('a step with no sentence is described by the activity of each kind of tool 
     ['skills.list', 'Reading the skill list', undefined],
     ['agents.list', 'Fetching all agents', 'Fetching all agents'],
     ['tables.list', 'Checking the Orders table', 'Checking the Orders table'],
-    ['tables.list', 'Checking the Contacts table', undefined],
+    ['tables.list', 'Checking the Contacts table', 'Checking the Contacts table'],
     ['tables.list', 'Checking the Leads table', 'I will check your leads too.'],
     ['plans.read', 'Checking the plan', undefined],
     ['plans.read', 'Checking the plan again', undefined],

@@ -425,6 +425,7 @@ test(
       assert.equal(sends.length, 1);
       assert.equal(sends[0].parts[0].text, 'Give me one quick next step');
       const turn = history.at(-1).turn;
+      const rowRead = { turnId: turn.id, toolId: randomUUID() };
       await page.evaluate(
         ({ turnId, toolId }) =>
           window.budChatEvent({
@@ -440,10 +441,27 @@ test(
               presentation: { label: 'Reading a row', brand: null },
             },
           }),
-        { turnId: turn.id, toolId: randomUUID() },
+        rowRead,
       );
       await budChat.locator('[data-slot="reply-progress"]').getByText('Reading a row', { exact: true }).waitFor();
       assert.equal(await budChat.locator('[data-slot="canvas"]').count(), 0, 'tool activity cannot open Canvas');
+      await page.evaluate(
+        ({ turnId, toolId }) =>
+          window.budChatEvent({
+            event: 'tool',
+            data: {
+              turnId,
+              generation: 0,
+              epoch: 1,
+              id: toolId,
+              tool: 'rows.get',
+              sequence: 2,
+              status: 'completed',
+              presentation: { label: 'Reading a row', brand: null },
+            },
+          }),
+        rowRead,
+      );
       await page.evaluate(
         turnId =>
           window.budChatEvent({

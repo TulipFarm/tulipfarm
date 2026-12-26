@@ -186,14 +186,14 @@ test(
         else await page.screenshot({ path });
       };
       const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
-      const waiting = conversation.getByRole('button', { name: /Waiting for input/ });
+      const working = conversation.locator('[data-slot="reply-progress"]');
       await load();
       await card.getByRole('button', { name: 'Create table', exact: true }).waitFor();
       await conversation
         .getByText('Reply text missing. The table change proposal from this reply is still valid.', { exact: true })
         .waitFor();
       assert.equal(await conversation.getByText('Reply failed', { exact: true }).count(), 0);
-      await waiting.waitFor();
+      assert.equal(await working.count(), 0, 'a reply that waits for a decision shows no working line');
       assert.equal(await dock.getByRole('button', { name: 'Create table', exact: true }).count(), 1);
       assert.equal(
         await page
@@ -233,7 +233,7 @@ test(
         await card.locator('a').filter({ hasText: 'View table' }).getAttribute('href'),
         `/${workspace.slug}/tables/${views[0].plans[0].tableId}`,
       );
-      await waiting.waitFor({ state: 'detached' });
+      assert.equal(await working.count(), 0);
       assert.equal(await conversation.getByText('Reply failed', { exact: true }).count(), 0);
       await delay(1_000);
       assert.deepEqual(sent, [], "approval sends no message in the person's name");

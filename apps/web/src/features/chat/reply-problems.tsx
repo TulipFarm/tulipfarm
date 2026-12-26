@@ -1,34 +1,21 @@
 import { Link, useParams } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import { Message, MessageBubble, MessageContent } from '@tulipfarm/sprout/message';
-import { AssistantText } from './conversation-entry';
-import type { ProgressMessage } from './progress-messages';
+import type { ProblemMessage } from './progress-messages';
 
-export function ReplyProgress({
-  workspaceId,
-  chatId,
-  messages,
-}: {
-  workspaceId: string;
-  chatId: string;
-  messages: readonly ProgressMessage[];
-}) {
-  if (!messages.length) return null;
+export function ReplyProblems({ problems }: { problems: readonly ProblemMessage[] }) {
+  if (!problems.length) return null;
   return (
     <Message align="start">
       <MessageContent>
-        {messages.map(({ id, text, problem }) => (
-          <div key={id} data-progress-message className="min-w-0">
+        {problems.map(({ id, label, detail, blockingWorkflows }) => (
+          <div key={id} data-problem-message className="min-w-0">
             <span className="sr-only">TulipFarm said</span>
-            {problem ? (
-              <MessageBubble variant="muted">
-                <p className="font-medium">{problem.label}</p>
-                <p>{problem.detail}</p>
-                {problem.blockingWorkflows ? <BlockingWorkflows workflows={problem.blockingWorkflows} /> : null}
-              </MessageBubble>
-            ) : (
-              <AssistantText workspaceId={workspaceId} chatId={chatId} text={text} />
-            )}
+            <MessageBubble variant="muted">
+              <p className="font-medium">{label}</p>
+              <p>{detail}</p>
+              {blockingWorkflows ? <BlockingWorkflows workflows={blockingWorkflows} /> : null}
+            </MessageBubble>
           </div>
         ))}
       </MessageContent>

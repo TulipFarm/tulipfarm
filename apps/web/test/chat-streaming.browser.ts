@@ -459,7 +459,11 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         await page.getByText(answer, { exact: true }).waitFor();
         assert.equal(await page.getByRole('button', { name: 'Stop reply' }).count(), 0);
         assert.equal(await page.getByText(answer, { exact: true }).count(), 1);
-        await page.locator('[data-progress-message]').getByText('Deleting a row', { exact: true }).waitFor();
+        assert.equal(
+          await page.locator('[data-problem-message]').getByText('Deleting a row', { exact: true }).count(),
+          1,
+          'a denied step stays visible after the reply',
+        );
       },
     );
 
@@ -723,7 +727,10 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           body: `event: text\ndata: ${JSON.stringify({ turnId, generation: 0, epoch: 1, step: 0, seq: 0, offset: 0, text: 'I am checking the table.', reset: true })}\n\n`,
         };
         await open();
-        await page.getByText('I am checking the table.', { exact: true }).waitFor();
+        await page
+          .locator('[data-slot="reply-progress"]')
+          .getByText('Listing business tables', { exact: true })
+          .waitFor();
         await page.clock.runFor(200);
         const reads = state.historyReads;
         await page.clock.fastForward(8000);
@@ -961,19 +968,19 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         const identity = { turnId, generation: 0, epoch: 1, step: 0 };
         state.events = {
           status: 200,
-          body: `retry: 60000\n\nevent: text\ndata: ${JSON.stringify({ ...identity, seq: 0, offset: 0, text: 'I am checking the table.', reset: true })}\n\nevent: progress\ndata: ${JSON.stringify({ ...identity, step: 1, round: 2 })}\n\n`,
+          body: `retry: 60000\n\nevent: text\ndata: ${JSON.stringify({ ...identity, seq: 0, offset: 0, text: 'I am checking the table.', reset: true })}\n\nevent: progress\ndata: ${JSON.stringify({ ...identity, step: 1, round: 2, status: 'thinking' })}\n\n`,
         };
         history[0].tools = [{ id: randomUUID(), tool: 'tables.list', status: 'running' }];
         await open();
         const indicator = page.locator('[data-slot="reply-progress"]');
         await indicator.getByText('Listing business tables', { exact: true }).waitFor();
         assert.equal(await page.locator('[data-tool-id]').count(), 0);
-        await page.getByText('I am checking the table.', { exact: true }).waitFor();
         assert.equal(
-          await page.getByText('TulipFarm said', { exact: true }).count(),
-          1,
-          'narration is one chat message',
+          await page.getByText('I am checking the table.', { exact: true }).count(),
+          0,
+          'work text is never shown as a message',
         );
+        assert.equal(await page.getByText('TulipFarm said', { exact: true }).count(), 0);
         await screenshot(page, 'working-narration');
         const slow = page.getByText('This step is taking longer than usual. The reply continues, or you can stop it.', {
           exact: true,
@@ -982,15 +989,14 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         await slow.waitFor();
         history[0].tools[0].status = 'completed';
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
-        await indicator.getByText('Listing business tables', { exact: true }).waitFor({ state: 'detached' });
-        await indicator.waitFor();
+        await indicator.getByText('Listing business tables', { exact: true }).waitFor();
         await slow.waitFor({ state: 'detached' });
         await page.getByLabel('Message', { exact: true }).fill('Keep my draft');
         state.historyStatus = 503;
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor();
         assert.equal(await page.getByLabel('Message', { exact: true }).innerText(), 'Keep my draft');
-        assert.equal(await page.getByText('I am checking the table.', { exact: true }).count(), 1);
+        assert.equal(await page.getByText('I am checking the table.', { exact: true }).count(), 0);
         state.historyStatus = 200;
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).click();
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor({ state: 'detached' });

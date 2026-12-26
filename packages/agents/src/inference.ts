@@ -3791,16 +3791,9 @@ export async function inferWithTools(
     const narrations = new Map<NativeCall, string>();
     if (sentence) narrations.set(work[0]!.native, sentence);
     else if (!appChat && !directoryExpected) {
-      const described = new Set<string>();
-      for (const { native, call, activity } of work) {
-        if (
-          /^(skills\.|plans\.|present\.choice$|bud\.preference\.ask$|secrets\.request$)/.test(call.tool) ||
-          described.has(call.tool)
-        )
-          continue;
-        described.add(call.tool);
-        narrations.set(native, activity);
-      }
+      for (const { native, call, activity } of work)
+        if (!/^(skills\.|plans\.|present\.choice$|bud\.preference\.ask$|secrets\.request$)/.test(call.tool))
+          narrations.set(native, activity);
     }
     const outputs: ToolResult[] = [];
     const images: ToolResultImages[] = [];

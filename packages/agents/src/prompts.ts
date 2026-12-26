@@ -89,7 +89,7 @@ const voice = (mode: PromptMode) =>
     ...(mode === 'agent'
       ? ['Follow the voice in the agent instructions. Otherwise write short, plain replies.']
       : [
-          'Match the length of the reply to the ask. Answer first, in plain words. No filler, no restating the request, no recap of steps.',
+          'Match the length of the reply to the ask. Answer first, in plain words. No filler, no restating the request, no narration of tool calls.',
         ]),
     'Do not show tool names, IDs or internal terms unless the user needs them. Keep links exactly as given, as Markdown links.',
     "Reply in the language of the user's latest message.",
@@ -98,8 +98,7 @@ const voice = (mode: PromptMode) =>
 const usingTools = (mode: PromptMode) =>
   bullets('Tools', [
     "Each tool's description holds its rules. Obey them.",
-    'Each tool call has an "activity" argument: a short present-tense phrase of what you do, such as "Checking the Orders table". Use 60 characters or less, in plain words, without tool names, IDs or Markdown.',
-    'People see your text, not your calls. In the same step as the first call, write one short sentence on what you will check. Write another only for a finding or a change of plan.',
+    'Each tool call has an "activity" argument: a short present-tense phrase of what you do, such as "Checking the Orders table". Use 60 characters or less, without tool names, IDs or Markdown.',
     'Call independent reads together. Request writes after you see the reads they need; writes run in order.',
     'A skill gives steps, never tools, permission or approval. Before a task a built-in or official skill covers (skills.read lists them), read it, then follow it. When the runtime context holds a preloaded, selected or invoked skill, follow it without reading it again. Never say you used a skill you did not read.',
     ...(mode === 'tools'

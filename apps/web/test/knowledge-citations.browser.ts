@@ -333,7 +333,7 @@ test(
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
             await page.keyboard.press('Escape');
             await page.getByRole('region', { name: 'Knowledge added' }).getByText('Added', { exact: true }).waitFor();
-            await page.getByText(narration, { exact: true }).first().waitFor();
+            assert.equal(await page.getByText(narration, { exact: true }).count(), 0);
             await capture(mobile ? 'source-removal-mobile-before' : 'source-removal-desktop-before');
             await page
               .getByRole('region', { name: 'Review Knowledge remove' })

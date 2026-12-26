@@ -397,8 +397,9 @@ try {
     { id: randomUUID(), tool: 'web.fetch', status: 'failed' },
   );
   await notifyChange(page, workspace.id, userId, 'detail', chatId);
-  await indicator.getByText('Listing business tables', { exact: true }).waitFor({ state: 'detached' });
-  const problems = page.locator('[data-progress-message]');
+  await page.waitForTimeout(300);
+  await indicator.getByText('Listing business tables', { exact: true }).waitFor();
+  const problems = page.locator('[data-problem-message]');
   assert.equal(await problems.count(), 0, 'problems wait until the reply stops');
   history[0].turn.status = 'completed';
   history.push({
