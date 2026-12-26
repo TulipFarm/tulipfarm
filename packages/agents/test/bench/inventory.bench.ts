@@ -240,6 +240,7 @@ test('workspace inventory and agent list', { timeout: 20 * 60 * 1000 }, async ()
           sources: [
             { kind: 'private-conversation' as const, conversationId: conversation, snapshot: true as const },
             ...agents.map(agentId => ({ kind: 'agent-definition' as const, agentId, revision: soul })),
+            ...tables.map(tableId => ({ kind: 'table-schema' as const, tableId, revision: soul })),
           ],
         }));
         const readable = await counted.transaction(w.id, commonCompatibility, tx =>

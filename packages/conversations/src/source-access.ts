@@ -365,8 +365,11 @@ export async function requireFileSources(tx: AuthorizationTransaction, actor: Hu
 }
 
 export async function canReadTableSources(tx: AuthorizationTransaction, actor: HumanActor, sources: unknown) {
-  for (const source of sourceDependenciesSchema.parse(sources))
-    if (!(await tableSourceReadable(tx, actor, source))) return false;
+  for (const source of sourceDependenciesSchema.parse(sources)) {
+    if (source.kind !== 'table' && source.kind !== 'table-rows' && source.kind !== 'table-schema') continue;
+    const key = ['table', actor.membershipId, source.tableId, source.kind === 'table-schema'];
+    if (!(await checkOnce(tx, key, () => tableSourceReadable(tx, actor, source)))) return false;
+  }
   return true;
 }
 
