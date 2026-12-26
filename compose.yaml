@@ -65,7 +65,7 @@ services:
 
   # Personal memory, Knowledge search and chat recall. Data lives in the keep database on postgres.
   keep:
-    image: ghcr.io/tulipfarm/keep:0.3.1@sha256:df592f4c827111876a9b53741a34009a3a066430fecb054a7df1e0dd9d62a82c
+    image: ghcr.io/tulipfarm/keep:0.4.0@sha256:abbdfc4ca8428b4e28c2e2a04a4f16a8b30c4ff70f0a3609f5db2cc201c93134
     depends_on:
       keep-database:
         condition: service_completed_successfully

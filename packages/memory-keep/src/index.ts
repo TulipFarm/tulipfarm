@@ -3,6 +3,7 @@ import {
   FORGET_SOURCES_LIMIT,
   KeepClient as SdkKeepClient,
   KeepError,
+  SEARCH_SOURCE_LIMIT,
   SOURCE_ALLOWLIST_LIMIT,
   type KnownErrorCode,
 } from '@tulipfarm/keep-sdk';
@@ -151,7 +152,8 @@ export type KeepForgetSources = {
 
 export const keepForgetSourcesLimit = FORGET_SOURCES_LIMIT;
 
-export const keepKnowledgeAllowlistLimit = SOURCE_ALLOWLIST_LIMIT;
+export const keepKnowledgeAllowlistLimit = SEARCH_SOURCE_LIMIT;
+export const keepKnowledgeEarlierAllowlistLimit = SOURCE_ALLOWLIST_LIMIT;
 
 export type KeepClientOptions = {
   readonly endpoint: URL;
