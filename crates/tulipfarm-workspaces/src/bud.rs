@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use regex::Regex;
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_postgres::types::Type;
@@ -17,6 +18,10 @@ use crate::{
 const COOLDOWN_MS: i64 = 30 * 60_000;
 const DEFAULT_NAME: &str = "Bud";
 const FILLERS: [&str; 5] = ["follow-ups", "support", "week", "standup", "process"];
+static NAME: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}][\p{L}\p{M}\p{N} '’-]*$").ok());
+static SUGGESTED_NAME: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^\p{L}[\p{L}\p{M}]{0,5}$").ok());
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,7 +76,12 @@ enum Action {
     },
     Open {
         destination: Destination,
-        #[serde(rename = "sourcePicker", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            rename = "sourcePicker",
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
         source_picker: Option<SourcePicker>,
     },
 }
@@ -97,6 +107,7 @@ struct Item {
     id: String,
     label: String,
     action: Action,
+    #[serde(default, deserialize_with = "present")]
     facts: Option<String>,
 }
 
@@ -113,6 +124,32 @@ struct Presentation {
 
 fn stored<T: DeserializeOwned>(value: Value, field: &'static str) -> Result<T, EntryError> {
     serde_json::from_value(value).map_err(|_| stored_data_error(field))
+}
+
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+fn text(value: &str, field: &'static str) -> Result<String, EntryError> {
+    let value =
+        value.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
+    if value.is_empty() {
+        return Err(stored_data_error(field));
+    }
+    Ok(value.into())
+}
+
+fn name(value: &str, pattern: &Option<Regex>, field: &'static str) -> Result<String, EntryError> {
+    let value = text(value, field)?;
+    if !pattern
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(&value))
+    {
+        return Err(stored_data_error(field));
+    }
+    Ok(value)
 }
 
 fn fingerprint(item: &Item) -> Result<String, EntryError> {
@@ -310,25 +347,48 @@ impl Store {
                         )
                         .await?
                     };
-                    let names: Option<Value> = row.try_get("name_suggestions")?;
+                    let assistant_name = row
+                        .try_get::<_, Option<&str>>("assistant_name")?
+                        .map(|value| name(value, &NAME, "bud.assistant_name"))
+                        .transpose()?;
+                    let names: Option<Vec<String>> = stored(
+                        row.try_get::<_, Option<Value>>("name_suggestions")?
+                            .unwrap_or_default(),
+                        "bud.name_suggestions",
+                    )?;
+                    let name_suggestions = names
+                        .map(|names| {
+                            names
+                                .iter()
+                                .map(|value| {
+                                    name(value, &SUGGESTED_NAME, "bud.name_suggestions")
+                                })
+                                .collect::<Result<_, _>>()
+                        })
+                        .transpose()?;
+                    let mut preferences: Vec<Preference> =
+                        stored(row.try_get("preferences")?, "bud.preferences")?;
+                    for item in &mut preferences {
+                        item.question = text(&item.question, "bud.preferences")?;
+                        item.value = item
+                            .value
+                            .as_deref()
+                            .map(|value| text(value, "bud.preferences"))
+                            .transpose()?;
+                    }
                     Ok(Some(BudState {
                         conversation_id: row.try_get("conversation_id")?,
                         onboarding,
                         bubbles_enabled,
-                        name: row
-                            .try_get::<_, Option<String>>("assistant_name")?
-                            .unwrap_or_else(|| DEFAULT_NAME.into()),
+                        name: assistant_name.unwrap_or_else(|| DEFAULT_NAME.into()),
                         naming: row.try_get("naming")?,
-                        name_suggestions: stored(
-                            names.unwrap_or_default(),
-                            "bud.name_suggestions",
-                        )?,
+                        name_suggestions,
                         output_style: row.try_get("output_style")?,
                         output_style_custom: row.try_get("output_style_custom")?,
                         snoozed_until: snoozed
                             .map(|until| until.to_rfc3339_opts(SecondsFormat::Millis, true)),
                         nudge,
-                        preferences: stored(row.try_get("preferences")?, "bud.preferences")?,
+                        preferences,
                     }))
                 })
             })

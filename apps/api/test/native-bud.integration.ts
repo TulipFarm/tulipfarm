@@ -301,6 +301,66 @@ test('the public listener owns the bud read and matches Fastify', async t => {
     await db.platform.query(`DELETE FROM ${table(item, 'tf_bud_preferences')} WHERE status='asking'`);
   });
 
+  await t.test('stored text follows the shared contract', async () => {
+    const here = path(item.id);
+    const rejected = async (reason: string) => {
+      const expected = await app.inject({ url: here, headers: { origin, cookie: member.cookie } });
+      assert.equal(expected.statusCode, 400, `TypeScript, ${reason}: ${expected.body}`);
+      const actual = await native(here, member.cookie);
+      assert.equal(actual.statusCode, 500, `Rust, ${reason}: ${actual.body}`);
+      assert.deepEqual(actual.json(), { error: 'bud-operation-failed' });
+    };
+    for (const [saved, shown] of [
+      ['  Fern ', 'Fern'],
+      ['\ufeffFern\u00a0', 'Fern'],
+      ["D’Arcy O'Neil-2", "D’Arcy O'Neil-2"],
+      ['e\u0301lan', 'e\u0301lan'],
+      ['𐐀'.repeat(24), '𐐀'.repeat(24)],
+    ] as const) {
+      await state(`assistant_name=$2`, [saved]);
+      assert.equal((await same(here, member.cookie, 200)).name, shown);
+    }
+    for (const saved of ['   ', '-Fern', 'Fern!', 'Fe\nrn', 'Fern\u0085', '\u0301a']) {
+      await state(`assistant_name=$2`, [saved]);
+      await rejected(JSON.stringify(saved));
+    }
+    await state(`assistant_name='Fern'`);
+    await state(`name_suggestions=$2`, [JSON.stringify([' Sage ', 'Élan', '𐐀'.repeat(6)])]);
+    assert.deepEqual((await same(here, member.cookie, 200)).nameSuggestions, ['Sage', 'Élan', '𐐀'.repeat(6)]);
+    for (const saved of [['Clovers'], ['R2'], ['A b'], [''], [null], [1], ['𐐀'.repeat(7)]]) {
+      await state(`name_suggestions=$2`, [JSON.stringify(saved)]);
+      await rejected(JSON.stringify(saved));
+    }
+    await state(`name_suggestions=NULL`);
+    const preference = (question: string, value: string) =>
+      db.platform.query(
+        `UPDATE ${table(item, 'tf_bud_preferences')} SET question=$2,value=$3
+         WHERE id=(SELECT id FROM ${table(item, 'tf_bud_preferences')}
+           WHERE membership_id=$1 AND status='saved' ORDER BY created_at DESC,id LIMIT 1)`,
+        [membership, question, value],
+      );
+    await preference(' Which goals? ', '\ufeff Grow\n');
+    const [first] = (await same(here, member.cookie, 200)).preferences;
+    assert.deepEqual([first.question, first.value], ['Which goals?', 'Grow']);
+    for (const [question, value] of [
+      [' ', 'Grow'],
+      ['Which goals?', '\t'],
+    ] as const) {
+      await preference(question, value);
+      await rejected(JSON.stringify([question, value]));
+    }
+    await preference('Which goals?', 'Grow');
+    const prompt = { id: 'one', label: 'One', action: { kind: 'prompt', prompt: 'Go' } };
+    const open = { kind: 'open', destination: 'files' };
+    await publish([{ ...prompt, facts: null }]);
+    await rejected('null facts');
+    await publish([{ ...prompt, action: { ...open, sourcePicker: null } }]);
+    await rejected('null source picker');
+    await publish([{ ...prompt, action: open }]);
+    assert.deepEqual((await nudge()).action, open);
+    await publish(items);
+  });
+
   await t.test('older workspace schemas', async () => {
     for (const workspace of historical) {
       await enable(workspace);
