@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { connect as dial, createServer as listenTcp, type AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { escapeIdentifier, escapeLiteral } from 'pg';
 import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
@@ -439,6 +440,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
     if (path === '/repos/fixture/history/issues/7/comments?per_page=10&page=1') return send(200, []);
     if (path === '/repos/fixture/history/contents/a%20b.txt?ref=main')
       return send(200, { type: 'file', path: 'a b.txt' });
+    if (path === '/repos/fixture/limited') return send(403, { message: 'API rate limit exceeded' });
     const match = /^\/repos\/fixture\/history\/issues\/(\d+)$/.exec(path);
     if (!match) return send(404, {});
     const number = Number(match[1]);
@@ -456,7 +458,16 @@ test('the public listener owns conversation reads and matches Fastify history', 
       res.setHeader('location', '/repos/fixture/history/issues/1');
       return send(302, {});
     }
-    if (number === 11) return;
+    if (number === 11 || number >= 100) return;
+    if (number === 13) await sleep(2500);
+    if (number === 17) await sleep(1000);
+    if (number >= 40 && number < 60) await sleep(3500);
+    if (number === 14) return send(429, {});
+    if (number === 15) return send(403, { message: 'Resource not accessible' });
+    if (number === 16) {
+      res.setHeader('x-ratelimit-remaining', '0');
+      return send(403, {});
+    }
     if (number === 12) {
       started.resolve();
       await finish.promise;
@@ -1617,7 +1628,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
   });
   assert.equal(await withoutGitHub(request), 'Revoked');
   const withoutKey = startVerifier(undefined, { INTEGRATION_CREDENTIAL_KEY: undefined });
-  assert.equal(await withoutKey(request), 'Unavailable');
+  assert.equal(await withoutKey(request), 'Credential');
   const invalidProof = { ...github(1).proof, accessTargets: [github(2).proof.operation] };
   for (const invalid of [
     { user: other.id },
@@ -2244,6 +2255,11 @@ test('the public listener owns conversation reads and matches Fastify history', 
       committed,
     );
     await checkWrites([{ ...commit, repositoryId: 124 }], [basePath], 503);
+    await checkWrites([{ ...commit, repo: 'limited' }], ['/repos/fixture/limited'], 503);
+    assert.match(
+      front.logs.findLast(line => line.includes('conversation.messages_unavailable'))!,
+      /github-rate-limited/,
+    );
     await checkWrites(
       [commit],
       [`${basePath}/contents/b`, basePath],
@@ -2575,6 +2591,169 @@ test('the public listener owns conversation reads and matches Fastify history', 
     await setSources([github(number)]);
     await protectedPage(503);
     assert.equal(providerCalls.at(-1), `/repos/fixture/history/issues/${number}`);
+  }
+  {
+    const unavailable = () =>
+      front.logs.flatMap(line => (line.includes('conversation.messages_unavailable') ? [JSON.parse(line).fields] : []));
+    const refusedFor = async (reason: string, sources: object[]) => {
+      await setSources(sources);
+      const start = unavailable().length;
+      const began = performance.now();
+      await protectedPage(503);
+      const elapsed = performance.now() - began;
+      assert.deepEqual(unavailable().slice(start), [{ event: 'conversation.messages_unavailable', reason }]);
+      return elapsed;
+    };
+    const span = (first: number, count: number) => Array.from({ length: count }, (_, index) => github(first + index));
+    const discussion = source({ operation: { kind: 'discussion.read', ...repo, number: 3 }, transport: 'graphql' });
+    const reused = { ...taskSource, proof: github(90).proof };
+    for (let index = 0; index < 101; index += 1) await retainBatch([reused], snapshot.actions);
+    for (const [reason, sources] of [
+      ['github-error', [github(4)]],
+      ['github-rate-limited', [github(6)]],
+      ['github-rate-limited', [github(14)]],
+      ['github-rate-limited', [github(16)]],
+      ['github-rate-limited', [discussion]],
+      ['unconfirmed', [github(9)]],
+      ['unconfirmed', [github(10)]],
+      ['github-timeout', [github(11)]],
+      ['github-rate-limited', [github(11), github(14)]],
+      ['too-many-sources', span(100, 65)],
+      ['too-many-sources', [reused]],
+      [
+        'unsupported-source',
+        [source({ operation: { kind: 'project.list', ...projectOwner, perPage: 10 }, transport: 'graphql' })],
+      ],
+      [
+        'unsupported-source',
+        [
+          await retainBatch(
+            [
+              {
+                ...taskSource,
+                proof: {
+                  ...taskSource.proof,
+                  operation: { kind: 'project.list', ...projectOwner, perPage: 10 },
+                  transport: 'graphql',
+                },
+              },
+            ],
+            snapshot.actions,
+          ),
+        ],
+      ],
+      [
+        'too-many-sources',
+        [
+          await retainBatch(
+            await Promise.all(Array.from({ length: 65 }, () => retainBatch([], snapshot.actions))),
+            snapshot.actions,
+          ),
+        ],
+      ],
+    ] as const) {
+      const start = providerCalls.length;
+      await refusedFor(reason, [...sources]);
+      if (reason === 'github-rate-limited') assert.equal(providerCalls.length, start + sources.length);
+      if (reason === 'too-many-sources') assert.ok(providerCalls.length <= start + 64);
+    }
+    overrideOutput = { content: [{ type: 'text', text: 'API rate limit exceeded' }], isError: true };
+    await refusedFor('github-rate-limited', [mcpProofs[0]!]);
+    overrideOutput = undefined;
+    const quiet = unavailable().length;
+    await setSources([github(13)]);
+    assert.deepEqual(await protectedPage(), granted);
+    await setSources([github(13), github(3)]);
+    assert.match((await protectedPage()).messages.at(-2).parts[0].text, /selected GitHub account/);
+    await setSources([github(15)]);
+    assert.match((await protectedPage()).messages.at(-2).parts[0].text, /selected GitHub account/);
+    assert.equal(unavailable().length, quiet);
+    const elapsed = await refusedFor('sources-deadline', [github(1), ...span(100, 30)]);
+    assert.ok(elapsed > 9_500 && elapsed < 12_000, `sources stopped after ${elapsed} ms`);
+    await setSources([github(11)]);
+    const sharedCalls = providerCalls.length;
+    const left = new AbortController();
+    const gone = history(messages, { headers: { cookie: member.cookie }, signal: left.signal });
+    await sleep(500);
+    left.abort();
+    await assert.rejects(gone);
+    await Promise.all([protectedPage(503), protectedPage(503)]);
+    assert.equal(providerCalls.length, sharedCalls + 1);
+    assert.deepEqual(
+      unavailable()
+        .slice(-2)
+        .map(({ reason }) => reason),
+      ['github-timeout', 'github-timeout'],
+    );
+    await setSources([github(1)]);
+    const blocked = async (
+      reason: string,
+      least: number,
+      most: number,
+      during: (lock: () => Promise<unknown>, unlock: () => Promise<unknown>) => Promise<unknown>,
+    ) => {
+      const start = unavailable().length;
+      const blocker = await connect(db.connectionString);
+      const lock = () => blocker.query(`BEGIN; LOCK TABLE ${results} IN ACCESS EXCLUSIVE MODE`);
+      const unlock = () => blocker.query('ROLLBACK');
+      try {
+        await lock();
+        const began = performance.now();
+        const [response] = await Promise.all([
+          history(messages, { headers: { cookie: member.cookie }, signal: AbortSignal.timeout(20_000) }),
+          during(lock, unlock),
+        ]);
+        const elapsed = performance.now() - began;
+        assert.equal(response.status, 503);
+        assert.ok(elapsed > least && elapsed < most, `${reason} after ${elapsed} ms`);
+        assert.deepEqual(
+          unavailable()
+            .slice(start)
+            .map(line => line.reason),
+          [reason],
+        );
+      } finally {
+        await blocker.end();
+      }
+    };
+    await blocked('database-busy', 4_500, 7_000, async () => {});
+    const accounts = table('tf_github_accounts');
+    const credentialCalls = providerCalls.length;
+    await db.platform.query(`UPDATE ${accounts} SET credential=$2 WHERE id=$1`, [
+      accountId,
+      { ...encrypted, ciphertext: encrypted.iv },
+    ]);
+    try {
+      await refusedFor('credential-unusable', [github(1)]);
+    } finally {
+      await db.platform.query(`UPDATE ${accounts} SET credential=$2 WHERE id=$1`, [accountId, encrypted]);
+    }
+    assert.equal(providerCalls.length, credentialCalls);
+    assert.deepEqual(await protectedPage(), granted);
+    const blocker = await connect(db.connectionString);
+    try {
+      const recheck = refusedFor('check-storage', [github(17)]);
+      await sleep(700);
+      await blocker.query(`BEGIN; LOCK TABLE ${accounts} IN ACCESS EXCLUSIVE MODE`);
+      await sleep(6300);
+      await blocker.query('ROLLBACK');
+      const elapsed = await recheck;
+      assert.ok(elapsed > 5_500 && elapsed < 9_000, `recheck stopped after ${elapsed} ms`);
+    } finally {
+      await blocker.end();
+    }
+    assert.equal(providerCalls.at(-1), '/repos/fixture/history/issues/17');
+    assert.deepEqual(await protectedPage(), granted);
+    await setSources(span(40, 12));
+    await blocked('request-deadline', 14_500, 16_500, async (lock, unlock) => {
+      await sleep(4000);
+      await unlock();
+      await sleep(4000);
+      await lock();
+    });
+    await setSources([github(1)]);
+    assert.deepEqual(await protectedPage(), granted);
+    for (const line of unavailable()) assert.deepEqual(Object.keys(line).sort(), ['event', 'reason']);
   }
   await setSources([{ ...github(4), generation: 2 }]);
   assert.match((await protectedPage()).messages.at(-2).parts[0].text, /selected GitHub account/);

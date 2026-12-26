@@ -1,3 +1,4 @@
+use super::super::{RateLimited, rate_limited};
 use super::{Check, Unavailable, Value};
 use base64::{
     Engine, alphabet,
@@ -94,6 +95,16 @@ impl Json {
     }
 
     pub(super) fn checked(mut self, output: Option<&jsonschema::Validator>) -> Check<String> {
+        let mut failed = String::new();
+        if matches!(&self, Self::Object(obj) if matches!(obj.get("isError"), Some(Self::Bool(true))))
+        {
+            self.write(&mut failed, false, 0)?;
+            return Err(if rate_limited(&failed) {
+                RateLimited
+            } else {
+                Unavailable
+            });
+        }
         let obj = self.object()?;
         if !matches!(obj.get("isError"), None | Some(Self::Bool(false)))
             || !matches!(obj.get("structuredContent"), None | Some(Self::Object(_)))

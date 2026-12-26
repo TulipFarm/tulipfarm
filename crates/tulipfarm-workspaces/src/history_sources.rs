@@ -29,16 +29,39 @@ const REMOVED: &str = "This reply is unavailable because a Knowledge source it u
 pub enum HistoryError {
     #[error(transparent)]
     Entry(#[from] EntryError),
-    #[error("source authorization unavailable")]
-    Unavailable,
+    #[error("source authorization unavailable: {0}")]
+    Unavailable(&'static str),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Decision {
     Granted,
     Changed,
     Revoked,
     Unavailable,
+    RateLimited,
+    TimedOut,
+    Failed,
+    Busy,
+    Credential,
+    Storage,
+    Refused(&'static str),
+}
+
+impl Decision {
+    fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Granted | Self::Changed | Self::Revoked => None,
+            Self::Unavailable => Some("unconfirmed"),
+            Self::RateLimited => Some("github-rate-limited"),
+            Self::TimedOut => Some("github-timeout"),
+            Self::Failed => Some("github-error"),
+            Self::Busy => Some("checks-busy"),
+            Self::Credential => Some("credential-unusable"),
+            Self::Storage => Some("check-storage"),
+            Self::Refused(reason) => Some(reason),
+        }
+    }
 }
 
 pub trait Authority: Sync {
@@ -70,7 +93,7 @@ impl GitHubCheck {
         &self,
         store: &crate::Store,
         config_hash: &str,
-    ) -> Result<Option<WorkerSnapshot>, EntryError> {
+    ) -> Result<Result<WorkerSnapshot, Decision>, EntryError> {
         let request = self.clone();
         let config_hash = config_hash.to_owned();
         store
@@ -85,7 +108,7 @@ impl GitHubCheck {
         self,
         w: &WorkspaceTx<'_>,
         config_hash: &str,
-    ) -> Result<Option<WorkerSnapshot>, EntryError> {
+    ) -> Result<Result<WorkerSnapshot, Decision>, EntryError> {
         let mut policy = Policy::new(
             self.workspace,
             self.user,
@@ -96,7 +119,7 @@ impl GitHubCheck {
         );
         let member = tulipfarm_access::current_member(w.tx, w.schema, &policy.actor).await;
         if !allowed(member.map(|_| ()), w.version)? {
-            return Ok(None);
+            return Ok(Err(Decision::Revoked));
         }
         let revision = policy
             .github_selection(
@@ -108,7 +131,7 @@ impl GitHubCheck {
             )
             .await?;
         if revision.as_ref() != Some(&self.revision) {
-            return Ok(None);
+            return Ok(Err(Decision::Revoked));
         }
         if let Binding::Batch {
             account_id,
@@ -127,16 +150,20 @@ impl GitHubCheck {
                 )
                 .await?
             else {
-                return Ok(None);
+                return Ok(Err(Decision::Revoked));
             };
-            if !policy.dependencies(w, batch).await? {
-                return Ok(None);
+            let allowed = policy.dependencies(w, batch).await;
+            if let Some(reason) = policy.checks.unavailable {
+                return Ok(Err(Decision::Refused(reason)));
+            }
+            if !allowed? {
+                return Ok(Err(Decision::Revoked));
             }
         }
         match self.binding {
             Binding::Personal { account_id, .. } | Binding::Batch { account_id, .. } => {
                 if matches!(&self.binding,Binding::Personal {proof,..} if !proof.supported()) {
-                    return Ok(None);
+                    return Ok(Err(Decision::Revoked));
                 }
                 let sql=format!("SELECT credential,identity->>'id' FROM {} WHERE id=$1 AND owner_membership_id=$2 AND generation=$3
                     AND config_hash=$4 AND credential IS NOT NULL AND xmin::text=split_part($5,':',2)",w.table("tf_github_accounts"));
@@ -153,9 +180,9 @@ impl GitHubCheck {
                     )
                     .await?
                 else {
-                    return Ok(None);
+                    return Ok(Err(Decision::Revoked));
                 };
-                Ok(Some(WorkerSnapshot {
+                Ok(Ok(WorkerSnapshot {
                     personal_id: row.try_get(1)?,
                     dependencies: policy.checks.pending,
                     envelope: row.try_get(0)?,
@@ -172,7 +199,7 @@ impl GitHubCheck {
                     .operation
                     .supports(proof.access_targets.as_deref(), true)
                 {
-                    return Ok(None);
+                    return Ok(Err(Decision::Revoked));
                 }
                 let sql=format!("SELECT i.credential,r.owner,r.repo FROM {} i JOIN {} r ON r.integration_id=i.id
                     WHERE i.id=$1 AND r.id=$2 AND i.generation=$3 AND i.credential IS NOT NULL
@@ -189,9 +216,9 @@ impl GitHubCheck {
                     )
                     .await?
                 else {
-                    return Ok(None);
+                    return Ok(Err(Decision::Revoked));
                 };
-                Ok(Some(WorkerSnapshot {
+                Ok(Ok(WorkerSnapshot {
                     personal_id: None,
                     dependencies: Vec::new(),
                     envelope: row.try_get(0)?,
@@ -1556,7 +1583,7 @@ const CONCURRENT_SOURCES: usize = 6;
 pub(crate) struct Checks {
     outcomes: HashMap<GitHubCheck, Decision>,
     pending: Vec<GitHubCheck>,
-    unavailable: bool,
+    unavailable: Option<&'static str>,
     sources: usize,
     deadline: Option<tokio::time::Instant>,
 }
@@ -1564,7 +1591,9 @@ pub(crate) struct Checks {
 impl Checks {
     fn decision(&mut self, key: GitHubCheck) -> Decision {
         if let Some(answer) = self.outcomes.get(&key) {
-            self.unavailable |= *answer == Decision::Unavailable;
+            if self.unavailable.is_none() || *answer == Decision::RateLimited {
+                self.unavailable = answer.reason().or(self.unavailable);
+            }
             return *answer;
         }
         if self.pending.contains(&key) {
@@ -1572,7 +1601,7 @@ impl Checks {
         }
         self.sources += 1;
         if self.sources > MAX_SOURCES {
-            self.unavailable = true;
+            self.unavailable.get_or_insert("too-many-sources");
         } else {
             self.pending.push(key);
         }
@@ -1580,12 +1609,14 @@ impl Checks {
     }
 
     pub(crate) fn complete(&self) -> Result<bool, HistoryError> {
-        if self.unavailable
-            || self
-                .deadline
-                .is_some_and(|d| tokio::time::Instant::now() >= d)
+        if let Some(reason) = self.unavailable {
+            return Err(HistoryError::Unavailable(reason));
+        }
+        if self
+            .deadline
+            .is_some_and(|d| tokio::time::Instant::now() >= d)
         {
-            return Err(HistoryError::Unavailable);
+            return Err(HistoryError::Unavailable("sources-deadline"));
         }
         Ok(self.pending.is_empty())
     }
@@ -1597,17 +1628,23 @@ impl Checks {
         let deadline = *self
             .deadline
             .get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(10));
-        let checks = futures_util::stream::iter(std::mem::take(&mut self.pending))
+        let mut checks = futures_util::stream::iter(std::mem::take(&mut self.pending))
             .map(|key| async move {
                 let decision = authority.check(&key).await;
                 (key, decision)
             })
-            .buffer_unordered(CONCURRENT_SOURCES)
-            .collect::<Vec<_>>();
-        let decisions = tokio::time::timeout_at(deadline, checks)
+            .buffer_unordered(CONCURRENT_SOURCES);
+        let mut limited = None;
+        while let Some((key, decision)) = tokio::time::timeout_at(deadline, checks.next())
             .await
-            .map_err(|_| HistoryError::Unavailable)?;
-        self.outcomes.extend(decisions);
+            .map_err(|_| HistoryError::Unavailable(limited.unwrap_or("sources-deadline")))?
+        {
+            if decision == Decision::RateLimited {
+                limited = decision.reason();
+            }
+            self.outcomes.insert(key, decision);
+        }
+        drop(checks);
         Ok(self)
     }
 }
@@ -3043,7 +3080,7 @@ impl Policy {
                                     | Read::ProjectItemField { .. }
                             ) =>
                     {
-                        self.checks.unavailable = true;
+                        self.checks.unavailable.get_or_insert("unsupported-source");
                         return Ok(Some(HIDDEN));
                     }
                     (None, Some(batch_id)) if matches!(origin, Origin::Task { .. }) => {
