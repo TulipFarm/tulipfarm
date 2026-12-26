@@ -8,6 +8,8 @@ import { conversationFixture, reverseReply } from '../../../packages/conversatio
 import { createConversationActivities } from '../src/conversation-activities.ts';
 import { createReplyDispatcher } from '../src/reply-dispatch.ts';
 
+process.env.ANTHROPIC_API_KEY ??= 'synthetic-test-key';
+
 const activitiesWith = (runtime, reply, startNext) =>
   createConversationActivities(runtime, reply, ...Array.from({ length: 15 }, () => undefined), undefined, startNext);
 

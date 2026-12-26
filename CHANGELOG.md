@@ -198,6 +198,9 @@ One version identifies all apps and images of a release.
 
 - A chat reply that is only a table or chart no longer shrinks to a thin strip.
 - When Bud lists or counts every table, it now includes Tasks.
+- Table and chart answers no longer fail over a small slip in how the model wrote
+  them. Before, a reply could lose its table and show only a one-line summary, or
+  briefly show the model's note to itself about fixing it.
 - A long table answer shows **Writing the answer** until it is done. Before, the
   chat could look idle for several seconds.
 - A message waiting its turn shows a small **Queued** note with **Cancel**, right

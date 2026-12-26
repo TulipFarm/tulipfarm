@@ -509,13 +509,14 @@ export async function inferWithTools(
     requestedTables().length > 0 && (rowRecoveryPrefilter.test(request) || tableReplyPrefilter.test(request));
   let inventoryAnswerChecked = false;
   let rowReviewIntentChecked = !rowReviewCandidate;
+  let redoingLayout = false;
   const answerText: ToolInferenceContext['answerText'] =
     invitationLookup(sourceMessages) || !tools?.answerText
       ? undefined
       : update => {
           if (
             !directoryCheckNeeded &&
-            (!update.text || rowReviewIntentChecked) &&
+            (!update.text || (rowReviewIntentChecked && !redoingLayout)) &&
             !chatToolNameMention.test(update.text) &&
             !activeBuiltinSkills.has('agent-authoring') &&
             !((inventoryCheckNeeded() || rowWriteRequested) && !inventoryAnswerChecked) &&
@@ -2379,6 +2380,7 @@ export async function inferWithTools(
       return finish('Check the agent card for the current save status.', true);
     }
     const { selected, mcp, answerStep, activeCatalog } = sent;
+    redoingLayout = false;
     if (fileQuery !== undefined) return listFiles(fileQuery);
     if (
       authoringTool &&
@@ -2443,6 +2445,10 @@ export async function inferWithTools(
     let rendered: { input: ReplyRenderInput; text: string } | undefined;
     if (renderer && selected.calls.some(call => call.name === renderer.name)) {
       const only = selected.calls.length === 1 && selected.calls[0];
+      const redo = (output: string) => {
+        redoingLayout = true;
+        return failed(output);
+      };
       const failed = (output: string) => ({
         kind: 'results' as const,
         results: selected.calls.map(call => ({
@@ -2454,7 +2460,7 @@ export async function inferWithTools(
         })),
       });
       if (!only) {
-        reject(failed(`Not run. Finish other tools first, then call ${renderer.name} alone.`).results, 'render-batch', [
+        reject(redo(`Not run. Finish other tools first, then call ${renderer.name} alone.`).results, 'render-batch', [
           renderer.name,
         ]);
         items.splice(-1, 0, { kind: 'model', text: selected.text, calls: selected.calls, raw: selected.raw });
@@ -2466,7 +2472,7 @@ export async function inferWithTools(
         log('info', 'activity', 'call_failed', { operation: 'chat.layout-redesign', 'error.type': 'layout-design' });
         items.push(
           { kind: 'model', text: selected.text, calls: selected.calls, raw: selected.raw },
-          failed(parsed.error),
+          redo(parsed.error),
         );
         continue;
       }
@@ -2485,7 +2491,7 @@ export async function inferWithTools(
         }
         items.push(
           { kind: 'model', text: selected.text, calls: selected.calls, raw: selected.raw },
-          failed(parsed.error),
+          redo(parsed.error),
         );
         continue;
       }

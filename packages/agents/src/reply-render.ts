@@ -5,6 +5,7 @@ import {
   layoutFromReply,
   layoutPromptSnippet,
   layoutSurfaceCatalogId,
+  layoutVersion,
   tulipfarmCatalogId,
   layoutText,
   replyRenderInputSchema,
@@ -204,10 +205,42 @@ export function canvasDesignErrors(input: ReplyRenderInput): string[] {
   return errors;
 }
 
+const messageKinds = ['createSurface', 'updateComponents', 'updateDataModel'];
+const record = z.record(z.string(), z.unknown());
+const messageShape = `Each item in messages looks like {"version": "${layoutVersion}", "createSurface": {"catalogId": "${layoutSurfaceCatalogId}", "components": [...], "dataModel": {...}}}.`;
+
+function completeMessage(value: unknown): unknown {
+  const message = record.safeParse(value);
+  if (!message.success) return value;
+  const { version = layoutVersion, type, ...rest } = message.data;
+  const named = typeof type === 'string' && messageKinds.includes(type) && !messageKinds.some(kind => kind in rest);
+  if (type !== undefined && !named) return value;
+  const envelope: Record<string, unknown> = named ? { [type as string]: rest } : rest;
+  return {
+    version,
+    ...Object.fromEntries(
+      Object.entries(envelope).map(([kind, body]) => {
+        const fields = messageKinds.includes(kind) ? record.safeParse(body) : undefined;
+        return [kind, fields?.success ? { surfaceId: checkSurfaceId, ...fields.data } : body];
+      }),
+    ),
+  };
+}
+
+function completeMessages(input: unknown): unknown {
+  const reply = record.safeParse(input);
+  return reply.success && Array.isArray(reply.data.messages)
+    ? { ...reply.data, messages: reply.data.messages.map(completeMessage) }
+    : input;
+}
+
 export function parseReplyRender(input: unknown, options: { design?: boolean; extras?: boolean } = {}): ReplyRender {
   const extras = options.extras ? `\n\n${layoutExtras}` : '';
-  const parsed = replyRenderInputSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: `Invalid layout: ${z.prettifyError(parsed.error)}${extras}` };
+  const parsed = replyRenderInputSchema.safeParse(completeMessages(input));
+  if (!parsed.success) {
+    const shape = parsed.error.issues.some(issue => issue.path[0] === 'messages') ? `\n${messageShape}` : '';
+    return { ok: false, error: `Invalid layout: ${z.prettifyError(parsed.error)}${shape}${extras}` };
+  }
   const checked = layoutFromReply(parsed.data, checkSurfaceId);
   if (!checked.ok)
     return {
