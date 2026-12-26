@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { Client } from 'pg';
 import {
   AccessDenied,
   lockAuthorization,
   requireProtectedSource,
   requireWorkflowDefinitionSources,
+  withCheckedSources,
 } from '@tulipfarm/access';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { conversationResult, mergeSources } from '../../conversations/src/results.ts';
 import { requireDraftSources } from '../src/draft-sources.ts';
 import { resultSources } from '../src/tool-sources.ts';
 import { createChatTools } from '../src/tools.ts';
+import { readWorkspaceInventory } from '../src/workspace-inventory.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 test('finite resource results retain every returned source and distinguish schema from record rights', async t => {
@@ -211,4 +214,146 @@ test('a saved definition outlives edited tables and deleted agents and skills it
   await saved();
   await sql(`DELETE FROM ${f.table('tf_grants')} WHERE asset_id=$1`, [tableId]);
   await assert.rejects(saved(), AccessDenied);
+});
+
+test('a shared inventory read walks each definition once and still hides everything built on lost access', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const url = new URL(process.env.TEST_ADMIN_DATABASE_URL!);
+  url.pathname = new URL(f.db.login(f.workspace)).pathname;
+  const admin = new Client({ connectionString: url.href });
+  await admin.connect();
+  t.after(() => admin.end());
+  const actor = { kind: 'human' as const, membershipId: f.workspace.membershipId, userId: f.workspace.userId };
+  const sql = (text: string, values: unknown[] = []) => admin.query(text, values);
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+  const team = randomUUID(),
+    conversation = randomUUID(),
+    soul = 'a'.repeat(40);
+  const agents = Array.from({ length: 12 }, () => randomUUID());
+  const tables = [randomUUID(), randomUUID()];
+  await sql('SET session_replication_role=replica');
+  await sql(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Readers')`, [team]);
+  await sql(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
+    actor.membershipId,
+    team,
+  ]);
+  const allow = (tableId: string) =>
+    sql(`INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,'table.row.read')`, [
+      team,
+      tableId,
+    ]);
+  for (const [index, id] of tables.entries()) {
+    await sql(
+      `INSERT INTO ${f.table('tf_table_catalog')} (id,owning_team_id,physical_table,display_name,target_revision,applied_revision) VALUES ($1,$2,$3,$4,$5,$5)`,
+      [id, team, `r_${id.replaceAll('-', '')}`, `Table ${index}`, soul],
+    );
+    await allow(id);
+  }
+  await sql(
+    `INSERT INTO ${f.table('tf_soul_revisions')} (revision,parent_revision,agent_command_id,bundle_key,bundle_sha256) VALUES ($1,$2,$3,'fixture',$4)`,
+    [soul, '0'.repeat(40), randomUUID(), digest('bundle')],
+  );
+  for (const [index, id] of agents.entries()) {
+    const command = randomUUID(),
+      draft = randomUUID();
+    const definition = { name: `Agent ${index}`, instructions: 'Help.', tools: [] };
+    const sources = [
+      { kind: 'table-schema', tableId: tables[index === 5 ? 1 : 0], revision: soul },
+      ...(index ? [{ kind: 'agent-definition', agentId: agents[index - 1], revision: soul }] : []),
+    ];
+    await sql(
+      `INSERT INTO ${f.table('tf_agents')} (id,enabled,owning_team_id,display_name,saved_revision) VALUES ($1,true,$2,$3,$4)`,
+      [id, team, definition.name, soul],
+    );
+    await sql(`INSERT INTO ${f.table('tf_agent_definitions')} (agent_id,revision,definition) VALUES ($1,$2,$3)`, [
+      id,
+      digest(id),
+      definition,
+    ]);
+    await sql(
+      `INSERT INTO ${f.table('tf_agent_commands')} (id,agent_id,membership_id,user_id,request_id,input,status,accepted_revision) VALUES ($1,$2,$3,$4,$1,'{}','accepted',$5)`,
+      [command, id, actor.membershipId, actor.userId, soul],
+    );
+    await sql(
+      `INSERT INTO ${f.table('tf_agent_saved_revisions')} (agent_id,soul_revision,definition_revision,projection) VALUES ($1,$2,$3,'{}')`,
+      [id, soul, digest(id)],
+    );
+    await sql(`INSERT INTO ${f.table('tf_agent_grants')} (agent_id,team_id,permission) VALUES ($1,$2,'read')`, [
+      id,
+      team,
+    ]);
+    await sql(
+      `INSERT INTO ${f.table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$1,$3,$4,$5,$6,$7)`,
+      [
+        draft,
+        conversation,
+        actor.membershipId,
+        actor.userId,
+        { kind: 'agent', targetId: id },
+        digest(draft),
+        JSON.stringify(sources),
+      ],
+    );
+    await sql(
+      `INSERT INTO ${f.table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,'{}',$3)`,
+      [draft, actor.membershipId, { kind: 'agent', receipt: { commandId: command } }],
+    );
+  }
+  const draftReads: string[] = [];
+  const counted = {
+    transaction: (id, range, operation) =>
+      f.runtime.transaction(id, range, async tx => {
+        const query = tx.client.query.bind(tx.client);
+        tx.client.query = (...args) => {
+          if (String(args[0]).includes('tf_chat_authoring_drafts')) draftReads.push(JSON.stringify(args));
+          return query(...args);
+        };
+        try {
+          return await operation(tx);
+        } finally {
+          delete (tx.client as { query?: unknown }).query;
+        }
+      }),
+  };
+  const listed = async () =>
+    (await readWorkspaceInventory(counted, f.workspace.id, actor)).inventory!.agents.map(agent => agent.id).toSorted();
+  assert.deepEqual(await listed(), agents.toSorted());
+  assert.equal(new Set(draftReads).size, draftReads.length);
+  await sql(`DELETE FROM ${f.table('tf_grants')} WHERE asset_id=$1`, [tables[1]]);
+  assert.deepEqual(await listed(), agents.slice(0, 5).toSorted());
+  await allow(tables[1]!);
+  assert.deepEqual(await listed(), agents.toSorted());
+});
+
+test('answers from a looser file check are never reused by a strict one, or after the shared read ends', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const actor = { kind: 'human' as const, membershipId: f.workspace.membershipId, userId: f.workspace.userId };
+  const source = {
+    kind: 'library-file' as const,
+    fileId: randomUUID(),
+    membershipId: actor.membershipId,
+    read: null,
+  };
+  await f.runtime.transaction(f.workspace.id, commonCompatibility, async tx => {
+    let checks = 0;
+    const loose = { ...tx, requireTulipFarmFile: async () => void checks++ };
+    const strict = {
+      ...tx,
+      requireTulipFarmFile: async () => {
+        throw new AccessDenied();
+      },
+    };
+    await withCheckedSources(tx, async () => {
+      await requireProtectedSource(loose, actor, source);
+      await requireProtectedSource(loose, actor, source);
+      assert.equal(checks, 1);
+      await assert.rejects(requireProtectedSource(strict, actor, source), AccessDenied);
+      await requireProtectedSource(loose, actor, source);
+      assert.equal(checks, 1);
+    });
+    await requireProtectedSource(loose, actor, source);
+    assert.equal(checks, 2);
+  });
 });

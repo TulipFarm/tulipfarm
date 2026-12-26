@@ -1,13 +1,19 @@
-import { AccessDenied, sourceDependenciesSchema, type HumanActor, type SourceDependency } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  checkOnce,
+  sourceDependenciesSchema,
+  type HumanActor,
+  type SourceDependency,
+} from '@tulipfarm/access';
 import { relation, type AgentTransaction } from './store.ts';
 import { requireDraftSources } from './draft-sources.ts';
 import { personalDefinitionSources, requirePersonalDefinitionSources } from './personal-definition-sources.ts';
 
-export async function savedSkillSources(
-  tx: AgentTransaction,
-  id: string,
-  revision: string,
-): Promise<SourceDependency[]> {
+export function savedSkillSources(tx: AgentTransaction, id: string, revision: string): Promise<SourceDependency[]> {
+  return checkOnce(tx, ['saved-skill', id, revision], () => readSavedSkillSources(tx, id, revision));
+}
+
+async function readSavedSkillSources(tx: AgentTransaction, id: string, revision: string) {
   const row = (
     await tx.client.query(
       `SELECT definition FROM ${relation(tx, 'tf_workspace_skill_revisions')} WHERE skill_id=$1 AND revision=$2`,

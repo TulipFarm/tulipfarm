@@ -16,6 +16,7 @@ import {
   reviewSourceClosure,
   savedDefinitionSources,
   sourceDependenciesSchema,
+  withCheckedSources,
   type HumanActor,
   type SourceDependency,
 } from '@tulipfarm/access';
@@ -81,12 +82,23 @@ type DraftSourceOptions = {
   ownTaskFiles?: boolean | undefined;
 };
 
-export async function requireDraftSources(
+export function requireDraftSources(
   tx: AgentTransaction,
   actor: HumanActor,
   sources: readonly SourceDependency[],
   visited = new Set<string>(),
   runId?: string,
+  options: DraftSourceOptions = {},
+): Promise<void> {
+  return withCheckedSources(tx, () => checkDraftSources(tx, actor, sources, visited, runId, options));
+}
+
+async function checkDraftSources(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  sources: readonly SourceDependency[],
+  visited: Set<string>,
+  runId: string | undefined,
   {
     publicOnly = false,
     ownMemory = false,
@@ -99,8 +111,8 @@ export async function requireDraftSources(
     latestTables = false,
     draftingChatId,
     ownTaskFiles = false,
-  }: DraftSourceOptions = {},
-): Promise<void> {
+  }: DraftSourceOptions,
+) {
   await currentMember(tx, actor);
   await lockAuthorization(tx);
   const review = await (chatReview

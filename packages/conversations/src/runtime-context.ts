@@ -20,6 +20,7 @@ import {
   generatedMessageSources,
   canReadToolDetails,
   canReadTableSources,
+  readableReplies,
 } from './source-access.ts';
 import { storedReferenceSchema } from './file-references.ts';
 
@@ -515,30 +516,15 @@ export async function loadTurnContext(
               )
             ).rows,
           );
+        const readable = await readableReplies(
+          tx,
+          chat.requester,
+          fence.conversationId,
+          rows,
+          Boolean(chat.project_id),
+        );
         for (const row of rows) {
-          if (!(await canReadTableSources(tx, chat.requester, row.sources))) {
-            const hidden = messages.find(message => message.id === row.message_id);
-            if (hidden) hidden.text = '';
-            continue;
-          }
-          if (chat.project_id)
-            try {
-              await requireResultSources(tx, chat.requester, fence.conversationId, row.sources);
-            } catch (error) {
-              if (!(error instanceof AccessDenied)) throw error;
-              const hidden = messages.find(message => message.id === row.message_id);
-              if (hidden) hidden.text = '';
-              continue;
-            }
-          try {
-            await requireGitHubSources(tx, chat.requester, row.sources);
-            await requireGoogleSources(tx, chat.requester, row.sources);
-            await requireReplyMcpSources(tx, chat.requester, fence.conversationId, row.sources);
-            await requireKnowledgeSources(tx, chat.requester, row.sources);
-            await requireWorkflowSources(tx, chat.requester, row.sources);
-            await requireGoogleFileSources(tx, chat.requester, row.sources);
-          } catch (error) {
-            if (!(error instanceof AccessDenied)) throw error;
+          if (!readable.has(row.message_id)) {
             const hidden = messages.find(message => message.id === row.message_id);
             if (hidden) hidden.text = '';
             continue;

@@ -1,5 +1,5 @@
 import { autoModeSql } from '@tulipfarm/workspace-storage/action-review';
-import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
+import { AccessDenied, lockAuthorization, withCheckedSources } from '@tulipfarm/access';
 import { matchedInventorySources, readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
 import type { SlackActionsFactory } from '@tulipfarm/agents/slack-actions';
@@ -467,11 +467,6 @@ export async function beginReplySession(input: {
         : null;
     const destinations =
       requester && input.slack ? await input.slack(local(tx)).destinations(fence.workspaceId, requester.userId) : null;
-    const read = readsInventory
-      ? await observeChatDetail('inventory', () => readInventory(tx, slackActor))
-      : input.inventory
-        ? (preread ?? { inventory: undefined, sources: [], itemSources: undefined })
-        : undefined;
     const mcp = await observeChatDetail('catalog', () => readCatalog(tx)).catch((error: unknown) => {
       if (!(error instanceof AccessDenied)) throw error;
       log('warn', 'activity', 'call_failed', {
@@ -483,11 +478,19 @@ export async function beginReplySession(input: {
     });
     const policy = await tx.client.query<{ auto: boolean }>(`SELECT ${autoModeSql(tx)} AS auto`);
     const permissionMode = policy.rows[0]?.auto ? ('auto' as const) : ('ask' as const);
-    const matchedSources = resolveInventorySources(read);
-    const sources = mergeSources([...(mcp?.sources ?? []), ...matchedSources]);
-    const authorized = await observeChatDetail('authorize', () =>
-      authorize(tx, slackActor, [...input.retainedSources, ...sources], matchedSources),
-    );
+    const { read, matchedSources, sources, authorized } = await withCheckedSources(tx, async () => {
+      const read = readsInventory
+        ? await observeChatDetail('inventory', () => readInventory(tx, slackActor))
+        : input.inventory
+          ? (preread ?? { inventory: undefined, sources: [], itemSources: undefined })
+          : undefined;
+      const matchedSources = resolveInventorySources(read);
+      const sources = mergeSources([...(mcp?.sources ?? []), ...matchedSources]);
+      const authorized = await observeChatDetail('authorize', () =>
+        authorize(tx, slackActor, [...input.retainedSources, ...sources], matchedSources),
+      );
+      return { read, matchedSources, sources, authorized };
+    });
     const recorded = await recordModelSources(tx, 0, mergeSources([...input.retainedSources, ...sources]));
     await recoverReplyHolds(tx, fence.conversationId, chatId(0).slice(0, -1));
     await recoverImageHolds(tx);
@@ -657,12 +660,15 @@ export async function beginReplySession(input: {
           await lockAuthorization(tx, 'read');
           const slackActor = await requireCurrentConversationSources(tx, fence.conversationId, fence.turnId);
           await renewConversationReplyLease(tx, fence);
-          const read = refreshInventory ? await readInventory(tx, slackActor) : undefined;
           const mcp = tools.some(tool => tool.startsWith('mcp.')) ? await readCatalog(tx) : undefined;
-          const nextInventorySources = read ? resolveInventorySources(read) : inventorySources;
           const nextCatalogSources = mcp ? mergeSources([...catalogSources, ...mcp.sources]) : catalogSources;
-          const context = mergeSources([...nextCatalogSources, ...nextInventorySources]);
-          const authorized = await authorize(tx, slackActor, [...sources, ...context], nextInventorySources);
+          const { read, nextInventorySources, context, authorized } = await withCheckedSources(tx, async () => {
+            const read = refreshInventory ? await readInventory(tx, slackActor) : undefined;
+            const nextInventorySources = read ? resolveInventorySources(read) : inventorySources;
+            const context = mergeSources([...nextCatalogSources, ...nextInventorySources]);
+            const authorized = await authorize(tx, slackActor, [...sources, ...context], nextInventorySources);
+            return { read, nextInventorySources, context, authorized };
+          });
           const recorded = await recordModelSources(tx, step, mergeSources([...input.retainedSources, ...context]));
           const flushed = await flushPlanTime(tx);
           await settleHold(tx, hold);

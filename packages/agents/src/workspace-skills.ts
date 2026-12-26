@@ -494,6 +494,7 @@ export function createWorkspaceSkills(storage: AgentStorage) {
             ).rows,
           ),
         row => requireSavedSkillSources(tx, row.id, row.revision, actor, { ownMemory: true }),
+        tx.client,
       );
       return { workspace: page.items, nextCursor: page.nextCursor };
     });
