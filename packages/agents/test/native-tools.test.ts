@@ -400,6 +400,7 @@ test('deferred discovery names are visible outside the search description withou
     'workflows_draft',
     'bud_preference_ask',
     'bud_preference_propose',
+    'bud_name_set',
     'knowledge_add',
     'knowledge_update',
     'knowledge_remove',

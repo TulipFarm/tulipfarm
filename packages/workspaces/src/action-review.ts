@@ -34,7 +34,7 @@ function describeActions(chosen: readonly ReviewAction[]) {
   return {
     actions,
     rule: `Ask before ${list}.`,
-    interpretation: `Bud will ask before ${list}. Other review requirements still apply.`,
+    interpretation: `Your assistant will ask before ${list}. Other review requirements still apply.`,
   };
 }
 

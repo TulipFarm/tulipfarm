@@ -8,7 +8,7 @@ export const inboxPushKinds = [
     kind: 'waiting',
     label: 'Waiting for you',
     description:
-      'An agent needs an answer or approval, a workflow needs approval, a code session requests input, or Bud needs your attention.',
+      'An agent needs an answer or approval, a workflow needs approval, a code session requests input, or your assistant needs your attention.',
   },
   { kind: 'finished', label: 'Agent finished', description: 'An agent finishes a task you’re following.' },
   {

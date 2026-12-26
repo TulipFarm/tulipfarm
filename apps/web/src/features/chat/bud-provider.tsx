@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
-import { budStateSchema, type BudState } from '@tulipfarm/conversations/bud-contracts';
+import { budStateSchema, defaultAssistantName, type BudState } from '@tulipfarm/conversations/bud-contracts';
 import { apiOrigin } from '@/lib/auth';
 import { takeOnboardingToContinue } from '@/lib/onboarding';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
@@ -20,11 +20,19 @@ import { featureKey, freshness, useFeatureRead } from '@/lib/query';
 import { useFeatureContext } from '@/lib/query/provider';
 import { onWindowReturn } from '@/lib/window-return';
 import { workspaceRoute } from '@/router';
-import { BudContext, type BudCommand } from './bud-context';
+import { actorKeys } from '@/features/tables/actor-keys';
+import {
+  BudContext,
+  rememberAssistantName,
+  rememberedAssistantName,
+  type BudCommand,
+  type BudCommandOptions,
+} from './bud-context';
 import { BudRequestError, request } from './bud-api';
 import { ChatHeaderContext } from './header-context';
 import { sourcePickerIntegration } from './recommendation-keys';
 import { useConversationChanges } from './queries';
+import { useNameQuestion } from './use-name-question';
 
 const BudChat = lazy(() => import('./private-conversations').then(module => ({ default: module.BudConversation })));
 const key = ['bud'] as const;
@@ -71,6 +79,9 @@ export function BudProvider({ children }: { children: ReactNode }) {
     maxChecks: 120,
   });
   const data = read.state.kind === 'ready' ? read.state.data : null;
+  const membershipId = scope.kind === 'workspace' ? scope.membershipId : '';
+  const remembered = useMemo(() => rememberedAssistantName(workspace.id, membershipId), [workspace.id, membershipId]);
+  const name = data?.name ?? remembered ?? defaultAssistantName;
   const [mainHost, setMainHost] = useState<HTMLDivElement | null>(null);
   const [parkingHost, setParkingHost] = useState<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,9 +89,11 @@ export function BudProvider({ children }: { children: ReactNode }) {
   const failure =
     error ??
     (read.state.kind === 'error' || (read.state.kind === 'ready' && read.state.error)
-      ? 'Bud could not load. Reload Bud to try again.'
+      ? `${name} could not load. Reload ${name} to try again.`
       : null);
   const writing = useRef(false);
+  const writes = useRef(0);
+  const continuing = useRef(false);
   const mounted = useRef(true);
   const [container] = useState(() => {
     const element = document.createElement('div');
@@ -108,6 +121,7 @@ export function BudProvider({ children }: { children: ReactNode }) {
     if (!marked && !(data.onboarding === 'active' && !data.conversationId)) return;
     if (continued.current === workspace.id) return;
     continued.current = workspace.id;
+    continuing.current = true;
     void continueOnboarding(workspace.id)
       .then(async next => {
         if (!mounted.current || !current()) return;
@@ -120,7 +134,10 @@ export function BudProvider({ children }: { children: ReactNode }) {
           replace: true,
         });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        continuing.current = false;
+      });
   }, [
     ready,
     data?.onboarding,
@@ -134,9 +151,10 @@ export function BudProvider({ children }: { children: ReactNode }) {
     navigate,
   ]);
   const command = useCallback(
-    async (input: BudCommand) => {
+    async (input: BudCommand, { silent = false }: BudCommandOptions = {}) => {
       if (writing.current || !current()) return null;
       writing.current = true;
+      writes.current += 1;
       setBusy(true);
       setError(null);
       try {
@@ -146,13 +164,14 @@ export function BudProvider({ children }: { children: ReactNode }) {
         return next;
       } catch (cause) {
         if (mounted.current && current()) {
-          setError(
-            cause instanceof BudRequestError && cause.message === 'credits-exhausted'
-              ? 'Bud needs workspace credits to start a reply. Add credits, then try again.'
-              : cause instanceof BudRequestError && cause.status === 409
-                ? 'This changed before it could be saved. Reload Bud and review the current value.'
-                : 'Bud could not finish that action. Your input is still here. Try again.',
-          );
+          if (!silent)
+            setError(
+              cause instanceof BudRequestError && cause.message === 'credits-exhausted'
+                ? `${name} needs workspace credits to start a reply. Add credits, then try again.`
+                : cause instanceof BudRequestError && cause.status === 409
+                  ? `This changed before it could be saved. Reload ${name} and review the current value.`
+                  : `${name} could not finish that action. Your input is still here. Try again.`,
+            );
           if (cause instanceof BudRequestError && [401, 403, 404].includes(cause.status))
             runtime.client.removeQueries({ queryKey: featureKey(scope, key), exact: true });
         }
@@ -162,8 +181,61 @@ export function BudProvider({ children }: { children: ReactNode }) {
         if (mounted.current) setBusy(false);
       }
     },
+    [workspace.id, current, runtime, scope, name],
+  );
+  const background = useCallback(
+    async (input: BudCommand) => {
+      if (writing.current || !current()) return null;
+      const before = writes.current;
+      const next = await request(workspace.id, AbortSignal.timeout(15_000), input).catch(() => null);
+      if (!next || !mounted.current || !current()) return null;
+      if (writes.current === before) runtime.client.setQueryData(featureKey(scope, key), next);
+      else void runtime.applyChange(scope, { kind: 'change', keys: [key], background: true });
+      return next;
+    },
     [workspace.id, current, runtime, scope],
   );
+  const [opening, setOpening] = useState(false);
+  if (opening && full && data.naming === 'asked') setOpening(false);
+  useNameQuestion({
+    home: `/${workspace.slug}`,
+    waiting: data?.naming === 'pending' || (opening && data?.naming === 'asked'),
+    held: () => continuing.current || writing.current,
+    ask: async (prompt, free) => {
+      let asked = data?.naming === 'asked' ? data.conversationId : null;
+      if (!asked) {
+        setOpening(true);
+        const next = await background({ kind: 'ask-name' });
+        if (!next?.conversationId) return;
+        void changes.created(next.conversationId);
+        if (next.naming !== 'asked' || !free()) return;
+        asked = next.conversationId;
+      }
+      setOpening(false);
+      await navigate({
+        to: '/$workspaceSlug/chat/$chatId',
+        params: { workspaceSlug: workspace.slug, chatId: asked },
+        state: prompt ? { firstChat: { prompt } } : {},
+        ignoreBlocker: true,
+      });
+    },
+  });
+  const savedName = data?.name;
+  const chatId = data?.conversationId;
+  const shownName = useRef(savedName);
+  useEffect(() => {
+    if (!savedName) return;
+    rememberAssistantName(workspace.id, membershipId, savedName);
+    const previous = shownName.current;
+    shownName.current = savedName;
+    if (!previous || previous === savedName) return;
+    void runtime.applyChange(scope, {
+      kind: 'change',
+      keys: [actorKeys.directory(workspace.id)],
+      background: true,
+    });
+    if (chatId) void changes.interaction(chatId);
+  }, [savedName, chatId, workspace.id, membershipId, runtime, scope, changes]);
   const openChat = useCallback(async () => {
     const next = data?.conversationId ? data : await command({ kind: 'open' });
     if (!next?.conversationId) return;
@@ -272,10 +344,12 @@ export function BudProvider({ children }: { children: ReactNode }) {
   const context = useMemo(
     () => ({
       state: data,
+      name,
       loading: read.state.kind === 'loading',
       busy,
       error: failure,
       command,
+      background,
       openChat,
       acceptNudge,
       refresh: () => {
@@ -285,7 +359,19 @@ export function BudProvider({ children }: { children: ReactNode }) {
       returnFromSetup,
       mainHost: setMainHost,
     }),
-    [data, read.state.kind, busy, failure, command, openChat, acceptNudge, read.refresh, returnFromSetup],
+    [
+      data,
+      name,
+      read.state.kind,
+      busy,
+      failure,
+      command,
+      background,
+      openChat,
+      acceptNudge,
+      read.refresh,
+      returnFromSetup,
+    ],
   );
   return (
     <BudContext value={context}>
@@ -294,7 +380,7 @@ export function BudProvider({ children }: { children: ReactNode }) {
       {data?.conversationId &&
         openedChat === data.conversationId &&
         createPortal(
-          <Suspense fallback={<p role="status">Opening Bud...</p>}>
+          <Suspense fallback={<p role="status">Opening {name}...</p>}>
             <BudChat
               key={data.conversationId}
               workspaceId={workspace.id}

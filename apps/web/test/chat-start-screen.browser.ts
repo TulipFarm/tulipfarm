@@ -29,8 +29,8 @@ test(
           buttons.map(button => button.querySelector(':scope > span:last-child > span:nth-child(2)').textContent),
         );
       const starters = ['Plan customer follow-ups', 'Draft a support reply', 'Plan my week'];
-      await recommended.getByRole('button', { name: /Set how Bud replies to you/ }).waitFor();
-      assert.deepEqual(await labels(), [...starters, 'Set how Bud replies to you']);
+      await recommended.getByRole('button', { name: /Set how your assistant replies to you/ }).waitFor();
+      assert.deepEqual(await labels(), [...starters, 'Set how your assistant replies to you']);
       assert.deepEqual(
         await chips.evaluateAll(buttons =>
           buttons.map(button => button.querySelector(':scope > span:last-child > span:first-child').textContent),
@@ -174,10 +174,10 @@ test(
       await recommended.getByRole('button', { name: /Plan customer follow-ups/ }).waitFor();
       assert.deepEqual(await labels(), starters, 'No invented setup when the saved list is empty');
       await page.goto(`${origin}bud-mock?start=sparse`);
-      await recommended.getByRole('button', { name: /Set how Bud replies to you/ }).waitFor();
+      await recommended.getByRole('button', { name: /Set how your assistant replies to you/ }).waitFor();
       assert.deepEqual(
         await labels(),
-        [...starters, 'Set how Bud replies to you'],
+        [...starters, 'Set how your assistant replies to you'],
         'A one-item saved list is topped up with general prompts, without repeating a label',
       );
       await page.setViewportSize({ width: 390, height: 844 });

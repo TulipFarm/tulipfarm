@@ -21,6 +21,7 @@ import {
   type MemberCodeSettings,
 } from '@tulipfarm/agents/code-session-contracts';
 import type { CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { codeSessionApi } from '@/features/code-sessions/api';
 import { defaultCodeSessionDraft, PiGlyph } from '@/features/code-sessions/CodeSessionSetup';
 import { useModelCatalog } from '@/features/models/use-model-catalog';
@@ -163,6 +164,7 @@ function HarnessModelPicker({
 }
 
 export function CodeSettingsPage() {
+  const assistantName = useAssistantName();
   const { workspace } = workspaceRoute.useRouteContext();
   const codeSessionsEnabled = useFlag('code-sessions');
   const api = useMemo(() => codeSessionApi(workspace.id), [workspace.id]);
@@ -528,7 +530,7 @@ export function CodeSettingsPage() {
           </SettingsRow>
           <SettingsRow
             label="Pull requests"
-            description="After verification passes. In Auto permission mode, Bud opens and merges pull requests without asking."
+            description={`After verification passes. In Auto permission mode, ${assistantName} opens and merges pull requests without asking.`}
           >
             <div className="w-full sm:w-60">
               <Select

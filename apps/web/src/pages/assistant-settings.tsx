@@ -3,11 +3,14 @@ import { Badge } from '@tulipfarm/sprout/badge';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SettingsGroup } from '@tulipfarm/sprout/settings-list';
+import { useAssistantName } from '@/features/chat/bud-context';
+import { AssistantNameSetting } from '@/features/settings/assistant-name';
 import { OutputStyleSetting } from '@/features/settings/output-style';
 import { PersonalMemoryEditor } from '@/features/settings/personal-memory';
 import { workspaceRoute } from '@/router';
 
 export function AssistantSettingsPage() {
+  const assistantName = useAssistantName();
   const { user, workspace } = workspaceRoute.useRouteContext();
   return (
     <PageContent>
@@ -24,11 +27,14 @@ export function AssistantSettingsPage() {
             </Badge>
           </div>
           <p className="text-sm text-muted-foreground">
-            How Bud talks to you and what it remembers in {workspace.name}. Other workspace members cannot see these
-            settings.
+            How {assistantName} talks to you and what it remembers in {workspace.name}. Other workspace members cannot
+            see these settings.
           </p>
         </div>
-        <SettingsGroup title="Bud output style" titleId="output-style-heading">
+        <SettingsGroup title="Name" titleId="assistant-name-heading">
+          <AssistantNameSetting key={`name:${workspace.id}:${user.id}`} />
+        </SettingsGroup>
+        <SettingsGroup title={`${assistantName} output style`} titleId="output-style-heading">
           <OutputStyleSetting key={`style:${workspace.id}:${user.id}`} workspaceId={workspace.id} />
         </SettingsGroup>
         <PersonalMemoryEditor

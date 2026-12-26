@@ -5,6 +5,7 @@ import {
   lockAndResolveHuman,
   runnableAgentPredicate,
 } from '@tulipfarm/access';
+import { withAssistantName } from './assistant-actor.ts';
 import { activeMemberProfiles } from './members.ts';
 import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
 import { relation, type AgentTransaction } from './store.ts';
@@ -45,7 +46,7 @@ export async function actorDirectory(tx: AgentTransaction, actor: HumanActor): P
       photo: member.photo,
       current: true,
     })),
-    agents,
+    agents: await withAssistantName(tx, actor, agents),
   };
 }
 

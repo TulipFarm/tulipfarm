@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { formatWorkflowTime } from '@/features/workflows/format-time';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { AddIcon, BranchIcon, RefreshIcon } from '@tulipfarm/icons';
@@ -125,6 +126,7 @@ function WorkflowPage({
   link: WorkflowLink;
   onLink: (link: WorkflowLink) => void;
 }) {
+  const assistantName = useAssistantName();
   const base = `/workspaces/${workspaceId}/workflows`;
   const {
     workspace: { slug: workspaceSlug },
@@ -914,7 +916,7 @@ function WorkflowPage({
                                 {autoPaused ? `${disabledExplanation(selected)} ` : ''}
                                 {(latestFailedRun?.error && runErrorNote(latestFailedRun.error)) ||
                                   stepMessage ||
-                                  'Open the failed run or ask Bud to diagnose and fix the issue.'}
+                                  `Open the failed run or ask ${assistantName} to diagnose and fix the issue.`}
                               </p>
                               {stepMessage && latestFailedRun?.error && runErrorNote(latestFailedRun.error) && (
                                 <p className="text-xs text-foreground">{stepMessage}</p>
@@ -937,7 +939,7 @@ function WorkflowPage({
                                     })
                                   }
                                 >
-                                  Fix with Bud
+                                  Fix with {assistantName}
                                 </Button>
                                 {guidance?.directAction?.target === 'coding-accounts' &&
                                   selected.capabilities.manage && (

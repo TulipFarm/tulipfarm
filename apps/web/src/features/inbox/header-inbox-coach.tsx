@@ -27,7 +27,7 @@ import { Progress } from '@tulipfarm/sprout/progress';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { PopoverClose } from '@/components/ui/popover-close';
-import { useBud } from '@/features/chat/bud-context';
+import { useAssistantName, useBud } from '@/features/chat/bud-context';
 import { runCoachAction } from '@/features/coach/coach-actions';
 import { useCoach } from '@/features/coach/coach-api';
 import { partitionCoachFeed } from '@/features/coach/coach-feed';
@@ -354,12 +354,13 @@ function PopoverCoachCard({
 }
 
 function PopoverBudNudge({ onAccept }: { onAccept: () => void }) {
+  const assistantName = useAssistantName();
   const bud = useBud();
   const nudge = bud?.state?.nudge?.presented ? bud.state.nudge : null;
   if (!bud || !nudge) return null;
   return (
     <section
-      aria-label="Bud suggestion"
+      aria-label={`${assistantName} suggestion`}
       className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 text-xs shadow-xs"
     >
       <p className="leading-relaxed text-foreground">{nudge.question}</p>

@@ -7,7 +7,8 @@ import { Form, FormFooter } from '@tulipfarm/sprout/form';
 import { Kbd } from '@tulipfarm/sprout/kbd';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { ChoiceList } from '@tulipfarm/sprout/choice-list';
-import { useBud } from './bud-context';
+import { useAssistantName, useBud } from './bud-context';
+import { NamingCard } from './naming-card';
 import { useQuestionAutoFocus, useQuestionKeyboardShortcuts } from './question-dock-keyboard';
 
 const replyStyles = [
@@ -27,6 +28,7 @@ function PreferenceCard({
   preference: BudPreference;
   onReturnFocus?: (() => void) | undefined;
 }) {
+  const assistantName = useAssistantName();
   const assistant = useBud();
   const panelRef = useRef<HTMLElement>(null);
   const arrowNavRef = useRef(false);
@@ -146,7 +148,7 @@ function PreferenceCard({
           <p className={asking ? 'font-medium' : undefined}>{preference.question}</p>
           {asking ? (
             <Form
-              label="Answer Bud's preference question"
+              label={`Answer ${assistantName}'s preference question`}
               disabled={busy}
               onSubmit={() => {
                 if (value) void command({ kind: 'answer-preference', id: preference.id, value });
@@ -258,13 +260,14 @@ export function BudPreferences({
   chatId: string;
   onReturnFocus?: (() => void) | undefined;
 }) {
+  const assistantName = useAssistantName();
   const assistant = useBud();
   if (!assistant) return null;
   const { state, busy, command, error, refresh } = assistant;
   const preference = state?.preferences.find(item => item.conversationId === chatId || state.conversationId === chatId);
   return (
     <div className="space-y-2 empty:hidden">
-      {state?.conversationId === chatId && state.onboarding === 'active' && (
+      {state?.conversationId === chatId && state.naming !== 'asked' && state.onboarding === 'active' && (
         <div className="flex items-center justify-between gap-2 text-sm">
           <p>Let's set up something useful.</p>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void command({ kind: 'skip' })}>
@@ -272,7 +275,7 @@ export function BudPreferences({
           </Button>
         </div>
       )}
-      {state?.conversationId === chatId && state.onboarding === 'completed' && (
+      {state?.conversationId === chatId && state.naming !== 'asked' && state.onboarding === 'completed' && (
         <div className="flex items-center justify-between gap-2 text-sm">
           <p>You're set up. I'm here whenever you need me.</p>
           <Button size="sm" variant="ghost" onClick={assistant.returnFromSetup}>
@@ -280,12 +283,15 @@ export function BudPreferences({
           </Button>
         </div>
       )}
-      {preference && <PreferenceCard key={preference.id} preference={preference} onReturnFocus={onReturnFocus} />}
+      {state?.conversationId === chatId && state.naming === 'asked' && <NamingCard onReturnFocus={onReturnFocus} />}
+      {preference && state?.naming !== 'asked' && (
+        <PreferenceCard key={preference.id} preference={preference} onReturnFocus={onReturnFocus} />
+      )}
       {error && (state?.conversationId === chatId || preference) && (
         <div role="alert">
           <p>{error}</p>
           <Button size="sm" variant="ghost" onClick={refresh}>
-            Reload Bud
+            Reload {assistantName}
           </Button>
         </div>
       )}

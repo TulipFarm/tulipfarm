@@ -737,7 +737,7 @@ export function createWorkspaceMembersMock(scenario?: string) {
             {
               path: '/profile.md',
               name: 'Preferences',
-              description: 'How you want Bud to respond',
+              description: 'How you want your assistant to respond',
               group: 'you',
               revisionId: null,
               updatedAt: null,

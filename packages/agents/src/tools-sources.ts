@@ -203,6 +203,13 @@ export function createInvokeWithSources(deps: {
         sources: [{ kind: 'private-conversation' as const, conversationId: context.origin.conversationId }],
       };
     }
+    if (call.tool === 'bud.name.set') {
+      if (!context.origin || telemetryRuntime !== 'chat') throw new AccessDenied();
+      return {
+        result: await createBudAssistant(runtime).rename(context.workspaceId, context.actor, context.origin, call),
+        sources: [{ kind: 'private-conversation' as const, conversationId: context.origin.conversationId }],
+      };
+    }
     if (
       call.tool === 'plans.create' ||
       call.tool === 'plans.read' ||

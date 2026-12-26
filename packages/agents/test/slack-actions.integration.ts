@@ -174,6 +174,7 @@ test('an agent run cannot post to Slack after a tool whose sources are unknown',
     for (const tool of [
       'bud.preference.ask',
       'bud.preference.propose',
+      'bud.name.set',
       'drafts.decide',
       'present.choice',
       'secrets.request',

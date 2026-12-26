@@ -28,6 +28,7 @@ import { Progress } from '@tulipfarm/sprout/progress';
 import { Skeleton, SkeletonGroup } from '@tulipfarm/sprout/skeleton';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { runCoachAction } from '@/features/coach/coach-actions';
 import { useCoach } from '@/features/coach/coach-api';
 import { partitionCoachFeed } from '@/features/coach/coach-feed';
@@ -373,10 +374,11 @@ function RememberedMemoryStrip({
   workspaceSlug: string;
   remembered: readonly CoachLearnedPreference[];
 }) {
+  const assistantName = useAssistantName();
   if (remembered.length === 0) return null;
   return (
     <section
-      aria-label="What Bud remembers"
+      aria-label={`What ${assistantName} remembers`}
       className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -480,6 +482,7 @@ function TeammateBriefingCard({
 }
 
 export function WorkspaceHelloPage() {
+  const assistantName = useAssistantName();
   const { workspace } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
   const search = useLocation({ select: location => location.searchStr });
@@ -810,7 +813,7 @@ export function WorkspaceHelloPage() {
                   title={isGenerating ? 'Checking your workspace…' : 'You’re all caught up'}
                   description={
                     isGenerating
-                      ? 'Bud is reviewing your connected tools, agents, and tables for fresh suggestions.'
+                      ? `${assistantName} is reviewing your connected tools, agents, and tables for fresh suggestions.`
                       : 'No approvals, alerts, or suggestions waiting right now.'
                   }
                 >
@@ -837,9 +840,9 @@ export function WorkspaceHelloPage() {
               {(questionCards.length > 0 || hasCompletedStarter || dismissed.length > 0) && (
                 <div className="flex flex-col gap-3 border-t border-border pt-4">
                   {questionCards.length > 0 && (
-                    <section aria-label="Personalize Bud" className="flex flex-col gap-2.5">
+                    <section aria-label={`Personalize ${assistantName}`} className="flex flex-col gap-2.5">
                       <h2 className="flex items-center gap-2 text-sm font-semibold">
-                        Personalize Bud
+                        Personalize {assistantName}
                         <Badge variant="secondary" size="chip">
                           {questionCards.length}
                         </Badge>

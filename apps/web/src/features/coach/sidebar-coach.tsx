@@ -24,7 +24,7 @@ import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigg
 import { Progress } from '@tulipfarm/sprout/progress';
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from '@tulipfarm/sprout/sidebar';
 import { PopoverClose } from '@/components/ui/popover-close';
-import { useBud } from '@/features/chat/bud-context';
+import { useAssistantName, useBud } from '@/features/chat/bud-context';
 import { runCoachAction } from './coach-actions';
 import { useCoach } from './coach-api';
 import { CoachSlackBindPopoverBody } from './coach-slack-popover';
@@ -384,12 +384,13 @@ function OngoingCoachCard({
 }
 
 function BudSidebarNudge() {
+  const assistantName = useAssistantName();
   const bud = useBud();
   const nudge = bud?.state?.nudge?.presented ? bud.state.nudge : null;
   if (!bud || !nudge) return null;
   return (
     <section
-      aria-label="Bud suggestion"
+      aria-label={`${assistantName} suggestion`}
       className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 text-xs shadow-xs"
     >
       <p className="leading-relaxed text-foreground">{nudge.question}</p>

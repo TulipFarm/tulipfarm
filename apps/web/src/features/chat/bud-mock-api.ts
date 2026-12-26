@@ -42,6 +42,9 @@ function installBudMock() {
     conversationId: id,
     onboarding: 'ineligible',
     bubblesEnabled: true,
+    name: 'Bud',
+    naming: 'skipped',
+    nameSuggestions: null,
     outputStyle: 'plain',
     outputStyleCustom: null,
     snoozedUntil: null,
@@ -60,7 +63,7 @@ function installBudMock() {
     {
       id: 'personalize-bud',
       kind: 'onboarding',
-      label: 'Set how Bud replies to you',
+      label: 'Set how your assistant replies to you',
       brands: [],
       action: { kind: 'prompt', prompt: 'Help me set how Bud replies to me.' },
     },

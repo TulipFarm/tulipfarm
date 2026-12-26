@@ -25,6 +25,8 @@ import {
   recordRecommendationChange,
 } from '@tulipfarm/workspace-storage/recommendations';
 import { withoutReviewStepsInCoach } from './auto-text.ts';
+import { assistant, withAssistantName } from './assistant-name-text.ts';
+import { readAssistantName } from '@tulipfarm/conversations/assistant-name';
 import {
   coachCardSchema,
   coachStateSchema,
@@ -131,6 +133,7 @@ export type CoachReferralOffer = {
 };
 
 export type CoachSynthesisInput = {
+  assistantName?: string;
   auto?: boolean;
   referral?: CoachReferralOffer | null;
   signals: CoachSignals;
@@ -294,7 +297,7 @@ function classifyPromptRecommendation(item: Recommendation): {
         category: 'table',
         visual: 'table',
         ctaLabel: 'Create table',
-        description: 'Create a structured table with Bud — review the columns before saving.',
+        description: `Create a structured table with ${assistant} — review the columns before saving.`,
       };
     }
     if (workflowIntentPattern.test(text)) {
@@ -302,7 +305,7 @@ function classifyPromptRecommendation(item: Recommendation): {
         category: 'workflow',
         visual: 'workflow',
         ctaLabel: 'Build workflow',
-        description: 'Design a recurring workflow with Bud — review before enabling.',
+        description: `Design a recurring workflow with ${assistant} — review before enabling.`,
       };
     }
     if (agentIntentPattern.test(text)) {
@@ -310,7 +313,7 @@ function classifyPromptRecommendation(item: Recommendation): {
         category: 'agent',
         visual: 'agent',
         ctaLabel: 'Create agent',
-        description: 'Draft a focused agent with Bud — review instructions before saving.',
+        description: `Draft a focused agent with ${assistant} — review instructions before saving.`,
       };
     }
   }
@@ -326,7 +329,7 @@ function classifyPromptRecommendation(item: Recommendation): {
   return {
     category: null,
     visual,
-    ctaLabel: 'Run with Bud',
+    ctaLabel: `Run with ${assistant}`,
     description: 'Tailored from your live workspace context — click to run in chat.',
   };
 }
@@ -484,7 +487,7 @@ function referralCard(offer: CoachReferralOffer): CoachCard {
     id: 'refer-people',
     kind: 'action',
     title: 'Invite people and earn credits',
-    description: `Friends who sign up with your link get ${credits(offer.newUserCredits)}. You earn credits for this workspace once they use Bud.`,
+    description: `Friends who sign up with your link get ${credits(offer.newUserCredits)}. You earn credits for this workspace once they use their assistant.`,
     visual: 'team',
     brands: [],
     ctaLabel: 'Invite people',
@@ -685,7 +688,7 @@ function buildTeammateBriefing(
   if (input.tables.length > 0) parts.push(pluralCount(input.tables.length, 'live table', 'live tables'));
   if (input.workflows.length > 0) parts.push(pluralCount(input.workflows.length, 'workflow', 'workflows'));
 
-  const summary = `Your team already runs ${parts.join(', ')} here. Jump straight into what is active or ask Bud for a 60-second orientation.`;
+  const summary = `Your team already runs ${parts.join(', ')} here. Jump straight into what is active or ask ${assistant} for a 60-second orientation.`;
   const highlightList = picked.map(item => `${item.name} (${item.kind})`).join(', ');
   const roleHint = direction ? ` focused on ${direction}` : '';
   const topPrompt = `Give me a concise 60-second onboarding briefing for this workspace${roleHint}. Summarize how our active assets (${highlightList}) fit together, what I should check first, and how I can plug into the team's workflow.`;
@@ -842,13 +845,13 @@ function buildStarterSteps(
     const personalized = remembered.length > 0 || Boolean(input.memoryText.trim());
     steps.push({
       id: 'starter-personalize',
-      label: personalized ? 'Bud tailored to your role' : 'Tell Bud how you work',
+      label: personalized ? `${assistant} tailored to your role` : `Tell ${assistant} how you work`,
       completed: personalized,
       card: makeCard({
         id: 'starter-personalize',
         kind: 'question',
         title: 'What is your focus on this team?',
-        description: 'Saves to your Keep personal memory so Bud adapts replies and suggestions to your role.',
+        description: `Saves to your Keep personal memory so ${assistant} adapts replies and suggestions to your role.`,
         visual: 'agent',
         brands: [],
         ctaLabel: 'Set focus',
@@ -1170,7 +1173,7 @@ function buildLivingOpsCards(
         kind: 'action',
         category: 'attention',
         title: `${titlePrefix}${truncateInline(workflow.name, 120 - titlePrefix.length)}`,
-        description: truncateInline(`${detail} Inspect the run or ask Bud to diagnose it.`, 220),
+        description: truncateInline(`${detail} Inspect the run or ask ${assistant} to diagnose it.`, 220),
         visual: 'workflow',
         brands: [],
         ctaLabel: 'Review workflow',
@@ -1184,7 +1187,7 @@ function buildLivingOpsCards(
           },
           {
             id: 'diagnose-failing-workflow',
-            label: 'Diagnose with Bud',
+            label: `Diagnose with ${assistant}`,
             description: 'Walk through the failure and propose a concrete fix.',
             visual: 'agent',
             action: {
@@ -1229,7 +1232,7 @@ function buildLivingOpsCards(
         category: 'attention',
         title: `${isDisconnected ? 'Reconnect' : 'Resume'} ${label} knowledge`,
         description: truncateInline(
-          `${countText} ${source.state}, so Bud and agents cannot search recent updates until it is active again.`,
+          `${countText} ${source.state}, so ${assistant} and agents cannot search recent updates until it is active again.`,
           220,
         ),
         visual: 'knowledge',
@@ -1259,14 +1262,14 @@ function buildLivingOpsCards(
             kind: 'action',
             category: 'attention',
             title: `${prefix}${truncateInline(tbl.name, 120 - prefix.length)}`,
-            description: 'This table has no rows yet. Import records from your files or connected tools with Bud.',
+            description: `This table has no rows yet. Import records from your files or connected tools with ${assistant}.`,
             visual: 'table',
             brands: [],
             ctaLabel: 'Add rows',
             choices: [
               {
                 id: 'populate-empty-table-bud',
-                label: 'Populate with Bud',
+                label: `Populate with ${assistant}`,
                 description: 'Draft initial rows from your workspace files or tools.',
                 visual: 'agent',
                 action: {
@@ -1808,7 +1811,7 @@ function buildGraduationCards(input: CoachSynthesisInput, customAgents: readonly
         preview: buildGraduationDryRunPreview(pattern),
         title: `${titlePrefix}${truncateInline(pattern.topicLabel, 120 - titlePrefix.length)}`,
         description: truncateInline(
-          `You asked Bud about this ${pattern.promptCount} times across ${pattern.conversationCount} chats. Turn it into a reusable ${pattern.suggestedKind} so it runs for you.`,
+          `You asked ${assistant} about this ${pattern.promptCount} times across ${pattern.conversationCount} chats. Turn it into a reusable ${pattern.suggestedKind} so it runs for you.`,
           220,
         ),
         visual: pattern.suggestedKind,
@@ -2223,7 +2226,7 @@ function buildOngoingCandidates(
         id: 'question-focus',
         kind: 'question',
         title: 'What are you focusing on first?',
-        description: 'Pick one so Bud tailors your agents, tables, and recommendations.',
+        description: `Pick one so ${assistant} tailors your agents, tables, and recommendations.`,
         visual: 'agent',
         brands: [],
         choices: [
@@ -2418,7 +2421,7 @@ function buildOngoingCandidates(
       makeCard({
         id: 'question-reply-style',
         kind: 'question',
-        title: 'How should Bud reply to you?',
+        title: `How should ${assistant} reply to you?`,
         description: 'Saves to your Keep personal memory for every future response.',
         visual: 'agent',
         brands: [],
@@ -2462,8 +2465,8 @@ function buildOngoingCandidates(
       makeCard({
         id: 'question-signal-channels',
         kind: 'question',
-        title: 'What should Bud watch in Slack?',
-        description: 'Helps Bud separate high-signal threads from background noise in your Slack workspace.',
+        title: `What should ${assistant} watch in Slack?`,
+        description: `Helps ${assistant} separate high-signal threads from background noise in your Slack workspace.`,
         visual: 'channels',
         brands: ['slack'],
         choices: [
@@ -2518,7 +2521,7 @@ function buildOngoingCandidates(
         id: 'question-briefing-time',
         kind: 'question',
         title: 'When do you want your daily brief?',
-        description: 'Bud remembers your preferred schedule in Keep when proposing workflows and summaries.',
+        description: `${assistant} remembers your preferred schedule in Keep when proposing workflows and summaries.`,
         visual: 'workflow',
         brands: [],
         choices: [
@@ -2572,7 +2575,7 @@ function buildOngoingCandidates(
       makeCard({
         id: 'question-autonomy',
         kind: 'question',
-        title: 'How proactive should Bud be?',
+        title: `How proactive should ${assistant} be?`,
         description: 'Sets your default operating style in Keep memory for drafts, tables, and automations.',
         visual: 'agent',
         brands: [],
@@ -2674,7 +2677,7 @@ function buildOngoingCandidates(
 
 export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
   const state = buildCoachState(input);
-  return input.auto ? withoutReviewStepsInCoach(state) : state;
+  return withAssistantName(input.auto ? withoutReviewStepsInCoach(state) : state, input.assistantName);
 }
 
 function buildCoachState(input: CoachSynthesisInput): CoachState {
@@ -3181,6 +3184,7 @@ export async function readCoachState(
   const savedRecommendations = saved.status === 'ready' || refreshRow?.has_snapshot ? saved.items : [];
 
   return synthesizeCoachState({
+    assistantName: await readAssistantName(tx, actor),
     auto: await isAutoMode(tx),
     signals,
     referral: usedEnough ? referral : null,

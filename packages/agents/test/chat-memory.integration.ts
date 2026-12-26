@@ -109,7 +109,7 @@ test('chat reads memory files and edits one at once, refusing a stale revision',
   assert.deepEqual(listed.files[0], {
     path: '/profile.md',
     name: 'Preferences',
-    description: 'How you want Bud to respond',
+    description: 'How you want your assistant to respond',
     revisionId: first.revisionId,
     text: 'I prefer short replies.',
   });

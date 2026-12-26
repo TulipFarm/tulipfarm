@@ -45,7 +45,7 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
     file(
       '/profile.md',
       'Preferences',
-      'How you want Bud to respond',
+      'How you want your assistant to respond',
       empty
         ? ''
         : 'Use short, friendly replies.\n\nGreet me for my time of day. Explain unfamiliar terms in plain words.',

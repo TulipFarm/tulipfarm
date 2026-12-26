@@ -278,6 +278,7 @@ export type ToolInferenceContext = {
   projectInstructions?: string | undefined;
   agentDefinition?: { name: string; instructions: string } | undefined;
   outputStyle?: OutputStyle | undefined;
+  assistantName?: string | undefined;
   beforeRound?: (() => Promise<void>) | undefined;
   fallback?: { route: InferenceRoute; label: string } | undefined;
   nextPlanCredential?:

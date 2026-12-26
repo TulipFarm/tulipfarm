@@ -22,6 +22,7 @@ import {
   type InferenceRoute,
   type ToolInferenceContext,
 } from '@tulipfarm/agents/inference';
+import { asDefaultAddressedTurns } from '@tulipfarm/agents/assistant-address';
 import { chatTurnFiles } from './turn-files-composition.ts';
 import type { AttachmentBytes } from '@tulipfarm/conversations/attachments';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
@@ -222,6 +223,7 @@ export function meteredReply(
     readPersonalMemory,
     personalMemory,
     outputStyle,
+    assistantName,
     settle,
     fence,
     timeZone,
@@ -346,7 +348,8 @@ export function meteredReply(
         requester: !externalContext,
         inventory: !externalContext && !project,
         inventoryRead: inventory?.take(fence),
-        inventoryRequest: loadedInventory => inventoryRequestForTurns(textTurns, loadedInventory),
+        inventoryRequest: loadedInventory =>
+          inventoryRequestForTurns(asDefaultAddressedTurns(textTurns, assistantName), loadedInventory),
         retainedSources,
         describedHandles: () => describedHandles,
         contextBytes: Buffer.byteLength(JSON.stringify(messages)),
@@ -782,6 +785,7 @@ export function meteredReply(
               projectInstructions: project?.instructions,
               agentDefinition: agent,
               outputStyle,
+              assistantName,
               sources: session.sources,
               checkpoint: session.checkpoint,
               mcpDerived,
@@ -832,6 +836,7 @@ export function meteredReply(
               projectInstructions: project?.instructions,
               agentDefinition: agent,
               outputStyle,
+              assistantName,
               sources: session.sources,
               checkpoint: session.checkpoint,
               mcpDerived,

@@ -30,7 +30,7 @@
     "release:cli": "node apps/cli/scripts/release.ts",
     "release:cli:dry": "node apps/cli/scripts/release.ts --dry-run",
     "lint": "turbo run lint:repo",
-    "lint:repo": "oxfmt --check && oxlint --deny-warnings --no-error-on-unmatched-pattern --threads=2 . && node --test --test-concurrency=1 tooling/*.test.ts && node tooling/check-no-new-js.ts && node tooling/check-doc-links.ts && node tooling/check-agent-guides.ts && node tooling/check-migration-numbers.ts && node tooling/check-sql-relations.ts && node tooling/tool-error-boundary-lint.ts && node packages/tables/scripts/table-schemas.ts --check",
+    "lint:repo": "oxfmt --check && oxlint --deny-warnings --no-error-on-unmatched-pattern --threads=2 . && node --test --test-concurrency=1 tooling/*.test.ts && node tooling/check-no-new-js.ts && node tooling/check-doc-links.ts && node tooling/check-agent-guides.ts && node tooling/check-migration-numbers.ts && node tooling/check-sql-relations.ts && node tooling/check-assistant-name.ts && node tooling/tool-error-boundary-lint.ts && node packages/tables/scripts/table-schemas.ts --check",
     "test:slack:acceptance": "node tooling/slack-acceptance.ts",
     "lint:fix": "oxlint --fix --no-error-on-unmatched-pattern .",
     "format": "oxfmt",

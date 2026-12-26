@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { withAssistantName } from '@tulipfarm/agents/assistant-actor';
 import {
   AccessDenied,
   type AuthorizationTransaction,
@@ -65,7 +66,10 @@ async function namedUsage(
         )
       ).rows,
     );
-  const names = new Map(agents.map(agent => [agent.id, agent.display_name]));
+  const named = agents.map(agent => ({ id: agent.id, name: agent.display_name }));
+  const names = new Map(
+    (reader ? await withAssistantName(tx, reader, named) : named).map(agent => [agent.id, agent.name]),
+  );
   const name = <Row extends { agentId: string | null }>(row: Row) =>
     row.agentId && names.has(row.agentId)
       ? { ...row, agentName: names.get(row.agentId) ?? null }

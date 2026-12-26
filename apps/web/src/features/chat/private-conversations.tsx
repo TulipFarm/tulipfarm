@@ -8,7 +8,7 @@ import { ProjectScopeSelect, useWorkspaceProjects } from '@/features/projects/pr
 import { useAutoReview } from '@/features/settings/use-auto-review';
 import { fixTaskPrompt, fixWorkflowPrompt } from '@/features/workflows/failure-guidance';
 import { ApprovalDockProvider } from './approval-dock';
-import { useBud } from './bud-context';
+import { useAssistantName, useBud } from './bud-context';
 import { ChatWithCanvas } from './canvas-items';
 import { CanvasProvider } from './canvas-state';
 import { useChatModels } from './chat-models';
@@ -33,6 +33,7 @@ const CanvasMockControls = import.meta.env.DEV ? lazy(() => import('./canvas-moc
 const WorkflowMock = import.meta.env.DEV ? lazy(() => import('@/features/workflows/workflow-mock')) : null;
 
 export function PrivateConversations({ workspaceId }: { workspaceId: string }) {
+  const assistantName = useAssistantName();
   const assistant = useBud();
   const chatId = workspaceChatRoute.useParams({ shouldThrow: false })?.chatId;
   if (WorkflowMock && window.location.pathname.startsWith('/workflow-mock/')) {
@@ -52,7 +53,7 @@ export function PrivateConversations({ workspaceId }: { workspaceId: string }) {
   if (chatId && assistant?.state?.conversationId === chatId)
     return (
       <section
-        aria-label="Private Bud conversation"
+        aria-label={`Private ${assistantName} conversation`}
         ref={assistant.mainHost}
         className="flex min-h-0 flex-1 flex-col"
       />
@@ -165,6 +166,15 @@ export function BudConversation({
   const openFullChat = useCallback(() => {
     void navigate({ to: '/$workspaceSlug/chat/$chatId', params: { workspaceSlug: workspace.slug, chatId } });
   }, [navigate, workspace.slug, chatId]);
+  const carried = useRouterState({ select: state => state.location.state.firstChat?.prompt });
+  const dropCarried = () => {
+    void navigate({
+      to: '/$workspaceSlug/chat/$chatId',
+      params: { workspaceSlug: workspace.slug, chatId },
+      replace: true,
+      ignoreBlocker: true,
+    });
+  };
   return (
     <ConversationAccess workspaceId={workspaceId}>
       {api => (
@@ -179,6 +189,8 @@ export function BudConversation({
                   headerElement={headerElement}
                   models={models}
                   persistent
+                  prefill={visible && carried ? { prompt: carried, typed: true } : null}
+                  onPrefillApplied={dropCarried}
                   visible={visible}
                   compact={compact}
                 />
@@ -241,7 +253,9 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
     review.auto,
   );
   const [early, setEarly] = useState(takeEarlyComposer);
-  const firstChat = useRouterState({ select: state => state.location.state.firstChat });
+  const firstChat = useRouterState({
+    select: ({ location }) => (location.pathname === `/${workspaceSlug}` ? location.state.firstChat : undefined),
+  });
   const prefill: NewChatPrefill | null =
     review.loading && reviewWordedIntents.has(intent)
       ? null

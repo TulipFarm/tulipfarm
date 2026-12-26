@@ -5,11 +5,12 @@ import { mkdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { budGreeting } from '@tulipfarm/conversations/bud-contracts';
 import { fallbackRecommendations } from '@tulipfarm/recommendations';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 import { membership, credits, notifyChange } from './chat-query.fixture.ts';
 import { clearEditor, modelPicker } from './browser-controls.ts';
+
+const budGreeting = 'Hey, I’m your personal assistant. What would you like to call me? You can change it anytime.';
 
 test(
   'Bud is pinned in the Agents sidebar, retaining chat, approvals and preference consent',

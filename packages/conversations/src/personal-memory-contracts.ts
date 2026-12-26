@@ -7,7 +7,7 @@ export type MemoryGroup = (typeof memoryGroups)[number];
 export const preferencesPath = '/profile.md';
 export const profilePath = '/you/about.md';
 export const youFiles = [
-  { path: preferencesPath, name: 'Preferences', description: 'How you want Bud to respond' },
+  { path: preferencesPath, name: 'Preferences', description: 'How you want your assistant to respond' },
   { path: profilePath, name: 'Profile', description: 'Who you are and what you do' },
 ] as const;
 

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { withAssistantName } from '@tulipfarm/agents/assistant-actor';
 import {
   AccessDenied,
   currentMember,
@@ -112,7 +113,7 @@ export function registerTableChanges(
         const reader = await lockAndResolveHuman(tx, userId);
         const admin = (await currentMember(tx, reader)).role === 'admin';
         const predicate = admin ? '' : `AND ${definitionGrantPredicate(tx, 'agent', 'a.id', '$2', "'read'")}`;
-        return z
+        const found = z
           .array(z.object({ id: z.string(), name: z.string().nullable() }))
           .parse(
             (
@@ -122,6 +123,7 @@ export function registerTableChanges(
               )
             ).rows,
           );
+        return withAssistantName(tx, reader, found);
       });
       for (const agent of agents) if (agent.name?.trim()) names.set(`agent:${agent.id}`, agent.name);
     }

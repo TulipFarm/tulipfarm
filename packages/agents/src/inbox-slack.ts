@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AccessDenied, requireTablePermission, type HumanActor } from '@tulipfarm/access';
 import { openBotDirectMessage, postBotMessage, type slackCredentialCipher } from '@tulipfarm/slack';
 import { formatTaskKey, taskNumberOf } from '@tulipfarm/tables/task-keys';
+import { readAssistantNames } from '@tulipfarm/conversations/assistant-name';
 import { rowTitle } from './row-assignments.ts';
 import { tasksTableId } from './task-reminders.ts';
 import { agentCompatibility, relation, type AgentStorage } from './store.ts';
@@ -56,6 +57,7 @@ const claimedWorkflowFailureSchema = z.object({
   auto_paused: z.boolean(),
   notify_paused: z.boolean(),
   workflow_name: z.string(),
+  membership_id: z.uuid(),
   slack_user_id: z.string(),
 });
 
@@ -170,7 +172,11 @@ export function createInboxSlackNotifier(options: {
         }
         if (row) messages.push({ item, row, key: number === null ? null : formatTaskKey(number), clarification });
       }
-      return { installed, messages };
+      const assistantNameOf = await readAssistantNames(
+        tx,
+        items.map(item => item.membership_id),
+      );
+      return { installed, messages, assistantNameOf };
     });
   }
 
@@ -269,7 +275,7 @@ export function createInboxSlackNotifier(options: {
             )
             SELECT m.workflow_id,m.latest_run_id,m.step_id,m.error_code,m.summary,m.failure_count,m.auto_paused,m.notify_paused,
               COALESCE(NULLIF(rev.definition->>'name',''),'Workflow') AS workflow_name,
-              s.slack_user_id
+              ms.id AS membership_id,s.slack_user_id
             FROM marked m
             JOIN ${relation(tx, 'tf_workflows')} w ON w.id=m.workflow_id
             JOIN ${relation(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=w.revision
@@ -282,7 +288,11 @@ export function createInboxSlackNotifier(options: {
           )
         ).rows,
       );
-      return { installed, failures };
+      const assistantNameOf = await readAssistantNames(
+        tx,
+        failures.map(failure => failure.membership_id),
+      );
+      return { installed, failures, assistantNameOf };
     });
   }
 
@@ -339,7 +349,7 @@ export function createInboxSlackNotifier(options: {
               : undefined;
           const text = [
             `*${kindText[item.kind] ?? 'Inbox'}*: ${plain(item.summary ?? '')}`.replace(/: $/, ''),
-            `${link ? `[${name}](${link})` : name} in ${plain(row.table)}${fixLink ? ` · [Fix with Bud](${fixLink})` : ''}`,
+            `${link ? `[${name}](${link})` : name} in ${plain(row.table)}${fixLink ? ` · [Fix with ${claimed.assistantNameOf(item.membership_id)}](${fixLink})` : ''}`,
           ].join('\n');
           const clarificationBlocks = clarification
             ? [
@@ -450,7 +460,7 @@ export function createInboxSlackNotifier(options: {
             ? `*Workflow paused after ${failure.failure_count} consecutive failures*: ${wfName}`
             : `*Workflow failing*: ${wfName}`;
           const links = [
-            ...(fixLink ? [`[Fix with Bud](${fixLink})`] : []),
+            ...(fixLink ? [`[Fix with ${workflowClaimed.assistantNameOf(failure.membership_id)}](${fixLink})`] : []),
             ...(wfLink ? [`[Open workflow](${wfLink})`] : []),
           ].join(' · ');
           const text = [

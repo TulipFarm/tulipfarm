@@ -12,6 +12,7 @@ import {
   type TaskTableError,
 } from '@tulipfarm/tables/tasks-table';
 import { hiddenPrivateTaskIds, privateTasksInstalled, privateTaskVisible } from '@tulipfarm/tables/task-privacy';
+import { withAssistantName } from './assistant-actor.ts';
 import { activeMembers } from './members.ts';
 import { readTaskDetail } from './row-work.ts';
 import { relation, type AgentTransaction } from './store.ts';
@@ -120,7 +121,7 @@ export const taskToolDescriptions = {
   'tasks.get':
     "Read one task by its key: title, description, assignee, reporter, run state, parent, the workspace's own fields with their IDs, recent comments, reminders, and the files on the description and comments. Read a file with files.read and its id as source. Changes nothing.",
   'tasks.create':
-    'Create a task in Tasks. The person in this chat is the reporter unless you name another. If assignee is omitted, Bud is assigned by default and starts working right away. Assigning a person notifies them; assigning an agent starts its work. Optionally remind the person assignee until they act. Pass attachments to add files from this chat, such as a screenshot for a bug; In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card, and a task with files always does.',
+    'Create a task in Tasks. The person in this chat is the reporter unless you name another. If assignee is omitted, the personal assistant is assigned by default and starts working right away. Assigning a person notifies them; assigning an agent starts its work. Optionally remind the person assignee until they act. Pass attachments to add files from this chat, such as a screenshot for a bug; In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card, and a task with files always does.',
   'tasks.update':
     "Change a task's title, description, parent or the workspace's own fields, by key. Use tasks.assign to change the assignee. In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card.",
   'tasks.assign':
@@ -200,7 +201,7 @@ export async function taskOfKey(tx: AgentTransaction, actor: HumanActor, key: st
   return { tableId, generation, record, number, key: formatTaskKey(number) };
 }
 
-async function names(tx: AgentTransaction, keys: Iterable<string | null>) {
+async function names(tx: AgentTransaction, viewer: HumanActor, keys: Iterable<string | null>) {
   const actors = [...new Set([...keys].filter((key): key is string => key !== null))].map(parseActorKey);
   const memberIds = actors.filter(actor => actor.type === 'member').map(actor => actor.id);
   const agentIds = actors.filter(actor => actor.type === 'agent').map(actor => actor.id);
@@ -209,13 +210,17 @@ async function names(tx: AgentTransaction, keys: Iterable<string | null>) {
     for (const member of await activeMembers(tx, memberIds))
       named.set(actorKey({ type: 'member', id: member.membershipId }), member.name);
   if (agentIds.length)
-    for (const agent of (
-      await tx.client.query<{ id: string; display_name: string }>(
-        `SELECT id,display_name FROM ${relation(tx, 'tf_agents')} WHERE id=ANY($1::uuid[])`,
-        [agentIds],
-      )
-    ).rows)
-      named.set(actorKey({ type: 'agent', id: agent.id }), agent.display_name);
+    for (const agent of await withAssistantName(
+      tx,
+      viewer,
+      (
+        await tx.client.query<{ id: string; name: string }>(
+          `SELECT id,display_name AS name FROM ${relation(tx, 'tf_agents')} WHERE id=ANY($1::uuid[])`,
+          [agentIds],
+        )
+      ).rows,
+    ))
+      named.set(actorKey({ type: 'agent', id: agent.id }), agent.name);
   return (key: string | null) => (key ? (named.get(key) ?? null) : null);
 }
 
@@ -255,6 +260,7 @@ export async function listTasks(
   const shown = matches.slice(0, call.limit);
   const nameOf = await names(
     tx,
+    actor,
     shown.flatMap(task => [actorOf(task.values[taskFields.assignee]), actorOf(task.values[taskFields.reporter])]),
   );
   return {
@@ -286,7 +292,7 @@ export async function getTask(tx: AgentTransaction, actor: HumanActor, key: stri
     ? (await allTaskKeys(tx, task.tableId)).find(item => item.rowId === parent)?.number
     : undefined;
   const comments = detail.thread.items.filter(item => item.kind === 'comment' && !item.deleted).slice(-20);
-  const nameOf = await names(tx, [
+  const nameOf = await names(tx, actor, [
     actorOf(values[taskFields.assignee]),
     actorOf(values[taskFields.reporter]),
     ...comments.map(item => (item.author ? actorKey(item.author) : null)),

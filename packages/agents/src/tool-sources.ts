@@ -573,6 +573,7 @@ export async function resultSources(
       return [];
     case 'bud.preference.ask':
     case 'bud.preference.propose':
+    case 'bud.name.set':
     case 'present.choice':
     case 'secrets.request':
     case 'secrets.list':

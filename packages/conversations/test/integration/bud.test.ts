@@ -11,7 +11,7 @@ import {
   createPersonalMemoryService,
   PersonalMemoryConflict,
 } from '../../src/personal-memory.ts';
-import { budGreeting } from '../../src/bud-contracts.ts';
+import { nameGreeting } from '../../src/assistant-name-copy.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { fakeKeep } from '../fake-keep.ts';
@@ -56,7 +56,7 @@ test('Bud persists one private thread, consent, undo, and quiet nudges per membe
     ]);
     assert.equal(threads[0].conversationId, threads[1].conversationId);
     const chatId = threads[0].conversationId;
-    assert.equal((await chats.history(w.id, w.userId, chatId)).messages[0].parts[0].text, budGreeting);
+    assert.equal((await chats.history(w.id, w.userId, chatId)).messages[0].parts[0].text, nameGreeting({}));
     assert.equal((await chats.history(w.id, w.userId, chatId)).messages.length, 1);
     await assert.rejects(bud.read(other.id, w.userId), AccessDenied);
     await assert.rejects(bud.command(w.id, 'outsider', { kind: 'bootstrap' }), AccessDenied);

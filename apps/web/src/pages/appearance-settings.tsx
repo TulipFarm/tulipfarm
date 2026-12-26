@@ -5,6 +5,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
+import { useAssistantName } from '@/features/chat/bud-context';
 import {
   isDefaultAppearance,
   readAppearance,
@@ -29,6 +30,7 @@ import {
 import { WorkspaceSample } from '@/features/appearance/preview';
 
 export function AppearanceSettingsPage() {
+  const assistantName = useAssistantName();
   const [prefs, setPrefs] = useState<AppearancePreferences>(readAppearance);
   const [restored, setRestored] = useState(false);
 
@@ -108,7 +110,10 @@ export function AppearanceSettingsPage() {
               <SettingsRow label="Interface size" description="Adjusts overall control and label density.">
                 <InterfaceScaleSelect value={prefs.interfaceScale} onChange={next => update('interfaceScale', next)} />
               </SettingsRow>
-              <SettingsRow label="Chat font" description="Used for Bud replies and long-form reading in conversations.">
+              <SettingsRow
+                label="Chat font"
+                description={`Used for ${assistantName} replies and long-form reading in conversations.`}
+              >
                 <ChatFontSelect value={prefs.chatFont} onChange={next => update('chatFont', next)} />
               </SettingsRow>
               <SettingsRow label="Chat font size" description="Reading size for conversation messages.">

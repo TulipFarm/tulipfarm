@@ -39,6 +39,10 @@
       "types": "./dist/bud-contracts.d.ts",
       "default": "./dist/bud-contracts.js"
     },
+    "./assistant-name": {
+      "types": "./dist/assistant-name.d.ts",
+      "default": "./dist/assistant-name.js"
+    },
     "./bud-assistant": {
       "types": "./dist/bud-assistant.d.ts",
       "default": "./dist/bud-assistant.js"

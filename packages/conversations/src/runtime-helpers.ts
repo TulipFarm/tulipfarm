@@ -292,6 +292,7 @@ export type ConversationReply = (input: {
   readPersonalMemory: () => Promise<{ content: string; revision: number } | undefined>;
   personalMemory?: () => Promise<{ content: string; revision: number } | undefined>;
   outputStyle?: ChosenOutputStyle;
+  assistantName?: string;
   settle?: (settlement: ReplySettlement) => void;
   timeZone: string | null;
   toolCallLimit?: number;
