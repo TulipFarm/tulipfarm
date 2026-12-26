@@ -35,6 +35,7 @@ import { createEmailDeliveryComposition, emailDeliveryEnabled } from './email-de
 import { createConversationActivities } from './conversation-activities.ts';
 import { createConversationMaintenanceActivities } from './conversation-maintenance-activities.ts';
 import { createGoogleHeartbeatActivities } from './google-heartbeat-activities.ts';
+import { createPreparedReplyActivities } from './prepared-replies-activities.ts';
 import { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { createWorkflows } from '@tulipfarm/workflows';
 import { createWorkflowGmailAccess } from '@tulipfarm/workflows/gmail-trigger-access';
@@ -577,6 +578,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
         )
       : undefined;
     const gmail = coreResources ? createGoogleHeartbeatActivities(coreResources.runtime) : undefined;
+    const preparedReplies = coreResources ? createPreparedReplyActivities(coreResources.runtime) : undefined;
     const workflowSlack = guarded ? slackActionsFromEnvironment()?.(guarded) : undefined;
     const meteredWorkflowStep =
       <T>(advance: (work: unknown) => Promise<T>) =>
@@ -700,6 +702,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
               ...slack?.activities,
               ...apps?.activities,
               ...gmail,
+              ...preparedReplies,
               ...skillImports,
               ...(guarded ? createAssistantNameActivities(guarded) : {}),
               ...evalRuns,

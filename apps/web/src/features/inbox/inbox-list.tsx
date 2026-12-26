@@ -17,7 +17,8 @@ import { useRowTitles } from '@/features/tables/hooks';
 import { codeSessionApi, type OpenCodeSessionRequestItem } from '@/features/code-sessions/api';
 import { useFlag } from '@/lib/feature-flags';
 import { CodeSessionRequestCard } from '@/features/code-sessions/CodeSessionRequestCard';
-import { isWorkflowInboxItem, markDone, snoozeItem, useInbox, type Inbox } from './inbox';
+import { isPreparedReply, isWorkflowInboxItem, markDone, snoozeItem, useInbox, type Inbox } from './inbox';
+import { PreparedReplyRow } from './prepared-reply';
 import type { CoachCard } from '@tulipfarm/recommendations/coach-contracts';
 
 const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
@@ -28,6 +29,7 @@ const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
   mention: 'Mentioned you',
   reminder: 'Reminder',
   action_required: 'Action required',
+  prepared_reply: 'Reply ready',
 };
 
 function RowTitles({
@@ -88,7 +90,8 @@ export function useAttention(workspaceId: string, cards: CoachCard[], pollCodeRe
   const code = useCodeSessionRequests(workspaceId, pollCodeRequests);
   const items = read.state.kind === 'ready' ? read.state.data.items : [];
   const decisions = items.filter(
-    item => item.kind === 'waiting' || item.kind === 'assigned' || item.kind === 'reminder',
+    item =>
+      item.kind === 'waiting' || item.kind === 'assigned' || item.kind === 'reminder' || item.kind === 'prepared_reply',
   );
   const blocked = items.filter(item => item.kind === 'failed' || item.kind === 'action_required');
   const activity = items.filter(item => item.kind === 'finished' || item.kind === 'mention');
@@ -300,7 +303,17 @@ function InboxItemsList({
       {visibleItems.length > 0 && (
         <ul className="divide-y divide-border">
           {visibleItems.map(item =>
-            isWorkflowInboxItem(item) ? (
+            isPreparedReply(item) ? (
+              <PreparedReplyRow
+                key={item.id}
+                workspaceId={workspaceId}
+                workspaceSlug={workspaceSlug}
+                item={item}
+                snooze={snooze(item.id)}
+                refresh={read.refresh}
+                onNavigate={onNavigate}
+              />
+            ) : isWorkflowInboxItem(item) ? (
               <li
                 key={item.id}
                 className={

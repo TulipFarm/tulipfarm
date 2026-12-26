@@ -16,6 +16,12 @@ import {
 } from '@tulipfarm/conversations/personal-memory';
 import { readableWorkflow } from '@tulipfarm/workflows/authorization';
 import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { hasPreparedReplies, saveProactivity } from '@tulipfarm/workspace-storage/proactivity';
+import {
+  proactivityAnswers,
+  proactivityFromAnswer,
+  type ProactivityMode,
+} from '@tulipfarm/workspace-storage/proactivity-contracts';
 import { afterCommit, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { modelUsageVersion } from '@tulipfarm/workspace-storage/model-usage';
 import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
@@ -151,6 +157,7 @@ export type CoachSynthesisInput = {
   hasTeammates: boolean;
   joinedExistingWorkspace?: boolean;
   activeMemberCount?: number;
+  preparedReplies?: 'offer' | 'on' | null;
   memoryText: string;
   agents: readonly CoachAgentSnapshot[];
   tables: readonly CoachTableSnapshot[];
@@ -513,6 +520,20 @@ function referralCard(offer: CoachReferralOffer): CoachCard {
         action: { kind: 'open', destination: 'members' },
       },
     ],
+    facts: { offer: 1 },
+  });
+}
+
+function preparedRepliesCard(): CoachCard {
+  return makeCard({
+    id: 'prepare-email-replies',
+    kind: 'action',
+    title: 'Have replies ready for waiting customers',
+    description: `${assistant} can find customer emails you have not answered and write a reply for each. Nothing is sent until you approve it.`,
+    visual: 'inbox',
+    brands: ['gmail'],
+    ctaLabel: 'Set up replies',
+    action: { kind: 'open', destination: 'integrations', tab: 'gmail' },
     facts: { offer: 1 },
   });
 }
@@ -2126,6 +2147,7 @@ function buildOngoingCandidates(
   const graduationCards = buildGraduationCards(input, customAgents);
 
   candidates.push(...livingOps.attention);
+  if (input.preparedReplies === 'offer') candidates.push(preparedRepliesCard());
   if (input.referral) candidates.push(referralCard(input.referral));
   candidates.push(...graduationCards);
 
@@ -2575,7 +2597,7 @@ function buildOngoingCandidates(
 
   if (
     !rememberedTopics.has('autonomy') &&
-    (customAgents.length > 0 || input.tables.length > 0 || input.workflows.length > 0)
+    (input.preparedReplies === 'on' || customAgents.length > 0 || input.tables.length > 0 || input.workflows.length > 0)
   ) {
     progressiveQuestions.push(
       makeCard({
@@ -2592,7 +2614,7 @@ function buildOngoingCandidates(
             action: {
               kind: 'answer',
               topic: 'autonomy',
-              value: 'Prepare ready-to-approve drafts and always confirm before creating or sending',
+              value: proactivityAnswers.draft,
             },
           },
           {
@@ -2601,7 +2623,7 @@ function buildOngoingCandidates(
             action: {
               kind: 'answer',
               topic: 'autonomy',
-              value: 'Batch non-urgent suggestions into a single daily review instead of interrupting',
+              value: proactivityAnswers.daily,
             },
           },
           {
@@ -2610,7 +2632,7 @@ function buildOngoingCandidates(
             action: {
               kind: 'answer',
               topic: 'autonomy',
-              value: 'Stay quiet unless something is blocked, failing, or overdue',
+              value: proactivityAnswers.blockers,
             },
           },
         ],
@@ -2886,6 +2908,23 @@ export async function readCoachState(
     ]),
     drive: hasGoogleScope(allGoogleScopes, ['drive', 'drive.readonly', 'documents', 'documents.readonly']),
   };
+
+  const replyScopes = ['gmail.modify', 'gmail.send'].map(name => `${googleScopePrefix}${name}`);
+  const canPrepareReplies =
+    hasPreparedReplies(tx) && googleRows.some(row => replyScopes.every(scope => row.scopes.includes(scope)));
+  const replySettings = canPrepareReplies
+    ? z
+        .object({ enabled: z.boolean() })
+        .optional()
+        .parse(
+          (
+            await tx.client.query(`SELECT enabled FROM ${table('tf_google_reply_settings')} WHERE membership_id=$1`, [
+              actor.membershipId,
+            ])
+          ).rows[0],
+        )
+    : undefined;
+  const preparedReplies = !canPrepareReplies ? null : !replySettings ? 'offer' : replySettings.enabled ? 'on' : null;
 
   const { found: hasSlack } = z.object({ found: z.boolean() }).parse(
     (
@@ -3200,6 +3239,7 @@ export async function readCoachState(
     dismissedFingerprints,
     answeredFingerprints,
     google,
+    preparedReplies,
     hasSlack,
     hasGitHub,
     hasKnowledge,
@@ -3319,6 +3359,36 @@ export async function snoozeCoach(tx: CoachTransaction, actor: HumanActor, hours
   await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
 }
 
+type MemoryTransaction = Omit<CoachTransaction, 'commonVersion'>;
+const optionalMemory = (tx: MemoryTransaction, actor: HumanActor) =>
+  readPersonalMemory(tx, actor).catch((error: unknown) => {
+    if (error instanceof PersonalMemoryUnavailable) return undefined;
+    throw error;
+  });
+
+async function rememberPreference(tx: MemoryTransaction, actor: HumanActor, topic: CoachTopic, value: string) {
+  const memory = await optionalMemory(tx, actor);
+  if (!memory) return;
+  const next = upsertMemoryPreferenceLine(memory.content, topic, value);
+  if (next === memory.content.trim()) return;
+  await replacePersonalMemory(tx, actor, next, memory.revision).catch((error: unknown) => {
+    if (error instanceof PersonalMemoryUnavailable) return;
+    throw error;
+  });
+}
+
+export const proactivityMemory = {
+  async read(tx: MemoryTransaction, actor: HumanActor): Promise<ProactivityMode | null> {
+    const memory = await optionalMemory(tx, actor);
+    const saved = extractRememberedPreferences(memory?.content ?? '').find(item => item.topic === 'autonomy');
+    return saved ? proactivityFromAnswer(saved.value) : null;
+  },
+  async save(tx: MemoryTransaction, actor: HumanActor, mode: ProactivityMode) {
+    await rememberPreference(tx, actor, 'autonomy', proactivityAnswers[mode]);
+    await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
+  },
+};
+
 export async function answerCoachQuestion(
   tx: CoachTransaction,
   actor: HumanActor,
@@ -3328,29 +3398,20 @@ export async function answerCoachQuestion(
     topic: CoachTopic;
     value: string;
     pauseSidebar?: boolean | undefined;
+    timeZone?: string | undefined;
   },
 ) {
   await lockAuthorization(tx);
   await currentMember(tx, actor);
+  const proactivity = input.topic === 'autonomy' ? proactivityFromAnswer(input.value) : null;
+  if (proactivity) await saveProactivity(tx, actor.membershipId, { mode: proactivity, timeZone: input.timeZone });
   await tx.client.query(
     `INSERT INTO ${qualified(tx.schema, 'tf_bud_nudges')}(membership_id, fingerprint, suggestion_id, status)
     VALUES ($1, $2, $3, 'answered')
     ON CONFLICT (membership_id, fingerprint) DO UPDATE SET status='answered', suggestion_id=EXCLUDED.suggestion_id`,
     [actor.membershipId, input.fingerprint, input.suggestionId],
   );
-  const memory = await readPersonalMemory(tx, actor).catch((error: unknown) => {
-    if (error instanceof PersonalMemoryUnavailable) return undefined;
-    throw error;
-  });
-  if (memory) {
-    const next = upsertMemoryPreferenceLine(memory.content, input.topic, input.value);
-    if (next !== memory.content.trim()) {
-      await replacePersonalMemory(tx, actor, next, memory.revision).catch((error: unknown) => {
-        if (error instanceof PersonalMemoryUnavailable) return;
-        throw error;
-      });
-    }
-  }
+  await rememberPreference(tx, actor, input.topic, input.value);
   if (input.pauseSidebar !== false) {
     await applySidebarCooldown(tx, actor.membershipId);
   }

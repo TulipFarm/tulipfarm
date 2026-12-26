@@ -4,6 +4,8 @@ import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, requestSignal, responseError } from '@/lib/http';
 import { featureKey, freshness, useFeatureRead } from '@/lib/query';
 import { useFeatureContext } from '@/lib/query/provider';
+import { integrationKeys } from '@/features/integrations/queries';
+import { browserTimeZone } from '@/lib/time-zone';
 import { onReconnect } from '@/lib/online';
 import { onWindowReturn } from '@/lib/window-return';
 import { createRecommendationStream } from '@/features/chat/recommendation-stream';
@@ -154,8 +156,16 @@ export function useCoach(workspaceId: string) {
         topic,
         value,
         ...(options?.pauseSidebar === undefined ? {} : { pauseSidebar: options.pauseSidebar }),
+        ...(topic === 'autonomy' ? { timeZone: browserTimeZone() } : {}),
+      }).then(saved => {
+        if (saved && topic === 'autonomy')
+          void runtime.applyChange(scope, {
+            kind: 'change',
+            keys: [integrationKeys.preparedReplies(), ['inbox', workspaceId]],
+          });
+        return saved;
       }),
-    [mutate],
+    [mutate, runtime, scope, workspaceId],
   );
 
   const setStarterCollapsed = useCallback((collapsed: boolean) => mutate('/starter', { collapsed }), [mutate]);

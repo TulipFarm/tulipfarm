@@ -527,6 +527,7 @@ test('isolated buildApp documents success responses for all route groups while d
         'Models',
         'Onboarding',
         'Personal memory',
+        'Prepared replies',
         'Projects',
         'Public API',
         'Public guide',

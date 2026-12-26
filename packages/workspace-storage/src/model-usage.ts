@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { creditRates } from '@tulipfarm/extensions';
 import { qualified } from './names.ts';
 import type { SqlClient } from './transactions.ts';
+import { hasPreparedReplies } from './proactivity.ts';
 import {
   usageFilterDimensions,
   usageResourceCategorySchema,
@@ -108,12 +109,16 @@ END`;
 
 function factsSql(tx: Transaction) {
   const flow = uuidOf('u.flow_id');
+  const preparedOwner = hasPreparedReplies(tx)
+    ? `(SELECT p.membership_id FROM ${table(tx, 'tf_google_prepared_replies')} p WHERE p.id=${flow}),`
+    : '';
   const owner = `COALESCE(
       (SELECT c.owner_membership_id FROM ${table(tx, 'tf_conversations')} c WHERE c.id=${flow}),
       (SELECT r.membership_id FROM ${table(tx, 'tf_agent_runs')} r WHERE r.id=${flow} AND r.kind='delegated'),
       (SELECT t.owner_membership_id FROM ${table(tx, 'tf_agent_tasks')} t WHERE t.flow_id=${flow}),
       (SELECT r.sponsor_membership_id FROM ${table(tx, 'tf_agent_runs')} r WHERE r.id=${flow} AND r.kind='scheduled'),
       (SELECT h.membership_id FROM ${table(tx, 'tf_google_heartbeat_items')} h WHERE h.id=${flow}),
+      ${preparedOwner}
       (SELECT q.membership_id FROM ${table(tx, 'tf_table_query_translations')} q WHERE q.billing_flow_id=u.flow_id LIMIT 1))`;
   const activity = `CASE WHEN u.activity <> 'agent' THEN u.activity
       WHEN EXISTS (SELECT 1 FROM ${table(tx, 'tf_agent_tasks')} t WHERE t.flow_id=${flow}) THEN 'task'
