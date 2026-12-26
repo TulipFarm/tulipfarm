@@ -30,9 +30,42 @@ export function fakeKeep() {
       .replace(/\.md$/, '')
       .replace(/-/g, ' ')
       .replace(/^./, letter => letter.toUpperCase());
+  const matches = input => {
+    const words = input.query
+      .toLowerCase()
+      .split(/\W+/)
+      .filter(word => word.length > 2);
+    const hits = [];
+    for (const [key, source] of sources) {
+      const sourceId = key.slice(key.indexOf('\u0000') + 1);
+      if (source.scope !== input.scope.user || (input.sourceIds && !input.sourceIds.includes(sourceId))) continue;
+      for (const episode of source.episodes.values()) {
+        const score = words.filter(word => episode.text.toLowerCase().includes(word)).length;
+        if (!score) continue;
+        const episodeId = `${sourceId}#${episode.id}`;
+        hits.push({
+          id: `chunk_${episode.id}`,
+          score,
+          sourceId,
+          text: episode.text,
+          occurredAt: episode.occurredAt ?? null,
+          citation: {
+            sourceId,
+            episodeId,
+            charStart: 0,
+            charEnd: episode.text.length,
+            sourceMetadata: source.metadata,
+          },
+        });
+      }
+    }
+    return hits.sort((a, b) => b.score - a.score);
+  };
   const client = {
     available: true,
     failWrite: undefined,
+    contextRoute: true,
+    relevant: true,
     async history({ scope, path }) {
       calls.push('history');
       if (!client.available) return { status: 'unavailable', reason: 'unreachable' };
@@ -223,37 +256,25 @@ export function fakeKeep() {
         },
       };
     },
+    async knowledgeExcerpts(input) {
+      calls.push('excerpts');
+      if (!client.available) return { status: 'unavailable', reason: 'unreachable' };
+      if (!client.contextRoute) return { status: 'not_found' };
+      if (!client.relevant) return { status: 'ok', value: [] };
+      return {
+        status: 'ok',
+        value: matches(input).map(({ sourceId, text, citation, occurredAt }) => ({
+          sourceId,
+          episodeId: citation.episodeId,
+          occurredAt,
+          text,
+        })),
+      };
+    },
     async searchKnowledge(input) {
       calls.push('search');
       if (!client.available) return { status: 'unavailable', reason: 'unreachable' };
-      const words = input.query
-        .toLowerCase()
-        .split(/\W+/)
-        .filter(word => word.length > 2);
-      const hits = [];
-      for (const [key, source] of sources) {
-        const sourceId = key.slice(key.indexOf('\u0000') + 1);
-        if (source.scope !== input.scope.user || (input.sourceIds && !input.sourceIds.includes(sourceId))) continue;
-        for (const episode of source.episodes.values()) {
-          const score = words.filter(word => episode.text.toLowerCase().includes(word)).length;
-          if (!score) continue;
-          const episodeId = `${sourceId}#${episode.id}`;
-          hits.push({
-            id: `chunk_${episode.id}`,
-            score,
-            sourceId,
-            text: episode.text,
-            citation: {
-              sourceId,
-              episodeId,
-              charStart: 0,
-              charEnd: episode.text.length,
-              sourceMetadata: source.metadata,
-            },
-          });
-        }
-      }
-      hits.sort((a, b) => b.score - a.score);
+      const hits = matches(input);
       return { status: 'ok', value: { hits: hits.slice(0, input.limit ?? 10), omitted: 0 } };
     },
     async forgetKnowledgeSource({ scope, sourceId }) {

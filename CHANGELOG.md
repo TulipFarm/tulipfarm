@@ -86,6 +86,9 @@ One version identifies all apps and images of a release.
 - Large Knowledge imports reach Keep in batches of up to 100 small documents.
   Long documents, small changes and an earlier Keep still use one call per
   document.
+- Replies in a compacted chat recall earlier messages through Keep's context
+  route: only messages relevant to the question, each with its date. An earlier
+  Keep still uses search.
 - Background learning from private chats no longer writes personal memory.
   It suggests edits instead, each quoting the member's own words and naming
   the chat, and members confirm or dismiss them under Settings → Account →
