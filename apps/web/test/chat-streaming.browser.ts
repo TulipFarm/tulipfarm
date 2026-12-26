@@ -981,6 +981,8 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           'work text is never shown as a message',
         );
         assert.equal(await page.getByText('TulipFarm said', { exact: true }).count(), 0);
+        assert.equal(await indicator.locator('[data-slot="reply-progress-avatar"] svg').first().isVisible(), true);
+        assert.equal(await indicator.locator('[data-agent-id]').count(), 0, 'the assistant shows its own avatar');
         await screenshot(page, 'working-narration');
         const slow = page.getByText('This step is taking longer than usual. The reply continues, or you can stop it.', {
           exact: true,
