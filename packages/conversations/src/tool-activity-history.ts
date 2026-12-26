@@ -238,7 +238,10 @@ function tableProposalActivity(row: unknown): StoredToolActivity | null {
   if (value.completed || value.failed) return { status: 'failed' };
   if (value.decision === 'approve' || value.policy === 'current') return { status: 'running' };
   if (value.policy === 'stopped')
-    return { status: 'cancelled', detail: 'Workspace permissions changed. Ask Bud to create the table again.' };
+    return {
+      status: 'cancelled',
+      detail: 'Workspace permissions changed. Ask your assistant to create the table again.',
+    };
   return value.superseded ? { status: 'completed', detail: replacedProposalDetail } : { status: 'waiting' };
 }
 

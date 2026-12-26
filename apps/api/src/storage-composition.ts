@@ -59,6 +59,7 @@ import type { ModelFamilyEligibility } from '@tulipfarm/agents/model-policy';
 import { registerWorkflows } from './workflows.ts';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { registerSkills } from './skills.ts';
+import { createAssistantNaming } from './assistant-naming.ts';
 import { registerSkillImports } from './skill-imports.ts';
 import { registerAgentTasks } from './agent-tasks.ts';
 import { planDocumentStart, chatPlanWake, planWake, taskActionWake, taskWake } from './task-dispatch.ts';
@@ -157,6 +158,12 @@ export function registerStorageComposition(
   registerBud(app, {
     auth: dependencies.auth,
     service: createBudAssistant(runtime),
+    naming: createAssistantNaming({
+      pool: dependencies.pool,
+      runtime,
+      temporal,
+      taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm',
+    }),
     pool: dependencies.pool,
     knowledge: services.knowledge.service,
   });

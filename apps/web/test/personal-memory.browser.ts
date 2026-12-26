@@ -28,7 +28,7 @@ test(
       await page.goto(url);
       for (const group of ['You', 'Topics', 'Areas', 'People'])
         await page.getByRole('heading', { name: group, exact: true }).waitFor();
-      await item('/profile.md').getByText('How you want Bud to respond', { exact: true }).waitFor();
+      await item('/profile.md').getByText('How you want your assistant to respond', { exact: true }).waitFor();
       await item('/profile.md').getByText('Greet me for my time of day.', { exact: false }).waitFor();
       await item('/areas/hiring.md').getByText('Updated yesterday', { exact: true }).waitFor();
       await item('/people/sam-lee.md').getByText('Prefers numbers in tables. Reviews budgets on Fridays.').waitFor();
@@ -54,7 +54,7 @@ test(
       await page.getByText('Career deleted.', { exact: true }).waitFor();
       assert.equal(await edit('Career').count(), 0);
       await page
-        .getByText('No topics yet. Bud adds them as subjects come up in your chats.', { exact: true })
+        .getByText('No topics yet. Your assistant adds them as subjects come up in your chats.', { exact: true })
         .waitFor();
 
       await edit('Profile').click();
@@ -122,7 +122,7 @@ test(
       await page.goto(`${url}?memoryScenario=empty`);
       await item('/you/about.md').getByText('Empty', { exact: true }).waitFor();
       await page
-        .getByText('No people yet. Bud adds them as you mention people you work with.', { exact: true })
+        .getByText('No people yet. Your assistant adds them as you mention people you work with.', { exact: true })
         .waitFor();
       await page.goto(`${url}?memoryScenario=error`);
       await page.getByRole('button', { name: 'Try again', exact: true }).click();

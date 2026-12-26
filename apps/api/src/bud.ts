@@ -3,12 +3,13 @@ import { z } from 'zod';
 import { takeOnboardingProfile, type SavedOnboardingProfile } from '@tulipfarm/workspaces/onboarding';
 import { onboardingSeed, onboardingWebsiteIds, onboardingWebsiteNote } from './onboarding-continuation.ts';
 import { crawlBusinessKnowledge } from './onboarding-business.ts';
+import type { AssistantNaming } from './assistant-naming.ts';
 import type { FastifyInstance } from 'fastify';
 import { AccessDenied } from '@tulipfarm/access';
 import type { createLocalKnowledge } from '@tulipfarm/knowledge';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { BudConflict, type createBudAssistant } from '@tulipfarm/conversations/bud-assistant';
-import { budCommandSchema, budStateSchema } from '@tulipfarm/conversations/bud-contracts';
+import { budCommandSchema, budStateSchema, type BudState } from '@tulipfarm/conversations/bud-contracts';
 import { PersonalMemoryConflict, PersonalMemoryUnavailable } from '@tulipfarm/conversations/personal-memory';
 import { ConversationConflict } from '@tulipfarm/conversations';
 import { authConfig, type registerAuth } from './auth.ts';
@@ -16,6 +17,7 @@ import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
 
+const personCommands = new Set<string>(['open', 'ask-name', 'name', 'example-names']);
 const onboardingCrawlTimeoutMs = 25_000;
 
 const params = z.strictObject({ workspaceId: z.uuid() });
@@ -54,6 +56,7 @@ export function registerBud(
   dependencies: {
     auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>;
     service: ReturnType<typeof createBudAssistant>;
+    naming?: AssistantNaming;
     pool?: Pool;
     knowledge?: Pick<ReturnType<typeof createLocalKnowledge>, 'save'>;
     crawlWebsite?: typeof crawlBusinessKnowledge;
@@ -67,6 +70,15 @@ export function registerBud(
     shutdown.abort();
     await Promise.allSettled(pendingKnowledge);
   });
+
+  function withNameIdeas(workspaceId: string, userId: string, state: BudState) {
+    const waiting = state.naming === 'pending' || state.naming === 'asked';
+    if (waiting && !state.nameSuggestions)
+      void dependencies.naming?.suggest(workspaceId, userId).catch(error => {
+        app.log.warn({ err: error, workspaceId }, 'Assistant name suggestions did not start');
+      });
+    return state;
+  }
 
   function scheduleOnboardingKnowledge(workspaceId: string, userId: string, saved: SavedOnboardingProfile) {
     const knowledge = dependencies.knowledge;
@@ -137,7 +149,9 @@ export function registerBud(
     });
     routes.get('/workspaces/:workspaceId/bud', { logLevel: 'silent', schema: schema('getBudV1') }, async request => {
       try {
-        return await dependencies.service.read(params.parse(request.params).workspaceId, user(request));
+        const { workspaceId } = params.parse(request.params);
+        const userId = user(request);
+        return withNameIdeas(workspaceId, userId, await dependencies.service.read(workspaceId, userId));
       } catch (error) {
         if (error instanceof BudConflict && error.message === 'bud-not-initialized') return { initialized: false };
         throw error;
@@ -146,7 +160,19 @@ export function registerBud(
     routes.post(
       '/workspaces/:workspaceId/bud',
       { logLevel: 'silent', schema: schema('commandBudV1', budCommandSchema) },
-      request => dependencies.service.command(params.parse(request.params).workspaceId, user(request), request.body),
+      async request => {
+        const { workspaceId } = params.parse(request.params);
+        const userId = user(request);
+        const command = budCommandSchema.parse(request.body);
+        const person = personCommands.has(command.kind)
+          ? await dependencies.naming?.person(workspaceId, userId, command.kind === 'example-names')
+          : undefined;
+        return withNameIdeas(
+          workspaceId,
+          userId,
+          await dependencies.service.command(workspaceId, userId, command, person),
+        );
+      },
     );
     routes.post(
       '/workspaces/:workspaceId/bud/onboarding',
@@ -165,7 +191,7 @@ export function registerBud(
             return dependencies.service.continueOnboarding(workspaceId, userId, onboardingSeed(saved));
           }));
         if (taken) scheduleOnboardingKnowledge(workspaceId, userId, taken);
-        return continued || dependencies.service.read(workspaceId, userId);
+        return withNameIdeas(workspaceId, userId, continued || (await dependencies.service.read(workspaceId, userId)));
       },
     );
   });

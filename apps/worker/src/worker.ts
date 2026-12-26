@@ -77,6 +77,7 @@ import { installedEmployee, type EmployeeBinding } from './installed-employee.ts
 import { installedSales, type SalesBinding } from './installed-sales.ts';
 import { installedJourney, type JourneyBinding } from './installed-journey.ts';
 import { executorConfig } from './runtime-executor.ts';
+import { createAssistantNameActivities } from './assistant-name-activities.ts';
 import { createSkillActivities } from './skill-activities.ts';
 import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
@@ -700,6 +701,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
               ...apps?.activities,
               ...gmail,
               ...skillImports,
+              ...(guarded ? createAssistantNameActivities(guarded) : {}),
               ...evalRuns,
               ...(coreResources ? createWorkspaceMcpDiscoveryActivities(coreResources.runtime) : {}),
               ...(coreResources && coding

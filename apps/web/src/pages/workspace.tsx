@@ -295,7 +295,7 @@ const assistant: Page = {
   label: 'Assistant & memory',
   to: '/$workspaceSlug/settings/assistant',
   icon: SparklesIcon,
-  detail: 'Private Bud output style and personal memory in this workspace',
+  detail: 'Your assistant’s name, output style and personal memory in this workspace',
   keywords: ['assistant', 'bud', 'output style', 'tone', 'memory', 'preferences', 'instructions'],
 };
 const notifications: Page = {

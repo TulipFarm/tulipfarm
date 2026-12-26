@@ -22,6 +22,7 @@ export { agentTaskStep, agentTaskRecovery } from './task-workflows.ts';
 export { agentPlanStep, agentPlanRecovery } from './plan-workflows.ts';
 export { planDocument } from './plan-document-workflows.ts';
 export { knowledgeIngest } from './knowledge-workflows.ts';
+export { suggestAssistantNames } from './assistant-name-workflows.ts';
 export { skillImport } from './skill-workflows.ts';
 export { agentEvalRun } from './eval-workflows.ts';
 export { workspaceMcpDiscovery } from './workspace-mcp-workflows.ts';

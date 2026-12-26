@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { workspaceRoute, skillDetailRoute } from '@/router';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
@@ -99,6 +100,7 @@ const skillStatus = {
 } as const;
 
 export function SkillsPage() {
+  const assistantName = useAssistantName();
   const { workspace, user } = workspaceRoute.useRouteContext();
   const { auto } = useAutoReview(workspace.id);
   const navigate = useNavigate();
@@ -156,7 +158,7 @@ export function SkillsPage() {
           </DropdownMenu>
           <Button
             nativeButton={false}
-            aria-description="Opens a chat with Bud"
+            aria-description={`Opens a chat with ${assistantName}`}
             render={
               <Link
                 to="/$workspaceSlug"

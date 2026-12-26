@@ -13,11 +13,16 @@ import {
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { reviewActions } from '@tulipfarm/workspaces/action-review-contracts';
 import { actionReviewApi, type ReviewAction, type ReviewSettings } from './action-review-api';
+import { useAssistantName } from '@/features/chat/bud-context';
 import './action-review.css';
 
 const permissionModes = [
-  { value: 'auto', label: 'Auto', description: 'Bud saves changes, runs code and uses connected apps without asking.' },
-  { value: 'ask', label: 'Ask for permissions', description: 'Bud asks before the changes you choose.' },
+  {
+    value: 'auto',
+    label: 'Auto',
+    description: 'Your assistant saves changes, runs code and uses connected apps without asking.',
+  },
+  { value: 'ask', label: 'Ask for permissions', description: 'Your assistant asks before the changes you choose.' },
 ];
 
 const actionLabels: Record<ReviewAction, string> = {
@@ -31,6 +36,7 @@ const actionLabels: Record<ReviewAction, string> = {
 };
 
 export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: string; admin: boolean }) {
+  const assistantName = useAssistantName();
   const [saved, setSaved] = useState<ReviewSettings | null>(null);
   const [mode, setMode] = useState<'auto' | 'ask'>('auto');
   const [actions, setActions] = useState<ReviewAction[]>([]);
@@ -91,7 +97,7 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
             description={
               saved.mode === 'legacy'
                 ? 'Auto is preselected but isn’t active. This workspace keeps its current behavior until an admin saves a choice.'
-                : 'Choose when Bud asks before making changes.'
+                : `Choose when ${assistantName} asks before making changes.`
             }
           >
             {admin && saved.canManage ? (

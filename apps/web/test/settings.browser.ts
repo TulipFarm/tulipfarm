@@ -211,7 +211,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
               {
                 path: '/profile.md',
                 name: 'Preferences',
-                description: 'How you want Bud to respond',
+                description: 'How you want your assistant to respond',
                 group: 'you',
                 revisionId: 'r1',
                 updatedAt: '2026-10-14T10:00:00.000Z',
@@ -504,7 +504,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
         mode: 'ask',
         revision: 3,
         rule: 'Ask before creating tables and deleting rows, but not before adding rows',
-        interpretation: 'Bud will ask before creating a table or deleting a row.',
+        interpretation: 'Your assistant will ask before creating a table or deleting a row.',
         actions: ['create-table', 'delete-row'],
       };
       await general(page);

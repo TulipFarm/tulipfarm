@@ -17,6 +17,7 @@ pub(super) fn presentation(tool: &str) -> (Option<&'static str>, Option<&'static
     let label = match tool {
         "bud.preference.ask" => "Asking about your preferences",
         "bud.preference.propose" => "Preparing a preference for review",
+        "bud.name.set" => "Changing the assistant’s name",
         "present.choice" => "Asking you to choose",
         "secrets.request" => "Asking you for a secret",
         "secrets.list" => "Checking secrets in this chat",

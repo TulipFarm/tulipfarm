@@ -7,6 +7,8 @@ import { directChatRowLimit, rowsAlreadyWrittenSchema, type rowReviewReasonSchem
 import type { z } from 'zod';
 import { namesTable } from './chat-table-lookup.ts';
 import { planApprovalVersion } from './plans.ts';
+import { readChosenAssistantName } from '@tulipfarm/conversations/assistant-name';
+import { asDefaultAddressedTurns } from './assistant-address.ts';
 import { draftFirstRequest, rowReviewPrefilter, type RowReviewTurn } from './row-review-request.ts';
 
 type RowReviewReason = z.infer<typeof rowReviewReasonSchema>;
@@ -166,7 +168,7 @@ export async function chatRowReview(
     } as const;
     const auto = await isAutoMode(tx);
     if (!label) return proposing && !auto ? changing : null;
-    const turns = (
+    const messages = (
       await tx.client.query<RowReviewTurn>(
         `SELECT CASE m.author_kind WHEN 'human' THEN 'user' ELSE 'assistant' END AS role,
           COALESCE(string_agg(p.text, E'\\n' ORDER BY p.ordinal),'') AS text,
@@ -182,6 +184,7 @@ export async function chatRowReview(
         [origin.conversationId, origin.turnId],
       )
     ).rows;
+    const turns = asDefaultAddressedTurns(messages, await readChosenAssistantName(tx, actor));
     const texts = turns.filter(turn => turn.role === 'user').map(turn => turn.text);
     const sent = call.tool === 'rows.create' ? [{ values: call.values }] : (call.rows ?? []);
     const direct = auto && !draftFirstRequest(turns);

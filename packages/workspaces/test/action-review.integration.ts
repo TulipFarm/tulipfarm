@@ -35,7 +35,7 @@ test(
       `UPDATE ${table('tf_action_review')} SET mode='ask', rule=$1, interpretation=$2, actions=$3, revision=4 WHERE id=1`,
       [
         'Ask before creating tables and deleting rows, but not before adding rows',
-        'Bud will ask before creating a table or deleting a row. This rule will not ask before adding a row. Other review requirements still apply.',
+        'Your assistant will ask before creating a table or deleting a row. This rule will not ask before adding a row. Other review requirements still apply.',
         ['create-table', 'delete-row'],
       ],
     );
@@ -50,7 +50,8 @@ test(
       mode: 'ask',
       revision: 5,
       rule: 'Ask before creating a table or deleting a row.',
-      interpretation: 'Bud will ask before creating a table or deleting a row. Other review requirements still apply.',
+      interpretation:
+        'Your assistant will ask before creating a table or deleting a row. Other review requirements still apply.',
       actions: ['create-table', 'delete-row'],
       canManage: true,
     });

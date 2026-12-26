@@ -1,3 +1,4 @@
+import { useAssistantName } from '@/features/chat/bud-context';
 import { DataList, DataListCell, DataListRow, DataListSecondary } from '@/components/data-list';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
@@ -553,6 +554,7 @@ function TaskStageAndActions({
   details: ReactNode;
   children: ReactNode;
 }) {
+  const assistantName = useAssistantName();
   const [fileError, setFileError] = useState('');
   const [downloading, setDownloading] = useState(false);
   const wait = useTaskWait(workspaceId, task);
@@ -688,7 +690,7 @@ function TaskStageAndActions({
                         />
                       }
                     >
-                      Fix with Bud
+                      Fix with {assistantName}
                     </Button>
                   </div>
                 )}

@@ -77,7 +77,7 @@ export function recommend(signals: RecommendationSignals) {
     {
       id: 'personalize-bud',
       kind: 'onboarding',
-      label: 'Set how Bud replies to you',
+      label: 'Set how your assistant replies to you',
       brands: [],
       action: prompt(
         'Ask me how I want you to reply, using bud.preference.ask for reply-style. Ask only one short question.',

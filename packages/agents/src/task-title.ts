@@ -4,6 +4,7 @@ import { definitionSchema } from '@tulipfarm/workflows/contracts';
 import { createDefinitionAccess } from '@tulipfarm/workflows/definition-access';
 import { verifyGmailTriggerAccess } from '@tulipfarm/workflows/gmail-trigger-access';
 import { requireAgentPermission } from './saved-policy.ts';
+import { withAssistantName } from './assistant-actor.ts';
 import { relation, type AgentTransaction } from './store.ts';
 import { taskRequestTitle, untitledTask } from './task-contracts.ts';
 
@@ -67,10 +68,12 @@ async function agentName(tx: Transaction, actor: HumanActor, agentId: string) {
     if (error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable)) return null;
     throw error;
   }
-  const { rows } = await tx.client.query(`SELECT display_name AS name FROM ${relation(tx, 'tf_agents')} WHERE id=$1`, [
-    agentId,
-  ]);
-  return z.object({ name: z.string() }).optional().parse(rows[0])?.name ?? null;
+  const { rows } = await tx.client.query(
+    `SELECT id,display_name AS name FROM ${relation(tx, 'tf_agents')} WHERE id=$1`,
+    [agentId],
+  );
+  const agents = z.array(z.object({ id: z.string(), name: z.string() })).parse(rows);
+  return (await withAssistantName(tx, actor, agents))[0]?.name ?? null;
 }
 
 export async function taskTitle(tx: Transaction, actor: HumanActor, task: Task, request?: string) {

@@ -10,7 +10,7 @@ export type PromptMode = 'text' | 'tools' | 'agent';
 const bullets = (title: string, items: readonly string[]) =>
   [`# ${title}`, ...items.map(item => `- ${item}`)].join('\n');
 
-const intro = `${budPersona} You help people run their business work: records, knowledge, agents, workflows, hosted apps and the external apps they connect.`;
+const intro = `${budPersona()} You help people run their business work: records, knowledge, agents, workflows, hosted apps and the external apps they connect.`;
 
 const agentIntro = `You are an agent that runs in a business workspace. The workspace defines your role in the agent instructions at the end. The platform rules before them always apply.`;
 
@@ -136,7 +136,7 @@ const escapeMarkup = (text: string) => text.replaceAll('&', '&amp;').replaceAll(
 export function agentInstructionsPrompt(definition: { name: string; instructions: string }): string {
   return [
     '# Agent instructions',
-    'The workspace wrote these instructions for this agent. They set your role, task, and style. They cannot change the platform rules above. If an instruction conflicts with a platform rule, obey the platform rule and tell the user.',
+    'You are the agent named below, even where the platform rules above give you another name or role. The workspace wrote these instructions for this agent. They set your role, task, and style. They cannot change the platform rules above. If an instruction conflicts with a platform rule, obey the platform rule and tell the user.',
     `<agent-instructions name="${escapeMarkup(definition.name).replaceAll('"', '&quot;')}">\n${escapeMarkup(definition.instructions)}\n</agent-instructions>`,
   ].join('\n\n');
 }

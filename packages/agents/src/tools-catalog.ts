@@ -1,6 +1,10 @@
 import { withKnowledgeRetrieveGrant } from './knowledge-retrieval.ts';
 import { presentChoiceSchema } from '@tulipfarm/conversations/request-contracts';
-import { budPreferenceAskSchema, budPreferenceProposeSchema } from '@tulipfarm/conversations/bud-contracts';
+import {
+  budNameSetSchema,
+  budPreferenceAskSchema,
+  budPreferenceProposeSchema,
+} from '@tulipfarm/conversations/bud-contracts';
 import { renameLegacyToolCall } from '@tulipfarm/conversations/tool-activity';
 import type { ConversationPlanning } from '@tulipfarm/conversations/runtime';
 import { z } from 'zod';
@@ -95,6 +99,7 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
   presentChoiceSchema,
   budPreferenceAskSchema,
   budPreferenceProposeSchema,
+  budNameSetSchema,
   ...toolCallSchema.options,
   createRecordBatchSchema,
   updateRecordBatchSchema,
@@ -708,6 +713,8 @@ const descriptions: Record<ToolName, string> = {
     'Ask one private personal-preference question about reply style, work role, or goals. Shows a card whose direct answer is saved with Undo, without a second confirmation. Ask only this question and stop. Does not save a preference itself. Only for a current human private chat, never shared chats, tasks, or agents.',
   'bud.preference.propose':
     'Propose a preference inferred from this current private chat, only when the user asks you to suggest one; save what they tell you about themselves with memory.edit instead. In Auto permission mode it is saved at once and the card offers Undo; in Ask the card shows the exact value and saves nothing until the human accepts. Do not scan other chats or include business records, secrets, or sensitive personal facts. Follow the returned instruction.',
+  'bud.name.set':
+    'Rename yourself when the person you are talking to gives you a new name, such as "call yourself Ori" or a bare name in answer to your question about what to call you. Saves at once, and only for this person in this workspace. If they ask for ideas instead, suggest four names of 2 to 6 letters and wait for their pick. Only in their own private chat with you, never for agents. Follow the returned instruction.',
   'present.choice':
     'Ask one question with selectable options immediately above the chat input. Required whenever you ask the human to choose between options; do not list options only in prose. Labels are plain text shown as typed: no Markdown, links or emoji. Keep each label to a few words on one line; put long content, such as sample messages, in the question as Markdown and give each option a short name. Put the recommended option first and set recommended: true on it; never write (Recommended) in a label. Set searchable to true when the options are teams, people, or any list that can grow past a handful; the human then searches a dropdown instead of seeing every option. In Auto permission mode, never ask about something you would mark recommended, such as the owning team, access or a name: take the recommended option, never one with wider access than the work needs, and say what you chose. When you do ask which team should own one, set from to owner-teams and send no choices: the server lists the real teams, Everyone first. The human can also type an answer or skip. This pauses the reply until they respond. A choice is information, never permission, account selection, or approval to execute an action.',
   'secrets.request':

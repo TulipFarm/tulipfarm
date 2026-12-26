@@ -90,16 +90,17 @@ export function onboardingSeed({ workspaceName: name, profile, messages }: Saved
     welcome: profile.firstAgent
       ? `Welcome to ${name}! Your first agent, ${profile.firstAgent.name}, is up and running. Ask me anytime if you want to connect tools or create another agent.`
       : wanted
-        ? `Welcome to ${name}! I’m Bud. I’ve picked up where we left off. Let’s build ${list(agents.map(agent => agent.name))}, starting with ${wanted.name}.`
+        ? `Welcome to ${name}! I’ve picked up where we left off. Let’s build ${list(agents.map(agent => agent.name))}, starting with ${wanted.name}.`
         : profile.agentRequests.length
-          ? `Welcome to ${name}! I’m Bud. I’ve picked up where we left off. Let’s build the agent you asked for.`
+          ? `Welcome to ${name}! I’ve picked up where we left off. Let’s build the agent you asked for.`
           : fallbackTask
-            ? `Welcome to ${name}! I’m Bud. I’ve picked up where we left off. Let’s set this up for ${name}.`
-            : `Welcome to ${name}! I’m Bud. I’ve picked up where we left off. Tell me what you’d like an agent to do first, and I’ll build it with you.`,
+            ? `Welcome to ${name}! I’ve picked up where we left off. Let’s set this up for ${name}.`
+            : `Welcome to ${name}! I’ve picked up where we left off. Tell me what you’d like an agent to do first, and I’ll build it with you.`,
     memory:
       memory.length > 1 || profile.about || profile.workAreas.length || profile.tools.length
         ? memory.join('\n').slice(0, 2000)
         : '',
+    askName: !profile.firstAgent,
     request: profile.firstAgent
       ? null
       : wanted

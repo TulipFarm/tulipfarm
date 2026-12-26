@@ -187,7 +187,7 @@ export function registerPersonalMemory(
       {
         schema: schema(
           'instructPersonalMemoryV1',
-          'Tell Bud what to remember or forget. Bud applies the changes to your files at once.',
+          'Tell the assistant what to remember or forget. It applies the changes to your files at once.',
           memoryInstructionSchema,
           { response: memoryInstructionResultSchema },
         ),
