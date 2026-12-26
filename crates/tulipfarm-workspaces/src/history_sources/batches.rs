@@ -552,7 +552,7 @@ impl super::GitHubCheck {
     pub async fn receipt_binding(
         &self,
         store: &crate::Store,
-    ) -> Result<Option<Binding>, EntryError> {
+    ) -> Result<Result<Option<Binding>, super::Decision>, EntryError> {
         let (
             Origin::Task {
                 task_id,
@@ -561,7 +561,7 @@ impl super::GitHubCheck {
             Binding::Personal { account_id, proof },
         ) = (&self.origin, &self.binding)
         else {
-            return Ok(Some(self.binding.clone()));
+            return Ok(Ok(Some(self.binding.clone())));
         };
         let account = *account_id;
         let task = *task_id;
@@ -570,17 +570,18 @@ impl super::GitHubCheck {
         store.runtime.transaction_with_error(self.workspace,move|w|Box::pin(async move{
             let policy=Policy::new(request.workspace,request.user,request.membership,Uuid::nil(),false,super::Checks::default());
             let rows=w.tx.query(&format!("SELECT b.id FROM {} b WHERE task_id=$1 AND membership_id=$2 AND account_id=$3 AND snapshot->'sources' @> $4::jsonb ORDER BY created_at,id LIMIT 101",w.table("tf_github_batches")),&[&task,&request.membership,&account,&source]).await?;
-            if rows.len()>100{return Err(EntryError::Unavailable)}
+            if rows.len()>100{return Ok(Err(super::Decision::Refused("too-many-sources")))}
             let mut current=Some(source[0]["proof"].clone());
             for row in rows{
-                let Some(view)=policy.issue_batch(&w,&request.origin,row.try_get(0)?,account,request.generation,request.selection_version).await? else{return Err(EntryError::Unavailable)};
+                let Some(view)=policy.issue_batch(&w,&request.origin,row.try_get(0)?,account,request.generation,request.selection_version).await? else{return Ok(Err(super::Decision::Unavailable))};
                 if !view.receipts.is_empty()&&let Some(p)=current.as_mut()&&!view.receipt(p){current=None}
             }
-            current.map(|p|{
-                let proof:super::Proof=serde_json::from_value(p).map_err(|_|EntryError::Unavailable)?;
-                if !proof.supported(){return Err(EntryError::Unavailable)}
+            Ok(current.map(|p|{
+                let unsupported=super::Decision::Refused("unsupported-source");
+                let proof:super::Proof=serde_json::from_value(p).map_err(|_|unsupported)?;
+                if !proof.supported(){return Err(unsupported)}
                 Ok(Binding::Personal{account_id:account,proof:Box::new(proof)})
-            }).transpose()
+            }).transpose())
         })).await
     }
 }
@@ -617,11 +618,15 @@ impl Policy {
                     }
                     continue;
                 }
-                _ => return Err(EntryError::Unavailable),
+                _ => {
+                    self.checks.unavailable.get_or_insert("unsupported-source");
+                    return Err(EntryError::Unavailable);
+                }
             };
             let mut source = item.clone();
             if let Some(proof) = proof {
                 if !proof.supported() {
+                    self.checks.unavailable.get_or_insert("unsupported-source");
                     return Err(EntryError::Internal);
                 }
                 if account_id == batch.account

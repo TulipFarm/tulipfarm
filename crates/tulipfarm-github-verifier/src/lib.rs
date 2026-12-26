@@ -207,7 +207,6 @@ impl Worker {
             .snapshot(&self.store, self.config_hash.as_deref().ok_or(Revoked)?)
             .await
             .map_err(|_| Storage)?
-            .ok_or(Revoked)
     }
 
     async fn verify(&self, request: &GitHubCheck) -> Check<()> {
@@ -220,7 +219,7 @@ impl Worker {
             let current = request
                 .receipt_binding(&self.store)
                 .await
-                .map_err(|_| Storage)?;
+                .map_err(|_| Storage)??;
             if let Some(binding) = &current {
                 let mut effective = request.clone();
                 effective.binding = binding.clone();
@@ -230,7 +229,7 @@ impl Worker {
             if request
                 .receipt_binding(&self.store)
                 .await
-                .map_err(|_| Storage)?
+                .map_err(|_| Storage)??
                 != current
             {
                 return Err(Unavailable);

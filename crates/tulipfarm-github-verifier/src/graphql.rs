@@ -211,6 +211,12 @@ fn target_confirmed(original: &Read, op: &Read, target: &Value) -> bool {
         _ => false,
     }
 }
+fn rate_limited(response: &Value) -> bool {
+    response["errors"]
+        .as_array()
+        .is_some_and(|errors| errors.iter().any(|e| e["type"] == "RATE_LIMITED"))
+}
+
 impl Worker {
     pub(super) async fn confirmed(
         &self,
@@ -425,10 +431,7 @@ impl Worker {
             .json(&json!({"query":query,"variables":variables}));
         let (bytes, _) = self.provider_response(request, token, true).await?;
         let mut response: Value = serde_json::from_slice(&bytes).map_err(|_| Unavailable)?;
-        if response["errors"]
-            .as_array()
-            .is_some_and(|errors| errors.iter().any(|e| e["type"] == "RATE_LIMITED"))
-        {
+        if rate_limited(&response) {
             return Err(RateLimited);
         }
         if !response["data"].is_object()
@@ -586,11 +589,11 @@ impl Worker {
                 token,
             )
             .await?;
+        if rate_limited(&data) {
+            return Err(RateLimited);
+        }
         if let Some(errors) = data.get("errors") {
             let errors = errors.as_array().ok_or(Unavailable)?;
-            if errors.iter().any(|e| e["type"] == "RATE_LIMITED") {
-                return Err(RateLimited);
-            }
             if !errors.is_empty() {
                 return Err(Revoked);
             }

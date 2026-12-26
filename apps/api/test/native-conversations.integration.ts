@@ -2606,6 +2606,8 @@ test('the public listener owns conversation reads and matches Fastify history', 
     };
     const span = (first: number, count: number) => Array.from({ length: count }, (_, index) => github(first + index));
     const discussion = source({ operation: { kind: 'discussion.read', ...repo, number: 3 }, transport: 'graphql' });
+    const reused = { ...taskSource, proof: github(90).proof };
+    for (let index = 0; index < 101; index += 1) await retainBatch([reused], snapshot.actions);
     for (const [reason, sources] of [
       ['github-error', [github(4)]],
       ['github-rate-limited', [github(6)]],
@@ -2617,9 +2619,37 @@ test('the public listener owns conversation reads and matches Fastify history', 
       ['github-timeout', [github(11)]],
       ['github-rate-limited', [github(11), github(14)]],
       ['too-many-sources', span(100, 65)],
+      ['too-many-sources', [reused]],
       [
         'unsupported-source',
         [source({ operation: { kind: 'project.list', ...projectOwner, perPage: 10 }, transport: 'graphql' })],
+      ],
+      [
+        'unsupported-source',
+        [
+          await retainBatch(
+            [
+              {
+                ...taskSource,
+                proof: {
+                  ...taskSource.proof,
+                  operation: { kind: 'project.list', ...projectOwner, perPage: 10 },
+                  transport: 'graphql',
+                },
+              },
+            ],
+            snapshot.actions,
+          ),
+        ],
+      ],
+      [
+        'too-many-sources',
+        [
+          await retainBatch(
+            await Promise.all(Array.from({ length: 65 }, () => retainBatch([], snapshot.actions))),
+            snapshot.actions,
+          ),
+        ],
       ],
     ] as const) {
       const start = providerCalls.length;
