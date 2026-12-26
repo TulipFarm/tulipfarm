@@ -209,6 +209,36 @@ scenario('the first check stops at 10 replies, newest first, and a day stops at 
   assert.equal(f.prepared.length, 20);
 });
 
+scenario('a message that has to be tried again keeps its place in the first check', async f => {
+  for (let index = 0; index < 14; index++) f.mail(`old-${index}`, { hoursAgo: 30 + index });
+  await f.enable();
+  let failures = 0;
+  const flaky = async input => {
+    const { thread_id: thread } = (await f.items()).find(item => item.id === input.itemId);
+    if (thread === 'old-1' && failures++ === 0) throw new SyntaxError('model answer');
+    return f.processor(input);
+  };
+  for (let run = 0; run < 5; run++) await f.cycle(flaky);
+  assert.equal((await f.inbox()).length, 9);
+  const work = await f.work();
+  const due = async () =>
+    (await f.db.platform.query(`SELECT due_at>clock_timestamp() AS later FROM ${f.table('tf_google_reply_settings')}`))
+      .rows[0].later;
+  await f.service.prepare(work, flaky);
+  assert.equal(await due(), true);
+  await f.db.platform.query(`UPDATE ${f.table('tf_google_prepared_replies')} SET retry_at=clock_timestamp()`);
+  await f.cycle(flaky);
+  assert.deepEqual(
+    (await f.inbox()).map(item => item.threadUrl.split('/').at(-1)),
+    Array.from({ length: 10 }, (_, index) => `old-${index}`),
+  );
+  await f.disable(1);
+  f.mail('newest', { hoursAgo: 1 });
+  await f.enable(2);
+  for (let run = 0; run < 5; run++) await f.cycle();
+  assert.equal((await f.inbox())[0].threadUrl.split('/').at(-1), 'newest');
+});
+
 scenario('credits running out keeps the message, shows why, and continues later', async f => {
   f.mail('waiting');
   await f.enable();

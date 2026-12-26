@@ -34,7 +34,7 @@ const timeoutMs = 60_000;
 const knowledgeHits = 8;
 class ModelPolicyRevoked extends Error {}
 
-const answerSchema = z.strictObject({
+const answerSchema = z.object({
   customer: z.enum(['yes', 'no', 'unsure']),
   blocked: z.boolean(),
   reply: z.string().max(replyBodyLimit),

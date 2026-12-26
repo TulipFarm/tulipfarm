@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, type AuthorizationTransaction, type HumanActor } from '@tulipfarm/access';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import {
   hasPreparedReplies,
   hasProactivity,
@@ -47,6 +48,7 @@ import {
 import type { createGoogleWorkspaceService, GoogleExecutionFence } from './service.ts';
 
 const firstCheckReplies = 10;
+const retrying = '(attempts>0 OR retry_at>clock_timestamp())';
 const dailyReplies = 20;
 const dailyChecks = 60;
 const threadsPerCheck = 40;
@@ -250,12 +252,13 @@ export function createPreparedReplies(options: {
           await tx.client.query(`UPDATE ${items} SET status='queued',epoch=epoch+1,lease_until=NULL WHERE id=$1`, [
             item.id,
           ]);
-      const used = z.object({ replies: z.number(), checks: z.number(), first: z.number() }).parse(
+      const used = z.object({ replies: z.number(), checks: z.number(), first: z.number(), held: z.number() }).parse(
         (
           await tx.client.query(
             `SELECT count(*) FILTER (WHERE status='preparing' OR (status<>'queued' AND prepared_at>clock_timestamp()-interval '1 day'))::integer AS replies,
                     count(*) FILTER (WHERE checked_at>clock_timestamp()-interval '1 day')::integer AS checks,
-                    count(*) FILTER (WHERE first_check AND (status='preparing' OR (status<>'queued' AND prepared_at>=$2)))::integer AS first
+                    count(*) FILTER (WHERE first_check AND (status='preparing' OR (status<>'queued' AND prepared_at>=$2)))::integer AS first,
+                    count(*) FILTER (WHERE first_check AND status='queued' AND ${retrying})::integer AS held
              FROM ${items} WHERE membership_id=$1`,
             [row.membership_id, row.enabled_at],
           )
@@ -269,8 +272,12 @@ export function createPreparedReplies(options: {
           (
             await tx.client.query(
               `SELECT id,first_check FROM ${items} WHERE settings_id=$1 AND status='queued' AND retry_at<=clock_timestamp()
-                 AND NOT (first_check AND $2::boolean) ORDER BY received_at DESC,id LIMIT 1 FOR UPDATE`,
-              [row.id, row.scanned_at === null || used.first >= firstCheckReplies],
+                 AND NOT (first_check AND ($2::boolean OR ($3::boolean AND NOT ${retrying}))) ORDER BY received_at DESC,id LIMIT 1 FOR UPDATE`,
+              [
+                row.id,
+                row.scanned_at === null || used.first >= firstCheckReplies,
+                used.first + used.held >= firstCheckReplies,
+              ],
             )
           ).rows[0],
         );
@@ -327,7 +334,8 @@ export function createPreparedReplies(options: {
           await recoverExpiredSends(tx, actor.membershipId);
           await tx.client.query(
             `UPDATE ${table(tx, 'prepared_replies')} SET status='queued',content=NULL,urgent=false,reason=NULL,
-               lease_until=NULL,epoch=epoch+1,revision=revision+1 WHERE settings_id=$1 AND status IN ('preparing','ready')`,
+               lease_until=NULL,attempts=0,retry_at=clock_timestamp(),epoch=epoch+1,revision=revision+1
+             WHERE settings_id=$1 AND status IN ('queued','preparing','ready')`,
             [row.id],
           );
           for (const item of await openReplyItems(tx, row.id))
@@ -448,9 +456,13 @@ export function createPreparedReplies(options: {
     },
     async prepare(raw: ReplyWork, processor: ReplyProcessor) {
       const work = replyWorkSchema.parse(raw);
+      let more = true;
       for (let count = 0; count < repliesPerRun; count++) {
         const claim = await claimItem(work);
-        if (!claim) break;
+        if (!claim) {
+          more = false;
+          break;
+        }
         const { row, item, fence } = claim;
         let publicationGuard: Guard = async () => undefined;
         const authorized = <T>(run: (tx: AuthorizationTransaction) => Promise<T>) =>
@@ -586,6 +598,11 @@ export function createPreparedReplies(options: {
             error instanceof PreparedReplyError && error.code === 'gmail-unavailable'
               ? 'gmail-unavailable'
               : 'preparation-failed';
+          log('warn', 'activity', 'call_failed', {
+            operation: 'prepared-reply.prepare',
+            workspaceId: work.workspaceId,
+            ...errorAttributes(error),
+          });
           await authorized(async tx => {
             if (item.attempts >= 3) await closeReplyItem(tx, item.id, 'failed', 'preparation-failed');
             else
@@ -601,20 +618,15 @@ export function createPreparedReplies(options: {
         }
       }
       await finishFirstCheck(work);
-      await db.transaction(work.workspaceId, async tx => {
-        if (!hasPreparedReplies(tx)) return;
-        await tx.client.query(
-          `UPDATE ${table(tx, 'reply_settings')} s SET due_at=clock_timestamp()
-             WHERE id=$1 AND enabled AND due_at>clock_timestamp() AND EXISTS (
-               SELECT 1 FROM ${table(tx, 'prepared_replies')} r WHERE r.settings_id=s.id AND r.status='queued'
-                 AND r.retry_at<=clock_timestamp())
-             AND (SELECT count(*) FROM ${table(tx, 'prepared_replies')} r WHERE r.membership_id=s.membership_id
-               AND r.status<>'queued' AND r.prepared_at>clock_timestamp()-interval '1 day')<${dailyReplies}
-             AND (SELECT count(*) FROM ${table(tx, 'prepared_replies')} r WHERE r.membership_id=s.membership_id
-               AND r.checked_at>clock_timestamp()-interval '1 day')<${dailyChecks}`,
-          [work.settingsId],
-        );
-      });
+      if (more)
+        await db.transaction(work.workspaceId, async tx => {
+          if (!hasPreparedReplies(tx)) return;
+          await tx.client.query(
+            `UPDATE ${table(tx, 'reply_settings')} SET due_at=clock_timestamp()
+               WHERE id=$1 AND enabled AND due_at>clock_timestamp()`,
+            [work.settingsId],
+          );
+        });
     },
     async approve(
       workspaceId: string,
