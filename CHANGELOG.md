@@ -89,6 +89,11 @@ One version identifies all apps and images of a release.
 - Replies in a compacted chat recall earlier messages through Keep's context
   route: only messages relevant to the question, each with its date. An earlier
   Keep still uses search.
+- Agent lessons are saved in Keep one at a time instead of rewriting the whole
+  file, so agents that finish together keep all their lessons. A repeated
+  lesson now takes the newest wording. Saved lessons move over, with their
+  dates, the next time an agent's lessons change. Saving a lesson needs Keep
+  0.4.0; an earlier Keep still serves the saved ones.
 - Background learning from private chats no longer writes personal memory.
   It suggests edits instead, each quoting the member's own words and naming
   the chat, and members confirm or dismiss them under Settings → Account →
