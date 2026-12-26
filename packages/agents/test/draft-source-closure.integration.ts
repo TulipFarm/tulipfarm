@@ -218,13 +218,15 @@ test('a saved definition outlives edited tables and deleted agents and skills it
 
 test('a shared inventory read walks each definition once and still hides everything built on lost access', async t => {
   const f = await conversationFixture();
-  t.after(() => f.close());
   const url = new URL(process.env.TEST_ADMIN_DATABASE_URL!);
   url.pathname = new URL(f.db.login(f.workspace)).pathname;
   const admin = new Client({ connectionString: url.href });
   await admin.connect();
-  t.after(() => admin.end());
-  const actor = { kind: 'human' as const, membershipId: f.workspace.membershipId, userId: f.workspace.userId };
+  t.after(async () => {
+    await admin.end();
+    await f.close();
+  });
+  const actor = { kind: 'human' as const, membershipId: randomUUID(), userId: randomUUID() };
   const sql = (text: string, values: unknown[] = []) => admin.query(text, values);
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const team = randomUUID(),
@@ -233,6 +235,10 @@ test('a shared inventory read walks each definition once and still hides everyth
   const agents = Array.from({ length: 12 }, () => randomUUID());
   const tables = [randomUUID(), randomUUID()];
   await sql('SET session_replication_role=replica');
+  await sql(`INSERT INTO ${f.table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
+    actor.membershipId,
+    actor.userId,
+  ]);
   await sql(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Readers')`, [team]);
   await sql(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
     actor.membershipId,
@@ -316,8 +322,14 @@ test('a shared inventory read walks each definition once and still hides everyth
         }
       }),
   };
-  const listed = async () =>
-    (await readWorkspaceInventory(counted, f.workspace.id, actor)).inventory!.agents.map(agent => agent.id).toSorted();
+  const listed = () =>
+    counted.transaction(f.workspace.id, commonCompatibility, tx =>
+      withCheckedSources(tx, async () => {
+        const shared = { transaction: (_id, _range, operation) => operation(tx) };
+        const read = await readWorkspaceInventory(shared, f.workspace.id, actor);
+        return read.inventory!.agents.map(agent => agent.id).toSorted();
+      }),
+    );
   assert.deepEqual(await listed(), agents.toSorted());
   assert.equal(new Set(draftReads).size, draftReads.length);
   await sql(`DELETE FROM ${f.table('tf_grants')} WHERE asset_id=$1`, [tables[1]]);
