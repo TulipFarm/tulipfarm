@@ -410,13 +410,6 @@ async function notifyDelegatorAgent(
   const childKey = childNumber !== null ? formatTaskKey(childNumber) : assignment.row_id;
   const titleField = record?.values[taskFields.title];
   const childTitle = titleField?.kind === 'text' ? titleField.value.slice(0, 120) : null;
-  const childAgentName =
-    (
-      await tx.client.query<{ display_name: string }>(
-        `SELECT display_name FROM ${relation(tx, 'tf_agents')} WHERE id=$1`,
-        [assignment.agent_id],
-      )
-    ).rows[0]?.display_name ?? 'an agent';
   const label = childTitle ? `${childKey} ("${childTitle}")` : childKey;
   const readable =
     privateTo === null ||
@@ -428,10 +421,10 @@ async function notifyDelegatorAgent(
   const trimmedSummary = (readable ? reply : neutralSummaries[state]).slice(0, 2000);
   const body =
     state === 'waiting'
-      ? `Subtask ${label} assigned to ${childAgentName} needs input: ${trimmedSummary}\nReply on ${childKey} using tasks.comment if you can answer, or end with STATUS: waiting if you need a person.`
+      ? `Subtask ${label} needs input: ${trimmedSummary}\nReply on ${childKey} using tasks.comment if you can answer, or end with STATUS: waiting if you need a person.`
       : state === 'done'
-        ? `Subtask ${label} assigned to ${childAgentName} finished: ${trimmedSummary}`
-        : `Subtask ${label} assigned to ${childAgentName} failed: ${trimmedSummary}`;
+        ? `Subtask ${label} finished: ${trimmedSummary}`
+        : `Subtask ${label} failed: ${trimmedSummary}`;
   await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_agent_id,agent_task_id,body) VALUES($1,$2,$3,'progress',$4,$5,$6)`,
     [randomUUID(), assignment.table_id, parentRowId, assignment.agent_id, sourceId, body.slice(0, 20000)],
@@ -1055,17 +1048,21 @@ export function createRowAssignments(options: {
         }
         const agentLimit = row.agent_limit ?? defaultAgentConcurrency;
         if ((perAgent.get(row.agent_id) ?? 0) >= agentLimit) {
-          await hold(row, 'queued', `Waiting: ${row.agent_name} is working on ${agentLimit} rows`);
+          await hold(
+            row,
+            'queued',
+            `Waiting: this assignee is already working on ${agentLimit} ${agentLimit === 1 ? 'row' : 'rows'}`,
+          );
           continue;
         }
         if (row.daily_runs !== null && row.runs_today + (startedToday.get(row.agent_id) ?? 0) >= row.daily_runs) {
-          await hold(row, 'queued', `Waiting: ${row.agent_name} reached its daily run limit`);
+          await hold(row, 'queued', 'Waiting: this assignee reached its daily run limit');
           continue;
         }
         const agentLeft =
           row.daily_credits === null ? Infinity : row.daily_credits - (creditsToday.get(row.agent_id) ?? 0);
         if (agentLeft < 1) {
-          await hold(row, 'queued', `Waiting: ${row.agent_name} reached its daily credit limit`);
+          await hold(row, 'queued', 'Waiting: this assignee reached its daily credit limit');
           continue;
         }
         const workspaceLeft = limits.daily_credits === null ? Infinity : limits.daily_credits - workspaceCredits;

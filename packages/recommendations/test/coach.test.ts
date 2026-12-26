@@ -207,7 +207,7 @@ test('dismissed cards are skipped and LLM-synthesized prompt recommendations sur
       '- Reply style: Short bullets',
       '- Daily brief time: 9:00 AM weekdays',
       '- Slack focus: Alerts & blockers',
-      '- Bud autonomy: Draft & ask first',
+      '- Proactivity: Draft & ask first',
     ].join('\n'),
     hasSlack: true,
     hasKnowledge: true,
@@ -262,7 +262,7 @@ test('ongoing coach proposes new tables, agents, and workflows and classifies AI
     '- Reply style: Short bullets',
     '- Daily brief time: 8:00 AM weekdays',
     '- Slack focus: Shipping & PRs',
-    '- Bud autonomy: Draft & ask first',
+    '- Proactivity: Draft & ask first',
   ].join('\n');
   const missingBlocks = synthesizeCoachState(
     baseInput({
@@ -335,7 +335,7 @@ test('surfaces source-picker saved recommendations and live coach context metada
         '- Reply style: Short bullets',
         '- Daily brief time: 9:00 AM weekdays',
         '- Slack focus: Shipping & PRs',
-        '- Bud autonomy: Draft & ask first',
+        '- Proactivity: Draft & ask first',
       ].join('\n'),
       google: { gmail: true, calendar: true, drive: true },
       hasSlack: true,
@@ -541,7 +541,7 @@ test('living workspace ops signals prioritize failing workflows, stalled knowled
       hasTeammates: true,
       dismissedFingerprints: new Set([starterCollapsedFingerprint]),
       memoryText:
-        '- Primary focus: Engineering\n- Reply style: Short bullets\n- Slack focus: Alerts\n- Daily brief time: 9:00 AM\n- Bud autonomy: Draft first',
+        '- Primary focus: Engineering\n- Reply style: Short bullets\n- Slack focus: Alerts\n- Daily brief time: 9:00 AM\n- Proactivity: Draft first',
       workflows: [
         {
           id: workflowId,
@@ -825,4 +825,20 @@ test('live 7-day samples pass through without changing card fingerprints and dry
   assert.ok(bridgeDryRun && bridgeLive);
   assert.equal(bridgeDryRun.preview?.kind, 'dry-run');
   assert.equal(bridgeLive.preview?.kind, 'live');
+});
+
+test('a proactivity answer saved under the old label is kept, shown and replaced without the name Bud', () => {
+  const saved = '- Primary focus: Engineering\n- Bud autonomy: Draft & ask first\n- Bud autonomy notes stay as written';
+  assert.deepEqual(
+    extractRememberedPreferences(saved).find(item => item.topic === 'autonomy'),
+    { topic: 'autonomy', label: 'Proactivity', value: 'Draft & ask first' },
+  );
+  const state = synthesizeCoachState(
+    baseInput({ memoryText: saved, tables: [{ id: '77777777-7777-4777-8777-777777777777', name: 'Operations' }] }),
+  );
+  assert.ok(!state.cards.some(card => card.id === 'question-autonomy'));
+  assert.equal(
+    upsertMemoryPreferenceLine(saved, 'autonomy', 'Blockers only'),
+    '- Primary focus: Engineering\n- Proactivity: Blockers only\n- Bud autonomy notes stay as written',
+  );
 });

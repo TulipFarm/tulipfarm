@@ -319,7 +319,7 @@ test(
     assert.match(started[0].text, /Call the logistics partner/);
     assert.equal(woken.length, 1);
     assert.equal(await runState(first.id), 'working');
-    assert.match((await assignment(second.id)).reason, /Ops Helper is working on 1 rows/);
+    assert.equal((await assignment(second.id)).reason, 'Waiting: this assignee is already working on 1 row');
 
     await engine.step(workspace.id);
     assert.equal(started.length, 1, 'A step never starts a second run for a working row');
@@ -417,7 +417,7 @@ test(
     await query(`UPDATE ${s}.tf_agent_assignment_limits SET daily_credits=1 WHERE agent_id=$1`, [agentId]);
     await query(`UPDATE ${s}.tf_workspace_assignment_limits SET daily_credits=NULL`);
     await engine.step(ws.id);
-    assert.equal((await assignment(held.id)).reason, 'Waiting: Ops Helper reached its daily credit limit');
+    assert.equal((await assignment(held.id)).reason, 'Waiting: this assignee reached its daily credit limit');
   },
 );
 
@@ -603,7 +603,7 @@ test('the Tasks page reads live activity and marks tasks done or reopens them', 
   assert.equal(byRow.get(running.id).runState, 'working');
   assert.equal(byRow.get(running.id).run.steps, 0);
   assert.equal(byRow.get(waiting.id).runState, 'queued');
-  assert.match(byRow.get(waiting.id).reason, /working on 1 rows/);
+  assert.match(byRow.get(waiting.id).reason, /working on 1 row$/);
 
   await assert.rejects(work.completeTask(ws.id, ws.userId, tableId, running.id), { code: 'run-state-protected' });
   await assert.rejects(work.reopenTask(ws.id, ws.userId, tableId, waiting.id), { code: 'run-state-protected' });
@@ -870,7 +870,7 @@ test(
       [parent.id, coderId],
     );
     assert.equal(parentThreadAfterWait.length, 1);
-    assert.match(parentThreadAfterWait[0].body, /Subtask TUL-002.*needs input.*Which OAuth2 grant type/s);
+    assert.match(parentThreadAfterWait[0].body, /^Subtask TUL-002 \("[^"]+"\) needs input: Which OAuth2 grant type/);
 
     const parentRun2 = (await assignment(parent.id)).current_task_id;
     assert.ok(parentRun2, 'parent agent was automatically woken and claimed');
@@ -921,7 +921,7 @@ test(
     const parentRun3 = (await assignment(parent.id)).current_task_id;
     assert.ok(parentRun3, 'parent agent woke up when delegated subtask finished');
     assert.notEqual(parentRun3, parentRun2);
-    assert.match(started.at(-1).text, /Subtask TUL-002.*finished: Implemented OAuth2 PKCE callback\./);
+    assert.match(started.at(-1).text, /Subtask TUL-002 \("[^"]+"\) finished: Implemented OAuth2 PKCE callback\./);
 
     await query(`UPDATE ${s}.tf_agents SET enabled=false WHERE id=$1`, [chiefId]);
     const fallbackChild = (await invokeAgentChatTool({

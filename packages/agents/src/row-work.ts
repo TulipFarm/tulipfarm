@@ -23,6 +23,7 @@ import {
   requireTablePermission,
   runnableAgentPredicate,
 } from '@tulipfarm/access';
+import { defaultAssistantName } from '@tulipfarm/conversations/bud-contracts';
 import { creditPricing } from '@tulipfarm/extensions';
 import { recordsTypedWrites } from '@tulipfarm/tables/typed-writes';
 import { valuesSchema } from '@tulipfarm/tables/definition';
@@ -36,7 +37,7 @@ import {
   taskKeysReady,
   taskNumberOf,
 } from '@tulipfarm/tables/task-keys';
-import { runStateOf, TaskTableError, taskFields } from '@tulipfarm/tables/tasks-table';
+import { isBudAgent, runStateOf, TaskTableError, taskFields } from '@tulipfarm/tables/tasks-table';
 import {
   autoWatchTask,
   canWriteTask,
@@ -570,6 +571,12 @@ async function canEditRow(tx: AgentTransaction, actor: HumanActor, tableId: stri
   return true;
 }
 
+const namedSubtaskNote = new RegExp(
+  `^(Subtask .+?) assigned to ${defaultAssistantName} (?=needs input:|finished:|failed:)`,
+);
+const progressText = (body: string, authorAgentId: string | null) =>
+  isBudAgent(authorAgentId) ? body.replace(namedSubtaskNote, '$1 ') : body;
+
 async function readThread(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string): Promise<RowThread> {
   const { comments } = await listRowAttachments(tx, tableId, rowId);
   const items = (
@@ -585,7 +592,7 @@ async function readThread(tx: AgentTransaction, actor: HumanActor, tableId: stri
       : row.author_agent_id
         ? { type: 'agent' as const, id: row.author_agent_id }
         : null,
-    body: row.deleted_at ? null : row.body,
+    body: row.deleted_at ? null : row.kind === 'progress' ? progressText(row.body, row.author_agent_id) : row.body,
     event: row.event,
     mentions: row.deleted_at ? [] : row.mentions,
     createdAt: iso(row.created_at),
@@ -720,7 +727,7 @@ export function createRowWork(
         const tasks = (
           await tx.client.query(
             `SELECT a.row_id,a.agent_id,a.sponsor_membership_id,a.run_state,a.reason,a.wake_at,a.updated_at,
-               r.task_id,r.started_at,r.ended_at,r.outcome,n.body AS note,n.created_at AS note_at,
+               r.task_id,r.started_at,r.ended_at,r.outcome,n.body AS note,n.author_agent_id AS note_author,n.created_at AS note_at,
                CASE WHEN r.task_id IS NULL THEN 0 ELSE (
                  SELECT count(*)::int FROM ${relation(tx, 'tf_agent_tool_calls')} c
                  JOIN ${relation(tx, 'tf_agent_task_runs')} b ON b.run_id=c.run_id WHERE b.task_id=r.task_id
@@ -731,7 +738,7 @@ export function createRowWork(
                WHERE x.table_id=a.table_id AND x.row_id=a.row_id ORDER BY x.started_at DESC LIMIT 1
              ) r ON true
              LEFT JOIN LATERAL (
-               SELECT body,created_at FROM ${relation(tx, 'tf_row_thread_items')} t
+               SELECT body,author_agent_id,created_at FROM ${relation(tx, 'tf_row_thread_items')} t
                WHERE t.table_id=a.table_id AND t.row_id=a.row_id AND t.kind='progress' AND t.deleted_at IS NULL
                ORDER BY t.created_at DESC,t.id DESC LIMIT 1
              ) n ON true
@@ -756,7 +763,7 @@ export function createRowWork(
                 steps: row.steps,
               }
             : null,
-          note: row.note ? { body: row.note, createdAt: iso(row.note_at) } : null,
+          note: row.note ? { body: progressText(row.note, row.note_author), createdAt: iso(row.note_at) } : null,
         }));
         const hidden = await hiddenPrivateTaskIds(tx, actor.membershipId, tableId);
         const visibleTasks = hidden.size ? tasks.filter(task => !hidden.has(task.rowId)) : tasks;
