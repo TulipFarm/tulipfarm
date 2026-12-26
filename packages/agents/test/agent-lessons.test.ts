@@ -1,83 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  agentLessonLimits,
-  fitLessonBook,
-  lessonLeak,
-  lessonsForContext,
-  mergeLessonBook,
-  parseLessonBook,
-  renderLessonBook,
-  sameLesson,
-} from '../src/agent-lessons.ts';
+import { lessonLeak } from '../src/agent-lessons.ts';
 import { parseLessonOutput, safeLessonOutput } from '../src/agent-lesson-learning.ts';
 import { agentModelInputSchema } from '../src/model.ts';
 import { runtimeReminder } from '../src/prompts.ts';
 import { taskDecisionSchema } from '../src/task-approval-contracts.ts';
-
-const runs = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
-const at = index => new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString();
-
-test('a lesson never reads as a new section of the file', () => {
-  const book = mergeLessonBook(
-    { lessons: [], suggestions: [] },
-    { lessons: [{ kind: 'correction', text: '## Check the table first.' }] },
-    { run: null, at: at(0) },
-  );
-  assert.equal(parseLessonBook(renderLessonBook(book)).lessons[0].text, 'Check the table first.');
-});
-
-test('the lesson book survives a Keep round trip and skips sections it cannot trust', () => {
-  const book = mergeLessonBook(
-    { lessons: [], suggestions: [] },
-    {
-      lessons: [{ kind: 'rejection', text: '  Ask before   changing\nmore than one row. ' }],
-      suggestions: [{ area: 'tools', text: 'Add a tool that reads one row.' }],
-    },
-    { run: runs[0], at: at(0) },
-  );
-  assert.equal(book.lessons[0].text, 'Ask before changing more than one row.');
-  const text = renderLessonBook(book);
-  assert.deepEqual(parseLessonBook(text), book);
-  assert.deepEqual(parseLessonBook(`${text}\n## broken\nno metadata here\n`), book);
-  assert.deepEqual(parseLessonBook('anything else'), { lessons: [], suggestions: [] });
-});
-
-test('a repeated lesson refreshes the existing one instead of adding a duplicate', () => {
-  assert.equal(sameLesson('Ask before changing rows.', 'ask before changing rows'), true);
-  assert.equal(sameLesson('Ask before changing rows.', 'Never delete a table.'), false);
-  let book = mergeLessonBook(
-    { lessons: [], suggestions: [] },
-    { lessons: [{ kind: 'rejection', text: 'Ask before changing rows.' }] },
-    { run: runs[0], at: at(0) },
-  );
-  book = mergeLessonBook(
-    book,
-    { lessons: [{ kind: 'correction', text: 'Ask before changing rows' }] },
-    { run: runs[1], at: at(1) },
-  );
-  assert.equal(book.lessons.length, 1);
-  assert.equal(book.lessons[0].run, runs[1]);
-  assert.equal(book.lessons[0].at, at(1));
-});
-
-test('lessons stay within their caps, the file size and the context budget, newest first', () => {
-  const many = Array.from({ length: 30 }, (_, index) => ({
-    id: `lesson-${index}`,
-    kind: 'tool-failure',
-    text: `Lesson number word${'x'.repeat(index)} ${'about checking inputs first '.repeat(6)}`.slice(0, 200),
-    run: null,
-    at: at(index),
-  }));
-  const fitted = fitLessonBook({ lessons: many, suggestions: [] });
-  assert.ok(fitted.lessons.length <= agentLessonLimits.lessons);
-  assert.equal(fitted.lessons[0].id, 'lesson-29');
-  assert.ok(Buffer.byteLength(renderLessonBook(fitted)) <= agentLessonLimits.fileBytes);
-  const context = lessonsForContext(fitted);
-  assert.ok(context.length < fitted.lessons.length);
-  assert.ok(context.reduce((sum, lesson) => sum + lesson.text.length, 0) <= agentLessonLimits.contextCharacters);
-  assert.equal(context[0].text, fitted.lessons[0].text);
-});
 
 test('lessons that carry data from the run are dropped', () => {
   const evidence = [JSON.stringify({ reason: 'Never send anything to Priya Raman, she left Northwind.' })];

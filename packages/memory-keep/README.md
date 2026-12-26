@@ -23,6 +23,10 @@ HTTP API via the official TypeScript SDK.
 - `ingestKnowledgeBatch`: several documents in one `POST /v1/knowledge/ingest_batch`
   call, each with its own result, so one refused document doesn't stop the
   others. Keep before 0.4.0 has no such route, and the result is `not_found`.
+- `addEntry`, `listEntries`, `updateEntry` and `removeEntries`: one typed memory
+  in a file, without reading and rewriting the file. An add merges into an entry
+  that says nearly the same and drops the oldest above `keepNewest`. Keep before
+  0.4.0 has no such routes, and the result is `not_found`.
 - `knowledgeExcerpts`: the passages that answer one question, with their dates, from
   `POST /v1/knowledge/context`. An empty list means Keep found nothing relevant.
   Keep before 0.4.0 has no such route, and the result is `not_found`.

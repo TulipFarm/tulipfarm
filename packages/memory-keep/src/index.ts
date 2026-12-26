@@ -171,6 +171,14 @@ export type KeepKnowledgeExcerpt = {
   readonly text: string;
 };
 
+export type KeepMemoryEntry = {
+  readonly entryId: string;
+  readonly text: string;
+  readonly kind: string | null;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly updatedAt: string | null;
+};
+
 export type KeepForgetSourceReceipt = { readonly episodes: number; readonly chunks: number };
 export type KeepForgetSources = {
   readonly forgotten: readonly { readonly sourceId: string; readonly receipt: KeepForgetSourceReceipt }[];
@@ -217,6 +225,17 @@ const writeSchema = z.object({
   changed: z.boolean(),
   replayed: z.boolean(),
   revisionId: z.string(),
+});
+const entriesSchema = z.object({
+  entries: z.array(
+    z.object({
+      entryId: z.string(),
+      text: z.string(),
+      kind: z.string().nullish(),
+      fields: z.record(z.string(), z.string()).default({}),
+      updatedAt: z.string().nullish(),
+    }),
+  ),
 });
 const metadataSchema = writeSchema.extend({
   path: z.string(),
@@ -471,6 +490,77 @@ export function createKeepClient(options: KeepClientOptions) {
             ...(input.description === undefined ? {} : { description: input.description }),
             ...(input.idempotencyKey === undefined ? {} : { idempotency_key: input.idempotencyKey }),
           }),
+        writeSchema,
+      ),
+
+    addEntry: (input: {
+      readonly scope: KeepScope;
+      readonly path: string;
+      readonly text: string;
+      readonly kind: string;
+      readonly fields: Readonly<Record<string, string>>;
+      readonly keepNewest: number;
+      readonly description: string;
+      readonly idempotencyKey?: string | undefined;
+    }) =>
+      run(
+        () =>
+          sdk.memory.addEntry({
+            scope: input.scope,
+            path: input.path,
+            text: input.text,
+            kind: input.kind,
+            fields: input.fields,
+            keep_newest: input.keepNewest,
+            description: input.description,
+            ...(input.idempotencyKey === undefined ? {} : { idempotency_key: input.idempotencyKey }),
+          }),
+        writeSchema,
+      ),
+
+    listEntries: (input: {
+      readonly scope: KeepScope;
+      readonly path: string;
+    }): Promise<KeepMemoryResult<KeepMemoryEntry[]>> =>
+      run(() => sdk.memory.listEntries({ scope: input.scope, path: input.path }), entriesSchema).then(result =>
+        result.status === 'ok'
+          ? {
+              status: 'ok' as const,
+              value: result.value.entries.map(entry => ({
+                ...entry,
+                kind: entry.kind ?? null,
+                updatedAt: entry.updatedAt ?? null,
+              })),
+            }
+          : result,
+      ),
+
+    updateEntry: (input: {
+      readonly scope: KeepScope;
+      readonly path: string;
+      readonly entryId: string;
+      readonly text: string;
+      readonly fields: Readonly<Record<string, string>>;
+    }) =>
+      run(
+        () =>
+          sdk.memory.updateEntry({
+            scope: input.scope,
+            path: input.path,
+            entry_id: input.entryId,
+            text: input.text,
+            fields: input.fields,
+          }),
+        writeSchema,
+      ),
+
+    removeEntries: (input: {
+      readonly scope: KeepScope;
+      readonly path: string;
+      readonly entryIds: readonly string[];
+    }) =>
+      run(
+        () => sdk.memory.removeEntries({ scope: input.scope, path: input.path, entry_ids: input.entryIds }),
         writeSchema,
       ),
 

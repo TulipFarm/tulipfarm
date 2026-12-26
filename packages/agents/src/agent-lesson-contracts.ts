@@ -12,7 +12,6 @@ export const agentLessonLimits = Object.freeze({
   lessonCharacters: 200,
   suggestionCharacters: 300,
   contextCharacters: 2000,
-  fileBytes: 7600,
 });
 
 const entryId = z.string().regex(/^[a-z0-9]{8,16}$/);
