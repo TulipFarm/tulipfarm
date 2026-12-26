@@ -27,6 +27,7 @@ import {
   unlimitedAutoAuthoringVersion,
   verifyChatPreApproval,
   type PrivateBudReview,
+  askedToStayInactive,
 } from './chat-action-review.ts';
 import type { ModelFamilyEligibility } from './model-policy-contracts.ts';
 import { verifiedMcpApps } from './verified-mcp.ts';
@@ -1745,11 +1746,15 @@ export function createChatTools(
           if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
           return applied.result;
         }
+        const running = Boolean(call.workflowId) && !keepInactive;
+        const activate =
+          (call.activate ?? !keepInactive) &&
+          (running || !(await askedToStayInactive(runtime, workspaceId, actor, origin)));
         return workflowStale(
-          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
+          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, {
             kind: 'workflow',
             targetId: call.workflowId ?? randomUUID(),
-            input: { expectedRevision: call.revision ?? null, definition, activate: call.activate ?? !keepInactive },
+            input: { expectedRevision: call.revision ?? null, definition, activate },
           }),
         );
       }

@@ -172,12 +172,12 @@ export const conditionalApprovalPhrase =
 
 const automation = String.raw`(?:the|this)\s+(?:new\s+)?(?:agent|workflow|automation)`;
 const off = String.raw`(?:(?:(?:turned|switched|shut)[\s-]+)?off|inactive|disabled|deactivated)`;
-const refuses = String.raw`(?<!(?:n['’]t|\bnot|\bnever)\s+)`;
+const unlessNegated = String.raw`(?<!(?:n['’]t|\bnot|\bnever)\s+)`;
 const inactive = new RegExp(
   [
     String.raw`\b(?:don['’]t|do\s+not|never|without|not)\s+(?:be\s+|yet\s+)?(?:activat(?:e|ed|ing|ion)|enabl(?:e|ed|ing)|start(?:ed|ing)?|turn(?:ed|ing)?\s+(?:(?:it|this|${automation})\s+)?on)(?:\s+(?:it|this|that|them|${automation}))?${clauseEnd}`,
-    String.raw`${refuses}\b(?:leave|leaving|keep|keeping|create|save|make)\s+(?:it|this|them|both|${automation})\s+(?:${off}|paused|as\s+a\s+draft)\b`,
-    String.raw`(?<!\b(?:that|which|who)\s+)${refuses}\b(?:stay|keep|leave|save)\s+${off}\b`,
+    String.raw`${unlessNegated}\b(?:leave|leaving|keep|keeping|create|save|make)\s+(?:it|this|them|both|${automation})\s+(?:${off}|paused|as\s+a\s+draft)\b`,
+    String.raw`(?<!\b(?:that|which|who)\s+)${unlessNegated}\b(?:stay|keep|leave|save)\s+${off}\b`,
     String.raw`(?:^|[.;\n]\s*|\b(?:it|this|them|${automation})\s*,?\s+(?:but\s+)?)(?:turned|switched)\s+off\s+for\s+now\b`,
     String.raw`\b(?:create|make|build|add|save|set\s+up)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:new\s+)?(?:${off}|paused)\s+(?:\w+\s+)?(?:agent|workflow|automation)\b`,
     String.raw`\b(?:agent|workflow|automation)\s+as\s+a\s+draft\b|\bdraft\s+only\b`,

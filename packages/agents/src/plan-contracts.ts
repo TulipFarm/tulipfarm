@@ -628,7 +628,7 @@ function dependencyBlock(
   }
   return null;
 }
-function skippedPrerequisites(
+function effectivePrerequisites(
   key: string,
   needs: Iterable<string>,
   prerequisites: ReadonlyMap<string, unknown>,
@@ -651,7 +651,7 @@ export function advancePlan(nodes: readonly PlanNode[], specification?: PlanSpec
     for (const [key, all] of prerequisites) {
       const from = state.get(key)!;
       if (from !== 'pending' && from !== 'ready' && from !== 'blocked') continue;
-      const needs = skippedPrerequisites(key, all, prerequisites, state, specification);
+      const needs = effectivePrerequisites(key, all, prerequisites, state, specification);
       const block = byKey.get(key)?.prerequisiteBlock || dependencyBlock(byKey, needs, state, reasons);
       const to: PlanTaskState = block
         ? 'blocked'
@@ -679,7 +679,7 @@ export function missingBlockReasons(nodes: readonly PlanNode[], specification?: 
   const explain = (key: string, seen: Set<string>): string | null => {
     if (reasons.get(key) || state.get(key) !== 'blocked' || seen.has(key)) return reasons.get(key) ?? null;
     seen.add(key);
-    const needs = skippedPrerequisites(key, prerequisites.get(key) ?? [], prerequisites, state, specification);
+    const needs = effectivePrerequisites(key, prerequisites.get(key) ?? [], prerequisites, state, specification);
     for (const need of needs) explain(need, seen);
     const reason = byKey.get(key)?.prerequisiteBlock || dependencyBlock(byKey, needs, state, reasons);
     if (reason) {
@@ -1289,6 +1289,7 @@ export const planViewSchema = z.object({
       reason: z.string().nullable(),
       report: planReportSchema.nullable().default(null),
       reportHidden: z.boolean().default(false),
+      reportOutcome: planReportSchema.shape.outcome.nullable().default(null),
       assignee: z
         .discriminatedUnion('kind', [
           z.object({ kind: z.literal('coordinator') }),

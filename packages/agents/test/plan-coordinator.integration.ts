@@ -409,6 +409,7 @@ test(
         const verify = opened.tasks.find(task => task.key === 'verify');
         assert.equal(setup.report, null);
         assert.equal(setup.reportHidden, true);
+        assert.equal(setup.reportOutcome, 'passed');
         assert.equal(verify.reportHidden, false);
         assert.equal(verify.report.outcome, 'passed');
         assert.equal(setup.reason, null);

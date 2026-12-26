@@ -900,6 +900,7 @@ export function createAgentPlans(
         for (const task of projection.tasks) {
           task.reportHidden = hiddenReports.has(task.key);
           task.report = task.reportHidden ? null : (byKey.get(task.key) ?? null);
+          task.reportOutcome = byKey.get(task.key)?.outcome ?? null;
         }
         if (projection.approval && options.names)
           approverUserId = z

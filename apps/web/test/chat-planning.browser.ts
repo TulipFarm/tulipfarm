@@ -317,6 +317,16 @@ test(
       await expectOneLine('Failed');
       await reference.getByRole('button', { name: 'Open plan' }).click();
       await page.getByRole('dialog', { name: 'Canvas' }).waitFor();
+      plan.lifecycle = 'paused';
+      plan.version++;
+      plan.counts = { ...plan.counts, completed: 0, failed: 1 };
+      plan.tasks[0].state = 'failed';
+      plan.tasks[0].report = null;
+      plan.tasks[0].reportOutcome = 'blocked';
+      await publish();
+      const phoneCanvas = page.getByRole('dialog', { name: 'Canvas' });
+      await phoneCanvas.getByText('1 blocked').first().waitFor();
+      assert.equal(await phoneCanvas.getByText(/failed/i).count(), 0, 'a step the person declined is not a failure');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.deepEqual(errors, []);
     } finally {

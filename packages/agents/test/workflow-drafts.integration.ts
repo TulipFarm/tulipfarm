@@ -759,7 +759,30 @@ test('a new workflow is on at once in Auto unless the person asked for it off, a
   });
   assert.equal(edited.enabled, false, 'editing a workflow that is off does not turn it on');
   await mode('ask');
-  assert.equal((await draft([ask], { definition, activate: true })).status, 'review-required');
+  const card = async (texts, call = {}) => {
+    const review = await draft(texts, { definition, ...call });
+    assert.equal(review.status, 'review-required');
+    const { rows } = await db.platform.query(
+      `SELECT proposal->'input'->'activate' AS activate FROM "${w.names.schema}".tf_chat_authoring_drafts WHERE id=$1`,
+      [review.draftId],
+    );
+    return rows[0].activate;
+  };
+  assert.equal(await card([ask], { activate: true }), true);
+  assert.equal(await card([ask]), true);
+  assert.equal(await card([ask], { activate: false }), false);
+  assert.equal(await card([`${ask} Keep it turned off.`]), false, 'the card keeps a new workflow off when asked to');
+  assert.equal(await card([`${ask} Keep it turned off.`], { activate: true }), false);
+  assert.equal(await card([`${ask} Keep it turned off.`, 'Weekdays only. Switch it on now.']), true);
+  await mode('auto');
+  const live = await draft([ask], { definition });
+  const enabled = (await createWorkflows(runtime).list(w.id, w.userId)).find(item => item.id === live.workflowId);
+  await mode('ask');
+  assert.equal(
+    await card(['Keep it turned off.', 'Change its name.'], { workflowId: enabled.id, revision: enabled.revision }),
+    true,
+    'editing a workflow that is already running does not stop it',
+  );
 });
 
 test('a later create draft replaces an unsaved one in the same chat, and creates a new workflow once that is saved', async t => {

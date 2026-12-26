@@ -653,6 +653,33 @@ async function stillDeclined(
   return false;
 }
 
+const stillKeptInactive = (
+  tx: AgentTransaction,
+  conversationId: string,
+  actor: HumanActor,
+  turn: { text: string; sequence: number },
+  withNames = (text: string) => text,
+) =>
+  stillDeclined(
+    tx,
+    conversationId,
+    actor,
+    turn,
+    text => asksToKeepInactive(text) || asksToKeepInactive(withNames(text)),
+    text => asksToSwitchOn(text) || newAutomationRequest.test(text),
+  );
+
+export const askedToStayInactive = (
+  runtime: AgentStorage,
+  workspaceId: string,
+  actor: HumanActor,
+  origin: NonNullable<Context['origin']>,
+) =>
+  withHuman(runtime, workspaceId, actor, 'read', async tx => {
+    const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
+    return !!turn && stillKeptInactive(tx, origin.conversationId, actor, turn);
+  });
+
 async function draftAskedFirst(tx: AgentTransaction, conversationId: string, turn: { sequence: number }) {
   const name = (s: string) => relation(tx, s);
   const { rows } = await tx.client.query<{ role: string; text: string; rowReviews: string[] }>(
@@ -791,14 +818,8 @@ export async function policyWrite(
     if (!write) return { eligible: true };
     const bound = boundStorage(tx, workspaceId);
     const keptInactive = () =>
-      stillDeclined(
-        tx,
-        origin.conversationId,
-        actor,
-        turn,
-        text =>
-          asksToKeepInactive(text) || (!!named && asksToKeepInactive(withAgentNames(text, named.names, named.others))),
-        text => asksToSwitchOn(text) || newAutomationRequest.test(text),
+      stillKeptInactive(tx, origin.conversationId, actor, turn, text =>
+        named ? withAgentNames(text, named.names, named.others) : text,
       );
     const asked = options?.activate;
     const startsActive =
