@@ -334,6 +334,7 @@ struct FakeLiveStore {
     open: Mutex<HashMap<String, Instant>>,
     mints: AtomicUsize,
     renews: AtomicUsize,
+    sweeps: AtomicUsize,
     ttl: Duration,
 }
 
@@ -371,6 +372,7 @@ impl LiveRequestStore for FakeLiveStore {
     }
 
     async fn sweep(&self) -> Result<u64, String> {
+        self.sweeps.fetch_add(1, Ordering::SeqCst);
         Ok(0)
     }
 }
@@ -408,11 +410,32 @@ async fn start_gateway(
     keepalive: Duration,
     live: Option<Arc<FakeLiveStore>>,
 ) -> Result<Harness, Box<dyn std::error::Error>> {
+    start_gateway_for(
+        running,
+        never_ready,
+        mode,
+        keepalive,
+        live,
+        AppRouteStatus::Active,
+        false,
+    )
+    .await
+}
+
+async fn start_gateway_for(
+    running: bool,
+    never_ready: bool,
+    mode: ProxyMode,
+    keepalive: Duration,
+    live: Option<Arc<FakeLiveStore>>,
+    status: AppRouteStatus,
+    unavailable: bool,
+) -> Result<Harness, Box<dyn std::error::Error>> {
     let (up_url, upstream, up_stop) = spawn_sandbox(running, never_ready).await?;
     let host = Arc::new(FakeAppHost {
         url: up_url,
         connects: AtomicUsize::new(0),
-        unavailable: false,
+        unavailable,
     });
     let routes = Arc::new(FakeRouteLookup {
         route: CurrentAppRoute {
@@ -421,7 +444,7 @@ async fn start_gateway(
             route: Some(AppRoute {
                 name: "acme-api".to_owned(),
                 kind: AppRouteKind::Server,
-                status: AppRouteStatus::Active,
+                status,
                 version: 3,
             }),
         },
@@ -438,6 +461,7 @@ async fn start_gateway(
     if let Some(store) = live {
         let mut cfg = LiveRequestsConfig::new(store);
         cfg.renew_interval = Duration::from_millis(40);
+        cfg.sweep_interval = Duration::from_millis(40);
         apps_deps.live_requests = Some(cfg);
     }
 
@@ -683,6 +707,7 @@ async fn stale_endpoint_replaces_once_and_reuses_live_handle()
         open: Mutex::new(HashMap::new()),
         mints: AtomicUsize::new(0),
         renews: AtomicUsize::new(0),
+        sweeps: AtomicUsize::new(0),
         ttl: Duration::from_secs(60),
     });
     let h = start_gateway(
@@ -865,5 +890,145 @@ async fn static_app_serves_files_and_rejects_post_with_405()
 
     let (s4, _, _) = send_http(port, Method::POST, "/", &[], "").await?;
     assert_eq!(s4, StatusCode::METHOD_NOT_ALLOWED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn post_with_a_body_still_arriving_does_not_hold_back_other_requests()
+-> Result<(), Box<dyn std::error::Error>> {
+    let h = start_gateway(
+        true,
+        false,
+        ProxyMode::Direct,
+        Duration::from_secs(30),
+        None,
+    )
+    .await?;
+    let mut slow = TcpStream::connect(("127.0.0.1", h.port)).await?;
+    slow.write_all(
+        format!("POST /orders HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\nContent-Length: 14\r\n\r\n{{\"item\"")
+            .as_bytes(),
+    )
+    .await?;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while h.upstream.requests.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    for _ in 0..5 {
+        let (status, _, _) = tokio::time::timeout(
+            Duration::from_secs(1),
+            send_http(h.port, Method::GET, "/menu", &[], ""),
+        )
+        .await??;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    slow.write_all(b":\"tea\"}").await?;
+    let mut response = String::new();
+    tokio::time::timeout(Duration::from_secs(2), slow.read_to_string(&mut response)).await??;
+    assert!(response.starts_with("HTTP/1.1 201"));
+    assert_eq!(h.upstream.wakes.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_paused_and_hostless_apps_never_reach_a_server()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (status, unavailable, host, expected) in [
+        (
+            AppRouteStatus::Active,
+            false,
+            "acme-web.apps.tulipfarm.test",
+            404,
+        ),
+        (AppRouteStatus::Paused, false, HOST, 503),
+        (AppRouteStatus::Disabled, false, HOST, 503),
+        (AppRouteStatus::Active, true, HOST, 503),
+    ] {
+        let h = start_gateway_for(
+            true,
+            false,
+            ProxyMode::Direct,
+            Duration::from_secs(30),
+            None,
+            status,
+            unavailable,
+        )
+        .await?;
+        let mut stream = TcpStream::connect(("127.0.0.1", h.port)).await?;
+        stream
+            .write_all(
+                format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes(),
+            )
+            .await?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await?;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {expected}")),
+            "{response}"
+        );
+        assert_eq!(h.upstream.requests.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn clients_behind_one_edge_have_separate_limits() -> Result<(), Box<dyn std::error::Error>> {
+    let h = start_gateway_for(
+        true,
+        false,
+        ProxyMode::CloudFront,
+        Duration::from_secs(30),
+        None,
+        AppRouteStatus::Paused,
+        false,
+    )
+    .await?;
+    let send = |client: &str| {
+        let hops = format!("198.51.100.66, {client}, 192.0.2.10");
+        async move {
+            send_http(
+                h.port,
+                Method::GET,
+                "/",
+                &[("x-forwarded-for", hops.as_str())],
+                "",
+            )
+            .await
+            .map(|(status, _, _)| status)
+        }
+    };
+    for _ in 0..1_200 {
+        assert_eq!(send("203.0.113.7").await?, StatusCode::SERVICE_UNAVAILABLE);
+    }
+    assert_eq!(send("203.0.113.7").await?, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(send("203.0.113.8").await?, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_handles_are_swept_on_a_timer() -> Result<(), Box<dyn std::error::Error>> {
+    let store = Arc::new(FakeLiveStore {
+        open: Mutex::new(HashMap::new()),
+        mints: AtomicUsize::new(0),
+        renews: AtomicUsize::new(0),
+        sweeps: AtomicUsize::new(0),
+        ttl: Duration::from_secs(1),
+    });
+    let _h = start_gateway(
+        true,
+        false,
+        ProxyMode::Direct,
+        Duration::from_secs(30),
+        Some(store.clone()),
+    )
+    .await?;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while store.sweeps.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
     Ok(())
 }

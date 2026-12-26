@@ -1,12 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { appIdSchema, releaseIdSchema, type AppId, type AppReleaseId } from '../ids.ts';
-import {
-  signRequestHandle,
-  type RequestHandle,
-  type RequestHandleKey,
-  type SignedRequestHandle,
-} from './request-handles.ts';
+import type { RequestHandle, SignedRequestHandle } from './request-handles.ts';
 import type { SqlClient } from './sql.ts';
 
 export const liveRequestSeconds = 60;
@@ -23,33 +18,6 @@ const liveRequestRowSchema = z
 
 const digest = (handle: RequestHandle) => createHash('sha256').update(handle).digest();
 
-export async function mintRequestHandle(
-  platform: SqlClient,
-  key: RequestHandleKey,
-  request: LiveAppRequest,
-): Promise<{ readonly handle: RequestHandle }> {
-  const handle = signRequestHandle(key, request.appId);
-  await platform.query(
-    `INSERT INTO app.app_live_requests (handle_sha256, workspace_id, app_id, release_id, expires_at)
-     VALUES ($1, $2, $3, $4, clock_timestamp() + make_interval(secs => $5))`,
-    [digest(handle), request.workspaceId, request.appId, request.releaseId, liveRequestSeconds],
-  );
-  return { handle };
-}
-
-export async function renewRequestHandle(platform: SqlClient, handle: RequestHandle): Promise<boolean> {
-  const renewed = await platform.query(
-    `UPDATE app.app_live_requests SET expires_at = clock_timestamp() + make_interval(secs => $2)
-     WHERE handle_sha256 = $1 AND expires_at > clock_timestamp()`,
-    [digest(handle), liveRequestSeconds],
-  );
-  return renewed.rowCount === 1;
-}
-
-export async function closeRequestHandle(platform: SqlClient, handle: RequestHandle) {
-  await platform.query('DELETE FROM app.app_live_requests WHERE handle_sha256 = $1', [digest(handle)]);
-}
-
 export async function resolveRequestHandle(
   platform: SqlClient,
   { handle, appId }: SignedRequestHandle,
@@ -62,10 +30,4 @@ export async function resolveRequestHandle(
     )
   ).rows;
   return row ? liveRequestRowSchema.parse(row) : null;
-}
-
-export async function sweepExpiredRequestHandles(platform: SqlClient): Promise<number> {
-  return (
-    (await platform.query('DELETE FROM app.app_live_requests WHERE expires_at <= clock_timestamp()')).rowCount ?? 0
-  );
 }

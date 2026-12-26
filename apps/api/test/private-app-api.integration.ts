@@ -182,11 +182,10 @@ test('a private app opens, publishes and reaches workspace data as the person us
   const ticketFor = (appId: string, person: { cookie: string }, mode: 'draft' | 'live') =>
     // oxlint-disable-next-line tulipfarm/product-copy -- This is the API path.
     request(person, 'POST', `/${appId}/preview-tickets`, { mode });
-  const enter = async (appId: string, person = member, mode: 'draft' | 'live' = 'draft') => {
+  const issue = async (appId: string, person = member, mode: 'draft' | 'live' = 'draft') => {
     const issued = await ticketFor(appId, person, mode);
     assert.ok(issued.status < 300, `${mode} ticket: ${issued.status} ${issued.text}`);
-    const { ticket, entryUrl } = issued.json;
-    const entry = new URL(entryUrl);
+    const entry = new URL(issued.json.entryUrl);
     const send = (
       path: string,
       { method = 'GET', headers = {}, body }: { method?: string; headers?: Record<string, string>; body?: Buffer } = {},
@@ -215,11 +214,17 @@ test('a private app opens, publishes and reaches workspace data as the person us
           sent.end(body);
         },
       );
-    const entered = await send(entry.pathname, {
-      method: 'POST',
-      headers: { origin: webOrigin, 'content-type': 'application/x-www-form-urlencoded' },
-      body: Buffer.from(new URLSearchParams({ ticket }).toString()),
-    });
+    const redeem = (ticket: string = issued.json.ticket) =>
+      send(entry.pathname, {
+        method: 'POST',
+        headers: { origin: webOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+        body: Buffer.from(new URLSearchParams({ ticket }).toString()),
+      });
+    return { entry, send, redeem, ticket: issued.json.ticket as string };
+  };
+  const enter = async (appId: string, person = member, mode: 'draft' | 'live' = 'draft') => {
+    const { entry, send, redeem } = await issue(appId, person, mode);
+    const entered = await redeem();
     assert.equal(entered.status, 200, entered.text);
     const cookie = String(entered.headers['set-cookie']).split(';')[0]!;
     const call = async (
@@ -527,8 +532,78 @@ test('a private app opens, publishes and reaches workspace data as the person us
     }
   });
 
+  await t.test('a ticket opens one session, on its own host, within 60 seconds', async () => {
+    const appId = await createApp();
+    const first = await issue(appId);
+    const elsewhere = await issue(await createApp());
+    const refused = async (attempt: ReturnType<typeof first.redeem>) => {
+      const response = await attempt;
+      assert.ok(response.status >= 400 && response.status < 500, `${response.status}: ${response.text}`);
+      assert.equal(response.headers['set-cookie'], undefined);
+    };
+    await refused(elsewhere.redeem(first.ticket));
+    assert.equal((await first.redeem()).status, 200);
+    await refused(first.redeem());
+
+    const late = await issue(appId);
+    await db.platform.query(
+      `UPDATE app.app_preview_sessions SET created_at = created_at - interval '61 seconds',
+         ticket_expires_at = ticket_expires_at - interval '61 seconds'
+       WHERE ticket_sha256 = encode(sha256(convert_to($1, 'UTF8')), 'hex')`,
+      [late.ticket],
+    );
+    await refused(late.redeem());
+  });
+
+  await t.test('signing out ends the open app', async () => {
+    const guest = await signIn('member@example.test');
+    const open = await enter(await createApp(), guest);
+    expect(await open.call('/me'), 200);
+    const signedOut = await db.platform.query(
+      `DELETE FROM app.sessions WHERE id = (SELECT id FROM app.sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1)`,
+      [guest.id],
+    );
+    assert.equal(signedOut.rowCount, 1);
+    expect(await open.call('/me'), 404);
+    expect(await open.page(), 404);
+    expect(await desk.call('/me'), 200);
+  });
+
+  await t.test('a server draft says why it is not running', async () => {
+    const draft = await openApp();
+    const commit = 'c'.repeat(40);
+    await db.platform.query(`UPDATE ${s}.tf_app_drafts SET head_commit = $2 WHERE app_id = $1`, [draft.id, commit]);
+    const buildId = await runtime.transaction(workspace.id, commonCompatibility, async tx => {
+      const { id } = await requestBuild(tx, {
+        appId: draft.id as never,
+        commit: commit as never,
+        recipe: { kind: 'server', runtime: 'node26', serve: { port: 3000, start: 'node server.js' } } as never,
+        builder: 'server@1',
+        requestedBy: memberMembership as never,
+      });
+      return id;
+    });
+    const shows = async (message: string) => {
+      const page = await draft.page();
+      expect(page, 503);
+      assert.ok(page.text.includes(message), page.text);
+    };
+    await shows('server is stopped');
+    await db.platform.query(
+      `INSERT INTO ${s}.tf_app_draft_hosts(app_id,generation,build_id,state,opened_at) VALUES($1,1,$2,'starting',now())`,
+      [draft.id, buildId],
+    );
+    await shows('server is starting');
+    await db.platform.query(`UPDATE ${s}.tf_app_draft_hosts SET state = 'failed', failure = $2 WHERE app_id = $1`, [
+      draft.id,
+      JSON.stringify({ code: 'host-unavailable', message: 'It never answered.', retryable: true }),
+    ]);
+    await shows('It never answered.');
+  });
+
   await t.test('losing access to the app ends its access to data', async () => {
     await db.platform.query(`DELETE FROM ${s}.tf_app_grants WHERE app_id = $1`, [desk.id]);
     expect(await desk.call('/tables'), 403);
+    expect(await desk.page(), 403);
   });
 });

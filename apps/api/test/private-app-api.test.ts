@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { privateAppViewerHeader, signPrivateAppViewer, type AppId, type MembershipId } from '@tulipfarm/apps';
+import { privateAppViewerHeader, type AppId, type MembershipId } from '@tulipfarm/apps';
+import { signPrivateAppViewer } from '../../../packages/apps/test/gateway-fixture.ts';
 import type { ExternalApi } from '../src/external-api.ts';
 import { registerPrivateAppApi, type PrivateAppApiDependencies } from '../src/private-app-api.ts';
 

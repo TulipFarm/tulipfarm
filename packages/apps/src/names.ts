@@ -60,8 +60,6 @@ export const appNameSchema = z
   .brand<'AppName'>();
 export type AppName = z.infer<typeof appNameSchema>;
 
-export const previewKeyPattern = /^[a-z2-7]{26}$/;
-
 const previewKeyAlphabet = 'abcdefghijklmnopqrstuvwxyz234567';
 
 export function livePreviewKeyOf(previewKey: string): string {
@@ -90,13 +88,4 @@ export function previewHosts(previewDomain: string, sitesDomain?: string): Previ
 
 export function previewHostOf(hosts: PreviewHosts, previewKey: string) {
   return `${hosts.prefix}${previewKey}.${hosts.domain}`;
-}
-
-export function previewKeyOf(host: string | undefined, hosts: PreviewHosts): string | null | undefined {
-  const name = host?.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
-  if (!name?.endsWith(`.${hosts.domain}`)) return undefined;
-  const label = name.slice(0, -hosts.domain.length - 1);
-  if (!label.startsWith(hosts.prefix)) return undefined;
-  const key = label.slice(hosts.prefix.length);
-  return previewKeyPattern.test(key) ? key : null;
 }

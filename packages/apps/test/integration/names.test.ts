@@ -2,13 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import {
-  claimAppName,
-  promoteAppName,
-  readCurrentAppRoute,
-  setAppPublicName,
-  createApp,
-} from '../../src/store/index.ts';
+import { claimAppName, promoteAppName, setAppPublicName, createApp } from '../../src/store/index.ts';
 import { connect, fixture, loadPlatformBaseline } from '../../../workspace-storage/test/integration/fixture.ts';
 
 test(
@@ -66,17 +60,5 @@ test(
     assert.equal((await claimAppName(db.platform, other)).failure.code, 'name-taken');
     assert.equal((await claimAppName(db.platform, { ...other, name: 'acme-orders' })).failure.code, 'name-taken');
     assert.equal((await claimAppName(db.platform, claim('acme-orders'))).failure.code, 'name-taken');
-
-    const current = { workspaceId: workspace.id, appId: app.id };
-    assert.equal(await readCurrentAppRoute(db.platform, 'acme-orders'), null);
-    assert.equal(await readCurrentAppRoute(db.platform, 'acme-nobody'), null);
-    assert.deepEqual(await readCurrentAppRoute(db.platform, 'acme-sales'), { ...current, route: null });
-    await db.platform.query(
-      "UPDATE app.app_hostnames SET kind = 'server', status = 'active', edge_version = 3 WHERE name = 'acme-sales'",
-    );
-    assert.deepEqual(await readCurrentAppRoute(db.platform, 'acme-sales'), {
-      ...current,
-      route: { name: 'acme-sales', kind: 'server', status: 'active', version: 3 },
-    });
   },
 );

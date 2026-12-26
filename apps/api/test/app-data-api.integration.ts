@@ -3,20 +3,18 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { connect, createServer } from 'node:net';
 import test from 'node:test';
 import Fastify from 'fastify';
-import {
-  appKeyRoot,
-  appReleaseKey,
-  closeRequestHandle,
-  mintRequestHandle,
-  renewRequestHandle,
-  requestHandleKey,
-  signRequestHandle,
-} from '@tulipfarm/apps/store';
+import { appKeyRoot, appReleaseKey, requestHandleKey } from '@tulipfarm/apps/store';
 import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import { appDataLookupPool, registerAppData } from '../src/app-data.ts';
 import { authConfig } from '../src/auth.ts';
 import { createIdentityPool } from '../src/identity-pool.ts';
 import { registerSecurity } from '../src/security.ts';
+import {
+  closeRequestHandle,
+  mintRequestHandle,
+  renewRequestHandle,
+  signRequestHandle,
+} from '../../../packages/apps/test/gateway-fixture.ts';
 import { appDataFixture } from './app-data-fixture.ts';
 
 test('an app server reaches an approved view only while a visitor request is open', { timeout: 180000 }, async t => {
@@ -100,7 +98,7 @@ test('an app server reaches an approved view only while a visitor request is ope
     return { status: response.status, body: await response.json(), headers: response.headers };
   };
   const open = async (releaseId = live, app = appId) =>
-    (await mintRequestHandle(pool, handles, { workspaceId: workspace.id, appId: app, releaseId })).handle;
+    mintRequestHandle(pool, handles, { workspaceId: workspace.id, appId: app, releaseId });
   const text = value => ({ kind: 'text', value });
   const ada = { parameters: { owner: 'ada' } };
   const list = { ...ada, query: { limit: 10 } };

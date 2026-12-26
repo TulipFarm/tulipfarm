@@ -13,7 +13,6 @@ for (const [app, dockerfile, target, localTarget] of [
   ['api', 'apps/api/Dockerfile', undefined, 'local'],
   ['worker', 'apps/worker/Dockerfile', 'worker', 'local-worker'],
   ['storage-maintenance', 'apps/worker/Dockerfile', 'storage-maintenance', 'local-storage-maintenance'],
-  ['gateway', 'apps/gateway/Dockerfile', undefined, 'local'],
 ]) {
   const image = `tulipfarm-version-proof-${app}:local`;
   run([

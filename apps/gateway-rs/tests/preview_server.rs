@@ -276,19 +276,44 @@ impl AppHost for DraftAppHost {
     }
 }
 
+struct NoAppHost;
+
+#[async_trait]
+impl AppHost for NoAppHost {
+    async fn connect(&self, _id: Uuid) -> Result<HostEndpoint, AppHostError> {
+        Err(AppHostError::Unavailable)
+    }
+
+    async fn connect_host(&self, _id: Uuid, _host_ref: &str) -> Result<HostEndpoint, AppHostError> {
+        Err(AppHostError::Unavailable)
+    }
+}
+
+type PreviewServer = (
+    u16,
+    Arc<DraftUpstreamState>,
+    Arc<AccessState>,
+    watch::Sender<bool>,
+    watch::Sender<bool>,
+);
+
 async fn start_preview_server(
     mode: ProxyMode,
-) -> Result<
-    (
-        u16,
-        Arc<DraftUpstreamState>,
-        Arc<AccessState>,
-        watch::Sender<bool>,
-        watch::Sender<bool>,
-    ),
-    Box<dyn std::error::Error>,
-> {
+) -> Result<PreviewServer, Box<dyn std::error::Error>> {
+    start_preview_server_with(mode, mode, true).await
+}
+
+async fn start_preview_server_with(
+    mode: ProxyMode,
+    preview_mode: ProxyMode,
+    hosted: bool,
+) -> Result<PreviewServer, Box<dyn std::error::Error>> {
     let (up_url, upstream, up_stop) = spawn_draft_server().await?;
+    let host: Arc<dyn AppHost> = if hosted {
+        Arc::new(DraftAppHost { url: up_url })
+    } else {
+        Arc::new(NoAppHost)
+    };
     let access = Arc::new(AccessState {
         allow_edit: AtomicBool::new(true),
         failing: AtomicBool::new(false),
@@ -305,7 +330,7 @@ async fn start_preview_server(
             access: access.clone(),
         }),
         Arc::new(EmptyObjects),
-        Arc::new(DraftAppHost { url: up_url }),
+        host,
     );
     preview_deps.recheck_interval = Duration::from_millis(80);
 
@@ -313,7 +338,7 @@ async fn start_preview_server(
         preview: preview_deps,
         apps: None,
         server_options: ServerOptions::for_proxy_mode(mode),
-        preview_server_options: ServerOptions::for_proxy_mode(mode),
+        preview_server_options: ServerOptions::for_proxy_mode(preview_mode),
         identity: Identity {
             version: "dev".to_owned(),
             commit: "dev".to_owned(),
@@ -337,6 +362,49 @@ async fn send_preview(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Result<(StatusCode, HeaderMap, String), Box<dyn std::error::Error>> {
+    send_preview_as(port, COOKIE, method, path, headers, body).await
+}
+
+async fn open_socket(
+    port: u16,
+    headers: &[(&str, &str)],
+) -> Result<(u16, TcpStream), Box<dyn std::error::Error>> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    let mut request = format!(
+        "GET /live HTTP/1.1\r\nHost: {HOST}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+    );
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await?);
+    }
+    let status = String::from_utf8(head)?
+        .split(' ')
+        .nth(1)
+        .ok_or("missing status")?
+        .parse()?;
+    Ok((status, stream))
+}
+
+fn forwarding(headers: &HeaderMap) -> Vec<Option<&str>> {
+    ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"]
+        .into_iter()
+        .map(|name| headers.get(name).and_then(|value| value.to_str().ok()))
+        .collect()
+}
+
+async fn send_preview_as(
+    port: u16,
+    cookie: &str,
+    method: Method,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Result<(StatusCode, HeaderMap, String), Box<dyn std::error::Error>> {
     let stream = TcpStream::connect(("127.0.0.1", port)).await?;
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(async move {
@@ -346,7 +414,7 @@ async fn send_preview(
         .method(method)
         .uri(path)
         .header(header::HOST, HOST)
-        .header(header::COOKIE, COOKIE);
+        .header(header::COOKIE, cookie);
     for &(k, v) in headers {
         builder = builder.header(k, v);
     }
@@ -574,5 +642,149 @@ async fn failing_access_check_denies_http_and_draft_server_states_return_expecte
     )
     .await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn requests_without_a_valid_session_never_reach_the_draft()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (port, upstream, _access, _gw_stop, _up_stop) =
+        start_preview_server(ProxyMode::Direct).await?;
+    for cookie in ["", "__Host-tf_preview=other"] {
+        let (status, _, _) = send_preview_as(port, cookie, Method::GET, "/", &[], "").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (status, _socket) = open_socket(port, &[("Origin", ORIGIN)]).await?;
+    assert_eq!(status, 404);
+    assert!(upstream.seen.lock().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn other_sites_and_service_workers_never_reach_the_draft()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (port, upstream, _access, _gw_stop, _up_stop) =
+        start_preview_server(ProxyMode::Direct).await?;
+    let https = format!("https://{HOST}");
+    for (method, origin) in [
+        (Method::POST, Some("https://evil.test")),
+        (Method::DELETE, None),
+        (Method::PUT, Some(https.as_str())),
+    ] {
+        let headers: Vec<_> = origin.map(|value| ("origin", value)).into_iter().collect();
+        let (status, _, _) = send_preview(port, method, "/", &headers, "").await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let (status, _socket) =
+        open_socket(port, &[("Cookie", COOKIE), ("Origin", "https://evil.test")]).await?;
+    assert_eq!(status, 403);
+    let (status, _socket) = open_socket(port, &[("Cookie", COOKIE)]).await?;
+    assert_eq!(status, 403);
+    let (status, _, _) = send_preview(
+        port,
+        Method::GET,
+        "/sw.js",
+        &[("service-worker", "script")],
+        "",
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(upstream.seen.lock().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn forged_forwarded_host_neither_passes_the_origin_check_nor_reaches_the_draft()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (port, upstream, _access, _gw_stop, _up_stop) =
+        start_preview_server(ProxyMode::ReverseProxy).await?;
+    let origin = format!("https://{HOST}");
+    let balancer = |origin| {
+        [
+            ("x-forwarded-for", "192.0.2.10"),
+            ("x-forwarded-proto", "https"),
+            ("x-forwarded-host", "evil.test"),
+            ("origin", origin),
+        ]
+    };
+    let (status, _, _) = send_preview(
+        port,
+        Method::POST,
+        "/",
+        &balancer("https://evil.test"),
+        "a=1",
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(upstream.seen.lock().await.is_empty());
+
+    let (status, _, _) = send_preview(port, Method::POST, "/", &balancer(&origin), "a=1").await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut headers = balancer(&origin).to_vec();
+    headers.push(("cookie", COOKIE));
+    let (status, _socket) = open_socket(port, &headers).await?;
+    assert_eq!(status, 101);
+    let expected = vec![Some("192.0.2.10"), Some(HOST), Some("https")];
+    let seen = upstream.seen.lock().await;
+    assert_eq!(
+        seen.iter().map(forwarding).collect::<Vec<_>>(),
+        vec![expected.clone(), expected]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn preview_hosts_trust_the_hops_of_their_own_proxy_chain()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (preview_mode, expected) in [
+        (ProxyMode::ReverseProxy, "203.0.113.7"),
+        (ProxyMode::CloudFront, "198.51.100.66"),
+    ] {
+        let (port, upstream, _access, _gw_stop, _up_stop) =
+            start_preview_server_with(ProxyMode::CloudFront, preview_mode, true).await?;
+        let hops = ("x-forwarded-for", "198.51.100.66, 203.0.113.7");
+        let (status, _, _) = send_preview(port, Method::GET, "/", &[hops], "").await?;
+        assert_eq!(status, StatusCode::OK);
+        let seen = upstream.seen.lock().await;
+        assert_eq!(
+            seen.first().and_then(|headers| forwarding(headers)[0]),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sockets_are_refused_without_access_and_closed_when_the_check_fails()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (port, upstream, access, _gw_stop, _up_stop) =
+        start_preview_server(ProxyMode::Direct).await?;
+    let headers = [("Cookie", COOKIE), ("Origin", ORIGIN)];
+    access.allow_edit.store(false, Ordering::SeqCst);
+    let (status, _, _) = send_preview(port, Method::GET, "/", &[], "").await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _socket) = open_socket(port, &headers).await?;
+    assert_eq!(status, 403);
+    assert!(upstream.seen.lock().await.is_empty());
+
+    access.allow_edit.store(true, Ordering::SeqCst);
+    let (status, mut socket) = open_socket(port, &headers).await?;
+    assert_eq!(status, 101);
+    access.failing.store(true, Ordering::SeqCst);
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), socket.read_to_end(&mut rest)).await??;
+    assert_eq!(rest.first(), Some(&0x88));
+    Ok(())
+}
+
+#[tokio::test]
+async fn draft_without_a_host_is_unavailable() -> Result<(), Box<dyn std::error::Error>> {
+    let (port, upstream, _access, _gw_stop, _up_stop) =
+        start_preview_server_with(ProxyMode::Direct, ProxyMode::Direct, false).await?;
+    let (status, _, _) = send_preview(port, Method::GET, "/", &[], "").await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _socket) = open_socket(port, &[("Cookie", COOKIE), ("Origin", ORIGIN)]).await?;
+    assert_eq!(status, 503);
+    assert!(upstream.seen.lock().await.is_empty());
     Ok(())
 }

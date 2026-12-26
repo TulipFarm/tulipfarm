@@ -511,8 +511,14 @@ test('GENERAL default answers use complete current audiences and retain private 
       [...page.chats, ...older.chats].map(chat => chat.id),
       privateChats.toReversed(),
     );
+    const readHistory = id =>
+      fetch(`${chatBase}/${id}/messages/pages`, {
+        method: 'POST',
+        headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ count: 1, before: null, known: [null] }),
+      });
     for (const id of privateChats) {
-      const response = await fetch(`${chatBase}/${id}/messages`);
+      const response = await readHistory(id);
       assert.equal(response.status, 200);
     }
     const executionChats = (
@@ -524,7 +530,7 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.ok(executionChats.some(chat => chat.state === 'sent'));
     assert.ok(executionChats.some(chat => chat.state === 'blocked'));
     for (const { conversation_id: id } of executionChats) {
-      const messages = await fetch(`${chatBase}/${id}/messages`);
+      const messages = await readHistory(id);
       assert.equal(messages.status, 404);
       assert.deepEqual(await messages.json(), { error: 'conversation-not-found' });
       const response = await fetch(`${chatBase}/${id}`, {

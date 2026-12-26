@@ -655,6 +655,20 @@ test('the public listener owns conversation reads and matches Fastify history', 
     if (options.method === 'HEAD') heads++;
     return response;
   }
+  async function reference(path: string, headers: Record<string, string>) {
+    const [route, query] = path.split('?');
+    const cursors = new URLSearchParams(query).getAll('before');
+    const cursor = /^[1-9]\d*$/.test(cursors[0] ?? '') ? Number(cursors[0]) : (cursors[0] ?? null);
+    const response = await fetch(`${baseline}${route}/pages`, {
+      method: 'POST',
+      headers: { ...headers, origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ count: 1, before: cursors.length > 1 ? cursors : cursor, known: [null] }),
+    });
+    if (response.status !== 200) return response;
+    const [{ digest, value }] = (await response.json()).pages;
+    const { status, headers: sent } = response;
+    return new Response(JSON.stringify({ ...value, digest }), { status, headers: sent });
+  }
   async function read(path: string, status = 200, cookie = member.cookie, method = 'GET', extra = {}) {
     if (path.endsWith('/messages')) return compare(path, status, cookie, method, extra);
     const start = hits;
@@ -691,7 +705,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
   const note = 'This reply is hidden because an app or source it used was removed or you can no longer access it.';
   const comparePersonalHidden = async () => {
     const options = { headers: { origin, cookie: member.cookie } };
-    const expected = await (await fetch(baseline + messages, options)).json();
+    const expected = await (await reference(messages, options.headers)).json();
     const actual = await (await history(messages, options)).json();
     const reply = expected.messages.at(-2).parts[0];
     assert.equal(reply.text, 'This reply is hidden because it uses information you cannot access.');
@@ -706,7 +720,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
     assert.equal(path.split('?')[0].endsWith('/messages'), true);
     const options = { headers: { origin, cookie, ...extra }, method };
     const start = hits;
-    const expected = await fetch(baseline + path, options);
+    const expected = await reference(path, options.headers);
     const body = await expected.text();
     assert.equal(hits, start + 1);
     assert.equal(expected.status, status, `baseline ${method} ${path}`);
@@ -736,22 +750,17 @@ test('the public listener owns conversation reads and matches Fastify history', 
       'permissions-policy',
     ])
       assert.equal(actual.headers.get(name), expected.headers.get(name), name);
-    const [retry, limit] = [actual, expected].map(response => response.headers.get('retry-after'));
-    if (status === 429) assert.ok([0, 1].includes(Number(limit) - Number(retry)), `retry-after ${retry} vs ${limit}`);
-    else assert.equal(retry, limit, 'retry-after');
+    assert.equal(actual.headers.get('retry-after'), expected.headers.get('retry-after'), 'retry-after');
     comparisons++;
     if (method === 'HEAD') assert.equal(value, '');
-    if (!body) {
-      assert.equal(value, '');
-      return;
-    }
-    const [data, reference] = [value, body].map(text => JSON.parse(text));
+    if (method === 'HEAD') return;
+    const [data, wanted] = [value, body].map(text => JSON.parse(text));
     if (data.messages?.some((m: any) => m.parts.some((p: any) => p.kind.startsWith('layout')))) {
       const page = value.replace(/,"digest":"[a-f0-9]{64}"\}$/, '}');
       assert.equal(data.digest, createHash('sha256').update(page).digest('hex'));
-      data.digest = reference.digest;
+      data.digest = wanted.digest;
     }
-    assert.deepEqual(data, reference);
+    assert.deepEqual(data, wanted);
     return data;
   }
   const chats = table('tf_conversations');
@@ -1590,7 +1599,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
   await setSources([google, github(1)]);
   assert.deepEqual(await protectedPage(), granted);
   const fastifyPage = async (status = 200) => {
-    const response = await fetch(baseline + messages, { headers: { cookie: member.cookie } });
+    const response = await reference(messages, { cookie: member.cookie });
     assert.equal(response.status, status);
     const page = await response.json();
     for (const secret of [personalToken, teamToken, ring.keys.fixture])
@@ -2546,7 +2555,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
     setSources,
     providerCalls,
     rust: () => history(messages, { headers: { cookie: member.cookie }, signal: AbortSignal.timeout(20_000) }),
-    fastify: () => fetch(baseline + messages, { headers: { cookie: member.cookie } }),
+    fastify: () => reference(messages, { cookie: member.cookie }),
   };
   readCases.state.active = true;
   const readFailures = await runReadCases('personal', personalReadCases(source, projectIdentity), readContext);
@@ -3345,10 +3354,14 @@ test('the public listener owns conversation reads and matches Fastify history', 
   for (let i = 0; i < limit; i++) await read(i % 2 ? base : plans, 404, rate.cookie);
   await read(base.replace(item.id, item.id.toUpperCase()), 429, rate.cookie, 'HEAD');
   await read(plans, 429, rate.cookie, 'HEAD');
-  await compare(messages, 429, rate.cookie);
+  const limited = await history(messages, { headers: { origin, cookie: rate.cookie } });
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) > 0);
+  assert.equal(limited.headers.get('access-control-allow-origin'), origin);
+  assert.deepEqual(await limited.json(), { error: 'rate-limit-exceeded' });
   await read(base, 401, rate.cookie, 'GET', expected);
   const second = base.replace(item.id, randomUUID());
-  for (let i = 4; i < limit; i++) await read(second, 404, rate.cookie);
+  for (let i = 3; i < limit; i++) await read(second, 404, rate.cookie);
   await read(second, 429, rate.cookie);
   t.diagnostic(
     `${comparisons} history comparisons; ${historyReads} history reads (${heads} HEAD); zero native read calls to Fastify`,

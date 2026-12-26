@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { requestHandleKey, signRequestHandle, verifyRequestHandle } from '../src/store/index.ts';
+import { requestHandleKey, verifyRequestHandle } from '../src/store/index.ts';
+import { signRequestHandle } from './gateway-fixture.ts';
 
 const key = requestHandleKey({ WORKSPACE_RUNTIME_KEY_ID: 'unit', WORKSPACE_RUNTIME_KEY: 'ab'.repeat(32) });
 const appId = '0b5e6a2c-4f1d-4c3e-9a7b-1d2e3f4a5b6c';

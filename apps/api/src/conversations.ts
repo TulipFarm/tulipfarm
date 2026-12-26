@@ -91,12 +91,6 @@ const listQuery = z.strictObject({
     .optional(),
 });
 const quietLogWindowMs = 60_000;
-const historyQuery = z.strictObject({
-  before: z
-    .string()
-    .regex(/^[1-9]\d{0,9}$/)
-    .optional(),
-});
 const listResult = z.object({ chats: z.array(chatSchema), nextCursor: z.string().nullable() });
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const pageRead = z.strictObject({
@@ -840,31 +834,6 @@ export function registerConversations(
           .header('X-Accel-Buffering', 'no')
           .header('Connection', 'keep-alive')
           .send(stream);
-      },
-    );
-    routes.get(
-      `${base}/:chatId/messages`,
-      {
-        logLevel: 'silent',
-        schema: schema(
-          'getConversationMessagesV1',
-          'Read ordered private messages',
-          chatParams,
-          historySchema.extend({ digest: digestSchema }),
-          undefined,
-          historyQuery,
-        ),
-      },
-      async request => {
-        const { workspaceId, chatId } = chatParams.parse(request.params);
-        const { before } = historyQuery.parse(request.query);
-        const value = await service.history(
-          workspaceId,
-          user(request),
-          chatId,
-          before ? { before: Number(before) } : {},
-        );
-        return { ...value, digest: conversationPage(value).digest };
       },
     );
     routes.put(

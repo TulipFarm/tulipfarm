@@ -4,17 +4,16 @@ import {
   isAllowedPrivateAppApiPath,
   livePreviewKeyOf,
   normalizePrivateAppApiSubpath,
-  previewKeyPattern,
-  signPrivateAppViewer,
   verifyPrivateAppViewer,
   type AppId,
   type MembershipId,
 } from '../src/index.ts';
+import { signPrivateAppViewer } from './gateway-fixture.ts';
 
 test('livePreviewKeyOf derives a distinct valid key for published private apps', () => {
   const draftKey = 'abcdefghijklmnopqrstuvwxyz';
   const liveKey = livePreviewKeyOf(draftKey);
-  assert.match(liveKey, previewKeyPattern);
+  assert.match(liveKey, /^[a-z2-7]{26}$/);
   assert.notEqual(liveKey, draftKey);
   assert.equal(livePreviewKeyOf(draftKey), liveKey);
 });

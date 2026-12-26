@@ -60,7 +60,7 @@ function requestKey(releaseId: string, path: string) {
   return safeSegments(file) ? `releases/${releaseId}/${file}` : null;
 }
 
-export async function readReleaseFile(
+async function readReleaseFile(
   storage: Pick<AppSiteStorage, 'get'>,
   releaseId: string,
   path: string,

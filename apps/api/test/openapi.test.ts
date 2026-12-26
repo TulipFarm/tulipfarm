@@ -590,6 +590,9 @@ test('isolated buildApp documents success responses for all route groups while d
           false,
         );
     }
+    assert.equal(spec.paths[`${chat}/messages`].get.operationId, 'getConversationMessagesV1');
+    for (const method of ['GET', 'HEAD'])
+      assert.equal(app.hasRoute({ method, url: '/v1/workspaces/:workspaceId/conversations/:chatId/messages' }), false);
     assert.ok(spec.paths[`${chat}/plans`].get.responses[409].content['application/json'].schema.properties.plan);
     const events = spec.paths['/v1/workspaces/{workspaceId}/conversations/{chatId}/events'].get;
     assert.equal(events.operationId, 'streamConversationEventsV1');

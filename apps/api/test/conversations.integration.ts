@@ -119,6 +119,8 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         assert.equal(response.headers.get('cache-control'), 'no-store');
         return result;
       }
+      const readHistory = (who, path, before = null, expected = 200) =>
+        request(who, 'POST', `${path}/messages/pages`, { count: 1, before, known: [null] }, expected);
       const chatId = randomUUID(),
         commandId = randomUUID(),
         chat = `${base}/${chatId}`;
@@ -177,13 +179,13 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         JSON.stringify({ activityAt: '2026-99-99T00:00:00.000000Z', id: chatId }),
       ).toString('base64url');
       await request(owner, 'GET', `${base}?cursor=${invalidDate}`, undefined, 400);
-      await request(owner, 'GET', `${chat}/messages?before=9999999999`, undefined, 400);
-      assert.deepEqual(await request(other, 'GET', `${chat}/messages`, undefined, 404), {
+      await readHistory(owner, chat, 9999999999, 400);
+      assert.deepEqual(await readHistory(other, chat, null, 404), {
         error: 'conversation-not-found',
       });
       assert.deepEqual((await request(other, 'GET', base)).chats, []);
       assert.equal(await executor.process((await executor.due(a.id))[0]), 'completed');
-      let history = await request(owner, 'GET', `${chat}/messages`);
+      let history = (await readHistory(owner, chat)).pages[0].value;
       assert.deepEqual(
         history.messages.map(message => message.parts.map(part => part.text).join('')),
         [' hello 👩🏽‍🌾', '👩🏽‍🌾 olleh '],
@@ -318,7 +320,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         ),
         { error: 'credits-exhausted' },
       );
-      assert.equal((await request(owner, 'GET', `${chat}/messages`)).messages.length > 0, true);
+      assert.equal((await readHistory(owner, chat)).pages[0].value.messages.length > 0, true);
       assert.equal((await request(owner, 'GET', `/v1/workspaces/${b.id}/credits`)).available, 1000);
       await db.platform.query(`UPDATE ${table('tf_memberships')} SET removed_at = now() WHERE id = $1`, [
         a.membershipId,
