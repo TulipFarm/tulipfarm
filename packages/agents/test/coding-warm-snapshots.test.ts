@@ -106,14 +106,14 @@ test('parseWarmSnapshotMeta extracts commitSha, lockfileHash, and setupHash', ()
   });
 });
 
-test('buildWarmSnapshotScript clones repo, strips GITHUB_TOKEN, and runs setup', () => {
+test('buildWarmSnapshotScript clones repo without a token and runs setup', () => {
   const script = buildWarmSnapshotScript({
     repository: 'TulipFarm/Demo',
     branch: 'main',
     settingsSetupCommand: 'pnpm install --frozen-lockfile',
   });
   assert.ok(script.includes('https://github.com/tulipfarm/demo.git'));
-  assert.ok(script.includes('unset GITHUB_TOKEN GIT_ASKPASS'));
+  assert.ok(!script.includes('GITHUB_TOKEN'));
   assert.ok(script.includes("SETTINGS_CMD='pnpm install --frozen-lockfile'"));
   assert.ok(script.includes('TF_WARM_SNAPSHOT_META='));
 });
@@ -265,7 +265,16 @@ test('buildWarmSnapshot boots without cache volume, snapshots, and deletes previ
   assert.equal(result.status, 'ready');
   assert.equal(prepared.length, 1);
   assert.equal(prepared[0]?.cache, undefined);
-  assert.deepEqual(prepared[0]?.env, { GITHUB_TOKEN: 'ghs_secret' });
+  assert.equal(prepared[0]?.env, undefined);
+  assert.deepEqual(prepared[0]?.secrets, [
+    {
+      name: 'git',
+      value: Buffer.from('x-access-token:ghs_secret').toString('base64'),
+      hosts: ['github.com'],
+      header: 'Authorization',
+      format: 'Basic {value}',
+    },
+  ]);
   assert.equal(snapshotted.length, 1);
   assert.ok(snapshotted[0]?.name.endsWith('-2'));
   assert.deepEqual(deleted, ['tf-warm-old-1']);
