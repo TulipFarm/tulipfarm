@@ -60,40 +60,30 @@ export function createAgentLessons(runtime: AgentStorage) {
     workspaceId: string,
     user: string | HumanActor,
     agentId: string,
-    update: (book: AgentLessonBook) => AgentLessonBook,
-  ) => keep(async () => view(await (await editable(workspaceId, user, agentId)).update(update)));
+    apply: (store: ReturnType<typeof agentLessonsStore>) => Promise<unknown>,
+  ) =>
+    keep(async () => {
+      const store = await editable(workspaceId, user, agentId);
+      await apply(store);
+      return view(await store.read());
+    });
 
   return {
     read: (workspaceId: string, user: string | HumanActor, agentId: string) =>
-      keep(async () => view(await (await editable(workspaceId, user, agentId)).read())),
+      change(workspaceId, user, agentId, async () => {}),
     async edit(workspaceId: string, user: string | HumanActor, agentId: string, lessonId: string, input: unknown) {
       const text = cleanLessonText(agentLessonEditSchema.parse(input).text);
       if (lessonLeak(text)) throw new AgentLessonError('lesson-private');
-      let found = false;
-      const result = await change(workspaceId, user, agentId, book => {
-        found = book.lessons.some(lesson => lesson.id === lessonId);
-        return {
-          ...book,
-          lessons: book.lessons.map(lesson =>
-            lesson.id === lessonId ? { ...lesson, text, at: new Date().toISOString() } : lesson,
-          ),
-        };
+      return change(workspaceId, user, agentId, async store => {
+        if (!(await store.edit(lessonId, text))) throw new AgentLessonError('not-found');
       });
-      if (!found) throw new AgentLessonError('not-found');
-      return result;
     },
     remove: (workspaceId: string, user: string | HumanActor, agentId: string, lessonId: string) =>
-      change(workspaceId, user, agentId, book => ({
-        ...book,
-        lessons: book.lessons.filter(lesson => lesson.id !== lessonId),
-      })),
+      change(workspaceId, user, agentId, store => store.remove('lesson', lessonId)),
     clear: (workspaceId: string, user: string | HumanActor, agentId: string) =>
-      change(workspaceId, user, agentId, book => ({ ...book, lessons: [] })),
+      change(workspaceId, user, agentId, store => store.remove('lesson')),
     dismiss: (workspaceId: string, user: string | HumanActor, agentId: string, suggestionId: string) =>
-      change(workspaceId, user, agentId, book => ({
-        ...book,
-        suggestions: book.suggestions.filter(suggestion => suggestion.id !== suggestionId),
-      })),
+      change(workspaceId, user, agentId, store => store.remove('suggestion', suggestionId)),
   };
 }
 export type AgentLessons = ReturnType<typeof createAgentLessons>;

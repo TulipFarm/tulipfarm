@@ -61,6 +61,22 @@ export function fakeKeep() {
     }
     return hits.sort((a, b) => b.score - a.score);
   };
+  const entryWords = text =>
+    text
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu)
+      ?.join(' ') ?? '';
+  const saveEntries = (file, entries) => {
+    const text = entries.map(entry => `- ${entry.text}\n`).join('');
+    if (new TextEncoder().encode(text).length > 8192) return { status: 'rejected', code: 'limit_exceeded' };
+    file.entries = entries;
+    revise(file, text, 'edit');
+    return { status: 'ok', value: outcome(file) };
+  };
+  const entriesOf = (scope, path) => {
+    const file = files.get(key(scope, path));
+    return file?.entries && !file.trashed ? file : undefined;
+  };
   const client = {
     available: true,
     failWrite: undefined,
@@ -124,6 +140,56 @@ export function fakeKeep() {
       if (description !== undefined) file.description = description;
       revise(file, text, 'edit');
       return { status: 'ok', value: outcome(file) };
+    },
+    async addEntry({ scope, path, text, kind, fields, keepNewest }) {
+      calls.push('entry_add');
+      if (!client.available) return { status: 'unavailable', reason: 'unreachable' };
+      const file = files.get(key(scope, path)) ?? {
+        memoryId: `mem_${randomUUID()}`,
+        revisions: [],
+        trashed: false,
+        displayName: defaultName(path),
+        description: '',
+        entries: [],
+      };
+      const same = file.entries.find(entry => entry.kind === kind && entryWords(entry.text) === entryWords(text));
+      const entry = {
+        entryId: same?.entryId ?? `ent_${randomUUID().replaceAll('-', '')}`,
+        text,
+        kind,
+        fields: { ...same?.fields, ...fields },
+      };
+      const rest = file.entries.filter(item => item !== same);
+      const extra = rest.filter(item => item.kind === kind).length + 1 - (keepNewest ?? Infinity);
+      const dropped = new Set(rest.filter(item => item.kind === kind).slice(0, Math.max(0, extra)));
+      const saved = saveEntries(file, [...rest.filter(item => !dropped.has(item)), entry]);
+      if (saved.status === 'ok') files.set(key(scope, path), file);
+      return saved;
+    },
+    async listEntries({ scope, path }) {
+      calls.push('entry_list');
+      if (!client.available) return { status: 'unavailable', reason: 'unreachable' };
+      const file = entriesOf(scope, path);
+      return file ? { status: 'ok', value: file.entries } : { status: 'not_found' };
+    },
+    async updateEntry({ scope, path, entryId, text, fields }) {
+      calls.push('entry_update');
+      if (!client.available) return { status: 'unavailable', reason: 'unreachable' };
+      const file = entriesOf(scope, path);
+      const entry = file?.entries.find(item => item.entryId === entryId);
+      if (!entry) return { status: 'not_found' };
+      return saveEntries(file, [...file.entries.filter(item => item !== entry), { ...entry, text, fields }]);
+    },
+    async removeEntries({ scope, path, entryIds }) {
+      calls.push('entry_remove');
+      if (!client.available) return { status: 'unavailable', reason: 'unreachable' };
+      const file = entriesOf(scope, path);
+      if (!file || entryIds.some(id => !file.entries.some(entry => entry.entryId === id)))
+        return { status: 'not_found' };
+      return saveEntries(
+        file,
+        file.entries.filter(entry => !entryIds.includes(entry.entryId)),
+      );
     },
     async updateMetadata({ scope, path, expectedRevisionId, displayName, description }) {
       calls.push('update_metadata');

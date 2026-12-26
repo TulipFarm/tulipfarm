@@ -26,8 +26,6 @@ import {
   agentLessonsStore,
   definitionVocabulary,
   lessonLeak,
-  mergeLessonBook,
-  type AgentLessonBook,
   type LessonKind,
   type SuggestionArea,
 } from './agent-lessons.ts';
@@ -365,7 +363,7 @@ export function createAgentLessonLearning(options: {
       return keys;
     }
     const store = agentLessonsStore(workspaceId, gathered.agentId);
-    const current: AgentLessonBook = await store.read();
+    const current = await store.read();
     const { definition } = gathered;
     const answer = await options.model({
       workspaceId,
@@ -391,7 +389,7 @@ export function createAgentLessonLearning(options: {
       definition: definitionVocabulary(definition),
     });
     if (safe.lessons.length || safe.suggestions.length)
-      await store.update(book => mergeLessonBook(book, safe, { run: gathered.runId, at: new Date().toISOString() }));
+      await store.add(safe, { run: gathered.runId, at: new Date().toISOString() });
     return keys;
   }
 

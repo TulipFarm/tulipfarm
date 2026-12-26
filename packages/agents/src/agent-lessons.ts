@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { keepConfiguration } from '@tulipfarm/config/keep';
 import {
   createLazyKeepClient,
   keepAgentScope,
+  keepEarlierLessonsPath,
   keepLessonsPath,
   type KeepClient,
+  type KeepMemoryEntry,
   type KeepMemoryResult,
 } from '@tulipfarm/memory-keep';
 import { log } from '@tulipfarm/observability';
@@ -40,7 +41,6 @@ export type AgentLesson = z.infer<typeof lessonSchema>;
 export type AgentSuggestion = z.infer<typeof suggestionSchema>;
 export type AgentLessonBook = { lessons: AgentLesson[]; suggestions: AgentSuggestion[] };
 
-const header = '# Lessons learned from earlier runs';
 const metaPattern = /^<!-- (lesson|suggestion) (\{.*\}) -->$/;
 
 export function cleanLessonText(value: string) {
@@ -50,20 +50,7 @@ export function cleanLessonText(value: string) {
     .replace(/^#+\s*/, '');
 }
 
-export function renderLessonBook(book: AgentLessonBook) {
-  const entry = (type: 'lesson' | 'suggestion', item: AgentLesson | AgentSuggestion) => {
-    const { text, id, ...meta } = item;
-    return `## ${id}\n<!-- ${type} ${JSON.stringify(meta)} -->\n${cleanLessonText(text)}\n`;
-  };
-  return [
-    header,
-    '',
-    ...book.lessons.map(item => entry('lesson', item)),
-    ...book.suggestions.map(item => entry('suggestion', item)),
-  ].join('\n');
-}
-
-export function parseLessonBook(text: string): AgentLessonBook {
+function parseEarlierLessons(text: string): AgentLessonBook {
   const book: AgentLessonBook = { lessons: [], suggestions: [] };
   for (const section of text.split(/^## /m).slice(1)) {
     const [idLine = '', metaLine = '', ...body] = section.split('\n');
@@ -88,71 +75,9 @@ export function parseLessonBook(text: string): AgentLessonBook {
 }
 
 const words = (value: string) => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-const normalized = (value: string) => words(value).join(' ');
-
-export function sameLesson(a: string, b: string) {
-  if (normalized(a) === normalized(b)) return true;
-  const left = new Set(words(a)),
-    right = new Set(words(b));
-  if (!left.size || !right.size) return false;
-  let shared = 0;
-  for (const word of left) if (right.has(word)) shared++;
-  return shared / (left.size + right.size - shared) >= 0.8;
-}
-
-export function lessonId(text: string, salt = '') {
-  return BigInt(
-    `0x${createHash('sha256')
-      .update(`${normalized(text)}\u0000${salt}`)
-      .digest('hex')
-      .slice(0, 15)}`,
-  )
-    .toString(36)
-    .padStart(12, '0')
-    .slice(-12);
-}
 
 const newestFirst = <T extends { at: string }>(items: readonly T[]) =>
   [...items].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-
-export function mergeLessonBook(
-  book: AgentLessonBook,
-  incoming: {
-    lessons?: readonly { kind: LessonKind; text: string }[];
-    suggestions?: readonly { area: SuggestionArea; text: string }[];
-  },
-  source: { run: string | null; at: string },
-): AgentLessonBook {
-  const lessons = book.lessons.map(item => ({ ...item }));
-  for (const item of incoming.lessons ?? []) {
-    const text = cleanLessonText(item.text).slice(0, agentLessonLimits.lessonCharacters);
-    if (!text) continue;
-    const existing = lessons.find(lesson => sameLesson(lesson.text, text));
-    if (existing) Object.assign(existing, { run: source.run ?? existing.run, at: source.at });
-    else lessons.push({ id: lessonId(text, source.at), kind: item.kind, text, run: source.run, at: source.at });
-  }
-  const suggestions = book.suggestions.map(item => ({ ...item }));
-  for (const item of incoming.suggestions ?? []) {
-    const text = cleanLessonText(item.text).slice(0, agentLessonLimits.suggestionCharacters);
-    if (!text) continue;
-    const existing = suggestions.find(suggestion => sameLesson(suggestion.text, text));
-    if (existing) Object.assign(existing, { run: source.run ?? existing.run, at: source.at });
-    else
-      suggestions.push({ id: lessonId(text, `s${source.at}`), area: item.area, text, run: source.run, at: source.at });
-  }
-  return fitLessonBook({ lessons, suggestions });
-}
-
-export function fitLessonBook(book: AgentLessonBook): AgentLessonBook {
-  const lessons = newestFirst(book.lessons).slice(0, agentLessonLimits.lessons);
-  const suggestions = newestFirst(book.suggestions).slice(0, agentLessonLimits.suggestions);
-  while (
-    Buffer.byteLength(renderLessonBook({ lessons, suggestions })) > agentLessonLimits.fileBytes &&
-    (lessons.length || suggestions.length)
-  )
-    (lessons.length >= suggestions.length ? lessons : suggestions).pop();
-  return { lessons, suggestions };
-}
 
 export function lessonsForContext(book: AgentLessonBook) {
   const chosen: { text: string }[] = [];
@@ -250,34 +175,159 @@ function failed(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>, op
   throw new AgentLessonsUnavailable();
 }
 
+type EntryKind = 'lesson' | 'suggestion';
+const entryLimits = { lesson: agentLessonLimits.lessons, suggestion: agentLessonLimits.suggestions };
+
+const publicId = (entry: KeepMemoryEntry) => entry.fields.id ?? entry.entryId.slice(-16);
+const learnedAt = (entry: KeepMemoryEntry) => entry.fields.at ?? entry.updatedAt ?? '';
+
+function bookOf(entries: readonly KeepMemoryEntry[]): AgentLessonBook {
+  const candidates = (kind: EntryKind) =>
+    entries
+      .filter(entry => entry.kind === kind)
+      .map(entry => ({
+        ...entry.fields,
+        id: publicId(entry),
+        text: entry.text,
+        run: entry.fields.run ?? null,
+        at: learnedAt(entry),
+      }));
+  return {
+    lessons: candidates('lesson').flatMap(item => lessonSchema.safeParse(item).data ?? []),
+    suggestions: candidates('suggestion').flatMap(item => suggestionSchema.safeParse(item).data ?? []),
+  };
+}
+
 export function agentLessonsStore(workspaceId: string, agentId: string) {
-  const client = dependencies.client();
-  const target = { scope: keepAgentScope(workspaceId, agentId), path: keepLessonsPath };
-  async function load() {
-    if (!client) throw new AgentLessonsUnavailable();
-    const file = await client.read(target);
-    if (file.status === 'not_found') return { book: { lessons: [], suggestions: [] }, revisionId: undefined };
-    if (file.status !== 'ok') failed(file, 'read');
-    return { book: parseLessonBook(file.value.text), revisionId: file.value.head.revisionId };
+  const configured = dependencies.client();
+  const scope = keepAgentScope(workspaceId, agentId);
+  const file = { scope, path: keepLessonsPath };
+  const earlierFile = { scope, path: keepEarlierLessonsPath };
+
+  function keep() {
+    if (!configured) throw new AgentLessonsUnavailable();
+    return configured;
   }
+
+  async function load() {
+    const [listed, earlier] = await Promise.all([keep().listEntries(file), keep().read(earlierFile)]);
+    if (listed.status !== 'ok' && listed.status !== 'not_found') failed(listed, 'list');
+    if (earlier.status !== 'ok' && earlier.status !== 'not_found') failed(earlier, 'read');
+    return {
+      entries: listed.status === 'ok' ? listed.value : [],
+      earlier:
+        earlier.status === 'ok'
+          ? { book: parseEarlierLessons(earlier.value.text), revisionId: earlier.value.head.revisionId }
+          : null,
+    };
+  }
+
+  async function removeOldest(keptEntryId?: string) {
+    const listed = await keep().listEntries(file);
+    if (listed.status !== 'ok') return false;
+    const oldest = listed.value
+      .filter(entry => entry.entryId !== keptEntryId)
+      .sort((a, b) => learnedAt(a).localeCompare(learnedAt(b)))[0];
+    if (!oldest) return false;
+    const removed = await keep().removeEntries({ ...file, entryIds: [oldest.entryId] });
+    return removed.status === 'ok' || removed.status === 'not_found';
+  }
+
+  async function makingRoom<T>(write: () => Promise<KeepMemoryResult<T>>, keptEntryId?: string) {
+    for (;;) {
+      const result = await write();
+      const full = result.status === 'rejected' && result.code === 'limit_exceeded';
+      if (!full || !(await removeOldest(keptEntryId))) return result;
+    }
+  }
+
+  async function save(kind: EntryKind, text: string, fields: Record<string, string>) {
+    const added = await makingRoom(() =>
+      keep().addEntry({
+        ...file,
+        text,
+        kind,
+        fields,
+        keepNewest: entryLimits[kind],
+        description: 'Lessons this agent learned from earlier runs',
+      }),
+    );
+    if (added.status !== 'ok') failed(added, 'add');
+  }
+
+  async function moved() {
+    const { entries, earlier } = await load();
+    if (!earlier) return entries;
+    const saved = new Set(entries.map(publicId));
+    const items = [
+      ...earlier.book.lessons.map(({ text, ...item }) => ({ type: 'lesson' as const, text, item })),
+      ...earlier.book.suggestions.map(({ text, ...item }) => ({ type: 'suggestion' as const, text, item })),
+    ]
+      .filter(({ item }) => !saved.has(item.id))
+      .sort((a, b) => a.item.at.localeCompare(b.item.at));
+    for (const { type, text, item } of items) {
+      const { run, ...fields } = item;
+      await save(type, text, { ...fields, ...(run ? { run } : {}) });
+    }
+    const removed = await keep().delete({ ...earlierFile, expectedRevisionId: earlier.revisionId });
+    if (removed.status !== 'ok' && removed.status !== 'not_found' && removed.status !== 'conflict')
+      failed(removed, 'delete');
+    return (await load()).entries;
+  }
+
   return {
     async read(): Promise<AgentLessonBook> {
-      return (await load()).book;
+      const { entries, earlier } = await load();
+      const book = bookOf(entries);
+      const saved = new Set(entries.map(publicId));
+      const unsaved = <T extends { id: string }>(items: readonly T[] = []) => items.filter(item => !saved.has(item.id));
+      return {
+        lessons: newestFirst([...book.lessons, ...unsaved(earlier?.book.lessons)]),
+        suggestions: newestFirst([...book.suggestions, ...unsaved(earlier?.book.suggestions)]),
+      };
     },
-    async update(change: (book: AgentLessonBook) => AgentLessonBook): Promise<AgentLessonBook> {
+
+    async add(
+      learned: {
+        lessons?: readonly { kind: LessonKind; text: string }[];
+        suggestions?: readonly { area: SuggestionArea; text: string }[];
+      },
+      source: { run: string | null; at: string },
+    ) {
+      await moved();
+      const origin = { at: source.at, ...(source.run ? { run: source.run } : {}) };
+      for (const item of learned.lessons ?? []) {
+        const text = cleanLessonText(item.text).slice(0, agentLessonLimits.lessonCharacters);
+        if (text) await save('lesson', text, { kind: item.kind, ...origin });
+      }
+      for (const item of learned.suggestions ?? []) {
+        const text = cleanLessonText(item.text).slice(0, agentLessonLimits.suggestionCharacters);
+        if (text) await save('suggestion', text, { area: item.area, ...origin });
+      }
+    },
+
+    async edit(id: string, text: string) {
+      const entry = (await moved()).find(item => item.kind === 'lesson' && publicId(item) === id);
+      if (!entry) return false;
+      const fields = { ...entry.fields, at: new Date().toISOString() };
+      const updated = await makingRoom(
+        () => keep().updateEntry({ ...file, entryId: entry.entryId, text, fields }),
+        entry.entryId,
+      );
+      if (updated.status === 'not_found') return false;
+      if (updated.status !== 'ok') failed(updated, 'edit');
+      return true;
+    },
+
+    async remove(kind: EntryKind, id?: string) {
       for (let attempt = 0; attempt < 3; attempt++) {
-        const current = await load();
-        const next = fitLessonBook(change(current.book));
-        const text = renderLessonBook(next);
-        if (text === renderLessonBook(current.book)) return next;
-        const written = await client!.write({
-          ...target,
-          text,
-          description: 'Lessons this agent learned from earlier runs',
-          ...(current.revisionId ? { expectedRevisionId: current.revisionId } : {}),
-        });
-        if (written.status === 'ok') return next;
-        if (written.status !== 'conflict') failed(written, 'write');
+        const entryIds = (await moved())
+          .filter(entry => entry.kind === kind && (id === undefined || publicId(entry) === id))
+          .map(entry => entry.entryId);
+        if (!entryIds.length) return;
+        const removed = await keep().removeEntries({ ...file, entryIds });
+        if (removed.status === 'ok') return;
+        if (removed.status !== 'not_found') failed(removed, 'remove');
       }
       throw new AgentLessonsUnavailable();
     },

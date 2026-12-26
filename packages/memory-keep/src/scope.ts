@@ -31,4 +31,5 @@ export function keepAgentScope(workspaceId: string, agentId: string): KeepScope 
   return { user: `${keepWorkspaceUser(workspaceId)}-a-${id(agentId, 'agentId')}` };
 }
 
-export const keepLessonsPath = '/lessons.md';
+export const keepLessonsPath = '/learned-lessons.md';
+export const keepEarlierLessonsPath = '/lessons.md';
