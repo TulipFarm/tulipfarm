@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { NativeConnection, Worker } from '@temporalio/worker';
 import { conversationFixture, reverseReply } from '../../../packages/conversations/test/fixture.ts';
-import { createConversationActivities } from '../dist/conversation-activities.js';
-import { createReplyDispatcher } from '../dist/reply-dispatch.js';
+import { createConversationActivities } from '../src/conversation-activities.ts';
+import { createReplyDispatcher } from '../src/reply-dispatch.ts';
 
 const activitiesWith = (runtime, reply, startNext) =>
   createConversationActivities(runtime, reply, ...Array.from({ length: 15 }, () => undefined), undefined, startNext);
