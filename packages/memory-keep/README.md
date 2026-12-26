@@ -17,8 +17,9 @@ HTTP API via the official TypeScript SDK.
   file, an entry or exact text from every revision and cannot be undone.
 - `ingestKnowledge`, `searchKnowledge` and `forgetKnowledgeSource`: the
   `POST /v1/knowledge/ingest`, `/search` and `/forget_source` routes. Searches
-  pass `sourceIds` (at most `keepKnowledgeAllowlistLimit`, 1000, per call), and
-  Keep matches only those sources; an empty list matches nothing.
+  pass `sourceIds` (at most `keepKnowledgeAllowlistLimit`, 20,000, per call), and
+  Keep matches only those sources; an empty list matches nothing. Keep before
+  0.4.0 takes at most `keepKnowledgeEarlierAllowlistLimit`, 1000.
 
 Every call has a timeout (2 seconds by default) and refuses redirects. Memory
 routes return a typed `KeepMemoryResult`: `ok`, `unavailable` (slow, missing,
