@@ -546,10 +546,10 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       await page.reload();
       await picker.getByText('Ask for risky actions', { exact: true }).waitFor();
     });
-    await scenario('a member sees that Bud asks for risky actions but cannot change it', async (page, f) => {
+    await scenario('a member sees that the assistant asks for risky actions but cannot change it', async (page, f) => {
       f.role = 'member';
       f.review = { mode: 'risk', revision: 4, rule: null, interpretation: null, actions: [] };
-      await general(page);
+      await page.goto(`${origin}/acme/settings`);
       await page.getByText('Ask for risky actions', { exact: true }).waitFor();
       assert.equal(await page.getByRole('combobox', { name: 'Permission mode', exact: true }).count(), 0);
     });

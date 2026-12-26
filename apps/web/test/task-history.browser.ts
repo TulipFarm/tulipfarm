@@ -771,6 +771,18 @@ test(
           ],
           nextCursor: null,
         });
+      if (path === `${base}/agents/${task.agentId}`)
+        return send({
+          id: task.agentId,
+          name: 'Summary assistant',
+          owningTeamId: null,
+          savedRevision: 'a'.repeat(40),
+          definitionRevision: task.definitionRevision,
+          definition: { name: 'Summary assistant', instructions: 'Summarize the request.', tools: [] },
+          capabilities: ['read', 'invoke'],
+          activations: [{ id: task.activationId, revision: task.definitionRevision, scope: [] }],
+          admin: false,
+        });
       if (path === `${taskPath}/proposals`)
         return send({ proposals: [earlier.status, current.status], nextCursor: null });
       if (path === `${taskPath}/proposals/${earlier.id}`) return send(earlier);

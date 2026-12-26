@@ -51,6 +51,7 @@ function runtimeForTurn(turn: {
                 ],
               };
             }
+            if (sql.includes('tf_bud_state')) return { rowCount: 0, rows: [] };
             if (sql.includes('tf_conversation_turns')) {
               if (turn.mode === 'planning') {
                 return { rowCount: 0, rows: [] };
