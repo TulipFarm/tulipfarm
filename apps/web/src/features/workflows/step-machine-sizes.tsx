@@ -1,9 +1,11 @@
 import { useId, useState } from 'react';
 import type { z } from 'zod';
-import { workflowSchema } from '@tulipfarm/workflows/contracts';
 import {
   DEFAULT_CODE_STEP_CPU_MILLIS,
   DEFAULT_CODE_STEP_MEMORY_MIB,
+  workflowSchema,
+} from '@tulipfarm/workflows/contracts';
+import {
   MACHINE_SIZE_CPU_MILLIS_OPTIONS,
   MACHINE_SIZE_MEMORY_MIB_OPTIONS,
 } from '@tulipfarm/workspaces/machine-sizes-contracts';

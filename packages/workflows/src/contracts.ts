@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { sourceSchema, snippetPayloadSchema } from '@tulipfarm/workflow-snippets/protocol';
+import { sourceSchema, snippetPayloadSchema, stepMachineSchema } from '@tulipfarm/workflow-snippets/protocol';
 import { canonical } from '@tulipfarm/workflow-snippets/canonical';
-import { stepMachineSchema } from '@tulipfarm/workspace-storage/machine-sizes-contracts';
 import { providerTriggerSchema } from './provider-contracts.ts';
 import { outputPathIssues, stepValueEntries } from './output-fields.ts';
+
+export { DEFAULT_CODE_STEP_CPU_MILLIS, DEFAULT_CODE_STEP_MEMORY_MIB } from '@tulipfarm/workflow-snippets/protocol';
 
 const githubLoginSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, 'Expected a GitHub login');
 export const codingModelSchema = z

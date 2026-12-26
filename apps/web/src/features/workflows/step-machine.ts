@@ -1,8 +1,8 @@
-import type { Definition } from '@tulipfarm/workflows/contracts';
 import {
   DEFAULT_CODE_STEP_CPU_MILLIS,
   DEFAULT_CODE_STEP_MEMORY_MIB,
-} from '@tulipfarm/workspaces/machine-sizes-contracts';
+  type Definition,
+} from '@tulipfarm/workflows/contracts';
 
 export type MachineStep = Extract<Definition['steps'][number], { kind: 'code' | 'coding' }>;
 

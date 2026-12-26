@@ -22,17 +22,6 @@ export const machineCpuMillisSchema = z.union([z.literal(1000), z.literal(2000),
 
 export type MachineCpuMillis = z.infer<typeof machineCpuMillisSchema>;
 
-export const DEFAULT_CODE_STEP_MEMORY_MIB = 1024 as const;
-
-export const DEFAULT_CODE_STEP_CPU_MILLIS = 1000 as const;
-
-export const stepMachineSchema = z.strictObject({
-  memoryMiB: machineMemoryMiBSchema.optional(),
-  cpuMillis: machineCpuMillisSchema.optional(),
-});
-
-export type StepMachine = z.infer<typeof stepMachineSchema>;
-
 export const machineSizeSettingsSchema = z.object({
   revision: z.number().int().nonnegative(),
   codingMemoryMiB: machineMemoryMiBSchema,

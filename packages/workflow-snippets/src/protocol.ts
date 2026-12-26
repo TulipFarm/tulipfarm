@@ -38,6 +38,13 @@ export const executionSchema = z.strictObject({
   source: sourceSchema,
   input: snippetPayloadSchema,
 });
+export const DEFAULT_CODE_STEP_MEMORY_MIB = 1024;
+export const DEFAULT_CODE_STEP_CPU_MILLIS = 1000;
+export const stepMachineSchema = z.strictObject({
+  memoryMiB: z.union([z.literal(1024), z.literal(2048), z.literal(4096), z.literal(8192), z.literal(16384)]).optional(),
+  cpuMillis: z.union([z.literal(1000), z.literal(2000), z.literal(4000), z.literal(8000)]).optional(),
+});
+export type StepMachine = z.infer<typeof stepMachineSchema>;
 export const jobSchema = z
   .strictObject({
     workspaceId: id,
@@ -47,12 +54,7 @@ export const jobSchema = z
     language: z.enum(['javascript', 'typescript', 'python', 'bash']),
     source: sourceSchema,
     input: snippetPayloadSchema,
-    machine: z
-      .strictObject({
-        memoryMiB: z.number().int().positive().optional(),
-        cpuMillis: z.number().int().positive().optional(),
-      })
-      .optional(),
+    machine: stepMachineSchema.optional(),
   })
   .refine(value => serializedBytes(value) <= maxJobBytes);
 export type SnippetJob = z.infer<typeof jobSchema>;

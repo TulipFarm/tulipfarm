@@ -1,4 +1,4 @@
-import { describeStepMachine } from './step-machine';
+import { describeStepMachine } from './step-machine.ts';
 import { stepGates, stepValues, type Definition, type Step, type Trigger } from '@tulipfarm/workflows/contracts';
 import type {
   WorkflowDiagramEdge,

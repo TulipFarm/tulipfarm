@@ -1,16 +1,14 @@
 import { runIsolated, type ChatExecutionResult } from '@tulipfarm/agents/chat-execution';
 import type { ExecutionBackend, ExecutionCommand, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
+  DEFAULT_CODE_STEP_CPU_MILLIS,
+  DEFAULT_CODE_STEP_MEMORY_MIB,
   snippetPayloadSchema,
   SnippetRefused,
   type SnippetClient,
   type SnippetJob,
   type SnippetResult,
 } from '@tulipfarm/workflow-snippets/protocol';
-import {
-  DEFAULT_CODE_STEP_CPU_MILLIS,
-  DEFAULT_CODE_STEP_MEMORY_MIB,
-} from '@tulipfarm/workspace-storage/machine-sizes-contracts';
 
 const stepTimeoutMs = 20000;
 
