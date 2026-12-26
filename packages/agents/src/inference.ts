@@ -2844,9 +2844,15 @@ export async function inferWithTools(
           checked = await withChatModelRequest('completion', async () => {
             const route = inferenceRouteSchema.parse(tools?.completionCheck ?? config);
             const window = tools?.completionCheckWindow ?? limits?.window;
-            const tableFacts = tableCheckNeeded ? JSON.stringify(tableInventory) : '';
+            const replyTables = namedInventoryTables(candidate, inventory).map(table => table.name);
+            const tableFacts = {
+              ...(tableCheckNeeded && { tableInventory }),
+              ...(replyTables.length && { replyTables }),
+            };
             const fixed = scaled(
-              Buffer.byteLength(completionCheckPrompt) + completionCheckSchemaBytes + Buffer.byteLength(tableFacts),
+              Buffer.byteLength(completionCheckPrompt) +
+                completionCheckSchemaBytes +
+                Buffer.byteLength(JSON.stringify(tableFacts)),
             );
             const maxBytes =
               window === undefined
@@ -2867,8 +2873,8 @@ export async function inferWithTools(
             const formEvidence = awaitingLayoutInput
               ? JSON.stringify({ ...JSON.parse(evidence), layoutAwaitingInput: true })
               : evidence;
-            const inventoryEvidence: string = tableCheckNeeded
-              ? JSON.stringify({ ...JSON.parse(formEvidence), tableInventory })
+            const inventoryEvidence: string = Object.keys(tableFacts).length
+              ? JSON.stringify({ ...JSON.parse(formEvidence), ...tableFacts })
               : formEvidence;
             const directoryEvidence: string = directoryCheckNeeded
               ? JSON.stringify({
@@ -3007,13 +3013,15 @@ export async function inferWithTools(
             !priorRowWrite &&
             !rowWriteTried(items) &&
             (!lookedUpTable(items) || readyInspection))
-        )
+        ) {
+          const next =
+            'Inspect the named table and continue the requested work from its current fields and revision. Do not ask the person for internal revisions or IDs.';
           checked = {
             ...checked,
             status: 'continue',
-            reason:
-              'Inspect the named table and continue the requested work from its current fields and revision. Do not ask the person for internal revisions or IDs.',
+            reason: checked.status === 'continue' ? `${checked.reason} ${next}` : next,
           };
+        }
       }
       if (directoryCheckNeeded && checked.workspaceDirectory && checked.workspaceDirectory !== 'not-applicable') {
         directoryExpected = true;

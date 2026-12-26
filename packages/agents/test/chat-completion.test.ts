@@ -4470,6 +4470,63 @@ for (const [index, request] of [
     assert.ok(!updates.includes(replies[0].text), 'the unchecked missing-table claim never streams');
   });
 
+test('the checker confirms real tables the reply names and Bud hears why a reply was rejected', async t => {
+  const reason = 'The reply gives a pending total that no row lookup supports.';
+  const named = [];
+  const feedback = [];
+  let looked = false;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) {
+      const evidence = JSON.parse(body.messages.at(-1).content);
+      named.push(evidence.replyTables);
+      return Response.json(
+        selectReply(
+          'azure',
+          named.length === 1 ? { ...verdict('continue'), reason, tableLookupRequired: true } : verdict(),
+        ),
+      );
+    }
+    if (named.length) feedback.push(JSON.stringify(body.messages.at(-1)));
+    if (!looked) {
+      looked = true;
+      return stream(nativeReply('azure', { calls: [use('tables.list', {})] }));
+    }
+    return stream(
+      nativeReply('azure', {
+        text: named.length
+          ? 'You can use Other Ledger.'
+          : 'Your tables are Other Ledger, Tasks and Shipments. 4 are pending.',
+      }),
+    );
+  });
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'List my tables, then check the Other Ledger table.' }],
+    async () => ({ tables: [approvedLedger], total: 1, nextCursor: null }),
+    undefined,
+    false,
+    null,
+    {
+      ...approvedRowTools,
+      preloadedTools: ['tables.list'],
+      readWorkspaceInventory: async () => ({
+        ...ledgerInventory,
+        tables: [
+          approvedLedger,
+          { ...approvedLedger, id: '00000000-0000-4000-8000-0000000000bb', name: 'Tasks' },
+          { ...approvedLedger, id: '00000000-0000-4000-8000-0000000000cc', name: 'Fruit' },
+        ],
+      }),
+    },
+  );
+  assert.equal(result.text, 'You can use Other Ledger.');
+  assert.deepEqual(named, [['Other Ledger', 'Tasks'], ['Other Ledger']]);
+  assert.equal(feedback.length, 1);
+  assert.ok(feedback[0].includes(reason), 'the rejected reply comes back with the checker reason');
+  assert.ok(feedback[0].includes('Inspect the named table'), 'the lookup instruction stays');
+});
+
 for (const request of [
   'Add the rows to Other Ledger later, not now.',
   'Add 2 rows to Other Ledger tomorrow, not today.',
