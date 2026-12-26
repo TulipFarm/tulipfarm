@@ -20,13 +20,14 @@ const { syncKnowledgeKeep } = proxyActivities<Activities>({
   heartbeatTimeout: '2 minutes',
   retry: { initialInterval: '10 seconds', backoffCoefficient: 2, maximumInterval: '1 minute', maximumAttempts: 3 },
 });
-const { forgetKnowledgeKeep } = proxyActivities<Activities>({
+const { deliverKnowledgeKeep, forgetKnowledgeKeep } = proxyActivities<Activities>({
   startToCloseTimeout: '2 minutes',
   heartbeatTimeout: '1 minute',
   retry: { maximumAttempts: 1 },
 });
 const page = 100;
 const batchPage = 250;
+const deliverBatchMinimum = 10;
 const stepsPerRun = 2000;
 const longestWait = 30 * 60_000;
 
@@ -40,6 +41,15 @@ function failureKind(error: unknown): KnowledgeKeepFailureKind {
   return 'document';
 }
 
+async function unlessCancelled<T>(batch: Promise<T>): Promise<T | undefined> {
+  try {
+    return await batch;
+  } catch (error) {
+    if (isCancellation(error)) throw error;
+    return undefined;
+  }
+}
+
 export async function knowledgeKeepSync(input: {
   workspaceId: string;
   after?: string | null;
@@ -50,7 +60,8 @@ export async function knowledgeKeepSync(input: {
   let wait = input.wait ?? 0;
   const firstWait = input.outageWait ?? 60_000;
   let steps = 0;
-  let batches = true;
+  let forgetBatches = true;
+  let deliverBatches = true;
   while (steps < stepsPerRun) {
     const batching = patched('keep-forget-batch');
     const pageForgetBatch = batching && patched('keep-forget-page-batch');
@@ -58,32 +69,41 @@ export async function knowledgeKeepSync(input: {
     const due = await dueKnowledgeKeep(input.workspaceId, after, limit);
     steps++;
     let remaining = due;
-    if (pageForgetBatch && batches) {
+    if (pageForgetBatch && forgetBatches) {
       const forgets = due.filter(work => work.action === 'forget').map(work => work.document_id);
       if (forgets.length) {
         steps++;
-        const outcome = await forgetKnowledgeKeep(input.workspaceId, forgets).catch((error: unknown) => {
-          if (isCancellation(error)) throw error;
-          return undefined;
-        });
+        const outcome = await unlessCancelled(forgetKnowledgeKeep(input.workspaceId, forgets));
         if (outcome?.status === 'disabled') return;
         if (outcome?.status === 'forgotten') {
           wait = 0;
           remaining = due.filter(work => work.action !== 'forget');
-        } else if (outcome?.status === 'unsupported') batches = false;
+        } else if (outcome?.status === 'unsupported') forgetBatches = false;
       }
+    }
+    if (pageForgetBatch && patched('keep-deliver-page-batch') && deliverBatches) {
+      let pending = remaining.filter(work => work.action === 'deliver').map(work => work.document_id);
+      const delivered = new Set<string>();
+      while (pending.length >= deliverBatchMinimum) {
+        steps++;
+        const outcome = await unlessCancelled(deliverKnowledgeKeep(input.workspaceId, pending));
+        if (outcome?.status === 'disabled') return;
+        if (outcome?.status === 'unsupported') deliverBatches = false;
+        if (outcome?.status !== 'delivered') break;
+        if (outcome.documentIds.length) wait = 0;
+        for (const document of outcome.documentIds) delivered.add(document);
+        pending = outcome.deferredIds;
+      }
+      remaining = remaining.filter(work => !delivered.has(work.document_id));
     }
     let outage = false;
     for (let index = 0; index < remaining.length;) {
-      if (!pageForgetBatch && batching && batches && remaining[index]!.action === 'forget') {
+      if (!pageForgetBatch && batching && forgetBatches && remaining[index]!.action === 'forget') {
         let end = index;
         while (end < remaining.length && remaining[end]!.action === 'forget') end++;
         const documents = remaining.slice(index, end).map(work => work.document_id);
         steps++;
-        const outcome = await forgetKnowledgeKeep(input.workspaceId, documents).catch((error: unknown) => {
-          if (isCancellation(error)) throw error;
-          return undefined;
-        });
+        const outcome = await unlessCancelled(forgetKnowledgeKeep(input.workspaceId, documents));
         if (outcome?.status === 'disabled') return;
         if (outcome?.status === 'forgotten') {
           wait = 0;
@@ -91,7 +111,7 @@ export async function knowledgeKeepSync(input: {
           index = end;
           continue;
         }
-        if (outcome?.status === 'unsupported') batches = false;
+        if (outcome?.status === 'unsupported') forgetBatches = false;
       }
       const work = remaining[index]!;
       index++;

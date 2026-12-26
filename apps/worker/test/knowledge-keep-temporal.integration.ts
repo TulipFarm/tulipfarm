@@ -37,10 +37,11 @@ async function withWorker(feed, run) {
   }
 }
 
-function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true } = {}) {
+function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true, deliver } = {}) {
   const actions = typeof action === 'function' ? action : () => action;
   const due = new Set(ids);
   const batches = [];
+  const deliveries = [];
   const attempts = new Map();
   const failures = [];
   const pages = [];
@@ -49,6 +50,7 @@ function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true } =
   return {
     syncs,
     batches,
+    deliveries,
     due,
     attempts,
     failures,
@@ -68,6 +70,14 @@ function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true } =
         if (!batch) return { status: 'unsupported' };
         for (const document of documents) due.delete(document);
         return { status: 'forgotten', documentIds: documents };
+      },
+      deliver: async (workspace, documents) => {
+        assert.equal(workspace, workspaceId);
+        deliveries.push(documents);
+        if (!deliver) return { status: 'unsupported' };
+        const documentIds = deliver(documents.slice(0, 100));
+        for (const document of documentIds) due.delete(document);
+        return { status: 'delivered', documentIds, deferredIds: documents.slice(100) };
       },
       sync: async (workspace, document) => {
         attempts.set(document, (attempts.get(document) ?? 0) + 1);
@@ -214,4 +224,44 @@ test('Keep sync batches all forgets in a page even when interleaved with deliver
   assert.deepEqual(fake.batches, [forgets]);
   assert.deepEqual(fake.syncs, delivers);
   assert.deepEqual(fake.pages, [null]);
+});
+
+test(
+  'Keep sync delivers a large import in batches and sends what a batch leaves out one at a time',
+  { timeout: 120000 },
+  async () => {
+    const workspaceId = randomUUID();
+    const ids = Array.from({ length: 253 }, () => randomUUID()).toSorted();
+    const large = ids[120];
+    const fake = fakeFeed(workspaceId, ids, () => {}, { deliver: documents => documents.filter(id => id !== large) });
+    await withWorker(fake.feed, async ({ client, clientConnection }) => {
+      await startKnowledgeKeepWorkflow({ connection: clientConnection, client }, workspaceId);
+      await client.workflow.getHandle(`knowledge-keep-${workspaceId}`).result();
+    });
+    assert.deepEqual([...fake.due], []);
+    assert.deepEqual(fake.deliveries, [ids.slice(0, 250), ids.slice(100, 250), ids.slice(200, 250)]);
+    assert.deepEqual(fake.syncs, [large, ...ids.slice(250)], 'a few documents keep the interactive route');
+    assert.deepEqual(fake.failures, []);
+  },
+);
+
+test('Keep sync sends documents one at a time when a batch is unsupported or fails', { timeout: 120000 }, async () => {
+  for (const deliver of [
+    undefined,
+    () => {
+      throw new KnowledgeKeepUnavailable('timeout');
+    },
+  ]) {
+    const workspaceId = randomUUID();
+    const ids = Array.from({ length: 120 }, () => randomUUID()).toSorted();
+    const fake = fakeFeed(workspaceId, ids, () => {}, { deliver });
+    await withWorker(fake.feed, async ({ client, clientConnection }) => {
+      await startKnowledgeKeepWorkflow({ connection: clientConnection, client }, workspaceId);
+      await client.workflow.getHandle(`knowledge-keep-${workspaceId}`).result();
+    });
+    assert.deepEqual([...fake.due], []);
+    assert.deepEqual(fake.deliveries, [ids], 'one batch is tried');
+    assert.deepEqual(fake.syncs, ids);
+    assert.deepEqual(fake.failures, [], 'a failed batch is not a document failure');
+  }
 });

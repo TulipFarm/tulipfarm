@@ -20,6 +20,9 @@ HTTP API via the official TypeScript SDK.
   pass `sourceIds` (at most `keepKnowledgeAllowlistLimit`, 20,000, per call), and
   Keep matches only those sources; an empty list matches nothing. Keep before
   0.4.0 takes at most `keepKnowledgeEarlierAllowlistLimit`, 1000.
+- `ingestKnowledgeBatch`: several documents in one `POST /v1/knowledge/ingest_batch`
+  call, each with its own result, so one refused document doesn't stop the
+  others. Keep before 0.4.0 has no such route, and the result is `not_found`.
 
 Every call has a timeout (2 seconds by default) and refuses redirects. Memory
 routes return a typed `KeepMemoryResult`: `ok`, `unavailable` (slow, missing,
