@@ -446,8 +446,8 @@ export function createWorkflowCodingActivities(
         repository: job.repository,
         task: codingStepPrompt(job),
         branch: job.branch,
-        memoryMiB: machineSizes.codingMemoryMiB,
-        cpuMillis: machineSizes.codingCpuMillis,
+        memoryMiB: job.machine?.memoryMiB ?? machineSizes.codingMemoryMiB,
+        cpuMillis: job.machine?.cpuMillis ?? machineSizes.codingCpuMillis,
         agent: job.agent,
         model,
         meter:

@@ -1,3 +1,4 @@
+import { describeStepMachine } from '@/features/workflows/step-machine';
 import { Fragment } from 'react';
 import { CodeBlock } from '@tulipfarm/sprout/code-block';
 import { ReviewRow, ReviewRows, ReviewSteps, ReviewValues, type ReviewStep } from '@tulipfarm/sprout/review-card';
@@ -291,6 +292,7 @@ function describeStep(step: Step, sources: TableStepSources, workspaceId: string
                     ? `@${step.githubAccount}`
                     : 'First login with Coding on that can push to the repository',
                 },
+                { name: 'Machine', value: describeStepMachine(step) },
                 {
                   name: 'Result',
                   value: step.pullRequest ? 'Opens a pull request' : 'Returns the changes; pushes nothing',
@@ -361,7 +363,8 @@ function describeStep(step: Step, sources: TableStepSources, workspaceId: string
       return {
         summary: `${name}: run ${codeLanguages[step.language].name} code with ${describeValue(step.input)}`,
         detail: (
-          <div className="min-w-0 max-w-full">
+          <div className="min-w-0 max-w-full space-y-2">
+            <ReviewValues values={[{ name: 'Machine', value: describeStepMachine(step) }]} />
             <CodeBlock
               code={step.source}
               language={step.language}

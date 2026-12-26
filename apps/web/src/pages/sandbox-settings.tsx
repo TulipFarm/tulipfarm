@@ -50,7 +50,8 @@ const WORKLOAD_ROWS: {
     memoryKey: 'codingMemoryMiB',
     cpuKey: 'codingCpuMillis',
     label: 'Coding',
-    description: 'CPU and memory for coding sessions, coding runs, and workflow coding steps.',
+    description:
+      'CPU and memory for coding sessions, coding runs, and workflow coding steps that do not set their own size.',
   },
   {
     id: 'browser',
@@ -64,7 +65,8 @@ const WORKLOAD_ROWS: {
     memoryKey: 'executionMemoryMiB',
     cpuKey: 'executionCpuMillis',
     label: 'Execution',
-    description: 'CPU and memory for chat shell execution, workflow code steps, skills, app builds, and hosted MCP.',
+    description:
+      'CPU and memory for chat shell execution, skills, app builds, and hosted MCP. Workflow code steps set their own size.',
   },
 ];
 

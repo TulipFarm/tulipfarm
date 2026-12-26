@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import {
+  DEFAULT_CODE_STEP_CPU_MILLIS,
+  DEFAULT_CODE_STEP_MEMORY_MIB,
   DEFAULT_MACHINE_CPU_MILLIS,
   DEFAULT_MACHINE_MEMORY_MIB,
   defaultMachineSizeSettings,
@@ -14,6 +16,8 @@ import {
 } from '@tulipfarm/workspace-storage/machine-sizes-contracts';
 
 export {
+  DEFAULT_CODE_STEP_CPU_MILLIS,
+  DEFAULT_CODE_STEP_MEMORY_MIB,
   DEFAULT_MACHINE_CPU_MILLIS,
   DEFAULT_MACHINE_MEMORY_MIB,
   defaultMachineSizeSettings,

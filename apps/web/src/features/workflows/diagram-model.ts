@@ -1,3 +1,4 @@
+import { describeStepMachine } from './step-machine';
 import { stepGates, stepValues, type Definition, type Step, type Trigger } from '@tulipfarm/workflows/contracts';
 import type {
   WorkflowDiagramEdge,
@@ -254,6 +255,7 @@ function stepFacts(step: Step, labels: WorkflowLabels): WorkflowStepDetails['fac
             ? `@${step.githubAccount}`
             : 'First login with Coding on that can push to the repository',
         },
+        { label: 'Machine', value: describeStepMachine(step) },
         { label: 'Result', value: step.pullRequest ? 'Opens a pull request' : 'Returns the changes; pushes nothing' },
       ];
     case 'slack-message':
@@ -272,7 +274,10 @@ function stepFacts(step: Step, labels: WorkflowLabels): WorkflowStepDetails['fac
         ...(step.body ? [{ label: 'Body', value: describeValue(step.body) }] : []),
       ];
     case 'code':
-      return [{ label: 'Input', value: describeValue(step.input) }];
+      return [
+        { label: 'Input', value: describeValue(step.input) },
+        { label: 'Machine', value: describeStepMachine(step) },
+      ];
     case 'wait-until':
       return step.at.kind === 'literal' ? [] : [{ label: 'Date input', value: describeValue(step.at) }];
     case 'find-rows':

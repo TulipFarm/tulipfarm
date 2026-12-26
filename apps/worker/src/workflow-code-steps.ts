@@ -7,6 +7,10 @@ import {
   type SnippetJob,
   type SnippetResult,
 } from '@tulipfarm/workflow-snippets/protocol';
+import {
+  DEFAULT_CODE_STEP_CPU_MILLIS,
+  DEFAULT_CODE_STEP_MEMORY_MIB,
+} from '@tulipfarm/workspace-storage/machine-sizes-contracts';
 
 const stepTimeoutMs = 20000;
 
@@ -84,22 +88,14 @@ export function refusalCode(error: unknown) {
 export function createExecutionSnippetClient(
   backend: ExecutionBackend,
   configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>,
-  options?: {
-    readonly resolveMemoryMiB?: (workspaceId: string) => Promise<number | undefined>;
-    readonly resolveCpuMillis?: (workspaceId: string) => Promise<number | undefined>;
-  },
 ): SnippetClient {
   return {
     async submit(job) {
-      const [memoryMiB, cpuMillis] = await Promise.all([
-        options?.resolveMemoryMiB?.(job.workspaceId),
-        options?.resolveCpuMillis?.(job.workspaceId),
-      ]);
       const run = await runIsolated(backend, configuration, {
         workspaceId: job.workspaceId,
         areaId: job.runId,
-        ...(memoryMiB !== undefined ? { memoryMiB } : {}),
-        ...(cpuMillis !== undefined ? { cpuMillis } : {}),
+        memoryMiB: job.machine?.memoryMiB ?? DEFAULT_CODE_STEP_MEMORY_MIB,
+        cpuMillis: job.machine?.cpuMillis ?? DEFAULT_CODE_STEP_CPU_MILLIS,
         command: stepCommand(job.language, job.source, JSON.stringify(job.input)),
         timeoutMs: stepTimeoutMs,
       }).catch((error: unknown) => {

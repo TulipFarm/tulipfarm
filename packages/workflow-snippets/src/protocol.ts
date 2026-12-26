@@ -47,6 +47,12 @@ export const jobSchema = z
     language: z.enum(['javascript', 'typescript', 'python', 'bash']),
     source: sourceSchema,
     input: snippetPayloadSchema,
+    machine: z
+      .strictObject({
+        memoryMiB: z.number().int().positive().optional(),
+        cpuMillis: z.number().int().positive().optional(),
+      })
+      .optional(),
   })
   .refine(value => serializedBytes(value) <= maxJobBytes);
 export type SnippetJob = z.infer<typeof jobSchema>;

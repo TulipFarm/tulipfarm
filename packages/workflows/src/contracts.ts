@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { sourceSchema, snippetPayloadSchema } from '@tulipfarm/workflow-snippets/protocol';
 import { canonical } from '@tulipfarm/workflow-snippets/canonical';
+import { stepMachineSchema } from '@tulipfarm/workspace-storage/machine-sizes-contracts';
 import { providerTriggerSchema } from './provider-contracts.ts';
 import { outputPathIssues, stepValueEntries } from './output-fields.ts';
 
@@ -287,6 +288,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
     language: z.enum(['javascript', 'typescript', 'python', 'bash']),
     source: z.string().min(1),
     input: valueSchema,
+    machine: stepMachineSchema.optional(),
   }),
   z.strictObject({
     id: name,
@@ -315,6 +317,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
       githubAccount: githubLoginSchema.optional(),
       githubSecret: idSchema.optional(),
       planConnectionId: idSchema.optional(),
+      machine: stepMachineSchema.optional(),
     })
     .refine(step => step.pullRequest || !step.completion || step.completion === 'open', {
       path: ['completion'],
@@ -385,6 +388,7 @@ export const codingStepJobSchema = z.strictObject({
   githubAccount: githubLoginSchema.nullable().default(null),
   githubSecret: idSchema.nullable().default(null),
   planConnectionId: idSchema.nullable().default(null),
+  machine: stepMachineSchema.optional(),
 });
 export type CodingStepJob = z.infer<typeof codingStepJobSchema>;
 const shippingSha = z.string().regex(/^[a-f0-9]{40}$/);
