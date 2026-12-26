@@ -501,6 +501,7 @@ export function createKeepClient(options: KeepClientOptions) {
       readonly fields: Readonly<Record<string, string>>;
       readonly keepNewest: number;
       readonly description: string;
+      readonly idempotencyKey?: string | undefined;
     }) =>
       run(
         () =>
@@ -512,6 +513,7 @@ export function createKeepClient(options: KeepClientOptions) {
             fields: input.fields,
             keep_newest: input.keepNewest,
             description: input.description,
+            ...(input.idempotencyKey === undefined ? {} : { idempotency_key: input.idempotencyKey }),
           }),
         writeSchema,
       ),

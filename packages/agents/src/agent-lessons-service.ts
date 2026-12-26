@@ -56,7 +56,7 @@ export function createAgentLessons(runtime: AgentStorage) {
       throw error;
     }
   }
-  const change = (
+  const withStore = (
     workspaceId: string,
     user: string | HumanActor,
     agentId: string,
@@ -70,20 +70,20 @@ export function createAgentLessons(runtime: AgentStorage) {
 
   return {
     read: (workspaceId: string, user: string | HumanActor, agentId: string) =>
-      change(workspaceId, user, agentId, async () => {}),
+      withStore(workspaceId, user, agentId, async () => {}),
     async edit(workspaceId: string, user: string | HumanActor, agentId: string, lessonId: string, input: unknown) {
       const text = cleanLessonText(agentLessonEditSchema.parse(input).text);
       if (lessonLeak(text)) throw new AgentLessonError('lesson-private');
-      return change(workspaceId, user, agentId, async store => {
+      return withStore(workspaceId, user, agentId, async store => {
         if (!(await store.edit(lessonId, text))) throw new AgentLessonError('not-found');
       });
     },
     remove: (workspaceId: string, user: string | HumanActor, agentId: string, lessonId: string) =>
-      change(workspaceId, user, agentId, store => store.remove('lesson', lessonId)),
+      withStore(workspaceId, user, agentId, store => store.remove('lesson', lessonId)),
     clear: (workspaceId: string, user: string | HumanActor, agentId: string) =>
-      change(workspaceId, user, agentId, store => store.remove('lesson')),
+      withStore(workspaceId, user, agentId, store => store.remove('lesson')),
     dismiss: (workspaceId: string, user: string | HumanActor, agentId: string, suggestionId: string) =>
-      change(workspaceId, user, agentId, store => store.remove('suggestion', suggestionId)),
+      withStore(workspaceId, user, agentId, store => store.remove('suggestion', suggestionId)),
   };
 }
 export type AgentLessons = ReturnType<typeof createAgentLessons>;

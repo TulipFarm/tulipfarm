@@ -165,6 +165,82 @@ test('an interrupted move shows each lesson once and finishes with the next chan
   assert.equal(book.suggestions.length, 1);
 });
 
+async function changeDuringMove(change: (store: ReturnType<typeof agentLessonsStore>) => Promise<unknown>) {
+  const [workspaceId, agentId] = freshAgent();
+  await client.write({ scope: keepAgentScope(workspaceId, agentId), path: keepEarlierLessonsPath, text: earlierFile });
+  const started = Promise.withResolvers<void>();
+  const resumed = Promise.withResolvers<void>();
+  configureAgentLessons({
+    client: {
+      ...client,
+      addEntry: async input => {
+        started.resolve();
+        await resumed.promise;
+        return client.addEntry(input);
+      },
+    },
+  });
+  const slowRun = agentLessonsStore(workspaceId, agentId).add(lesson('Name the source file.'), {
+    run: null,
+    at: at(0),
+  });
+  await started.promise;
+  configureAgentLessons({ client });
+  const store = agentLessonsStore(workspaceId, agentId);
+  await change(store);
+  resumed.resolve();
+  await slowRun;
+  return (await store.read()).lessons.map(item => item.text);
+}
+
+test('a lesson removed while another run moves the earlier file stays removed', async () => {
+  assert.deepEqual(await changeDuringMove(store => store.remove('lesson', 'abcdefgh0001')), [
+    'Name the source file.',
+    'Write summaries as short bullet points.',
+  ]);
+});
+
+test('a lesson edited while another run moves the earlier file keeps the edit', async () => {
+  assert.deepEqual(await changeDuringMove(store => store.edit('abcdefgh0001', 'Never change a row on Fridays.')), [
+    'Never change a row on Fridays.',
+    'Name the source file.',
+    'Write summaries as short bullet points.',
+  ]);
+});
+
+test('a lesson an earlier app version saves during the move is moved too', async () => {
+  const [workspaceId, agentId] = freshAgent();
+  const scope = keepAgentScope(workspaceId, agentId);
+  await client.write({ scope, path: keepEarlierLessonsPath, text: earlierFile });
+  const late =
+    '## abcdefgh0004\n<!-- lesson {"kind":"correction","run":null,"at":"2026-01-04T00:00:00.000Z"} -->\nCheck the time zone.\n';
+  let written = false;
+  configureAgentLessons({
+    client: {
+      ...client,
+      delete: async input => {
+        if (!written) {
+          written = true;
+          await client.write({
+            scope,
+            path: keepEarlierLessonsPath,
+            text: `${earlierFile}\n${late}`,
+            expectedRevisionId: input.expectedRevisionId,
+          });
+        }
+        return client.delete(input);
+      },
+    },
+  });
+  await agentLessonsStore(workspaceId, agentId).remove('lesson', 'abcdefgh0001');
+  configureAgentLessons({ client });
+  assert.deepEqual(
+    (await agentLessonsStore(workspaceId, agentId).read()).lessons.map(item => item.id),
+    ['abcdefgh0004', 'abcdefgh0002'],
+  );
+  assert.equal((await client.read({ scope, path: keepEarlierLessonsPath })).status, 'not_found');
+});
+
 test('with an earlier Keep, saved lessons still reach a run and a new one waits', async () => {
   const [workspaceId, agentId] = freshAgent();
   const scope = keepAgentScope(workspaceId, agentId);

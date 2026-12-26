@@ -66,6 +66,7 @@ export function fakeKeep() {
       .toLowerCase()
       .match(/[\p{L}\p{N}]+/gu)
       ?.join(' ') ?? '';
+  const receipts = new Map();
   const saveEntries = (file, entries) => {
     const text = entries.map(entry => `- ${entry.text}\n`).join('');
     if (new TextEncoder().encode(text).length > 8192) return { status: 'rejected', code: 'limit_exceeded' };
@@ -141,7 +142,7 @@ export function fakeKeep() {
       revise(file, text, 'edit');
       return { status: 'ok', value: outcome(file) };
     },
-    async addEntry({ scope, path, text, kind, fields, keepNewest }) {
+    async addEntry({ scope, path, text, kind, fields, keepNewest, idempotencyKey }) {
       calls.push('entry_add');
       if (!client.available) return { status: 'unavailable', reason: 'unreachable' };
       const file = files.get(key(scope, path)) ?? {
@@ -152,6 +153,8 @@ export function fakeKeep() {
         description: '',
         entries: [],
       };
+      const receipt = idempotencyKey && `${key(scope, path)}\u0000${idempotencyKey}`;
+      if (receipts.has(receipt)) return receipts.get(receipt);
       const same = file.entries.find(entry => entry.kind === kind && entryWords(entry.text) === entryWords(text));
       const entry = {
         entryId: same?.entryId ?? `ent_${randomUUID().replaceAll('-', '')}`,
@@ -164,6 +167,7 @@ export function fakeKeep() {
       const dropped = new Set(rest.filter(item => item.kind === kind).slice(0, Math.max(0, extra)));
       const saved = saveEntries(file, [...rest.filter(item => !dropped.has(item)), entry]);
       if (saved.status === 'ok') files.set(key(scope, path), file);
+      if (saved.status === 'ok' && receipt) receipts.set(receipt, saved);
       return saved;
     },
     async listEntries({ scope, path }) {

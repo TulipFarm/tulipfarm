@@ -241,7 +241,7 @@ export function agentLessonsStore(workspaceId: string, agentId: string) {
     }
   }
 
-  async function save(kind: EntryKind, text: string, fields: Record<string, string>) {
+  async function save(kind: EntryKind, text: string, fields: Record<string, string>, idempotencyKey?: string) {
     const added = await makingRoom(() =>
       keep().addEntry({
         ...file,
@@ -250,29 +250,32 @@ export function agentLessonsStore(workspaceId: string, agentId: string) {
         fields,
         keepNewest: entryLimits[kind],
         description: 'Lessons this agent learned from earlier runs',
+        idempotencyKey,
       }),
     );
     if (added.status !== 'ok') failed(added, 'add');
   }
 
-  async function moved() {
-    const { entries, earlier } = await load();
-    if (!earlier) return entries;
-    const saved = new Set(entries.map(publicId));
-    const items = [
-      ...earlier.book.lessons.map(({ text, ...item }) => ({ type: 'lesson' as const, text, item })),
-      ...earlier.book.suggestions.map(({ text, ...item }) => ({ type: 'suggestion' as const, text, item })),
-    ]
-      .filter(({ item }) => !saved.has(item.id))
-      .sort((a, b) => a.item.at.localeCompare(b.item.at));
-    for (const { type, text, item } of items) {
-      const { run, ...fields } = item;
-      await save(type, text, { ...fields, ...(run ? { run } : {}) });
+  async function moveEarlierLessons() {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { entries, earlier } = await load();
+      if (!earlier) return entries;
+      const saved = new Set(entries.map(publicId));
+      const items = [
+        ...earlier.book.lessons.map(({ text, ...item }) => ({ type: 'lesson' as const, text, item })),
+        ...earlier.book.suggestions.map(({ text, ...item }) => ({ type: 'suggestion' as const, text, item })),
+      ]
+        .filter(({ item }) => !saved.has(item.id))
+        .sort((a, b) => a.item.at.localeCompare(b.item.at));
+      for (const { type, text, item } of items) {
+        const { run, ...fields } = item;
+        await save(type, text, { ...fields, ...(run ? { run } : {}) }, `earlier-lesson:${item.id}:${item.at}`);
+      }
+      const removed = await keep().delete({ ...earlierFile, expectedRevisionId: earlier.revisionId });
+      if (removed.status !== 'ok' && removed.status !== 'not_found' && removed.status !== 'conflict')
+        failed(removed, 'delete');
     }
-    const removed = await keep().delete({ ...earlierFile, expectedRevisionId: earlier.revisionId });
-    if (removed.status !== 'ok' && removed.status !== 'not_found' && removed.status !== 'conflict')
-      failed(removed, 'delete');
-    return (await load()).entries;
+    throw new AgentLessonsUnavailable();
   }
 
   return {
@@ -294,7 +297,7 @@ export function agentLessonsStore(workspaceId: string, agentId: string) {
       },
       source: { run: string | null; at: string },
     ) {
-      await moved();
+      await moveEarlierLessons();
       const origin = { at: source.at, ...(source.run ? { run: source.run } : {}) };
       for (const item of learned.lessons ?? []) {
         const text = cleanLessonText(item.text).slice(0, agentLessonLimits.lessonCharacters);
@@ -307,7 +310,7 @@ export function agentLessonsStore(workspaceId: string, agentId: string) {
     },
 
     async edit(id: string, text: string) {
-      const entry = (await moved()).find(item => item.kind === 'lesson' && publicId(item) === id);
+      const entry = (await moveEarlierLessons()).find(item => item.kind === 'lesson' && publicId(item) === id);
       if (!entry) return false;
       const fields = { ...entry.fields, at: new Date().toISOString() };
       const updated = await makingRoom(
@@ -321,7 +324,7 @@ export function agentLessonsStore(workspaceId: string, agentId: string) {
 
     async remove(kind: EntryKind, id?: string) {
       for (let attempt = 0; attempt < 3; attempt++) {
-        const entryIds = (await moved())
+        const entryIds = (await moveEarlierLessons())
           .filter(entry => entry.kind === kind && (id === undefined || publicId(entry) === id))
           .map(entry => entry.entryId);
         if (!entryIds.length) return;
