@@ -82,6 +82,26 @@ test('a format correction is not a step', async t => {
   );
 });
 
+test('an answer sent back for a fix keeps finishing until new work starts', async t => {
+  const { result, events } = run(
+    t,
+    [
+      nativeReply(format, { calls: [use('tables.definitions', {}, 'Listing your tables')] }),
+      nativeReply(format, { text: 'You have 3 tables.' }),
+      completionReply(format, 'continue'),
+      nativeReply(format, { calls: [use('web.search', { query: 'tulip prices' }, 'Searching the web')] }),
+      nativeReply(format, { text: 'You have no tables.' }),
+      completionReply(format),
+    ],
+    { execute: async call => (call.tool === 'web.search' ? { results: [] } : { tables: [] }) },
+  );
+  assert.equal((await result).text, 'You have no tables.');
+  assert.deepEqual(
+    statuses(events).map(({ status }) => status),
+    ['thinking', 'tool', 'thinking', 'finishing', 'finishing', 'tool', 'thinking', 'finishing', 'done'],
+  );
+});
+
 test('a failing progress consumer does not affect the reply', async t => {
   t.mock.method(globalThis, 'fetch', async options => {
     void options;

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { createProjects } from '../../src/projects.ts';
+import { toolNarration } from '../../src/tool-narration.ts';
 import { conversationFixture } from '../fixture.ts';
 
 const send = (store, w, user, chatId, text) =>
@@ -51,6 +52,47 @@ test('project colleagues retain source-independent tool narration in a shared ch
     await projects.member(w.id, w.userId, projectId, { membershipId: owner.id, role: 'member', removed: true });
     await assert.rejects(store.history(w.id, owner.user, chatId), /Resource not found/);
     await assert.rejects(store.canReadStream(w.id, owner.user, chatId, stream), /Resource not found/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an opening message and its step phrase are saved apart, and older phrases stay phrases', async () => {
+  const f = await conversationFixture();
+  try {
+    const { workspace: w, store } = f;
+    const chatId = randomUUID();
+    await store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await send(store, w, w.userId, chatId, 'List my agents.');
+    const long = 'x'.repeat(2000);
+    await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      for (const [index, narration] of [
+        toolNarration('Checking your agents now.', 'Listing the agents'),
+        toolNarration('Which one do you mean?'),
+        toolNarration(long, 'Listing the agents'),
+        'Listing the agents',
+      ].entries())
+        await executeTool(
+          'agents.list',
+          false,
+          async () => ({ result: { agents: [] }, sources: [] }),
+          [],
+          { tool: 'agents.list', limit: index + 1 },
+          'Listing the agents',
+          narration,
+        );
+      return { text: 'You have no agents.', sources: [] };
+    }).process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
+    const tools = (await store.history(w.id, w.userId, chatId)).messages.flatMap(message => message.tools);
+    assert.deepEqual(
+      tools.map(({ said, narration }) => [said, narration]),
+      [
+        ['Checking your agents now.', 'Listing the agents'],
+        ['Which one do you mean?', null],
+        [long.slice(0, 2000 - 'Listing the agents'.length - 1), 'Listing the agents'],
+        [null, 'Listing the agents'],
+      ],
+    );
   } finally {
     await f.close();
   }

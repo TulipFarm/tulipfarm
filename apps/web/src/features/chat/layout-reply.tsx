@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { layoutPreviewHasRoot } from './layout-preview-ready.ts';
 import { A2uiSurface, sproutAdapters, type A2uiAdapterProps, type A2uiOutgoingMessage } from '@tulipfarm/sprout/a2ui';
@@ -448,7 +448,10 @@ export function LayoutReply({
     }
     return (
       <MessageBubble variant="muted">
-        <div data-layout="chat" className="w-full min-w-0 space-y-2">
+        <div
+          data-layout="chat"
+          className="w-full max-w-full min-w-0 has-[.sprout-table-root,.sprout-chart]:w-160 space-y-2"
+        >
           <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
           {notice}
         </div>
@@ -457,7 +460,10 @@ export function LayoutReply({
   }
   return (
     <MessageBubble variant="muted">
-      <div data-layout="canvas" className="w-full min-w-0 space-y-3">
+      <div
+        data-layout="canvas"
+        className="w-full max-w-full min-w-0 has-[.sprout-table-root,.sprout-chart]:w-160 space-y-3"
+      >
         <p className="whitespace-pre-wrap break-words">{layout.summary}</p>
         {canvas ? (
           <Button
@@ -487,28 +493,41 @@ export function LayoutCanvas({ layout, messageId, chatId }: { layout: Layout; me
   );
 }
 
-export function LayoutPreview({ chatId, turnId, json }: { chatId: string; turnId: string; json: string }) {
+export function LayoutPreview({
+  chatId,
+  turnId,
+  json,
+  activity,
+}: {
+  chatId: string;
+  turnId: string;
+  json: string;
+  activity: ReactNode;
+}) {
   const preview = useMemo(() => layoutPreview(json, `preview_${turnId}`), [json, turnId]);
   const adapters = useLayoutAdapters(chatId);
-  if (!preview?.placement) return null;
+  if (!preview?.placement) return activity;
   if (preview.placement === 'canvas')
     return (
       <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
         {preview.title ? `Preparing ${preview.title} for Canvas…` : 'Preparing a report for Canvas…'}
       </p>
     );
-  if (!layoutPreviewHasRoot(preview.messages)) return null;
+  if (!layoutPreviewHasRoot(preview.messages)) return activity;
   return (
-    <div data-layout="chat" aria-busy="true" className="w-full min-w-0 px-3 py-2">
-      <A2uiSurface
-        messages={preview.messages}
-        catalogs={catalogs}
-        adapters={adapters}
-        size="compact"
-        streaming
-        readOnly
-        allowUrl={layoutAllowUrl}
-      />
+    <div className="space-y-2">
+      <div data-layout="chat" aria-busy="true" className="w-full min-w-0 px-3 py-2">
+        <A2uiSurface
+          messages={preview.messages}
+          catalogs={catalogs}
+          adapters={adapters}
+          size="compact"
+          streaming
+          readOnly
+          allowUrl={layoutAllowUrl}
+        />
+      </div>
+      {activity}
     </div>
   );
 }

@@ -366,6 +366,7 @@ jobs:
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/model-usage.test.ts test/integration/credit-alerts.test.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/plan-chat.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/conversation-maintenance.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-name-pattern='a reply still counts' test/conversation-next-reply.integration.ts
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/resource-credits.test.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/background-usage-cost.integration.ts

@@ -23,6 +23,7 @@ import { teamLabel } from '@tulipfarm/workspace-storage/team-labels';
 import { CreditsExhausted, CreditAttemptAlreadyDispatched } from '@tulipfarm/workspace-storage/credits';
 import { qualified, type createWorkspaceRuntime, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { turnStatusSchema } from './contracts.ts';
+import { cancelExecutionTurn, chatExecutionVersion } from './execution.ts';
 import { interruptToolReceipts } from './tool-receipts.ts';
 import { notifyConversationChange } from './event-publisher.ts';
 import { conversationResultSchema, mergeSources, type ConversationResult, type SourceDependency } from './results.ts';
@@ -630,7 +631,28 @@ export async function changed(tx: AuthorizationTransaction, work: ReplyWork, set
     turnId: work.turnId,
     settled,
   });
-  if (settled) await noteReplyTiming(tx, work.turnId);
+  if (!settled) return;
+  await noteReplyTiming(tx, work.turnId);
+  await releaseFailedReply(tx, work.conversationId);
+}
+
+export async function releaseFailedReply(
+  tx: AuthorizationTransaction & { commonVersion?: number },
+  conversationId: string,
+) {
+  const released = await tx.client.query(
+    `UPDATE ${table(tx, 'tf_conversation_turns')} f SET status='blocked',lease_until=NULL,retry_at=NULL
+    WHERE f.conversation_id=$1 AND f.status='failed' AND EXISTS (
+      SELECT 1 FROM ${table(tx, 'tf_conversation_turns')} q
+      WHERE q.conversation_id=f.conversation_id AND q.status='queued' AND q.accepted_sequence>f.accepted_sequence)
+    RETURNING f.id`,
+    [conversationId],
+  );
+  if (!released.rowCount) return;
+  if ((tx.commonVersion ?? 0) >= chatExecutionVersion)
+    for (const turn of z.array(z.object({ id: uuidSchema })).parse(released.rows))
+      await cancelExecutionTurn(tx, conversationId, turn.id);
+  await wakeHead(tx, conversationId);
 }
 
 export async function failTurn(
@@ -954,11 +976,15 @@ export async function finishTurn(tx: RuntimeTransaction, fence: ReplyFence, mess
   await interruptToolReceipts(tx, fence.turnId, 'failed');
   await bumpSequence(tx, fence.conversationId);
   await changed(tx, fence, true);
-  const next = await head(tx, fence.conversationId);
+  await wakeHead(tx, fence.conversationId);
+}
+
+async function wakeHead(tx: AuthorizationTransaction, conversationId: string) {
+  const next = await head(tx, conversationId);
   if (next)
     await tx.client.query(
       `INSERT INTO ${table(tx, 'tf_conversation_outbox')} (turn_id, conversation_id, generation) VALUES ($1,$2,$3) ON CONFLICT (turn_id, generation) DO UPDATE SET next_attempt_at = clock_timestamp(), dispatched_at = NULL`,
-      [next.id, fence.conversationId, next.generation],
+      [next.id, conversationId, next.generation],
     );
 }
 

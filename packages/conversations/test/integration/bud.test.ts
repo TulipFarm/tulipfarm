@@ -462,3 +462,72 @@ test('a preference saved in the earlier memory can no longer be undone over Keep
   assert.equal((await memory.read(w.id, w.userId)).content, 'Kept in Keep.');
   assert.equal((await memory.read(w.id, w.userId)).revision, live.revision);
 });
+
+test("suggestions wait for the member's first message to Bud, not for setup to end", { timeout: 60000 }, async () => {
+  const db = await fixture();
+  let runtime;
+  try {
+    const w = await db.create();
+    const table = name => qualified(w.names.schema, name);
+    runtime = createWorkspaceRuntime({
+      replicaCount: 1,
+      connectionsPerPool: 3,
+      reservedConnections: 2,
+      databaseConnectionBudget: 30,
+      resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
+    });
+    const bud = createBudAssistant(runtime),
+      chats = createConversations(runtime);
+    const say = (chatId, text) =>
+      chats.send(w.id, w.userId, chatId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text }],
+      });
+    await bud.command(w.id, w.userId, { kind: 'bootstrap' });
+    const { conversationId } = await bud.continueOnboarding(w.id, w.userId, {
+      messages: [
+        { role: 'user', content: 'I run a flower shop' },
+        { role: 'assistant', content: 'Good to know.' },
+      ],
+      welcome: 'Welcome.',
+      askName: false,
+      memory: '',
+      request: null,
+    });
+    await db.platform.query(
+      `INSERT INTO ${table('tf_recommendation_refresh')}(membership_id,generation,status) VALUES($1,1,'ready')
+      ON CONFLICT(membership_id) DO UPDATE SET generation=1,status='ready'`,
+      [w.membershipId],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_recommendation_snapshots')}(membership_id,fingerprint,items,generation,policy,sources)
+      VALUES($1,$2,$3,1,'event-driven-v1','[]')
+      ON CONFLICT(membership_id) DO UPDATE SET items=$3,generation=1,policy='event-driven-v1'`,
+      [
+        w.membershipId,
+        'a'.repeat(64),
+        JSON.stringify(
+          ['create-table', 'follow-ups', 'support', 'week', 'process'].map(id => ({
+            id,
+            label: `Plan ${id}`,
+            action: { kind: 'prompt', prompt: id },
+          })),
+        ),
+      ],
+    );
+    const elsewhere = randomUUID();
+    await chats.create(w.id, w.userId, { chatId: elsewhere, commandId: randomUUID() });
+    await say(elsewhere, 'A note in another chat');
+    const waiting = await bud.read(w.id, w.userId);
+    assert.equal(waiting.onboarding, 'active');
+    assert.equal(waiting.nudge, null, 'the welcome chat and other chats do not count as a first message');
+    await say(conversationId, 'Hello');
+    const started = await bud.read(w.id, w.userId);
+    assert.equal(started.onboarding, 'active', 'setup still ends with a first real result');
+    assert.equal(started.nudge?.question, 'Would you like to plan create-table?');
+  } finally {
+    await runtime?.close();
+    await db.close();
+  }
+});

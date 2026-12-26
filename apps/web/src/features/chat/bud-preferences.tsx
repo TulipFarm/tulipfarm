@@ -263,18 +263,10 @@ export function BudPreferences({
   const assistantName = useAssistantName();
   const assistant = useBud();
   if (!assistant) return null;
-  const { state, busy, command, error, refresh } = assistant;
+  const { state, error, refresh } = assistant;
   const preference = state?.preferences.find(item => item.conversationId === chatId || state.conversationId === chatId);
   return (
     <div className="space-y-2 empty:hidden">
-      {state?.conversationId === chatId && state.naming !== 'asked' && state.onboarding === 'active' && (
-        <div className="flex items-center justify-between gap-2 text-sm">
-          <p>Let's set up something useful.</p>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void command({ kind: 'skip' })}>
-            Skip setup
-          </Button>
-        </div>
-      )}
       {state?.conversationId === chatId && state.naming !== 'asked' && state.onboarding === 'completed' && (
         <div className="flex items-center justify-between gap-2 text-sm">
           <p>You're set up. I'm here whenever you need me.</p>

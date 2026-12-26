@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConversationMessage } from '../src/features/chat/conversation-api.ts';
-import { currentWork, problemMessages, readsAsAnswer, replyProblems } from '../src/features/chat/progress-messages.ts';
+import { currentWork, problemMessages, replyProblems, saidMessages } from '../src/features/chat/progress-messages.ts';
 
 type Tool = ConversationMessage['tools'][number];
 const tool = (fields: Partial<Tool>) =>
@@ -35,9 +35,21 @@ test('internal, asking and failed steps never replace the line', () => {
 test('text too long for one line falls back to the plain activity', () => {
   const long = 'I found several tables. '.repeat(10);
   assert.equal(currentWork([tool({ activity: 'Checking tables', narration: long })]), 'Checking tables');
-  assert.equal(readsAsAnswer(long), true);
-  assert.equal(readsAsAnswer('Orders:\n- 4 pending'), true);
-  assert.equal(readsAsAnswer('I’ll check your agents.\n'), false);
+});
+
+test('opening messages stay in order, once each, and never repeat a question card', () => {
+  const opening = tool({ tool: 'agents.list', said: 'Checking your agents now.', narration: 'Listing the agents' });
+  assert.deepEqual(
+    saidMessages([
+      opening,
+      tool({ narration: 'Checking the Orders table' }),
+      tool({ tool: 'present.choice', said: 'Two tables match.' }),
+      tool({ tool: 'rows.list', said: 'Orders has what you need.' }),
+      { ...opening, id: 'retry' } as Tool,
+    ]).map(item => item.text),
+    ['Checking your agents now.', 'Orders has what you need.'],
+  );
+  assert.equal(currentWork([opening]), 'Listing the agents');
 });
 
 test('repeated problems show once, and a later success of the same tool drops them', () => {
@@ -49,6 +61,15 @@ test('repeated problems show once, and a later success of the same tool drops th
   const passed = tool({ tool: 'web.fetch' });
   assert.equal(problemMessages([failed, passed]).length, 0);
   assert.equal(problemMessages([passed, failed]).length, 1);
+});
+
+test('a failed workspace read is dropped once another step works, but a refusal or a failed change stays', () => {
+  const done = tool({ tool: 'tasks.list' });
+  const inspect = tool({ tool: 'schema.inspect', status: 'failed' });
+  assert.equal(problemMessages([inspect, done]).length, 0);
+  assert.equal(problemMessages([done, inspect]).length, 1);
+  assert.equal(problemMessages([{ ...inspect, status: 'blocked' } as Tool, done]).length, 1);
+  assert.equal(problemMessages([tool({ tool: 'rows.update', status: 'failed' }), done]).length, 1);
 });
 
 test('waiting and cancelled calls are not problems', () => {

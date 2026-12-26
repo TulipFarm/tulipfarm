@@ -906,6 +906,7 @@ export function createConversationActivities(
   githubSubscriptions?: GitHubSubscriptions,
   fileBytes?: FileBytes,
   workflowWake?: (work: WorkflowWork) => Promise<void>,
+  startNextReply?: (workspaceId: string, conversationId: string) => Promise<void>,
 ) {
   const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
   const slack = slackActionsFromEnvironment()?.(runtime);
@@ -1046,11 +1047,31 @@ export function createConversationActivities(
         }
       return result;
     });
+  const startNext = async (work: ReplyWork, outcome: string) => {
+    if (!startNextReply || (outcome !== 'completed' && outcome !== 'failed')) return;
+    try {
+      await startNextReply(work.workspaceId, work.conversationId);
+    } catch (error) {
+      log('warn', 'dependency', 'dispatch_failed', {
+        ...errorAttributes(error),
+        operation: 'chat.dispatch',
+        dispatch_source: 'next',
+      });
+    }
+  };
   return {
     processConversationReply: (work: Parameters<ReturnType<typeof createConversationExecutor>['process']>[0]) =>
-      heartbeating(() => run(work, (executor, parsed) => executor.process(parsed))),
+      heartbeating(async () => {
+        const outcome = await run(work, (executor, parsed) => executor.process(parsed));
+        await startNext(replyWorkSchema.parse(work), outcome);
+        return outcome;
+      }),
     deliverConversationReply: (work: ReplyWork) =>
-      heartbeating(() => run(work, (executor, parsed) => executor.processReply(parsed))),
+      heartbeating(async () => {
+        const result = await run(work, (executor, parsed) => executor.processReply(parsed));
+        await startNext(work, result.outcome);
+        return result;
+      }),
     generateConversationTitle: ({
       attempt,
       final,

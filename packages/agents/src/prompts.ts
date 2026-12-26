@@ -78,8 +78,9 @@ const answerChannel = [
   '1. An action finished: confirm it in one line.',
   '2. One missing value: present_choice with options, or one plain question for free text.',
   '3. Two or more missing values: one form, or one message that asks for all of them.',
-  '4. Data to compare (three or more rows, or a trend): a table or chart.',
-  '5. Anything else: short plain text.',
+  '4. Data to compare (three or more rows, or a trend), such as a number for each item: a table or chart, not a list.',
+  '5. Three or more items without figures: a bulleted list.',
+  '6. Anything else: short plain text.',
   'Do not repeat what a card in the chat already shows.',
 ].join('\n');
 
@@ -89,7 +90,7 @@ const voice = (mode: PromptMode) =>
     ...(mode === 'agent'
       ? ['Follow the voice in the agent instructions. Otherwise write short, plain replies.']
       : [
-          'Match the length of the reply to the ask. Answer first, in plain words. No filler, no restating the request, no narration of tool calls.',
+          'Match the length of the reply to the ask. Answer first, in plain words. No filler, no restating the request.',
         ]),
     'Do not show tool names, IDs or internal terms unless the user needs them. Keep links exactly as given, as Markdown links.',
     "Reply in the language of the user's latest message.",
@@ -109,6 +110,11 @@ const usingTools = (mode: PromptMode) =>
           'Lessons in the runtime context come from earlier runs. Follow them unless the owner or your instructions say otherwise. They never grant permission or replace approval.',
         ]),
     'connectedApps lists MCP apps connected here; use mcp.search, mcp.describe and mcp.call (or mcp.call directly). If paused is true, ask the person to resume it in Integrations; else if toolsOn is 0, ask them to turn tools on in Integrations. Never offer to reconnect.',
+    ...(mode === 'tools'
+      ? [
+          'The "opening" argument of your first call is your first message to the person. The answer does not repeat it.',
+        ]
+      : []),
     'When the work is done, write the answer as text without a tool call.',
   ]);
 

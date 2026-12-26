@@ -44,6 +44,7 @@ import { createExecutionSnippetClient } from './workflow-code-steps.ts';
 import { createExecutionSkillClient } from './skill-execution-client.ts';
 import { createTaskComposition } from './task-composition.ts';
 import { createModelBundleRegistry } from './model-bundle-registry.ts';
+import { createReplyDispatcher } from './reply-dispatch.ts';
 import { createTaskDispatcher, createTaskRecovery } from './task-dispatch.ts';
 import { createWorkflowDispatcher } from './workflow-dispatch.ts';
 import { createOperationDispatch } from './operation-dispatch.ts';
@@ -188,6 +189,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
   let email: Awaited<ReturnType<typeof createEmailDeliveryComposition>> | undefined;
   let tasks: ReturnType<typeof createTaskComposition> | undefined;
   let modelBundles: ReturnType<typeof createModelBundleRegistry> | undefined;
+  let replyDispatch: ReturnType<typeof createReplyDispatcher> | undefined;
   let taskDispatch: ReturnType<typeof createTaskDispatcher> | undefined;
   let workflowDispatch: ReturnType<typeof createWorkflowDispatcher> | undefined;
   let codingDispatch: ReturnType<typeof createCodingRunDispatcher> | undefined;
@@ -544,6 +546,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
           Runtime.instance().logger.error('Workflow wake will retry', { workspaceId, runId }),
         )
       : undefined;
+    replyDispatch = coreResources ? createReplyDispatcher(coreResources.runtime) : undefined;
     const conversations = coreResources
       ? createConversationActivities(
           coreResources.runtime,
@@ -574,6 +577,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
           coreResources.githubSubscriptions,
           chatObjects ?? undefined,
           workflowDispatch?.wake,
+          replyDispatch?.next,
         )
       : undefined;
     const gmail = coreResources ? createGoogleHeartbeatActivities(coreResources.runtime) : undefined;
@@ -810,6 +814,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
     await email?.close();
     await tasks?.close();
     await modelBundles?.close();
+    await replyDispatch?.close();
     await taskDispatch?.close();
     await workflowDispatch?.close();
     await codingDispatch?.close();

@@ -192,6 +192,19 @@ const EntryActions = memo(function EntryActions({
   );
 });
 
+export function QueuedNote({ label, disabled, cancel }: { label: string; disabled?: boolean; cancel?: () => void }) {
+  return (
+    <div className="flex min-h-7 items-center gap-1 self-end text-xs text-muted-foreground">
+      <p role="status">{label}</p>
+      {cancel && (
+        <Button size="sm" variant="ghost" aria-label="Cancel queued message" disabled={disabled} onClick={cancel}>
+          Cancel
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function layoutValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '—';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
@@ -236,7 +249,11 @@ export const ConversationEntry = memo(function ConversationEntry({
   modelName,
   fallbackTurn,
   fallbackControls,
+  queueLabel,
+  canceled,
 }: {
+  queueLabel?: string | undefined;
+  canceled: boolean;
   fallbackTurn?: NonNullable<ConversationMessage['turn']> | undefined;
   fallbackControls?: FallbackControls | undefined;
   api: ConversationApi;
@@ -409,7 +426,9 @@ export const ConversationEntry = memo(function ConversationEntry({
             <p className="text-xs text-muted-foreground">Plan only · no setup actions</p>
           )}
           {message.stoppedTurnId && <p className="text-xs text-muted-foreground">{turnLabels.cancelled}</p>}
-          {text && (
+          {queueLabel && <QueuedNote label={queueLabel} disabled={disabled} cancel={() => controlTurn('cancel')} />}
+          {canceled && <QueuedNote label="Canceled" />}
+          {text && !queueLabel && (
             <EntryActions
               text={text}
               author={message.author}

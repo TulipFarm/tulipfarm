@@ -11,7 +11,7 @@ import { setupScopeWithinLimits } from './setup-contracts.ts';
 export type NativeTool = { name: string; description: string; parameters: Record<string, unknown> };
 export type NativeCall = { id: string; name: string; input: unknown; providerId: boolean };
 export type ResolvedCall =
-  | { ok: true; call: FrameworkCall; activity: string }
+  | { ok: true; call: FrameworkCall; activity: string; opening?: string }
   | { ok: false; error: string; issues?: { path: PropertyKey[]; code: string }[] };
 
 export const agentDraftContextSchema = z.object({
@@ -34,10 +34,20 @@ const activityJson = (() => {
 })();
 const propertiesSchema = z.record(z.string(), z.unknown());
 const requiredSchema = z.array(z.string());
-const activityFieldsSchema = z.object({ activity: activitySchema }).loose();
-const mcpInputSchema = z.strictObject({ activity: activitySchema, arguments: z.record(z.string(), z.json()) });
+export const openingSchema = z.string().trim().max(300).catch('');
+const openingJson = {
+  type: 'string',
+  description:
+    'First call of a reply: one short sentence to the person, such as "Checking your agents now." Later calls: empty.',
+};
+const activityFieldsSchema = z.object({ activity: activitySchema, opening: openingSchema }).loose();
+const mcpInputSchema = z.strictObject({
+  opening: openingSchema,
+  activity: activitySchema,
+  arguments: z.record(z.string(), z.json()),
+});
 
-function withActivity(schema: Record<string, unknown>, tool: string): Record<string, unknown> {
+function withActivity(schema: Record<string, unknown>, tool: string, opens: boolean): Record<string, unknown> {
   const { $schema: _dialect, properties, required, ...rest } = schema;
   const { tool: _tool, ...fields } = propertiesSchema.parse(properties ?? {});
   const names = requiredSchema.parse(required ?? []).filter(name => name !== 'tool');
@@ -45,13 +55,14 @@ function withActivity(schema: Record<string, unknown>, tool: string): Record<str
     ...rest,
     type: 'object',
     properties: {
+      ...(opens && { opening: openingJson }),
       activity:
         tool === 'images.generate'
           ? { ...activityJson, description: 'Short present-tense progress. No tool names, IDs or Markdown.' }
           : activityJson,
       ...fields,
     },
-    required: ['activity', ...names],
+    required: [...(opens ? ['opening'] : []), 'activity', ...names],
   };
 }
 
@@ -110,7 +121,7 @@ function draftArguments(value: unknown, context?: AgentDraftContext) {
   }
   return { ...value, input };
 }
-const browserActTopKeys = new Set(['activity', 'folderId', 'folderName']);
+const browserActTopKeys = new Set(['opening', 'activity', 'folderId', 'folderName']);
 function cleanBrowserAct(value: Record<string, unknown>) {
   const next = { ...value };
   for (const key of ['folderId', 'folderName']) if (next[key] === null) delete next[key];
@@ -360,6 +371,7 @@ function nativeTools(
   callSchema: typeof frameworkCallSchema | typeof chatCallSchema,
 ): NativeCatalog {
   const admitted = discoverTools(access);
+  const opens = access.kind === 'chat' && !access.apps;
   const tools: NativeTool[] = [];
   const resolvers = new Map<string, (input: unknown, context?: AgentDraftContext) => ResolvedCall>();
   for (const entry of admitted) {
@@ -373,8 +385,12 @@ function nativeTools(
           parameters: {
             type: 'object',
             additionalProperties: false,
-            required: ['activity', 'arguments'],
-            properties: { activity: activityJson, arguments: external.inputSchema },
+            required: [...(opens ? ['opening'] : []), 'activity', 'arguments'],
+            properties: {
+              ...(opens && { opening: openingJson }),
+              activity: activityJson,
+              arguments: external.inputSchema,
+            },
           },
         });
         resolvers.set(name, input => {
@@ -383,6 +399,7 @@ function nativeTools(
             ? {
                 ok: true,
                 activity: parsed.data.activity,
+                ...(parsed.data.opening && { opening: parsed.data.opening }),
                 call: { tool: 'mcp.call', handle: external.handle, arguments: parsed.data.arguments },
               }
             : { ok: false, error: issues(parsed.error) };
@@ -394,7 +411,7 @@ function nativeTools(
     tools.push({
       name,
       description: entry.description,
-      parameters: rowParameters(tool, withActivity(entry.inputSchema, tool)),
+      parameters: rowParameters(tool, withActivity(entry.inputSchema, tool, opens)),
     });
     resolvers.set(name, (input, context) => {
       if (tool === 'agents.draft') input = draftArguments(input, context);
@@ -411,7 +428,7 @@ function nativeTools(
           error: issues(fields.error),
           issues: fields.error.issues.map(({ path, code }) => ({ path, code })),
         };
-      const { activity, ...rest } = fields.data;
+      const { activity, opening, ...rest } = fields.data;
       const call = callSchema.safeParse({ ...rest, tool });
       if (!call.success) {
         const google = tool === 'google.propose' || tool === 'google.read';
@@ -441,7 +458,7 @@ function nativeTools(
             issues: missing,
           };
       }
-      return { ok: true, activity, call: call.data };
+      return { ok: true, activity, ...(opening && { opening }), call: call.data };
     });
   }
   return {
@@ -617,8 +634,11 @@ export function nativeChatTools(
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['query'],
-      properties: { query: { type: 'string', description: 'Words that describe the tool you need.' } },
+      required: [...(apps ? [] : ['opening']), 'query'],
+      properties: {
+        ...(!apps && { opening: openingJson }),
+        query: { type: 'string', description: 'Words that describe the tool you need.' },
+      },
     },
   };
   return {

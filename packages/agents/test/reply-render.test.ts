@@ -423,6 +423,7 @@ for (const [label, layout, checks] of [
 
 test('the layout reference for charts and reports comes only with a visual request or a failed layout', async t => {
   assert.match(generativeUiPrompt, /- ChoicePicker /);
+  assert.match(generativeUiPrompt, /- Table \{/);
   assert.doesNotMatch(generativeUiPrompt, /- Chart \{|# Canvas reports/);
   assert.match(layoutExtras, /# Canvas reports[\s\S]*- Chart \{/);
   const reminders = [];

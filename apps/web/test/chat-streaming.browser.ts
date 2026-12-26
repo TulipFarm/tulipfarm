@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
+import { textLayout } from '@tulipfarm/conversations/layout-contracts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 import { membership, credits, notifyChange } from './chat-query.fixture.ts';
 
@@ -277,6 +278,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
             const cancelled = history.find(message => message.turn?.id === path.split('/').at(-2)).turn;
             cancelled.status = 'cancelled';
             cancelled.generation++;
+            if (cancelled.epoch !== undefined) cancelled.epoch++;
             json = { turnId: cancelled.id, generation: cancelled.generation, status: 'cancelled' };
           } else if (request.method() === 'POST' && path.endsWith(`/turns/${turnId}/retry`)) {
             state.commands.push(request.postDataJSON());
@@ -843,51 +845,32 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
       },
     );
 
-    for (const { action, verb, next, tools, shot } of [
-      { action: 'Retry reply', verb: 'Retry', next: 'Retry the reply.', tools: [], shot: 'queued-behind-failed' },
-      {
-        action: 'Continue',
-        verb: 'Continue',
-        next: 'Your completed work is kept. Continue the reply.',
-        tools: [{ id: randomUUID(), tool: 'tables.list', status: 'completed' }],
-        shot: 'queued-behind-failed-continue',
+    await scenario(
+      'a message sent after a failed reply is answered, and the failed reply only keeps its reason',
+      async ({ page, history, open }) => {
+        history[0].parts = [{ kind: 'text', text: 'Build a small Node.js server app, then build it.' }];
+        history[0].turn = { ...history[0].turn, generation: 1, status: 'blocked', errorCode: 'model-configuration' };
+        history.push({
+          id: randomUUID(),
+          sequence: 2,
+          author: 'human',
+          createdAt: new Date().toISOString(),
+          parts: [{ kind: 'text', text: "Change the greeting to 'Hello again' and rebuild the app." }],
+          turn: { id: randomUUID(), generation: 0, status: 'queued' },
+        });
+        await open();
+        await page.getByText("No reply. The selected model wasn't available.", { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();
+        await page.locator('[data-slot="reply-progress"]').waitFor();
+        for (const name of ['Retry reply', 'Cancel reply', 'Cancel queued message'])
+          assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+        const last = await page.locator('[data-slot="reply-progress"]').boundingBox();
+        const region = await page.getByRole('region', { name: 'Conversation', exact: true }).boundingBox();
+        assert.ok(last && region);
+        assert.ok(region.y + region.height - (last.y + last.height) < 48, 'a short chat sits just above the composer');
+        await screenshot(page, 'after-failed-reply');
       },
-    ])
-      await scenario(
-        `a message sent after a failed reply names its ${action} action as the way to unblock it`,
-        async ({ page, history, open }) => {
-          await page.clock.install();
-          history[0].parts = [{ kind: 'text', text: 'Build a small Node.js server app, then build it.' }];
-          history[0].turn = { ...history[0].turn, generation: 1, status: 'failed', errorCode: 'attempts-exhausted' };
-          history[0].tools = tools;
-          history.push({
-            id: randomUUID(),
-            sequence: 2,
-            author: 'human',
-            createdAt: new Date().toISOString(),
-            parts: [{ kind: 'text', text: "Change the greeting to 'Hello again' and rebuild the app." }],
-            turn: { id: randomUUID(), generation: 0, status: 'queued' },
-          });
-          await open();
-          await page
-            .getByText(`The reply above stopped. ${verb} or cancel it, and this message will be answered next.`, {
-              exact: true,
-            })
-            .waitFor();
-          await page.getByRole('button', { name: action, exact: true }).waitFor();
-          await page
-            .getByRole('alert')
-            .filter({
-              hasText: `The reply kept hitting a temporary problem, so no answer was written. TulipFarm retried automatically. ${next}`,
-            })
-            .waitFor();
-          await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
-          await page.clock.fastForward(120_001);
-          assert.equal(await page.getByText('Reply is taking too long', { exact: true }).count(), 0);
-          assert.equal(await page.getByRole('button', { name: 'Stop reply', exact: true }).count(), 0);
-          await screenshot(page, shot);
-        },
-      );
+    );
 
     await scenario(
       'a reply whose model is unavailable ends with a clear error and a retry, not a spinner',
@@ -975,14 +958,14 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         const indicator = page.locator('[data-slot="reply-progress"]');
         await indicator.getByText('Listing business tables', { exact: true }).waitFor();
         assert.equal(await page.locator('[data-tool-id]').count(), 0);
-        assert.equal(
-          await page.getByText('I am checking the table.', { exact: true }).count(),
-          0,
-          'work text is never shown as a message',
-        );
-        assert.equal(await page.getByText('TulipFarm said', { exact: true }).count(), 0);
         assert.equal(await indicator.locator('[data-slot="reply-progress-avatar"] svg').first().isVisible(), true);
         assert.equal(await indicator.locator('[data-agent-id]').count(), 0, 'the assistant shows its own avatar');
+        const said = page.getByText('I am checking the table.', { exact: true });
+        await said.waitFor();
+        history[0].tools[0].said = 'I am checking the table.';
+        await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
+        await page.locator('[data-said]').waitFor();
+        assert.equal(await said.count(), 1, 'the saved message replaces the streamed one');
         await screenshot(page, 'working-narration');
         const slow = page.getByText('This step is taking longer than usual. The reply continues, or you can stop it.', {
           exact: true,
@@ -998,16 +981,88 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor();
         assert.equal(await page.getByLabel('Message', { exact: true }).innerText(), 'Keep my draft');
-        assert.equal(await page.getByText('I am checking the table.', { exact: true }).count(), 0);
+        assert.equal(await said.count(), 1);
         state.historyStatus = 200;
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).click();
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor({ state: 'detached' });
         complete('The table is ready.');
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
         await page.getByText('The table is ready.', { exact: true }).waitFor();
-        assert.equal(await page.getByText('I am checking the table.', { exact: true }).count(), 0);
+        assert.equal(await said.count(), 1, 'the opening message stays above the answer');
         assert.equal(await indicator.count(), 0);
+        await screenshot(page, 'opening-message-kept');
         assert.equal(await slow.count(), 0);
+      },
+    );
+
+    await scenario(
+      'a table answer that is still being written always shows the reply is working',
+      async ({ page, state, turnId, history, open }) => {
+        history[0].turn.status = 'processing';
+        const row =
+          '{"id":"counts","component":"Table","label":"Row counts","columns":[{"key":"table","label":"Table"}],"rows":[{"table":"Inventory"}]}';
+        const start = '{"placement":"chat","title":"Counts","messages":[{"createSurface":{"components":[' + row;
+        const rest = ',{"id":"root","component":"Column","children":["counts"]}';
+        const frame = (seq, offset, text) =>
+          `event: layout\ndata: ${JSON.stringify({ turnId, generation: 0, epoch: 1, step: 0, seq, offset, text, reset: offset === 0 })}\n\n`;
+        state.events = { status: 200, body: `retry: 60000\n\n${frame(0, 0, start)}` };
+        await open();
+        const progress = page.locator('[data-slot="reply-progress"]');
+        await progress.getByText('Writing the answer', { exact: true }).waitFor();
+        assert.equal(await page.getByRole('table').count(), 0);
+        await screenshot(page, 'table-being-written');
+        state.events.send(frame(1, start.length, rest));
+        await page.getByRole('table').waitFor();
+        await progress.getByText('Writing the answer', { exact: true }).waitFor();
+        await screenshot(page, 'table-partly-written');
+      },
+    );
+
+    await scenario(
+      'a reply that is only a table is readable, and an agent link opens the agent with its picture',
+      async ({ page, workspace, chatId, history, complete, open }) => {
+        const agentId = randomUUID();
+        complete('Two tables');
+        const layout = textLayout('Two tables', history.at(-1).id);
+        layout.messages[0].createSurface.components = [
+          {
+            id: 'root',
+            component: 'Table',
+            label: 'Row counts',
+            columns: [
+              { key: 'table', label: 'Table' },
+              { key: 'rows', label: 'Rows' },
+            ],
+            rows: [
+              { table: 'Inventory', rows: 40 },
+              { table: 'Orders', rows: 20 },
+            ],
+          },
+        ];
+        history.at(-1).parts = [{ kind: 'layout', text: 'Two tables', layout }];
+        await open();
+        const table = page.getByRole('table');
+        await table.waitFor({ state: 'attached' });
+        const visible = () =>
+          table.evaluate(element => element.closest('[data-slot="message-bubble"]').getBoundingClientRect().width);
+        assert.ok((await visible()) > 400, `the table bubble is ${await visible()}px wide`);
+        await screenshot(page, 'table-reply');
+        await page.setViewportSize({ width: 390, height: 800 });
+        assert.ok((await visible()) > 240, `the table bubble is ${await visible()}px wide on a phone`);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+        await page.setViewportSize({ width: 1280, height: 800 });
+        history.at(-1).parts = [
+          { kind: 'text', text: `- [Order assistant](/${workspace.slug}/agents/${agentId}): answers` },
+        ];
+        await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
+        const item = page.getByRole('listitem').filter({ hasText: 'Order assistant: answers' }).last();
+        await item.waitFor();
+        assert.equal(await item.locator('[data-slot="monster-avatar"]').count(), 1);
+        assert.equal(
+          await item.getByRole('link', { name: 'Order assistant', exact: true }).getAttribute('href'),
+          `/${workspace.slug}/agents/${agentId}`,
+        );
+        await screenshot(page, 'agent-links');
       },
     );
 
@@ -1050,7 +1105,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         await page.getByLabel('Message', { exact: true }).fill('Also prepare the agenda.');
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
         await page.getByText('Also prepare the agenda.', { exact: true }).waitFor();
-        const queuedNotice = page.getByText('Waiting for your answer above. This message will be answered next.', {
+        const queuedNotice = page.getByText('Queued until you answer above', {
           exact: true,
         });
         try {
@@ -1060,12 +1115,12 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           await screenshot(page, 'queued-question');
           accept();
         }
-        await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Cancel queued message', exact: true }).waitFor();
         const queued = history.at(-1);
         for (const reload of [false, true]) {
           if (reload) await page.reload();
           await queuedNotice.waitFor();
-          await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+          await page.getByRole('button', { name: 'Cancel queued message', exact: true }).waitFor();
           await page.clock.fastForward(120_001);
           assert.equal(await page.locator('[data-slot="reply-progress"]').count(), 0);
           assert.equal(await page.getByText('Reply is taking too long', { exact: true }).count(), 0);
@@ -1074,7 +1129,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         }
         await screenshot(page, 'queued-question-reloaded');
         await page.getByRole('radio', { name: /Tuesday/ }).click();
-        await page.getByText('This message will be answered after the reply above.', { exact: true }).waitFor();
+        await page.getByText('Queued', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();
         history[0].turn.status = 'processing';
         complete('Tuesday is confirmed.');
@@ -1082,7 +1137,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         queued.turn.status = 'processing';
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
         await page.getByText('Tuesday is confirmed.', { exact: true }).waitFor();
-        await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor({ state: 'detached' });
+        await page.getByRole('button', { name: 'Cancel queued message', exact: true }).waitFor({ state: 'detached' });
         queued.turn.status = 'completed';
         history.push({
           id: randomUUID(),
@@ -1140,8 +1195,8 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
     });
     const nothingQueued = async (page, state) => {
       assert.deepEqual(state.sends, []);
-      assert.equal(await page.getByText(/This message will be answered/).count(), 0);
-      assert.equal(await page.getByRole('button', { name: 'Remove queued message', exact: true }).count(), 0);
+      assert.equal(await page.getByText(/^Queued/).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Cancel queued message', exact: true }).count(), 0);
     };
 
     for (const [name, answerSchema] of [
@@ -1217,7 +1272,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
       await separate.waitFor();
       await box.fill('Also prepare the agenda.');
       await send.click();
-      await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Cancel queued message', exact: true }).waitFor();
       assert.equal(state.answers.length, 2);
       assert.deepEqual(
         state.sends.map(item => item.parts[0].text),
@@ -1242,7 +1297,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         .waitFor();
       await screenshot(page, 'reply-with-file');
       await send.click();
-      await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Cancel queued message', exact: true }).waitFor();
       assert.deepEqual(
         state.sends.map(item => item.parts.map(part => part.kind)),
         [['text', 'attachment']],
@@ -1263,7 +1318,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           const { box, send } = composer(page);
           await box.fill('Friday works.');
           await send.click();
-          await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+          await page.getByRole('button', { name: 'Cancel queued message', exact: true }).waitFor();
           await delay(500);
           assert.equal(state.answers.length, 1);
           assert.deepEqual(
@@ -1330,7 +1385,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
       assert.equal(await answer.count(), 0);
       await box.fill('Yes, approve it.');
       await send.click();
-      await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Cancel queued message', exact: true }).waitFor();
       assert.deepEqual(
         state.sends.map(item => item.parts[0].text),
         ['Yes, approve it.'],
@@ -1340,10 +1395,10 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
     });
 
     await scenario(
-      'removing a queued message leaves the waiting turn alone',
+      'canceling a queued message leaves the waiting turn alone',
       async ({ page, state, history, turnId, open }) => {
         history[0].turn.status = 'waiting';
-        const queuedTurn = { id: randomUUID(), generation: 4, status: 'queued' };
+        const queuedTurn = { id: randomUUID(), generation: 4, epoch: 0, status: 'queued' };
         history.push({
           id: randomUUID(),
           sequence: 2,
@@ -1353,11 +1408,21 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           turn: queuedTurn,
         });
         await open();
-        await page.getByRole('button', { name: 'Remove queued message', exact: true }).click();
-        await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor({ state: 'detached' });
+        const note = await page.getByText('Queued until you answer above', { exact: true }).boundingBox();
+        const bubble = await page
+          .locator('[data-slot="message-bubble"]')
+          .filter({ hasText: 'Remove this follow-up.' })
+          .boundingBox();
+        assert.ok(note && bubble);
+        assert.ok(note.y - (bubble.y + bubble.height) < 20, 'the queued note sits right under its message');
+        await screenshot(page, 'queued-note');
+        await page.getByRole('button', { name: 'Cancel queued message', exact: true }).click();
+        await page.getByRole('button', { name: 'Cancel queued message', exact: true }).waitFor({ state: 'detached' });
         assert.equal(state.commands.length, 1);
         assert.equal(state.commands[0].expectedGeneration, 4);
         assert.equal(queuedTurn.status, 'cancelled');
+        await page.getByText('Canceled', { exact: true }).waitFor();
+        assert.equal(await page.getByText('You stopped this reply', { exact: true }).count(), 0);
         assert.equal(history[0].turn.id, turnId);
         assert.equal(history[0].turn.status, 'waiting');
         assert.equal(await page.getByText('Reply is taking too long', { exact: true }).count(), 0);

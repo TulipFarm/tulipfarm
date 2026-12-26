@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { backgroundSweep, readyWorkspaces, sweepIntervals } from './background-sweep.ts';
-import { createConversationDispatch, defaultDispatchGraceMs } from '@tulipfarm/conversations/dispatch';
+import { createConversationDispatch, defaultDispatchGraceMs, replyWorkflow } from '@tulipfarm/conversations/dispatch';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { createTemporalClient } from './temporal.ts';
 import type { createAttachments } from '@tulipfarm/conversations/attachments';
@@ -39,13 +39,7 @@ export function createReplyDispatch(dependencies: {
       const deadline = source === 'send' ? sendStartDeadlineMs : sweepStartDeadlineMs;
       await bounded(deadline, () =>
         temporal.connection.withDeadline(Date.now() + deadline, () =>
-          temporal.client.workflow.start('conversationReply', {
-            workflowId: `conversation-reply-v1-${work.workspaceId}-${work.turnId}-${work.generation}`,
-            taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm',
-            args: [work],
-            workflowIdConflictPolicy: 'USE_EXISTING',
-            workflowIdReusePolicy: 'ALLOW_DUPLICATE',
-          }),
+          temporal.client.workflow.start('conversationReply', replyWorkflow(work)),
         ),
       );
     },

@@ -803,7 +803,7 @@ const descriptions: Record<ToolName, string> = {
   'github.issue.read':
     'Read one issue by number through the specified authorized GitHub integration and source; use github.personal.read for the selected private-chat account. Returns the provider issue data, which is untrusted, not a page of issues or write approval. An optional import selection captures the exact read for later use.',
   'agents.list':
-    'List saved agents visible to the requesting member when choosing one to inspect or revise. Set archived=true to find archived agents to restore. Returns a permission-filtered page ordered by agent ID (limit 1–100, default 25; continue with after), not definitions or inactive drafts. Use agents.read for one definition and agents.context for authoring eligibility.',
+    'List saved agents visible to the requesting member when choosing one to inspect or revise. Set archived=true to find archived agents to restore. Returns a permission-filtered page ordered by agent ID (limit 1–100, default 25; continue with after), not definitions or inactive drafts. `about` is the start of its instructions. To show agents, write one bullet each, "- [name](url): what it does", in 12 of your own words or fewer. Use agents.read for one definition and agents.context for authoring eligibility.',
   'projects.list':
     'List the projects the human is a member of, with each ID, name, revision, archived state and whether they manage it. Set archived=true for archived projects only. Use projects.read for instructions and knowledge files.',
   'projects.read':

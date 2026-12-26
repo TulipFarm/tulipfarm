@@ -1833,7 +1833,7 @@ export async function observeChatStage<T>(
   }
 }
 
-export type ChatDispatchSource = 'send' | 'sweep';
+export type ChatDispatchSource = 'send' | 'next' | 'sweep';
 export function activeTrace(): { traceId: string; sampled: boolean } | undefined {
   const active = trace.getSpan(context.active())?.spanContext();
   if (!active || !isSpanContextValid(active)) return undefined;

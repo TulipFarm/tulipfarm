@@ -439,16 +439,16 @@ test(
           );
         }
       }
-      const d = await send('must wait');
-      assert.equal(await executor.claim(work(d)), null);
       assert.deepEqual(await executor.due(w.id), []);
+      const d = await send('goes ahead');
+      assert.deepEqual(await executor.due(w.id), [work(d)]);
       assert.deepEqual(
         (
           await db.platform.query(`SELECT status, attempts FROM ${table('tf_conversation_turns')} WHERE id = $1`, [
             c.turnId,
           ])
         ).rows,
-        [{ status: 'failed', attempts: 5 }],
+        [{ status: 'blocked', attempts: 5 }],
       );
 
       const otherChat = randomUUID();
@@ -648,11 +648,11 @@ test('a retried reply stays under the message it answers when a later message wa
     });
     const work = turnId => ({ workspaceId: w.id, conversationId: chatId, turnId, generation: 0 });
     assert.equal(await failing.process(work(first.turnId)), 'failed');
-    const second = await send('Second question');
     const retried = await f.store.retry(w.id, w.userId, chatId, first.turnId, {
       commandId: randomUUID(),
       expectedGeneration: 1,
     });
+    const second = await send('Second question');
     const answering = createConversationExecutor(
       f.runtime,
       async ({ messages }) => `Answer to ${messages.at(-1).text}`,

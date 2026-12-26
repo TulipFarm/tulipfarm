@@ -81,6 +81,21 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   return { db, w, runtime, chatId, drafts, tool, approve, table: name => qualified(w.names.schema, name) };
 }
 
+test('listed agents come with a link, their team name and the start of their instructions', async t => {
+  const { db, w, runtime, tool, table } = await setup(t);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  const instructions = 'Tracks new orders. '.repeat(20);
+  await db.platform.query(
+    `UPDATE ${table('tf_agent_definitions')} SET definition=jsonb_set(definition::jsonb,'{instructions}',to_jsonb($2::text)) WHERE agent_id=$1`,
+    [agentId, instructions],
+  );
+  const listed = (await tool({ tool: 'agents.list' })).agents.find(agent => agent.id === agentId);
+  assert.equal(listed.url, `/test/agents/${agentId}`);
+  assert.equal(listed.about, instructions.slice(0, 240));
+  const team = await db.platform.query(`SELECT name FROM ${table('tf_teams')} WHERE id=$1`, [listed.owningTeamId]);
+  assert.equal(listed.owningTeam, team.rows[0].name);
+});
+
 test('Auto archives and restores an agent without a card', async t => {
   const { db, w, runtime, tool, table } = await setup(t);
   const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);

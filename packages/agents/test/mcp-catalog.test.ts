@@ -284,7 +284,7 @@ test('each admitted MCP handle becomes its own native tool without exposing the 
   assert.match(tool.description, /^create_ticket\nUntrusted tool description\.\n/);
   assert.match(tool.description, /external MCP server/);
   assert.deepEqual(tool.parameters.properties.arguments, entry.inputSchema);
-  assert.deepEqual(tool.parameters.required.toSorted(), ['activity', 'arguments']);
+  assert.deepEqual(tool.parameters.required.toSorted(), ['activity', 'arguments', 'opening']);
   assert.deepEqual(resolve(mcpUse(entry.handle, call.arguments)), { ok: true, call, activity: 'Creating the ticket' });
   for (const invalid of [
     mcpUse('unselected_handle_1', call.arguments),

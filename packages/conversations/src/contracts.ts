@@ -429,6 +429,7 @@ export const toolReceiptSchema = z.object({
     .max(5)
     .optional(),
   activity: z.string().nullable().default(null),
+  said: z.string().nullable().default(null),
   narration: z.string().nullable().default(null),
   presentation: toolPresentationSchema.optional(),
   web: publicWebReceiptSchema.nullable().default(null),

@@ -332,6 +332,11 @@ test('chat works with tasks through tasks.* tools and never as table rows', { ti
   const listedTables = await call({ tool: 'tables.list', limit: 50 });
   assert.ok(!JSON.stringify(listedTables).includes(tableId), 'tables.list leaves out the Tasks table');
   assert.equal(listedTables.total, listedTables.tables.length);
+  for (const tool of ['tables.definitions', 'tables.list']) {
+    assert.match((await call({ tool, limit: 50 })).note, /tasks\.list/, `${tool} says where the Tasks table is`);
+    assert.match((await call({ tool, name: 'Tasks' })).note, /tasks\.list/);
+    assert.equal((await call({ tool, name: 'Suppliers' })).note, undefined);
+  }
   for (let after; ;) {
     const page = await call({ tool: 'tables.list', limit: 1, ...(after ? { after } : {}) });
     assert.ok(!JSON.stringify(page).includes(tableId), 'no page of tables.list names the Tasks table');

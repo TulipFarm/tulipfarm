@@ -82,13 +82,21 @@ test('a reply that fails after saving a table proposal keeps the proposal review
       'the proposal stays pending for review after the reply failed',
     );
 
+    await f.store.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Looks good.' }],
+    });
+    assert.equal((await reply()).turn.status, 'blocked');
+    assert.equal((await proposals.status(w.id, w.userId, chatId, proposal.id)).status, 'pending');
+
     await decisions.decide(w.id, w.userId, chatId, proposal.id, {
       digest: proposal.digest,
       decision: 'approve',
       commandId: randomUUID(),
     });
     const approved = await reply();
-    assert.equal(approved.turn.status, 'failed');
+    assert.equal(approved.turn.status, 'blocked');
     assert.equal(approved.tools[0].tableProposal, true);
     assert.equal(approved.tools[0].activityStatus, 'running', 'approval moves the step off waiting');
 

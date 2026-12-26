@@ -404,6 +404,14 @@ struct Message {
     turn_sequence: Option<i32>,
 }
 
+fn tool_narration(stored: Option<&str>) -> (Option<String>, Option<String>) {
+    let text = |part: &str| (!part.is_empty()).then(|| part.to_owned());
+    match stored.and_then(|stored| stored.split_once('\u{1f}')) {
+        Some((said, narration)) => (text(said), text(narration)),
+        None => (None, stored.and_then(text)),
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Transcript {
@@ -426,6 +434,7 @@ struct Receipt {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     blocking_workflows: Vec<outcome::BlockingWorkflow>,
     activity: Option<String>,
+    said: Option<String>,
     narration: Option<String>,
     presentation: Presentation,
     web: Option<research::Web>,
@@ -672,6 +681,8 @@ impl HistoryPage {
                     .as_str()
                     .and_then(|id| self.assets.remove(id))
                     .unwrap_or_default();
+                let (said, narration) =
+                    tool_narration(call["narration"].as_str().filter(|_| visible));
                 tools.push(Receipt {
                     blocking_workflows: std::mem::take(&mut assets.blocking_workflows),
                     id,
@@ -690,10 +701,8 @@ impl HistoryPage {
                         google::activity(tool, &call["input"], call["storedActivity"].as_str())
                             .or_else(|| call["activity"].as_str().map(String::from))
                     },
-                    narration: call["narration"]
-                        .as_str()
-                        .filter(|_| visible)
-                        .map(String::from),
+                    said,
+                    narration,
                     presentation,
                     coding_run: (visible && tool == "coding.run" && call["codingRun"] == true)
                         .then_some(true),

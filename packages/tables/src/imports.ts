@@ -971,7 +971,8 @@ export function createTableImports(options: TableImportOptions) {
       JOIN ${table(tx, 'tf_conversation_turns')} t ON t.conversation_id=c.id
       JOIN ${table(tx, 'tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=c.id
       WHERE c.id=$1 AND c.kind='private' AND c.owner_user_id=$2 AND c.owner_membership_id=$3
-        AND t.id=$4 AND m.author_kind='human' AND m.membership_id=$3 AND t.status NOT IN ('cancelled','blocked')`,
+        AND t.id=$4 AND m.author_kind='human' AND m.membership_id=$3 AND t.status<>'cancelled'
+        AND NOT (t.status='blocked' AND COALESCE(t.error_code,'') IN ('','requester-unavailable','membership-removed','slack-execution-unknown'))`,
       [z.uuid().parse(origin.conversationId), actor.userId, actor.membershipId, z.uuid().parse(origin.turnId)],
     );
     if (!allowed.rowCount) throw new AccessDenied();

@@ -161,6 +161,7 @@ const messageSchema = z.object({
         activityDetail: z.string().max(300).optional(),
         blockingWorkflows: z.array(z.object({ id: z.uuid(), name: z.string() })).optional(),
         activity: z.string().nullable().optional(),
+        said: z.string().nullable().optional(),
         narration: z.string().nullable().optional(),
         presentation: toolPresentationSchema.optional(),
         web: publicWebReceiptSchema.nullable().optional(),
