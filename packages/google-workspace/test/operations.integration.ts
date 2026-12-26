@@ -141,6 +141,41 @@ test('Google operations select only the trusted human integration and protect ex
   }
 });
 
+test('risky-action mode runs low-risk writes, asks for the rest, and rechecks the mode at the write', async () => {
+  const f = await fixture();
+  const w = f.workspace.id,
+    u = f.member.userId;
+  const mode = value => f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode=$1 WHERE id=1`, [value]);
+  const run = (operation, commandId = randomUUID()) =>
+    f.operations.executePreApproved(w, u, { operation, commandId }, 'auto');
+  const event = { summary: 'Focus', start: { date: '2026-10-12' }, end: { date: '2026-10-13' } };
+  const calendar = value => ({ kind: 'calendar.events.create', calendarId: 'primary', event: { ...event, ...value } });
+  const send = {
+    kind: 'gmail.messages.send',
+    message: { to: ['customer@example.com'], subject: 'Hello', body: 'Update' },
+  };
+  try {
+    await f.connect();
+    await mode('risk');
+    f.provider(async () => Response.json({ id: 'created-1', documentId: 'document-1' }));
+    for (const operation of [write, calendar({})])
+      assert.equal((await run(operation)).receipt.status, 'succeeded', operation.kind);
+    const calls = f.calls.length;
+    for (const operation of [send, calendar({ attendees: [{ email: 'customer@example.com' }] })])
+      await assert.rejects(run(operation), /operation-approval-required/, operation.kind);
+    const rejected = randomUUID();
+    await f.decide(await f.propose(write, rejected), 'reject');
+    await assert.rejects(run(write, rejected), /operation-conflict/);
+    await mode('legacy');
+    await assert.rejects(run(write), /operation-approval-required/);
+    assert.equal(f.calls.length, calls);
+    await mode('auto');
+    assert.equal((await run(send)).receipt.status, 'succeeded');
+  } finally {
+    await f.close();
+  }
+});
+
 test('Meet creation is bound to the exact proposal and never repeated', async () => {
   const f = await fixture();
   try {

@@ -93,7 +93,7 @@ fn table_policy(w: &WorkspaceTx<'_>, current: bool) -> String {
     let policy = if current {
         format!(
             "JOIN {} policy ON policy.id=1 AND policy.revision=receipt.revision
-             AND (policy.mode='auto' OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions))))",
+             AND (policy.mode IN ('auto','risk') OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions))))",
             w.table("tf_action_review")
         )
     } else {

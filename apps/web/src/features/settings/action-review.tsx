@@ -12,15 +12,20 @@ import {
 } from '@tulipfarm/sprout/select';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { reviewActions } from '@tulipfarm/workspaces/action-review-contracts';
-import { actionReviewApi, type ReviewAction, type ReviewSettings } from './action-review-api';
+import { actionReviewApi, type ReviewAction, type ReviewMode, type ReviewSettings } from './action-review-api';
 import { useAssistantName } from '@/features/chat/bud-context';
 import './action-review.css';
 
-const permissionModes = [
+const permissionModes: { value: ReviewMode; label: string; description: string }[] = [
   {
     value: 'auto',
     label: 'Auto',
     description: 'Your assistant saves changes, runs code and uses connected apps without asking.',
+  },
+  {
+    value: 'risk',
+    label: 'Ask for risky actions',
+    description: 'Your assistant asks before it deletes, sends or shares. It makes everyday changes without asking.',
   },
   { value: 'ask', label: 'Ask for permissions', description: 'Your assistant asks before the changes you choose.' },
 ];
@@ -38,7 +43,7 @@ const actionLabels: Record<ReviewAction, string> = {
 export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: string; admin: boolean }) {
   const assistantName = useAssistantName();
   const [saved, setSaved] = useState<ReviewSettings | null>(null);
-  const [mode, setMode] = useState<'auto' | 'ask'>('auto');
+  const [mode, setMode] = useState<ReviewMode>('auto');
   const [actions, setActions] = useState<ReviewAction[]>([]);
   const [notice, setNotice] = useState('');
   const [needsReload, setNeedsReload] = useState(false);
@@ -46,7 +51,7 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
   const [reload, setReload] = useState(0);
   function fill(value: ReviewSettings) {
     setSaved(value);
-    setMode(value.mode === 'ask' ? 'ask' : 'auto');
+    setMode(value.mode === 'legacy' ? 'auto' : value.mode);
     setActions(value.actions);
   }
   useEffect(() => {
@@ -86,8 +91,7 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
     saved?.mode === mode &&
     actions.length === saved.actions.length &&
     actions.every(action => saved.actions.includes(action));
-  const active =
-    saved?.mode === 'legacy' ? 'No choice saved yet' : saved?.mode === 'ask' ? 'Ask for permissions' : 'Auto';
+  const active = permissionModes.find(({ value }) => value === saved?.mode)?.label ?? 'No choice saved yet';
   return (
     <SettingsGroup title="Permissions" titleId="action-review-heading">
       {saved ? (
@@ -106,7 +110,7 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
                 disabled={busy}
                 items={permissionModes}
                 onValueChange={value => {
-                  if (value !== 'auto' && value !== 'ask') return;
+                  if (value === null) return;
                   setMode(value);
                   setNotice('');
                 }}
@@ -134,7 +138,7 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
           </SettingsRow>
           {admin && saved.canManage && (
             <>
-              {(mode === 'ask' || saved.mode !== 'auto') && (
+              {(mode !== 'auto' || saved.mode !== 'auto') && (
                 <div className="space-y-3 p-4">
                   {mode === 'ask' && (
                     <>

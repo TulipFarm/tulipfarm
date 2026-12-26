@@ -580,7 +580,13 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                     .is_none()
             );
             let empty_digest = table_proposal_digest(&json!([]))?;
-            for (kind, auto) in [("archive", false), ("archive", true), ("restore", true)] {
+            for (kind, mode) in [
+                ("archive", "legacy"),
+                ("archive", "risk"),
+                ("archive", "auto"),
+                ("restore", "auto"),
+            ] {
+                let auto = mode == "auto";
                 let proposal_id = seed_proposal(
                     &mut platform,
                     schema,
@@ -597,7 +603,7 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                 let policy = qualified(schema, "tf_action_review");
                 if !auto {
                     platform
-                        .batch_execute(&format!("UPDATE {policy} SET mode='legacy' WHERE id=1"))
+                        .batch_execute(&format!("UPDATE {policy} SET mode='{mode}' WHERE id=1"))
                         .await?;
                 }
                 let mut outcome = AdvanceOutcome::More;
@@ -616,12 +622,18 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                 platform
                     .batch_execute(&format!("UPDATE {policy} SET mode='auto' WHERE id=1"))
                     .await?;
-                assert_eq!(outcome == AdvanceOutcome::Completed, auto, "{kind} {auto}");
+                assert_eq!(outcome == AdvanceOutcome::Completed, auto, "{kind} {mode}");
             }
             earlier_chat_steps_advance_pins(&mut platform, schema, names.uuid, &admin_actor)
                 .await?;
         }
-        for actor in [&admin_actor, &member] {
+        for (actor, mode) in [(&admin_actor, "auto"), (&member, "auto"), (&member, "risk")] {
+            platform
+                .batch_execute(&format!(
+                    "UPDATE {} SET mode='{mode}' WHERE id=1",
+                    qualified(schema, "tf_action_review")
+                ))
+                .await?;
             let [suppliers, shipments] = ["Suppliers", "Shipments"].map(|label| {
                 serde_json::from_value::<TableDefinition>(json!({
                     "formatVersion": 2, "id": Uuid::new_v4(), "owningTeamId": team_id, "label": label,
@@ -648,6 +660,12 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                 AdvanceOutcome::Publish,
             );
         }
+        platform
+            .batch_execute(&format!(
+                "UPDATE {} SET mode='auto' WHERE id=1",
+                qualified(schema, "tf_action_review")
+            ))
+            .await?;
         library_file_edges(
             &platform,
             [&mut runtime, &mut migration],
@@ -3113,7 +3131,7 @@ async fn seed_sourced_proposal(
     } else {
         let receipt = json!({"digest": digest, "decision": "workspace-policy"});
         let recorded = tx.execute(
-            &format!("INSERT INTO {}(call_id,conversation_id,turn_id,action,revision,result,input_digest) SELECT $1,$2,$3,'create-table',revision,$4,$5 FROM {} WHERE id=1 AND mode='auto'", qualified(schema, "tf_action_review_receipts"), qualified(schema, "tf_action_review")),
+            &format!("INSERT INTO {}(call_id,conversation_id,turn_id,action,revision,result,input_digest) SELECT $1,$2,$3,'create-table',revision,$4,$5 FROM {} WHERE id=1 AND mode IN ('auto','risk')", qualified(schema, "tf_action_review_receipts"), qualified(schema, "tf_action_review")),
             &[&proposal_id, &conversation_id, &turn_id, &receipt, &"a".repeat(64)],
         ).await?;
         assert_eq!(recorded, 1);

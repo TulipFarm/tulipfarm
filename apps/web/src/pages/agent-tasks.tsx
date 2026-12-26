@@ -36,6 +36,7 @@ import {
   taskNextStep,
   type TaskSummary,
 } from '@/features/tasks/api';
+import { TaskRowApprovals } from '@/features/tasks/row-approvals';
 import { TaskComposer } from '@/features/tasks/composer';
 import { TaskIdentity, taskTime, useTaskIdentity } from '@/features/tasks/identity';
 import { conversationApi } from '@/features/chat/conversation-api';
@@ -183,7 +184,7 @@ export function AgentTasksPage() {
                 kind="empty"
                 icon={TasksIcon}
                 title="No agent runs yet"
-                description="Hand a piece of work to an active agent and follow it here. It changes table rows directly, within the access you gave it."
+                description="Hand a piece of work to an active agent and follow it here. It works within the access you gave it, and may ask you before some changes."
                 sample={<AgentTasksSample />}
               >
                 <Button
@@ -297,7 +298,7 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
               task={task}
               actions={
                 task.agentLifecycle === 'active' &&
-                task.status === 'pending' && (
+                (task.status === 'pending' || task.status === 'waiting-approval') && (
                   <Button
                     variant="outline"
                     disabled={pausing}
@@ -392,6 +393,15 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
                 revision={`${task.status}/${task.toolCalls}/${task.activeMilliseconds}`}
                 onSettled={read.refresh}
               />
+              {task.status === 'waiting-approval' && task.agentLifecycle === 'active' && (
+                <TaskRowApprovals
+                  api={api}
+                  taskId={taskId}
+                  generation={task.generation}
+                  revision={`${task.status}/${task.toolCalls}/${task.activeMilliseconds}`}
+                  onSettled={read.refresh}
+                />
+              )}
               <TaskApiCalls
                 workspaceId={workspace.id}
                 taskId={taskId}

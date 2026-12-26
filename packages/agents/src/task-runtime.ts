@@ -1,5 +1,14 @@
-import { autoModeSql, isAutoMode, mcpPolicyAllows } from '@tulipfarm/workspace-storage/action-review';
+import {
+  mcpPolicyAllows,
+  permissionModeSql,
+  readReviewPolicy,
+  runsWithoutAsking,
+  type PermissionMode,
+} from '@tulipfarm/workspace-storage/action-review';
 import { randomUUID } from 'node:crypto';
+import { GenerationError } from '@tulipfarm/tables/store';
+import { TableError } from '@tulipfarm/tables/service-contracts';
+import { TaskApprovalError } from './task-approval-contracts.ts';
 import { createApiCallGuard } from './api-call-guard.ts';
 import { z } from 'zod';
 import { imageGenerationOffered } from './image-generation.ts';
@@ -52,7 +61,14 @@ export type { BrowserMeter } from './browser-tools.ts';
 import type { SkillExecutionFactory } from './skill-execution.ts';
 import { createAgentTasks } from './tasks.ts';
 import { createTaskApprovals } from './task-approvals.ts';
-import { boundRuntime, lockTask, taskOutputAllowed } from './task-approval-gate.ts';
+import {
+  boundRuntime,
+  loadTaskProposal,
+  lockTask,
+  taskBatchRisk,
+  taskBatchRunsSql,
+  taskOutputAllowed,
+} from './task-approval-gate.ts';
 import { resolveRunProcedures, createWorkspaceSkills } from './workspace-skills.ts';
 import { matchingProcedure } from './skill-learning.ts';
 import { relation, type AgentStorage } from './store.ts';
@@ -221,6 +237,10 @@ const decisionRejections = {
     'It ended the task while approved changes were still running. Continue with a tool call until they finish.',
   'table-unavailable':
     'It used a table this task cannot open. Do not call that table again. Work from the text already in the task, or say what you need.',
+  'delete-needs-current-row':
+    'The workspace asks the owner before a row is deleted, and the row changed or was not read first. Read it with rows.get, then call rows.delete with its current token.',
+  'delete-cannot-ask':
+    'The workspace asks the owner before a row is deleted, and this task cannot ask for that row. Do not delete it. Tell the owner which row should be deleted.',
   'invalid-decision': 'It could not be read as a tool call or a reply. Make one tool call or write a plain reply.',
 } as const;
 type DecisionRejection = keyof typeof decisionRejections;
@@ -261,6 +281,31 @@ async function requireDecisionTables(
     for (const actor of [scope.owner, { kind: 'agent' as const, runId: scope.runId }])
       if (!(await canAccessAsset(tx, actor, tableId, 'table.row.read')))
         throw new TaskDecisionRejected(new Error('table-unavailable'));
+}
+
+async function requestDeletion(
+  scope: { local: AgentStorage; owner: HumanActor },
+  workspaceId: string,
+  task: { id: string; generation: number },
+  call: z.infer<typeof taskMutationSchema>,
+) {
+  try {
+    const proposal = await createTaskApprovals(scope.local).propose(workspaceId, scope.owner.userId, task.id, {
+      requestId: randomUUID(),
+      generation: task.generation,
+      calls: [call],
+    });
+    return proposal.id;
+  } catch (error) {
+    const stale =
+      error instanceof TableError ||
+      error instanceof GenerationError ||
+      (error instanceof TaskApprovalError && ['stale-proposal', 'record-conflict'].includes(error.code));
+    if (stale) throw new TaskDecisionRejected(new Error('delete-needs-current-row'));
+    if (error instanceof AccessDenied || error instanceof TaskApprovalError)
+      throw new TaskDecisionRejected(new Error('delete-cannot-ask'));
+    throw error;
+  }
 }
 
 function rejectedFailureValue(rejection: TaskDecisionRejected) {
@@ -740,7 +785,11 @@ export function createTaskRuntime(
         }
         const approval = await createTaskApprovals(local).status(workspaceId, owner.userId, taskId, proposalId);
         const failed = approval.actions.some(action => action.status === 'failed');
-        if (approval.decision ? approval.decision === 'approve' && failed : failed || !(await isAutoMode(tx))) {
+        if (
+          approval.decision
+            ? approval.decision === 'approve' && failed
+            : failed || !(await runsWithoutAsking(tx, taskBatchRisk((await loadTaskProposal(tx, proposalId)).actions)))
+        ) {
           await tx.client.query(
             `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='waiting-approval' WHERE id=$1 AND status='pending'`,
             [taskId],
@@ -761,7 +810,7 @@ export function createTaskRuntime(
             ? 'The owner rejected the proposed changes. No actions from that proposal were executed.'
             : approval.decision
               ? 'The approved batch completed.'
-              : 'The proposed batch completed. Auto mode ran it without asking.',
+              : 'The proposed batch completed. The workspace permission mode allowed it without asking.',
         );
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET completed=true WHERE run_id=$1 AND step=$2`,
@@ -1090,7 +1139,9 @@ export function createTaskRuntime(
         ? await readPersonalMemoryContext(tx, owner)
         : undefined;
       const lessons = await readAgentLessonsContext(workspaceId, task.agentId);
-      const permissionMode = (await isAutoMode(tx)) ? 'auto' : 'ask';
+      const permissionMode = (
+        await tx.client.query<{ mode: PermissionMode }>(`SELECT ${permissionModeSql(tx)} AS mode`)
+      ).rows[0]?.mode;
       const buildInput = (nextPrompt: string) =>
         agentModelInputSchema.parse({
           prompt: nextPrompt,
@@ -1687,29 +1738,52 @@ export function createTaskRuntime(
           } catch (error) {
             throw new TaskDecisionRejected(error);
           }
-          let persistedDecision = decision;
+          let persistedDecision: z.infer<typeof storedDecisionSchema> = decision;
           let callId: string | null = null,
+            proposalId: string | null = null,
             incomplete = false;
           if (decision.kind === 'tool') {
             if (!taskReadAdmitted(c.definition, decision.call)) throw new AccessDenied();
             await requireDecisionTables(tx, c, [decision.call]);
-            callId = randomUUID();
-            const sequence = z
-              .number()
-              .parse(
-                (
-                  await tx.client.query(
-                    `SELECT COALESCE(max(sequence)+1,0)::integer AS sequence FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1`,
-                    [c.runId],
-                  )
-                ).rows[0]?.sequence,
+            if (decision.call.tool === 'rows.delete' && (await readReviewPolicy(tx)).mode === 'risk') {
+              proposalId = await requestDeletion(
+                c,
+                workspaceId,
+                { id: taskId, generation: c.task.generation },
+                decision.call,
               );
-            await createAgentExecutor({ runtime: c.local, telemetryRuntime: 'task' }).queueCall(workspaceId, c.owner, {
-              runId: c.runId,
-              callId,
-              sequence,
-              call: decision.call,
-            });
+              persistedDecision = {
+                kind: 'propose',
+                text: decision.text || 'Asked the owner before deleting a row.',
+                calls: [decision.call],
+              };
+              await tx.client.query(
+                `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='waiting-approval' WHERE id=$1 AND status='pending'`,
+                [taskId],
+              );
+            } else {
+              callId = randomUUID();
+              const sequence = z
+                .number()
+                .parse(
+                  (
+                    await tx.client.query(
+                      `SELECT COALESCE(max(sequence)+1,0)::integer AS sequence FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1`,
+                      [c.runId],
+                    )
+                  ).rows[0]?.sequence,
+                );
+              await createAgentExecutor({ runtime: c.local, telemetryRuntime: 'task' }).queueCall(
+                workspaceId,
+                c.owner,
+                {
+                  runId: c.runId,
+                  callId,
+                  sequence,
+                  call: decision.call,
+                },
+              );
+            }
           } else if (decision.kind === 'tools') {
             if (c.task.toolCalls + decision.calls.length > c.task.limits.toolCalls) {
               await failGeneration(tx, generation, 'tool-limit');
@@ -1792,8 +1866,8 @@ export function createTaskRuntime(
           if (incomplete && !continuing)
             await pause(tx, taskId, c.task.generation, recordsTaskFailure(tx) ? 'decision' : 'model', rejectedPause);
           await tx.client.query(
-            `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET decision=$3,call_id=$4,completed=$5 WHERE run_id=$1 AND step=$2 AND decision IS NULL`,
-            [c.runId, claim.step, JSON.stringify(persistedDecision), callId, decision.kind === 'answer'],
+            `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET decision=$3,call_id=$4,completed=$5,proposal_id=$6 WHERE run_id=$1 AND step=$2 AND decision IS NULL`,
+            [c.runId, claim.step, JSON.stringify(persistedDecision), callId, decision.kind === 'answer', proposalId],
           );
           await recordWinner(tx, generation, claim.attempt);
           await tx.client.query('RELEASE SAVEPOINT task_decision');
@@ -1965,7 +2039,7 @@ export function createTaskRuntime(
                     JOIN ${relation(tx, 'tf_agent_task_proposals')} p ON p.task_id=s.task_id AND p.generation=s.generation
                     LEFT JOIN ${relation(tx, 'tf_agent_task_decisions')} d ON d.proposal_id=p.id
                     WHERE s.task_id=t.id AND s.generation=t.generation AND NOT s.completed AND s.proposal_id IS NOT NULL
-                      AND (d.proposal_id IS NOT NULL OR (${autoModeSql(tx)} AND NOT EXISTS (
+                      AND (d.proposal_id IS NOT NULL OR (${taskBatchRunsSql(tx, 'p.actions')} AND NOT EXISTS (
                         SELECT 1 FROM jsonb_array_elements(p.actions) x
                         JOIN ${relation(tx, 'tf_agent_task_action_receipts')} r ON r.call_id=(x->>'id')::uuid
                         WHERE r.status IN ('failed','blocked')

@@ -173,6 +173,12 @@ export function useTaskIdentity(workspaceId: string, task: TaskSummary) {
     },
   };
 }
+export function useTaskRowApprovals(api: Api, id: string, generation: number, revision: string) {
+  return useFeatureRead({
+    key: [...taskKeys.rowApprovals(id), generation, revision],
+    load: signal => api.openProposals(id, generation, signal),
+  });
+}
 export function useTaskSlackActions(api: ReturnType<typeof agentApi>, id: string) {
   return useFeatureRead({ key: taskKeys.slack(id), load: signal => api.slackTaskActions(id, signal) });
 }

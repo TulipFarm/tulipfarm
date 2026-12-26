@@ -1,4 +1,4 @@
-import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { runsWithoutAsking } from '@tulipfarm/workspace-storage/action-review';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { uuidSchema } from '@tulipfarm/access/contracts';
@@ -8,6 +8,7 @@ import {
   GoogleOperationError,
   googleOperationCatalog,
   googleOperationSchema,
+  googleOperationRisk,
   googleWriteTarget,
   isGoogleWrite,
   type GoogleOperation,
@@ -195,13 +196,14 @@ export function createGoogleOperations(options: {
         if (existing) return { kind: 'existing' as const, receipt: existing };
         const integration = await freshProposal(tx, actor, row);
         const recorded = await decision(tx, row.id);
+        const allowed = () => runsWithoutAsking(tx, googleOperationRisk(row.operation));
         if (approval === 'recorded' || approval === 'person') {
           if (recorded === 'reject') throw new GoogleLifecycleError('operation-approval-required');
-          if (recorded !== 'approve' && (approval === 'recorded' || !(await isAutoMode(tx))))
+          if (recorded !== 'approve' && (approval === 'recorded' || !(await allowed())))
             throw new GoogleLifecycleError('operation-approval-required');
         } else {
           if (recorded === 'reject') throw new GoogleLifecycleError('operation-conflict');
-          if (approval === 'auto' && recorded !== 'approve' && !(await isAutoMode(tx)))
+          if (approval === 'auto' && recorded !== 'approve' && !(await allowed()))
             throw new GoogleLifecycleError('operation-approval-required');
           if (googleWriteTarget(row.operation).kind === 'unguarded')
             throw new GoogleLifecycleError('operation-unguarded-update');

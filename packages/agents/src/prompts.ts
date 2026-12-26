@@ -199,7 +199,7 @@ type ContextInput =
       chatFiles?: boolean;
       codingRuns?: boolean;
       browser?: boolean;
-      permissionMode?: 'auto' | 'ask' | undefined;
+      permissionMode?: 'auto' | 'risk' | 'ask' | undefined;
       rowReviewHeld?: boolean;
       lookFirst?: boolean;
       personalMemory?: PersonalMemoryContext | undefined;
@@ -227,6 +227,8 @@ const earlierRowCardGuidance =
 export const heldRowGuidance =
   'The server holds row changes asked for in this message: a call that adds, changes or deletes rows makes a review card and writes nothing until the person approves it. If they asked to see the rows first, make that call with the exact values, because the card is the draft they see. Do not write the rows out as text instead, and do not ask whether to make the card.';
 
+const riskyActionGuidance =
+  'permissionMode is risk now. Do work that is easy to undo and that nobody else is told about, such as research, drafts and row changes. For anything that sends, shares, publishes, deletes, spends or changes access, prepare it fully and submit it with the tool. The server holds it on a card for the person. Never ask in chat instead of submitting it, and never say it is done while the card waits.';
 const lookFirstGuidance =
   'The person asked to look first or to wait for their review. Still submit table, row, agent, skill and workflow changes with the tool: it returns a review card and changes nothing until they decide, in auto mode too. Do not hold the change back in chat.';
 
@@ -313,8 +315,9 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
     .replaceAll('&', '\\u0026');
   const guidance = context.kind === 'tools' && context.inventory?.capabilities ? `\n\n${capabilityGuidance}` : '';
   const rowCards = context.kind === 'tools' && permissionMode === 'auto' ? `\n\n${earlierRowCardGuidance}` : '';
+  const riskyActions = permissionMode === 'risk' ? `\n\n${riskyActionGuidance}` : '';
   const heldRows = context.kind === 'tools' && context.rowReviewHeld ? `\n\n${heldRowGuidance}` : '';
   const lookFirst = context.kind === 'tools' && context.lookFirst ? `\n\n${lookFirstGuidance}` : '';
   const layout = context.kind === 'tools' && context.layoutExtras ? `\n\n${context.layoutExtras}` : '';
-  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${rowCards}${heldRows}${lookFirst}${layout}\n</system-reminder>`;
+  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${riskyActions}${rowCards}${heldRows}${lookFirst}${layout}\n</system-reminder>`;
 }

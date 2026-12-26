@@ -24,7 +24,7 @@ const conditionOnSomethingElse = new RegExp(
 );
 
 export const spoken = (text: string) => text.replace(quoted, ' _ ');
-const instructions = (text: string) => spoken(text).replace(afterColon, ' ').replace(reported, ' ');
+export const instructions = (text: string) => spoken(text).replace(afterColon, ' ').replace(reported, ' ');
 
 const negated = String.raw`(?:don['’]t|do\s+not|never|without)\s+(?:(?:actually|just|even|automatically|ever)\s+)?`;
 const clauseEnd = String.raw`(?=\s*(?:[.,;!?)]|$)|\s+(?:yet|until|till|before|unless|without|but|and|or|for\s+now|right\s+now|just|to|on|in)\b)`;
@@ -304,6 +304,33 @@ export const asksForPreview = (text: string) => asksToWait(text) || asksForCard(
 export const asksToHoldSend = (text: string) => {
   const own = instructions(text);
   return waitsForPerson(text) || holdSend.test(own) || refusesForNow(own, notSending, notNow) || draftsMessageOnly(own);
+};
+
+const holdChange = new RegExp(
+  [
+    String.raw`\b${negated}(?:run|execut|proceed|book|${changing})(?:e|ing)?(?:\s+${pronoun})?${clauseEnd}`,
+    String.raw`\b(?:don['’]t|do\s+not|without)\s+(?:\w+\s+)?${changing}\s+${outwardThing}\b`,
+    String.raw`\bhold\s+off(?=\s*(?:[.,;!?)]|$)|\s+(?:until|till|for\s+now)\b|\s+on\s+(?:it|this|that|them|${changing})\b)`,
+    String.raw`(?:^|[.;!?\n]\s*|\bbut\s+)not\s+yet(?=\s*(?:[.,;!]|$))`,
+  ].join('|'),
+  'i',
+);
+const notChangingNow = new RegExp(String.raw`\b(?:don['’]t|do\s+not)\s+(?:\w+\s+)?${changing}\b`, 'i');
+const justDraftMessage =
+  /\b(?:just|only)\s+(?=draft\s+(?:me\s+)?(?:an?|the)\s+(?:[\w-]+\s+){0,3}(?:e-?mail|reply|message|response)\b)/gi;
+
+const holdsOnlySend = new RegExp(
+  String.raw`\b${negated}send(?:ing)?(?:\s+(?:it|this|that|them|(?:the|this|that)\s+(?:e-?mail|reply|message|response|draft)))?(?:\s+(?:until|till|before|unless|without)\s+(?:I|you\s+(?:hear|have|get)|my|me)\b(?:(?!\b(?:sav|creat|draft|chang|updat|writ|add|prepar)\w*)[^.!?;,\n])*)(?=[.!?;,\n]|$)`,
+  'gi',
+);
+
+export const withoutDraftOnlyMessage = (text: string) => text.replace(justDraftMessage, '').replace(holdsOnlySend, '');
+
+export const asksToHoldChange = (text: string) => {
+  const own = instructions(text);
+  return (
+    asksToWait(withoutDraftOnlyMessage(text)) || holdChange.test(own) || refusesForNow(own, notChangingNow, notNow)
+  );
 };
 
 const onEnd = String.raw`(?=\s*(?:[,:)]|$)|\s+(?:now|please|again|and|for|so|then|today|too|with|immediately)\b)`;

@@ -33,7 +33,7 @@ type MemberCandidate =
   | { memberId: string | null; membershipId: string; name: string; email: string | null }
   | { memberId: string; membershipId: null; name: string; email: string | null };
 
-const unnamed = 'Unnamed member';
+export const unnamedMember = 'Unnamed member';
 const text = (value: unknown) => {
   const parsed = z.object({ kind: z.literal('text'), value: z.string() }).safeParse(value);
   return parsed.success && parsed.data.value.trim() ? parsed.data.value.trim() : null;
@@ -83,7 +83,7 @@ async function activeMemberRecords(tx: AgentTransaction, membershipIds?: readonl
       membershipId: row.membership_id,
       userId: row.user_id,
       memberId: row.member_id,
-      name: text(record?.[workspaceMemberFields.name]) ?? email ?? unnamed,
+      name: text(record?.[workspaceMemberFields.name]) ?? email ?? unnamedMember,
       email,
       photo: text(record?.[workspaceMemberFields.photo]),
     };
@@ -117,7 +117,7 @@ async function handAddedMembers(tx: AgentTransaction): Promise<MemberCandidate[]
     people.push({
       memberId: row.member_id,
       membershipId: null,
-      name: text(record[workspaceMemberFields.name]) ?? email ?? unnamed,
+      name: text(record[workspaceMemberFields.name]) ?? email ?? unnamedMember,
       email,
     });
   }
@@ -199,7 +199,7 @@ export async function resolveSlackThreadMembers(
     resolved[item.key.value] = {
       memberId: item.memberId,
       membershipId: item.membershipId,
-      name: text(record?.[workspaceMemberFields.name]) ?? email ?? unnamed,
+      name: text(record?.[workspaceMemberFields.name]) ?? email ?? unnamedMember,
       trust: item.trust,
     };
   }
@@ -349,7 +349,11 @@ export async function findMembers(
   const rosters = new Map<string, Roster[]>();
   for (const row of enrollments) {
     const roster = rosters.get(row.team_id) ?? [];
-    roster.push({ membershipId: row.membership_id, name: names.get(row.membership_id) ?? unnamed, role: row.role });
+    roster.push({
+      membershipId: row.membership_id,
+      name: names.get(row.membership_id) ?? unnamedMember,
+      role: row.role,
+    });
     rosters.set(row.team_id, roster);
   }
   return {

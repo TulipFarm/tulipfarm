@@ -181,7 +181,7 @@ test('a later "approved" reply carries the earlier proposal ID so the approved w
         message =>
           message.role === 'user' &&
           message.text ===
-            `Google proposals prepared earlier in this chat. The requester approves or rejects each one on its review card in this chat; never ask them for an ID. When the latest message asks to proceed, check with google.status, then run an approved one with google.execute.\n- ${proposal.data.id} docs.documents.create: approved, not executed`,
+            `Google proposals prepared earlier in this chat. The requester approves or rejects each one on its review card in this chat; never ask them for an ID. When the latest message approves, confirms or asks to proceed with one, call google.execute with its ID, even while it still awaits review: the server checks that the message approves it and refuses otherwise. If it refuses, ask them to use the card. If several await review and the message does not say which, ask. Never call google.execute when the latest message does not ask for it.\n- ${proposal.data.id} docs.documents.create: approved, not executed`,
       ),
       JSON.stringify(context),
     );

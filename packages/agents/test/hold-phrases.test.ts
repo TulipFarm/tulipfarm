@@ -7,6 +7,7 @@ import {
   asksToActivateAgent,
   asksToEditAgent,
   asksToHoldPlan,
+  asksToHoldChange,
   asksToHoldSend,
   asksToKeepInactive,
   asksToSwitchOn,
@@ -449,7 +450,7 @@ test('long pasted text is checked for a hold quickly', () => {
     'create a workflow, with approval cards ',
   ]) {
     const text = line.repeat(Math.ceil(48_000 / line.length));
-    for (const check of [asksForPreview, asksForStepCards, asksToHoldPlan, asksToHoldSend]) {
+    for (const check of [asksForPreview, asksForStepCards, asksToHoldPlan, asksToHoldSend, asksToHoldChange]) {
       let took = Infinity;
       for (let run = 0; run < 5; run++) {
         const started = performance.now();
@@ -459,4 +460,26 @@ test('long pasted text is checked for a hold quickly', () => {
       assert.ok(took < 40, `${check.name} on ${JSON.stringify(line)} took ${took.toFixed(1)} ms`);
     }
   }
+});
+
+test('holding only the send leaves a low-risk draft free, and any wider hold still stops it', () => {
+  for (const text of [
+    "Draft an email to Elena. Don't send it until I say so.",
+    "Draft a reply to Elena but don't send it until I approve.",
+    'Draft a reply. Do not send the email before I check it.',
+    'Draft a reply without sending it until I confirm.',
+    'Draft a reply. Never send it unless I approve.',
+  ]) {
+    assert.equal(asksToHoldChange(text), false, text);
+    assert.equal(asksToHoldSend(text), true, text);
+  }
+  for (const text of [
+    "Draft a reply and don't do anything until I say so.",
+    "Draft a reply. Don't save it until I say so.",
+    "Draft a reply. Don't send or save it until I say so.",
+    "Draft a reply. Don't send it or save it until I say so.",
+    "Draft a reply. Don't send it, and wait for my approval before saving it.",
+    "Don't send it until I say so. Show me the draft before you save it.",
+  ])
+    assert.equal(asksToHoldChange(text), true, text);
 });

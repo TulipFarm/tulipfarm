@@ -52,6 +52,7 @@ import {
   agentDefinitionSchema,
   agentRowClassificationResultSchema,
   executionIdsSchema,
+  deletionNeedsApproval,
   recordConflict,
   toolNameSchema,
   toolResultSchema,
@@ -80,6 +81,7 @@ import {
   taskOutputAllowed,
   boundRuntime,
 } from './task-approval-gate.ts';
+import { readReviewPolicy } from '@tulipfarm/workspace-storage/action-review';
 import { TaskApprovalError } from './task-approval-contracts.ts';
 import {
   invokeGoogleTool,
@@ -1332,6 +1334,8 @@ export function createAgentExecutor(options: Options) {
                     }
                     if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
                       return row.status;
+                    if (row.call.tool === 'rows.delete' && (await readReviewPolicy(transaction)).mode === 'risk')
+                      throw new TaskApprovalError('deletion-needs-approval');
                     if (
                       !batch &&
                       !taskAssociated &&
@@ -2375,6 +2379,10 @@ export function createAgentExecutor(options: Options) {
                 error.code === 'stale-record'
                   ? recordConflict
                   : null;
+              const deletion =
+                error instanceof TaskApprovalError && error.code === 'deletion-needs-approval'
+                  ? deletionNeedsApproval
+                  : null;
               const memberError = error instanceof WorkspaceMemberError ? { code: error.code } : null;
               const taskRefusal = error instanceof TaskTableError ? taskTableRefusal(error) : null;
               const decisionError = error instanceof DecisionUnavailableError ? { code: error.code } : null;
@@ -2386,6 +2394,7 @@ export function createAgentExecutor(options: Options) {
                   status,
                   JSON.stringify(
                     conflict ??
+                      deletion ??
                       taskRefusal ??
                       memberError ??
                       decisionError ??
