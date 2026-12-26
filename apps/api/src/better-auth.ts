@@ -211,6 +211,8 @@ export function createAuth(
     socialProviders: config.google ? { google: config.google } : {},
     hooks: {
       before: createAuthMiddleware(async ctx => {
+        if (ctx.path === '/get-session' && !ctx.request)
+          return { context: { query: { ...ctx.query, disableRefresh: true } } };
         if (ctx.path !== '/sign-in/magic-link' && !(config.emailPassword && passwordPaths.has(ctx.path))) return;
         if (ctx.path === '/request-password-reset' && !ctx.request) return;
         await verifyChallenge(ctx.headers?.get('x-captcha-response') ?? null, ctx.headers?.get('origin') ?? undefined);

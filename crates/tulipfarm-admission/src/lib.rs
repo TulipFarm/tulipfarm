@@ -137,27 +137,18 @@ impl Admission {
         let Some(token) = self.signed(headers, "better-auth.session_token") else {
             return Ok(None);
         };
-        let remember = self.signed(headers, "better-auth.dont_remember").is_none();
         let db = self.db.get().await?;
         let row = db
             .query_typed_opt(
                 "WITH current_session AS (
-               SELECT s.id, s.user_id, s.expires_at,
-                      s.expires_at < now() AS expired,
-                      $2::boolean AND s.expires_at <= now()+interval '144 hours' AS due
+               SELECT s.id, s.user_id, s.expires_at, s.expires_at < now() AS expired
                FROM app.sessions s JOIN app.users u ON u.id=s.user_id WHERE s.token=$1
              ), removed AS (
                DELETE FROM app.sessions s USING current_session c
                WHERE c.expired AND s.id=c.id AND s.token=$1 AND s.expires_at=c.expires_at
-             ), renewed AS (
-               UPDATE app.sessions s SET expires_at=now()+interval '168 hours', updated_at=now()
-               FROM current_session c WHERE NOT c.expired AND c.due AND s.id=c.id
-                 AND s.token=$1 AND s.user_id=c.user_id AND s.expires_at>=now()
-               RETURNING s.id
              )
-             SELECT id,user_id FROM current_session
-             WHERE NOT expired AND (NOT due OR EXISTS(SELECT FROM renewed))",
-                &[(&token, Type::TEXT), (&remember, Type::BOOL)],
+             SELECT id,user_id FROM current_session WHERE NOT expired",
+                &[(&token, Type::TEXT)],
             )
             .await?;
         row.map(|r| Ok((r.try_get(0)?, r.try_get(1)?))).transpose()
