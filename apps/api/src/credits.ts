@@ -10,6 +10,7 @@ import {
   lockAndResolveHuman,
   WorkspaceMembershipDenied,
 } from '@tulipfarm/access';
+import { hasPreparedReplies } from '@tulipfarm/workspace-storage/proactivity';
 import { creditSummary } from '@tulipfarm/workspace-storage/credits';
 import { creditSummarySchema, type CreditSummary } from '@tulipfarm/workspace-storage/credits-contracts';
 import { qualified, StorageUnavailableError, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
@@ -31,6 +32,10 @@ async function ownFlowIds(tx: AuthorizationTransaction, actor: HumanActor) {
   owners.push(
     `EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_google_heartbeat_items')} h WHERE h.id::text=u.flow_id AND h.membership_id=$1 AND h.user_id=$2)`,
   );
+  if (hasPreparedReplies(tx))
+    owners.push(
+      `EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_google_prepared_replies')} p WHERE p.id::text=u.flow_id AND p.membership_id=$1 AND p.user_id=$2)`,
+    );
   owners.push(
     `EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_table_query_translations')} q WHERE q.billing_flow_id=u.flow_id AND q.membership_id=$1 AND q.user_id=$2)`,
   );

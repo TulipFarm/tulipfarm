@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { z } from 'zod';
 import { Badge } from '@tulipfarm/sprout/badge';
+import { preparedReplyItemSchema, type PreparedReplyItem } from '@tulipfarm/google-workspace/public-contracts';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
@@ -42,7 +43,7 @@ const chatReminderSchema = z.object({
   createdAt: z.string(),
 });
 export const inboxSchema = z.object({
-  items: z.array(z.union([rowInboxItemSchema, chatReminderSchema, workflowInboxItemSchema])),
+  items: z.array(z.union([preparedReplyItemSchema, rowInboxItemSchema, chatReminderSchema, workflowInboxItemSchema])),
   open: z.number(),
   nextWake: z.string().nullish(),
 });
@@ -50,11 +51,16 @@ export type Inbox = z.infer<typeof inboxSchema>;
 export type InboxItem = Inbox['items'][number];
 export type WorkflowInboxItem = z.infer<typeof workflowInboxItemSchema>;
 export const isWorkflowInboxItem = (item: InboxItem): item is WorkflowInboxItem => 'workflowId' in item;
+export const isPreparedReply = (item: InboxItem): item is PreparedReplyItem => item.kind === 'prepared_reply';
 
 const inboxUrl = (workspaceId: string) => `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/inbox`;
 
 async function readInbox(workspaceId: string, signal: AbortSignal) {
-  const response = await jsonResponse(inboxUrl(workspaceId), { method: 'GET', signal, cache: 'no-store' });
+  const response = await jsonResponse(`${inboxUrl(workspaceId)}?replies=1`, {
+    method: 'GET',
+    signal,
+    cache: 'no-store',
+  });
   const value = await readJson(response, true);
   if (!response.ok)
     throw new TableRequestError(

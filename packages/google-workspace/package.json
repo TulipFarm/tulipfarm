@@ -27,6 +27,18 @@
       "types": "./dist/heartbeat-contracts.d.ts",
       "default": "./dist/heartbeat-contracts.js"
     },
+    "./replies": {
+      "types": "./dist/replies.d.ts",
+      "default": "./dist/replies.js"
+    },
+    "./replies-store": {
+      "types": "./dist/replies-store.d.ts",
+      "default": "./dist/replies-store.js"
+    },
+    "./replies-contracts": {
+      "types": "./dist/replies-contracts.d.ts",
+      "default": "./dist/replies-contracts.js"
+    },
     ".": {
       "types": "./dist/service.d.ts",
       "default": "./dist/service.js"

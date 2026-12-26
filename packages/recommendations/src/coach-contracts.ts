@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { timeZoneSchema } from '@tulipfarm/workspace-storage/proactivity-contracts';
 import {
   recommendationPreviewItemSchema,
   recommendationPreviewSchema,
@@ -231,6 +232,7 @@ export const coachAnswerSchema = z.strictObject({
   topic: coachTopicSchema,
   value: z.string().trim().min(1).max(240),
   pauseSidebar: z.boolean().optional(),
+  timeZone: timeZoneSchema.optional(),
 });
 
 export const coachStarterSchema = z.strictObject({

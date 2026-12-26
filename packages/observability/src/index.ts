@@ -1563,6 +1563,7 @@ export const backgroundJobs = [
   'skill-import-dispatch',
   'agent-eval-dispatch',
   'google-heartbeat-dispatch',
+  'prepared-reply-dispatch',
   'recommendation-dispatch',
   'chat-latency-scan',
   'workspace-provisioning-dispatch',

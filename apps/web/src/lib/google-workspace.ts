@@ -20,11 +20,17 @@ import {
   operationRequestSchema,
   proposalRequestSchema,
   googleResultSchema,
+  approveReplySchema,
+  dismissReplySchema,
+  replyOutcomeSchema,
+  replySettingsCommandSchema,
+  replySettingsViewSchema,
   type GoogleAccountSummary,
   type GoogleApp,
   type GoogleBeginOptions,
   type GoogleGrantsUpdate,
 } from '@tulipfarm/google-workspace/public-contracts';
+import { proactivitySchema, type Proactivity } from '@tulipfarm/workspace-storage/proactivity-contracts';
 import { apiOrigin } from './auth';
 import { requestJson, requestSignal, responseError } from './http';
 
@@ -77,13 +83,20 @@ export function googleError(error: unknown): string {
   }
   return 'The response could not be confirmed. Check status before making another change.';
 }
-async function request<T>(path: string, schema: z.ZodType<T>, method = 'GET', body?: unknown, signal?: AbortSignal) {
+async function request<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  method = 'GET',
+  body?: unknown,
+  signal?: AbortSignal,
+  timeout = requestSignal(signal),
+) {
   return schema.parse(
     await requestJson(`${apiOrigin}/v1${path}`, {
       method,
       body,
       cache: 'no-store',
-      signal: requestSignal(signal),
+      signal: timeout,
       onError: (response, value) => new GoogleRequestError(response.status, responseError(value, 'unavailable')),
     }),
   );
@@ -156,6 +169,33 @@ export const googleApi = {
       'GET',
       undefined,
       signal,
+    ),
+  replySettings: (id: string, signal?: AbortSignal) =>
+    request(`${base(id)}/prepared-replies`, replySettingsViewSchema, 'GET', undefined, signal),
+  saveReplySettings: (id: string, command: z.infer<typeof replySettingsCommandSchema>) =>
+    request(`${base(id)}/prepared-replies`, replySettingsViewSchema, 'POST', replySettingsCommandSchema.parse(command)),
+  setProactivity: (id: string, value: Proactivity) =>
+    request(
+      `${base(id)}/prepared-replies/proactivity`,
+      replySettingsViewSchema,
+      'POST',
+      proactivitySchema.parse(value),
+    ),
+  approveReply: (id: string, itemId: string, command: z.infer<typeof approveReplySchema>) =>
+    request(
+      `${base(id)}/prepared-replies/${encodeURIComponent(itemId)}/approve`,
+      replyOutcomeSchema,
+      'POST',
+      approveReplySchema.parse(command),
+      undefined,
+      AbortSignal.timeout(90_000),
+    ),
+  dismissReply: (id: string, itemId: string, command: z.infer<typeof dismissReplySchema>) =>
+    request(
+      `${base(id)}/prepared-replies/${encodeURIComponent(itemId)}/dismiss`,
+      replyOutcomeSchema,
+      'POST',
+      dismissReplySchema.parse(command),
     ),
 };
 

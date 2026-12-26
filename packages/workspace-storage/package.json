@@ -11,6 +11,14 @@
       "types": "./dist/action-review.d.ts",
       "default": "./dist/action-review.js"
     },
+    "./proactivity-contracts": {
+      "types": "./dist/proactivity-contracts.d.ts",
+      "default": "./dist/proactivity-contracts.js"
+    },
+    "./proactivity": {
+      "types": "./dist/proactivity.d.ts",
+      "default": "./dist/proactivity.js"
+    },
     "./machine-sizes-contracts": {
       "types": "./dist/machine-sizes-contracts.d.ts",
       "default": "./dist/machine-sizes-contracts.js"

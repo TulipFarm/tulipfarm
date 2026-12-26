@@ -88,6 +88,7 @@ export const integrationKeys = {
   proposals: (cursor: string | null) => ['integrations', 'google', 'content', 'proposals', { cursor }] as const,
   proposal: (id: string) => ['integrations', 'google', 'content', 'proposal', id] as const,
   heartbeat: () => ['integrations', 'google', 'content', 'heartbeat'] as const,
+  preparedReplies: () => ['integrations', 'google', 'content', 'prepared-replies'] as const,
   results: (cursor: string | null) => ['integrations', 'google', 'content', 'results', { cursor }] as const,
   sources: () => ['integrations', 'atlassian', 'sources'] as const,
   accountGrants: (id: string) => ['integrations', 'atlassian', 'grants', id] as const,
@@ -155,6 +156,8 @@ export function useIntegrationChanges() {
           change({ keys: [recommendationKeys.all()] }),
         ]).then(() => undefined);
       },
+      preparedReplies: (workspaceId: string) =>
+        change({ keys: [integrationKeys.preparedReplies(), ['inbox', workspaceId], ['coach']] }),
       content: (provider: IntegrationProvider) =>
         change({ keys: [integrationKeys.content(provider), ['conversations'], ['tasks']] }),
       selection: (chatId: string, task = false) => {
@@ -535,6 +538,14 @@ export function useGoogleHeartbeat(workspaceId: string) {
   const key = integrationKeys.heartbeat();
   return useReadResult(
     useFeatureRead({ key, load: signal => googleRead(() => googleApi.heartbeat(workspaceId, signal)) }),
+    key,
+  );
+}
+export function useReplySettings(workspaceId: string) {
+  useIntegrationAuthority('google');
+  const key = integrationKeys.preparedReplies();
+  return useReadResult(
+    useFeatureRead({ key, load: signal => googleRead(() => googleApi.replySettings(workspaceId, signal)) }),
     key,
   );
 }

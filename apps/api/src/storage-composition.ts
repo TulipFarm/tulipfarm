@@ -73,6 +73,7 @@ import { registerGoogleWorkspace } from './google-workspace.ts';
 import { googleOperations, googleConfirmation } from './google-composition.ts';
 import { registerGoogleOperations } from './google-operations.ts';
 import { registerGoogleHeartbeat } from './google-heartbeat.ts';
+import { registerPreparedReplies } from './prepared-replies.ts';
 import { registerSlackActions } from './slack-actions.ts';
 import { githubAccounts } from './github-composition.ts';
 import { createGitHubBatches } from '@tulipfarm/github/batches';
@@ -430,6 +431,11 @@ export function registerStorageComposition(
     operations: google,
     approve: googleApproval.approve,
     wakePlans,
+  });
+  registerPreparedReplies(app, {
+    auth: dependencies.auth,
+    service: services.preparedReplies,
+    sending: { operations: google, record: googleApproval.approve },
   });
   if (files) registerFilesGoogleCopy(app, { auth: dependencies.auth, files, google });
   return { runtime, files: files ?? null, wakeTask, claimMcpSelection: mcp.claimTaskSelection, workflows };

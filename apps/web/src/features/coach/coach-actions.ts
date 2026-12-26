@@ -84,6 +84,14 @@ export async function runCoachAction(input: {
         });
         return;
       }
+      if (action.destination === 'integrations' && action.tab === 'gmail') {
+        await navigate({
+          to: '/$workspaceSlug/integrations/$integrationId',
+          params: { workspaceSlug, integrationId: 'gmail' },
+          search: { tab: 'accounts' },
+        });
+        return;
+      }
       if (action.destination === 'account') {
         await navigate({ to: '/p/settings' });
         return;

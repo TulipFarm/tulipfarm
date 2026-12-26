@@ -41,6 +41,8 @@ import {
   webPushUnsubscribeInputSchema,
 } from '@tulipfarm/agents/row-work';
 import { webPushPublicKeyFromEnvironment } from '@tulipfarm/agents/inbox-push';
+import { preparedReplyItemSchema } from '@tulipfarm/google-workspace/replies-contracts';
+import { preparedReplyInbox } from '@tulipfarm/google-workspace/replies-store';
 import { workflowInboxItemSchema, type WorkflowInboxItem } from '@tulipfarm/workflows/contracts';
 import { createRowAttachments, rowAttachmentSchema } from '@tulipfarm/agents/row-attachments';
 import { createTaskClarifications, TaskClarificationError } from '@tulipfarm/agents/task-clarifications';
@@ -71,7 +73,7 @@ export function registerRowWork(
 ) {
   const workspaceInboxSchema = z.object({
     nextWake: z.string().optional(),
-    items: z.array(z.union([rowInboxItemSchema, chatReminderSchema, workflowInboxItemSchema])),
+    items: z.array(z.union([rowInboxItemSchema, chatReminderSchema, workflowInboxItemSchema, preparedReplyItemSchema])),
     open: z.number(),
   });
   const files = dependencies.rowAttachments;
@@ -89,15 +91,21 @@ export function registerRowWork(
   const clarificationParam = row.extend({ clarificationId: z.uuid() });
   const comment = row.extend({ itemId: z.uuid() });
   const inboxItem = workspace.extend({ itemId: z.uuid() });
+  const inboxQuery = z.object({ replies: z.literal('1').optional() });
   const snoozeInput = z.strictObject({ until: z.iso.datetime() });
-  async function visibleInbox(workspaceId: string, currentUser: string) {
-    const [rowInbox, workflowItems, snoozes] = await Promise.all([
+  const preparedReplies = (workspaceId: string, currentUser: string) =>
+    dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx =>
+      preparedReplyInbox(tx, await lockAndResolveHuman(tx, currentUser)),
+    );
+  async function visibleInbox(workspaceId: string, currentUser: string, withReplies: boolean) {
+    const [rowInbox, workflowItems, replies, snoozes] = await Promise.all([
       service.inbox(workspaceId, currentUser),
       dependencies.workflows ? dependencies.workflows.inboxItems(workspaceId, currentUser) : Promise.resolve([]),
+      withReplies ? preparedReplies(workspaceId, currentUser) : Promise.resolve([]),
       service.snoozes(workspaceId, currentUser),
     ]);
     const hidden = new Set(snoozes.map(row => row.item_id));
-    const items = [...rowInbox.items, ...workflowItems]
+    const items = [...rowInbox.items, ...workflowItems, ...replies]
       .filter(item => !hidden.has(item.id))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const nextWake = [snoozes[0]?.wake_at.toISOString(), rowInbox.nextReminder].sort()[0];
@@ -638,12 +646,13 @@ export function registerRowWork(
         schema: {
           operationId: 'workspaceInbox',
           params: validation.json(workspace),
+          querystring: validation.json(inboxQuery),
           response: { 200: validation.json(workspaceInboxSchema), ...errors },
         },
       },
       async request => {
         const p = workspace.parse(request.params);
-        return visibleInbox(p.workspaceId, user(request));
+        return visibleInbox(p.workspaceId, user(request), 'replies' in inboxQuery.parse(request.query));
       },
     );
     routes.post(
@@ -664,7 +673,7 @@ export function registerRowWork(
       async (request, reply) => {
         const p = inboxItem.parse(request.params);
         const currentUser = user(request);
-        const inbox = await visibleInbox(p.workspaceId, currentUser);
+        const inbox = await visibleInbox(p.workspaceId, currentUser, true);
         if (!inbox.items.some(item => item.id === p.itemId)) throw new AccessDenied();
         const result = await service.snooze(
           p.workspaceId,
