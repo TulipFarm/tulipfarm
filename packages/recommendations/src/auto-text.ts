@@ -1,3 +1,4 @@
+import { assistant } from './assistant-name-text.ts';
 import type { CoachState } from './coach-contracts.ts';
 
 const buildsSomething =
@@ -31,9 +32,9 @@ export function withoutReviewSteps(prompt: string) {
 }
 
 const displayText: Readonly<Record<string, string>> = {
-  'Create a structured table with Bud — review the columns before saving.': 'Create a structured table with Bud.',
-  'Design a recurring workflow with Bud — review before enabling.': 'Design a recurring workflow with Bud.',
-  'Draft a focused agent with Bud — review instructions before saving.': 'Create a focused agent with Bud.',
+  [`Create a structured table with ${assistant} — review the columns before saving.`]: `Create a structured table with ${assistant}.`,
+  [`Design a recurring workflow with ${assistant} — review before enabling.`]: `Design a recurring workflow with ${assistant}.`,
+  [`Draft a focused agent with ${assistant} — review instructions before saving.`]: `Create a focused agent with ${assistant}.`,
   'Run automatically on a schedule and deliver updates for your review.':
     'Run automatically on a schedule and deliver updates to you.',
   'Stand up a connected Release Tracker table, Release Notes agent, and weekly digest workflow — each step approved by you.':

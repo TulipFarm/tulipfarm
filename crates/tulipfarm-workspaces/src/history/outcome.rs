@@ -169,7 +169,7 @@ fn proposal_activity(row: &Value) -> Option<Activity> {
     } else if row["policy"] == "stopped" {
         Activity::because(
             "cancelled",
-            "Workspace permissions changed. Ask Bud to create the table again.",
+            "Workspace permissions changed. Ask your assistant to create the table again.",
         )
     } else if row["superseded"] == true {
         Activity::because("completed", "Replaced by a revision.")

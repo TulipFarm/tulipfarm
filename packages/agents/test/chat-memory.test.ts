@@ -26,7 +26,7 @@ const files = {
     {
       path: '/profile.md',
       name: 'Preferences',
-      description: 'How you want Bud to respond',
+      description: 'How you want your assistant to respond',
       revisionId: 'r1',
       text: 'Keep replies short.',
     },

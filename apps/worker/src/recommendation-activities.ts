@@ -57,7 +57,7 @@ export type RecommendationModel = {
 };
 class RecommendationCapReached extends Error {}
 class RecommendationDispatchInterrupted extends Error {}
-const system = (auto: boolean) => `${budPersona}
+const system = (auto: boolean) => `${budPersona()}
 Write high-leverage, context-specific next actions for one person's business workspace. Return raw JSON only (a JSON array with at most the requested number of items) — no markdown code fences and no extra commentary.
 Each item must have {"id":"generated-unique-id","kind":"prompt","label":"short label","brands":[],"action":{"kind":"prompt","prompt":"starting chat request"},"sources":["kind:id"]}.
 Keep labels concise (under 80 characters, max 160) and prompts concise (1-2 sentences, under 300 characters, max 2000).

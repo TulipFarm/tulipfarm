@@ -10,6 +10,7 @@ import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { withHuman } from './saved-policy.ts';
 import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
+import { isBudAgent } from '@tulipfarm/tables/tasks-table';
 import { accessTeamQuestion } from '@tulipfarm/conversations/team-question';
 import { log } from '@tulipfarm/observability';
 import { teamLabel } from '@tulipfarm/workspace-storage/team-labels';
@@ -24,6 +25,8 @@ import {
   withAgentNames,
   asksToSwitchOn,
 } from './hold-phrases.ts';
+import { readChosenAssistantName } from '@tulipfarm/conversations/assistant-name';
+import { asDefaultAddress, asDefaultAddressedTurns } from './assistant-address.ts';
 import { draftFirstRequest } from './row-review-request.ts';
 
 type Context = {
@@ -185,7 +188,7 @@ export async function verifyChatPreApproval(
     if (!turn) return false;
     if (explicitChatPreApproval(turn.text)) return true;
     if (!(tx.commonVersion >= 113) || (await readReviewPolicy(tx)).mode !== 'auto') return false;
-    if (await draftAskedFirst(tx, origin.conversationId, turn)) return false;
+    if (await draftAskedFirst(tx, origin.conversationId, actor, turn)) return false;
     return !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToHoldSend, text =>
       holdReleasePhrase.test(text),
     ));
@@ -305,7 +308,7 @@ async function activeAuthoringTurn(
 ) {
   const name = (s: string) => relation(tx, s);
   const everyChat = await isAutoMode(tx);
-  return (
+  const turn = (
     await tx.client.query<{ text: string; sequence: number; createdAt: string; planRequest: string | null }>(
       `SELECT COALESCE(string_agg(p.text,' ' ORDER BY p.ordinal),'') AS text, m.sequence,
       (SELECT string_agg(part.text,' ' ORDER BY part.ordinal)
@@ -337,6 +340,7 @@ async function activeAuthoringTurn(
       [conversationId, turnId, actor.membershipId, actor.userId, allowProjectChat, everyChat],
     )
   ).rows[0];
+  return turn && { ...turn, text: asDefaultAddress(turn.text, await readChosenAssistantName(tx, actor)) };
 }
 
 const planApprovalPhrase =
@@ -525,7 +529,7 @@ async function agentNames(tx: AgentTransaction, agent: { id: string; name: strin
   );
   return {
     names: [agent.name, ...rows.filter(row => row.id === agent.id).map(row => row.name)],
-    others: rows.filter(row => row.id !== agent.id).map(row => row.name),
+    others: rows.filter(row => row.id !== agent.id && !isBudAgent(row.id)).map(row => row.name),
   };
 }
 
@@ -646,7 +650,8 @@ async function stillDeclined(
      ORDER BY m.sequence DESC LIMIT 20`,
     [conversationId, actor.membershipId, turn.sequence],
   );
-  for (const text of [turn.text, ...rows.map(row => row.text ?? '')]) {
+  const assistantName = await readChosenAssistantName(tx, actor);
+  for (const text of [turn.text, ...rows.map(row => asDefaultAddress(row.text ?? '', assistantName))]) {
     if (declined(text)) return true;
     if (released(text)) return false;
   }
@@ -680,7 +685,12 @@ export const askedToStayInactive = (
     return !!turn && stillKeptInactive(tx, origin.conversationId, actor, turn);
   });
 
-async function draftAskedFirst(tx: AgentTransaction, conversationId: string, turn: { sequence: number }) {
+async function draftAskedFirst(
+  tx: AgentTransaction,
+  conversationId: string,
+  actor: HumanActor,
+  turn: { sequence: number },
+) {
   const name = (s: string) => relation(tx, s);
   const { rows } = await tx.client.query<{ role: string; text: string; rowReviews: string[] }>(
     `SELECT CASE m.author_kind WHEN 'human' THEN 'user' ELSE 'assistant' END AS role,
@@ -693,15 +703,16 @@ async function draftAskedFirst(tx: AgentTransaction, conversationId: string, tur
      WHERE m.conversation_id=$1 AND m.sequence<=$2 ORDER BY m.sequence DESC LIMIT 20`,
     [conversationId, turn.sequence],
   );
-  return Boolean(draftFirstRequest(rows.reverse()));
+  return Boolean(draftFirstRequest(asDefaultAddressedTurns(rows.reverse(), await readChosenAssistantName(tx, actor))));
 }
 
 const asksForReview = async (
   tx: AgentTransaction,
   mode: string,
   conversationId: string,
+  actor: HumanActor,
   turn: { text: string; sequence: number },
-) => (mode === 'auto' ? draftAskedFirst(tx, conversationId, turn) : explicitPreviewOptOut.test(turn.text));
+) => (mode === 'auto' ? draftAskedFirst(tx, conversationId, actor, turn) : explicitPreviewOptOut.test(turn.text));
 
 export const isAutoWorkspace = (runtime: AgentStorage, workspaceId: string, actor: HumanActor) =>
   withHuman(runtime, workspaceId, actor, 'read', tx => isAutoMode(tx));
@@ -810,7 +821,7 @@ export async function policyWrite(
       !row &&
       (!auto && action === 'create-agent' && !options?.agent
         ? agentSaveReview(turn.text)
-        : await asksForReview(tx, policy.mode, origin.conversationId, turn))
+        : await asksForReview(tx, policy.mode, origin.conversationId, actor, turn))
     ) {
       logPolicyFallback(action, 'explicit-review-request');
       return { review: true };
@@ -870,7 +881,7 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
     if (
       !turn ||
       asksForStepCards(turn.planRequest ?? '') ||
-      (await asksForReview(tx, policy.mode, origin.conversationId, turn))
+      (await asksForReview(tx, policy.mode, origin.conversationId, actor, turn))
     )
       return null;
     if (policy.mode !== 'auto' && !explicitChatPreApproval(turn.text)) return null;

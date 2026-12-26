@@ -21,17 +21,30 @@ import {
   replacePersonalMemory,
 } from './personal-memory.ts';
 import {
+  assistantNameSchema,
+  assistantNamingSchema,
   budCommandSchema,
-  budGreeting,
+  budNameSetSchema,
   budNudgeSchema,
   budOnboardingSeedSchema,
   budPreferenceAskSchema,
   budPreferenceProposeSchema,
   budPreferenceSchema,
   budStateSchema,
+  defaultAssistantName,
   outputStyleSchema,
+  suggestedNameSchema,
   type BudState,
 } from './bud-contracts.ts';
+import { assistantNamesInstalled, pickSuggestedNames } from './assistant-name.ts';
+import {
+  nameConfirmed,
+  nameGreeting,
+  nameQuestion,
+  nameSkipped,
+  nameWelcomeQuestion,
+  type AssistantPerson,
+} from './assistant-name-copy.ts';
 import { outputStylesInstalled } from './output-style.ts';
 import type { ConversationRuntime } from './runtime.ts';
 import { chatAccess } from './chat-access.ts';
@@ -45,6 +58,9 @@ const stateRow = z.object({
   conversation_id: z.uuid().nullable(),
   onboarding: budStateSchema.shape.onboarding,
   bubbles_enabled: z.boolean(),
+  assistant_name: assistantNameSchema.nullable().default(null),
+  naming: assistantNamingSchema.default('skipped'),
+  name_suggestions: z.array(suggestedNameSchema).nullable().default(null),
   output_style: outputStyleSchema.default('plain'),
   output_style_custom: z.string().nullable().default(null),
   snoozed_until: z.date().nullable(),
@@ -96,7 +112,9 @@ export async function clearBudConversation(
   if (tx.commonVersion < budCompatibility.minimum) return;
   const states = await tx.client.query(
     `UPDATE ${table(tx, 'tf_bud_state')} SET conversation_id=NULL,active_nudge=NULL,
-    onboarding=CASE WHEN onboarding='active' THEN 'skipped' ELSE onboarding END WHERE conversation_id=$1 RETURNING membership_id`,
+    onboarding=CASE WHEN onboarding='active' THEN 'skipped' ELSE onboarding END${
+      assistantNamesInstalled(tx) ? `,naming=CASE WHEN naming='asked' THEN 'skipped' ELSE naming END` : ''
+    } WHERE conversation_id=$1 RETURNING membership_id`,
     [chatId],
   );
   const preferences = await tx.client.query(
@@ -121,6 +139,10 @@ export async function budPrivateChat(tx: AuthorizationTransaction, actor: HumanA
   );
   if (!own.rowCount) throw new AccessDenied();
 }
+
+export type { AssistantPerson };
+
+type NamingTransaction = AuthorizationTransaction & { commonVersion: number };
 
 export function createBudAssistant(runtime: ConversationRuntime) {
   const conversations = createConversations(runtime);
@@ -200,7 +222,7 @@ export function createBudAssistant(runtime: ConversationRuntime) {
       [actor.membershipId],
     );
   }
-  async function ensureThread(tx: AuthorizationTransaction, actor: HumanActor, welcome: boolean) {
+  async function ensureThread(tx: AuthorizationTransaction, actor: HumanActor) {
     const prior = await state(tx, actor);
     if (prior.conversation_id) {
       await budPrivateChat(tx, actor, prior.conversation_id);
@@ -209,15 +231,71 @@ export function createBudAssistant(runtime: ConversationRuntime) {
     const id = randomUUID();
     await tx.client.query(
       `INSERT INTO ${table(tx, 'tf_conversations')}(id,owner_user_id,owner_membership_id,title,title_manual)
-      VALUES($1,$2,$3,'Bud',true)`,
-      [id, actor.userId, actor.membershipId],
+      VALUES($1,$2,$3,$4,true)`,
+      [id, actor.userId, actor.membershipId, prior.assistant_name ?? defaultAssistantName],
     );
     await tx.client.query(`UPDATE ${table(tx, 'tf_bud_state')} SET conversation_id=$2 WHERE membership_id=$1`, [
       actor.membershipId,
       id,
     ]);
-    if (welcome) await append(tx, actor, id, budGreeting);
     return id;
+  }
+  async function askName(tx: NamingTransaction, actor: HumanActor, person: AssistantPerson) {
+    const prior = await state(tx, actor);
+    if (!assistantNamesInstalled(tx) || prior.naming !== 'pending') return;
+    const chatId = await ensureThread(tx, actor);
+    await append(tx, actor, chatId, prior.conversation_id ? nameQuestion : nameGreeting(person));
+    await tx.client.query(`UPDATE ${table(tx, 'tf_bud_state')} SET naming='asked' WHERE membership_id=$1`, [
+      actor.membershipId,
+    ]);
+  }
+  async function processingTurn(
+    tx: AuthorizationTransaction,
+    actor: HumanActor,
+    origin: { conversationId: string; turnId: string },
+  ) {
+    await budPrivateChat(tx, actor, origin.conversationId);
+    const turn = await tx.client.query(
+      `SELECT 1 FROM ${table(tx, 'tf_conversation_turns')}
+      WHERE id=$1 AND conversation_id=$2 AND status='processing'`,
+      [origin.turnId, origin.conversationId],
+    );
+    if (!turn.rowCount) throw new AccessDenied();
+  }
+  async function hasWork(tx: AuthorizationTransaction, chatId: string) {
+    return !!(
+      await tx.client.query(`SELECT 1 FROM ${table(tx, 'tf_conversation_turns')} WHERE conversation_id=$1 LIMIT 1`, [
+        chatId,
+      ])
+    ).rowCount;
+  }
+  async function saveSuggestions(
+    tx: NamingTransaction,
+    actor: HumanActor,
+    candidates: readonly string[],
+    taken: readonly string[],
+  ) {
+    const saved = await tx.client.query(
+      `UPDATE ${table(tx, 'tf_bud_state')} SET name_suggestions=$2::jsonb
+      WHERE membership_id=$1 AND name_suggestions IS NULL AND naming IN ('pending','asked')`,
+      [actor.membershipId, JSON.stringify(pickSuggestedNames(candidates, taken, actor.membershipId))],
+    );
+    return !!saved.rowCount;
+  }
+  async function saveName(tx: NamingTransaction, actor: HumanActor, name: string) {
+    if (!assistantNamesInstalled(tx)) throw new BudConflict('assistant-name-unavailable');
+    const prior = await state(tx, actor);
+    await tx.client.query(
+      `UPDATE ${table(tx, 'tf_bud_state')} SET assistant_name=$2,naming='named' WHERE membership_id=$1`,
+      [actor.membershipId, name],
+    );
+    if (prior.conversation_id)
+      await tx.client.query(
+        `UPDATE ${table(tx, 'tf_conversations')} SET title=$2,title_revision=title_revision+1
+        WHERE id=$1 AND owner_membership_id=$3 AND title=$4 AND title<>$2`,
+        [prior.conversation_id, name, actor.membershipId, prior.assistant_name ?? defaultAssistantName],
+      );
+    return prior;
   }
   async function candidate(tx: AuthorizationTransaction, actor: HumanActor, row: z.infer<typeof stateRow>) {
     if (!row.bubbles_enabled || row.onboarding === 'active' || (row.snoozed_until && row.snoozed_until > new Date()))
@@ -306,6 +384,9 @@ export function createBudAssistant(runtime: ConversationRuntime) {
       conversationId: row.conversation_id,
       onboarding: row.onboarding,
       bubblesEnabled: row.bubbles_enabled,
+      name: row.assistant_name ?? defaultAssistantName,
+      naming: row.naming,
+      nameSuggestions: row.name_suggestions,
       outputStyle: row.output_style,
       outputStyleCustom: row.output_style_custom,
       snoozedUntil: row.snoozed_until?.toISOString() ?? null,
@@ -423,15 +504,35 @@ export function createBudAssistant(runtime: ConversationRuntime) {
   }
   return {
     read: (workspaceId: string, userId: string) => human(workspaceId, userId, false, view),
-    async command(workspaceId: string, userId: string, value: unknown) {
+    async command(workspaceId: string, userId: string, value: unknown, person: AssistantPerson = {}) {
       const input = budCommandSchema.parse(value);
       return human(workspaceId, userId, true, async (tx, actor) => {
         if (input.kind === 'bootstrap') {
           await bootstrap(tx, actor);
         } else {
           const row = await state(tx, actor);
-          if (input.kind === 'open') await ensureThread(tx, actor, row.onboarding === 'active');
-          else if (input.kind === 'skip')
+          if (input.kind === 'open' || input.kind === 'ask-name') {
+            await askName(tx, actor, person);
+            if (input.kind === 'open') await ensureThread(tx, actor);
+          } else if (input.kind === 'name') {
+            const prior = await saveName(tx, actor, input.name);
+            if (prior.naming === 'asked' && prior.conversation_id) {
+              const working = await hasWork(tx, prior.conversation_id);
+              await append(tx, actor, prior.conversation_id, input.name, 'human');
+              await append(tx, actor, prior.conversation_id, nameConfirmed(input.name, person, working));
+            }
+          } else if (input.kind === 'skip-name') {
+            if (assistantNamesInstalled(tx) && (row.naming === 'pending' || row.naming === 'asked')) {
+              await tx.client.query(`UPDATE ${table(tx, 'tf_bud_state')} SET naming='skipped' WHERE membership_id=$1`, [
+                actor.membershipId,
+              ]);
+              if (row.naming === 'asked' && row.conversation_id)
+                await append(tx, actor, row.conversation_id, nameSkipped(await hasWork(tx, row.conversation_id)));
+            }
+          } else if (input.kind === 'example-names') {
+            if (assistantNamesInstalled(tx) && !row.name_suggestions)
+              await saveSuggestions(tx, actor, [], [...(person.takenNames ?? []), person.name ?? '']);
+          } else if (input.kind === 'skip')
             await tx.client.query(
               `UPDATE ${table(tx, 'tf_bud_state')} SET onboarding='skipped' WHERE membership_id=$1 AND onboarding='active'`,
               [actor.membershipId],
@@ -501,7 +602,7 @@ export function createBudAssistant(runtime: ConversationRuntime) {
                 });
             } else if (input.kind === 'open-nudge') {
               if (!current.presented) throw new BudConflict('suggestion-not-presented');
-              const chatId = await ensureThread(tx, actor, false);
+              const chatId = await ensureThread(tx, actor);
               const startsReply = current.action.kind === 'prompt' && !current.suggestionId.startsWith('preference-');
               const messageId = startsReply ? randomUUID() : await append(tx, actor, chatId, current.question);
               await tx.client.query(
@@ -551,10 +652,15 @@ export function createBudAssistant(runtime: ConversationRuntime) {
       return human(workspaceId, userId, true, async (tx, actor) => {
         await bootstrap(tx, actor);
         if ((await state(tx, actor)).conversation_id) return view(tx, actor);
-        const chatId = await ensureThread(tx, actor, false);
+        const chatId = await ensureThread(tx, actor);
         for (const message of seed.messages)
           await append(tx, actor, chatId, message.content, message.role === 'user' ? 'human' : 'assistant');
-        await append(tx, actor, chatId, seed.welcome);
+        const asks = seed.askName && assistantNamesInstalled(tx) && (await state(tx, actor)).naming === 'pending';
+        await append(tx, actor, chatId, asks ? `${seed.welcome} ${nameWelcomeQuestion}` : seed.welcome);
+        if (asks)
+          await tx.client.query(`UPDATE ${table(tx, 'tf_bud_state')} SET naming='asked' WHERE membership_id=$1`, [
+            actor.membershipId,
+          ]);
         await rememberOnboarding(tx, actor, seed.memory);
         if (seed.request)
           await conversations.sendInTransaction(tx, actor, workspaceId, chatId, {
@@ -567,6 +673,45 @@ export function createBudAssistant(runtime: ConversationRuntime) {
         return view(tx, actor);
       });
     },
+    async suggestNames(workspaceId: string, userId: string, candidates: readonly string[], taken: readonly string[]) {
+      return human(workspaceId, userId, true, async (tx, actor) => {
+        if (!assistantNamesInstalled(tx)) return false;
+        const saved = await saveSuggestions(tx, actor, candidates, taken);
+        if (saved) await notifyBudChange(tx, workspaceId, actor.membershipId);
+        return saved;
+      });
+    },
+    async rename(
+      workspaceId: string,
+      actor: HumanActor,
+      origin: { conversationId: string; turnId: string },
+      value: unknown,
+    ) {
+      const input = budNameSetSchema.parse(value);
+      return human(workspaceId, actor.userId, true, async (tx, current) => {
+        if (current.membershipId !== actor.membershipId) throw new AccessDenied();
+        await processingTurn(tx, actor, origin);
+        const withAgent = await tx.client.query(
+          `SELECT 1 FROM ${table(tx, 'tf_conversations')} WHERE id=$1 AND agent_id IS NOT NULL`,
+          [origin.conversationId],
+        );
+        if (withAgent.rowCount)
+          return {
+            status: 'name-unavailable' as const,
+            instruction:
+              'Nothing changed. Your own name belongs to this agent and is changed with Edit agent. The personal assistant is renamed in its own chat or in Settings. Tell the person this in one or two short sentences.',
+          };
+        await bootstrap(tx, actor);
+        const prior = await saveName(tx, actor, input.name);
+        await notifyBudChange(tx, workspaceId, actor.membershipId);
+        if (prior.conversation_id)
+          await notifyConversationChange(tx, { workspaceId, conversationId: prior.conversation_id });
+        return {
+          name: input.name,
+          instruction: `Your name is now ${input.name}. Confirm it in one short sentence and use it from now on.`,
+        };
+      });
+    },
     async propose(
       workspaceId: string,
       actor: HumanActor,
@@ -577,13 +722,7 @@ export function createBudAssistant(runtime: ConversationRuntime) {
       const input = z.union([budPreferenceAskSchema, budPreferenceProposeSchema]).parse(value);
       return human(workspaceId, actor.userId, true, async (tx, current) => {
         if (current.membershipId !== actor.membershipId) throw new AccessDenied();
-        await budPrivateChat(tx, actor, origin.conversationId);
-        const turn = await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'tf_conversation_turns')}
-          WHERE id=$1 AND conversation_id=$2 AND status='processing'`,
-          [origin.turnId, origin.conversationId],
-        );
-        if (!turn.rowCount) throw new AccessDenied();
+        await processingTurn(tx, actor, origin);
         const memory = await readPersonalMemory(tx, actor);
         const pending = (
           await tx.client.query(

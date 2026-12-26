@@ -1,6 +1,7 @@
 import { Runtime } from '@temporalio/worker';
 import { createHash } from 'node:crypto';
 import { listOpenCodeSessionRequestsForMember } from '@tulipfarm/agents/code-session-store';
+import { readAssistantName } from '@tulipfarm/conversations/assistant-name';
 import { readCoachState } from '@tulipfarm/recommendations/coach';
 import type { WorkflowInboxItem } from '@tulipfarm/workflows/contracts';
 import { createInboxPushNotifier, webPushConfigFromEnvironment } from '@tulipfarm/agents/inbox-push';
@@ -100,13 +101,17 @@ export function createInboxPushComposition(options: {
       );
       const cards = coach.mode === 'quiet' ? [] : coach.cards.filter(card => card.category === 'attention');
       if (!cards.length) emptyCoachUntil.set(memberKey, Date.now() + 60_000);
+      let assistantName: string | undefined;
       for (const card of cards) {
         if (failures.has(card.id)) continue;
+        assistantName ??= await options.runtime.transaction(workspaceId, commonCompatibility, tx =>
+          readAssistantName(tx, actor),
+        );
         const key = `bud:${card.fingerprint}`;
         events.push({
           key,
           payload: {
-            title: 'Bud needs your attention',
+            title: `${assistantName} needs your attention`,
             body: card.title,
             url: `${base}/inbox`,
             tag: key,

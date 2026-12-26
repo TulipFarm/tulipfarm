@@ -26,6 +26,7 @@ import { storedReferenceSchema } from './file-references.ts';
 import { captureProjectContext, recheckProjectContext } from './projects.ts';
 import { projectContextSchema, RequiredProjectContextTooLarge, type ProjectContext } from './project-context.ts';
 import { readPersonalMemoryContext } from './personal-memory.ts';
+import { assistantNamesInstalled, readAssistantName } from './assistant-name.ts';
 import { readOutputStyle } from './output-style.ts';
 import { readExecutionBudgetSettings } from '@tulipfarm/workspace-storage/execution-budgets';
 import { requestedSkill, skillSources, type ChatSkills, type InvokedSkill } from './skill-invocations.ts';
@@ -583,6 +584,10 @@ export async function loadTurnContext(
           chat.project_id || chat.slack || chat.context || compaction?.command
             ? undefined
             : await readOutputStyle(tx, chat.requester);
+        const assistantName =
+          agent || chat.project_id || chat.slack || chat.context || compaction?.command || !assistantNamesInstalled(tx)
+            ? undefined
+            : await readAssistantName(tx, chat.requester);
         const previous = assistants.at(-1);
         const previousOperation = async (messageId: string) => {
           const candidates = await tx.client.query(
@@ -648,6 +653,7 @@ export async function loadTurnContext(
         return {
           personalMemory,
           outputStyle,
+          assistantName,
           toolCallLimit: executionBudgets.taskToolCalls,
           model: turnModel,
           imageModels,

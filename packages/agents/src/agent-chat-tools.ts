@@ -71,11 +71,11 @@ export async function invokeAgentChatTool(input: {
         'No interactive chat card is available in this runtime. Present these choices clearly in your reply so the person can answer.',
     };
   }
-  if (call.tool === 'bud.preference.ask' || call.tool === 'bud.preference.propose') {
+  if (call.tool === 'bud.preference.ask' || call.tool === 'bud.preference.propose' || call.tool === 'bud.name.set') {
     return {
       status: 'preference-unavailable',
       tool: call.tool,
-      instruction: 'Bud chat preferences are only editable in direct chat with Bud.',
+      instruction: 'The personal assistant’s name and preferences can be changed only in a direct chat with it.',
     };
   }
   if (call.tool === 'memory.read' || call.tool === 'memory.edit' || call.tool === 'memory.forget') {

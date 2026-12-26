@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckIcon, CodeIcon, MoonIcon, SunIcon, TerminalIcon } from '@tulipfarm/icons';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
+import { useAssistantName } from '@/features/chat/bud-context';
 import {
   chatFontOptions,
   codeFontOptions,
@@ -26,6 +27,7 @@ function optionLabel<T extends string>(options: ReadonlyArray<{ value: T; label:
 }
 
 export function WorkspaceSample({ prefs }: { prefs: AppearancePreferences }) {
+  const assistantName = useAssistantName();
   const [override, setOverride] = useState<SampleTone | null>(null);
   const prevLightTheme = useRef(prefs.codeThemeLight);
   const prevDarkTheme = useRef(prefs.codeThemeDark);
@@ -118,7 +120,7 @@ export function WorkspaceSample({ prefs }: { prefs: AppearancePreferences }) {
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">Bud</span>
+              <span className="font-medium text-foreground">{assistantName}</span>
               <span className="appearance-sample-meta">Just now</span>
             </div>
             <p className="appearance-sample-chat">

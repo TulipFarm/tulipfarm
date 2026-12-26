@@ -5,6 +5,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Label } from '@tulipfarm/sprout/label';
 import { RadioGroup, RadioGroupItem } from '@tulipfarm/sprout/radio-group';
 import { Textarea } from '@tulipfarm/sprout/textarea';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { request } from '@/features/chat/bud-api';
 
 const styles: { value: OutputStyle; label: string; description: string; example: string }[] = [
@@ -51,6 +52,7 @@ type Load = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; style: Ou
 type Save = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
 
 export function OutputStyleSetting({ workspaceId }: { workspaceId: string }) {
+  const assistantName = useAssistantName();
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [style, setStyle] = useState<OutputStyle>('plain');
   const [custom, setCustom] = useState('');
@@ -90,7 +92,9 @@ export function OutputStyleSetting({ workspaceId }: { workspaceId: string }) {
     <div className="space-y-4 p-4">
       <div className="space-y-1">
         <p className="text-sm font-medium text-foreground">Output style</p>
-        <p className="text-sm text-muted-foreground">Choose how Bud words replies to you in this workspace.</p>
+        <p className="text-sm text-muted-foreground">
+          Choose how {assistantName} words replies to you in this workspace.
+        </p>
       </div>
       {load.kind === 'loading' && (
         <p role="status" className="text-sm text-muted-foreground">

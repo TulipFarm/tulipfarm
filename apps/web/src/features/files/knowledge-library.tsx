@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from '@tulipfarm/sprout/dialog';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
 import type { ReadState } from '@/features/tables/request-state';
 import { knowledgeRoute } from '@/router';
@@ -221,6 +222,7 @@ function RemoveEntry({
   onClose: () => void;
   onRemoved: () => Promise<void>;
 }) {
+  const assistantName = useAssistantName();
   const command = useCommand(
     (commandId: string, signal) => api.remove(entry, commandId, signal),
     async () => {
@@ -243,7 +245,7 @@ function RemoveEntry({
           <DialogTitle>Remove {entry.title}?</DialogTitle>
           <DialogDescription>
             {entry.learned
-              ? 'This removes the entry from your knowledge. Bud may learn it again if you share it in a later chat or task.'
+              ? `This removes the entry from your knowledge. ${assistantName} may learn it again if you share it in a later chat or task.`
               : 'This removes the knowledge entry. The original in Files is not deleted.'}
           </DialogDescription>
         </DialogHeader>
@@ -388,6 +390,7 @@ export function KnowledgeLibrary({
   learnedOnly: boolean;
   setLearnedOnly: (value: boolean) => void;
 }) {
+  const assistantName = useAssistantName();
   const api = useMemo(() => knowledgeApi(workspaceId), [workspaceId]);
   const navigate = useNavigate();
   const { change } = useFeatureChanges();
@@ -507,7 +510,7 @@ export function KnowledgeLibrary({
       )}
       {!search && learnedOnly && shown.length > 0 && (
         <p className="text-sm text-muted-foreground">
-          Bud adds business facts from your chats and agent tasks. Only you can see these.
+          {assistantName} adds business facts from your chats and agent tasks. Only you can see these.
         </p>
       )}
       {search ? (
@@ -565,7 +568,7 @@ export function KnowledgeLibrary({
                 kind="empty"
                 heading="h3"
                 title="No learned entries yet"
-                description="Bud adds business facts you share in your chats and agent tasks here, where only you can see them."
+                description={`${assistantName} adds business facts you share in your chats and agent tasks here, where only you can see them.`}
               />
             ) : (
               <StatePanel

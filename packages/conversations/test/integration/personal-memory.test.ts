@@ -199,7 +199,7 @@ test(
     const [preferences] = (await service.files(w.id, memberUser)).files;
     assert.equal(preferences.name, 'Preferences', 'earlier memory shows as Preferences');
     assert.equal(preferences.content, '- Reply in French.', 'the list carries each file’s text');
-    assert.equal(preferences.description, 'How you want Bud to respond');
+    assert.equal(preferences.description, 'How you want your assistant to respond');
     assert.ok(preferences.updatedAt);
 
     const career = await service.saveFile(w.id, memberUser, {

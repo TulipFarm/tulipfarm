@@ -7,6 +7,7 @@ import { CodeBlock } from '@tulipfarm/sprout/code-block';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { Disclosure } from '@/components/disclosure';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import type { ReadState } from '@/features/tables/request-state';
@@ -258,6 +259,7 @@ function RunStepDetail({
   step: Step | undefined;
   input: unknown;
 }) {
+  const assistantName = useAssistantName();
   const navigate = useNavigate();
   const { workspaceSlug } = workspaceRoute.useParams();
   const [retrying, setRetrying] = useState(false);
@@ -306,7 +308,7 @@ function RunStepDetail({
             })
           }
         >
-          Fix with Bud
+          Fix with {assistantName}
         </Button>
         <span className="font-mono text-xs">{error}</span>
       </div>

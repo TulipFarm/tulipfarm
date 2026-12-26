@@ -134,6 +134,13 @@ export async function activeMemberProfiles(tx: AgentTransaction, membershipIds?:
   return (await activeMemberRecords(tx, membershipIds)).map(({ memberId: _memberId, ...member }) => member);
 }
 
+export async function takenAssistantNames(tx: AgentTransaction): Promise<string[]> {
+  const { rows } = await tx.client.query<{ display_name: string }>(
+    `SELECT display_name FROM ${relation(tx, 'tf_agents')} WHERE deleted_at IS NULL`,
+  );
+  return [...(await activeMembers(tx)).map(member => member.name), ...rows.map(row => row.display_name)];
+}
+
 export async function resolveSlackThreadMembers(
   tx: AgentTransaction,
   installation: { installationId: string; generation: number },

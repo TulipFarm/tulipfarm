@@ -9,6 +9,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from '@tulipfarm/sprout/dropdown-menu';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { tableApi } from '@/features/tables/api';
@@ -209,6 +210,7 @@ function InboxItemsList({
   read: ReturnType<typeof useInbox>;
   onNavigate: (() => void) | undefined;
 }) {
+  const assistantName = useAssistantName();
   const codeRequests = code?.codeRequests.slice(0, maxItems) ?? [];
   const [moreId, setMoreId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -370,7 +372,7 @@ function InboxItemsList({
                       }
                       onClick={onNavigate}
                     >
-                      Fix with Bud
+                      Fix with {assistantName}
                     </Button>
                   )}
                   {(item.kind === 'action_required' || item.taskId) && (
@@ -489,7 +491,7 @@ function InboxItemsList({
                       }
                       onClick={onNavigate}
                     >
-                      Fix with Bud
+                      Fix with {assistantName}
                     </Button>
                   )}
                   <Button

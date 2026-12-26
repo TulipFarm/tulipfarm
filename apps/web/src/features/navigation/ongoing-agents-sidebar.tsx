@@ -4,6 +4,7 @@ import { AddIcon, SearchIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { SidebarGroup, SidebarInput, SidebarMenuButton, useSidebar } from '@tulipfarm/sprout/sidebar';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { agentApi } from '@/features/agents/api';
 import { agentReads } from '@/features/agents/queries';
 import type { Chat } from '@/features/chat/conversation-api';
@@ -44,7 +45,7 @@ function writeTimestamp(workspaceId: string, key: string, at: number) {
 
 type AgentSidebarTab = 'recent' | 'all';
 
-type RecentChatOwner = { kind: 'bud'; name: 'Bud' } | { kind: 'agent'; agentId: string; name: string };
+type RecentChatOwner = { kind: 'bud'; name: string } | { kind: 'agent'; agentId: string; name: string };
 
 function segmentsAfter(pathname: string, prefix: string): string[] | null {
   return pathname.startsWith(prefix) ? pathname.slice(prefix.length).split('/') : null;
@@ -67,6 +68,7 @@ export function OngoingAgentsSidebar({
   chatsError?: boolean;
   onRetryChats?: () => void;
 }) {
+  const assistantName = useAssistantName();
   const { setOpenMobile } = useSidebar();
   const pathname = useLocation({ select: location => location.pathname });
   const [tab, setTab] = useState<AgentSidebarTab>('recent');
@@ -144,7 +146,7 @@ export function OngoingAgentsSidebar({
       .map(chat => {
         const owner: RecentChatOwner = chat.agentId
           ? { kind: 'agent', agentId: chat.agentId, name: agentsById.get(chat.agentId) ?? 'Agent' }
-          : { kind: 'bud', name: 'Bud' };
+          : { kind: 'bud', name: assistantName };
         const activityMs = Date.parse(chat.activityAt);
         const seenMs = readAt[chat.id] ?? 0;
         const unread = Number.isFinite(activityMs) && activityMs > seenMs && activeRoute.chatId !== chat.id;

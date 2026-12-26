@@ -13,13 +13,14 @@ import {
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
+import { actorKeys } from './actor-keys';
 import { actorDirectorySchema } from './api';
 import { TableRequestError } from './request-state';
 
 export type ActorDirectory = z.infer<typeof actorDirectorySchema>;
 export type Actor = { type: 'member' | 'agent'; id: string };
 
-export const actorKeys = { directory: (workspaceId: string) => ['tables', 'actors', workspaceId] as const };
+export { actorKeys };
 
 export function actorsApi(workspaceId: string) {
   return {

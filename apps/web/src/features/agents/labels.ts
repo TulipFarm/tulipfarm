@@ -159,6 +159,7 @@ export const toolLabels: Record<ReturnType<typeof toolNameSchema.parse>, string>
   'present.choice': 'Present choices to the user',
   'bud.preference.ask': 'Ask for a preference',
   'bud.preference.propose': 'Propose a preference',
+  'bud.name.set': 'Rename the assistant',
 };
 
 const permissionWords: Record<string, string> = {

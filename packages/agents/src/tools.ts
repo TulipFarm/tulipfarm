@@ -435,6 +435,7 @@ export function createChatTools(
         throw new AccessDenied();
       case 'bud.preference.ask':
       case 'bud.preference.propose':
+      case 'bud.name.set':
         throw new AccessDenied();
       case 'present.choice':
       case 'secrets.request':

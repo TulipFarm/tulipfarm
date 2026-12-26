@@ -4,9 +4,10 @@ import { Button } from '@tulipfarm/sprout/button';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@tulipfarm/sprout/hover-card';
 import { SidebarMenuButton } from '@tulipfarm/sprout/sidebar';
 import { Bud } from '@/features/chat/bud';
-import { useBud } from '@/features/chat/bud-context';
+import { useAssistantName, useBud } from '@/features/chat/bud-context';
 
 export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: string; onNavigate?: () => void }) {
+  const assistantName = useAssistantName();
   const bud = useBud();
   const pathname = useLocation({ select: location => location.pathname });
   const [open, setOpen] = useState(false);
@@ -16,6 +17,7 @@ export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: s
   const conversationId = bud.state?.conversationId ?? null;
   const active = Boolean(conversationId && pathname === `/${workspaceSlug}/chat/${conversationId}`);
   const nudge = bud.state?.nudge?.presented ? bud.state.nudge : null;
+  const unanswered = !active && bud.state?.naming === 'asked';
   const hasError = Boolean(bud.error);
 
   return (
@@ -43,7 +45,7 @@ export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: s
               <HoverCardTrigger
                 delay={250}
                 closeDelay={150}
-                render={<span className="ongoing-agent-chat-primary">Bud</span>}
+                render={<span className="ongoing-agent-chat-primary">{assistantName}</span>}
               />
               <span className="ongoing-agent-subname">Personal agent</span>
             </span>
@@ -51,15 +53,22 @@ export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: s
               <span
                 className="ongoing-bud-badge"
                 data-tone="error"
-                aria-label="Bud could not load"
-                title="Bud could not load"
+                aria-label={`${assistantName} could not load`}
+                title={`${assistantName} could not load`}
+              />
+            ) : unanswered ? (
+              <span
+                className="ongoing-bud-badge"
+                data-tone="nudge"
+                aria-label={`${assistantName} has a question`}
+                title={`${assistantName} has a question`}
               />
             ) : nudge ? (
               <span
                 className="ongoing-bud-badge"
                 data-tone="nudge"
-                aria-label="Bud has a suggestion"
-                title="Bud has a suggestion"
+                aria-label={`${assistantName} has a suggestion`}
+                title={`${assistantName} has a suggestion`}
               />
             ) : null}
           </span>
@@ -71,7 +80,7 @@ export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: s
                 <Bud size={40} />
               </span>
               <div className="agent-hover-card-identity">
-                <div className="agent-hover-card-name">Bud</div>
+                <div className="agent-hover-card-name">{assistantName}</div>
                 <div className="agent-hover-card-meta">Built-in personal agent</div>
               </div>
             </div>
@@ -90,7 +99,7 @@ export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: s
               <div role="alert" className="ongoing-bud-card-alert">
                 <p>{bud.error}</p>
                 <Button size="sm" variant="ghost" onClick={bud.refresh}>
-                  Reload Bud
+                  Reload {assistantName}
                 </Button>
               </div>
             )}

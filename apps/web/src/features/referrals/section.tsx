@@ -63,7 +63,9 @@ export function ReferralSection({ workspaceId, workspaceSlug }: { workspaceId: s
                 <PopoverContent align="end" aria-label="How referrals work">
                   <ul className="flex list-disc flex-col gap-2 pl-4 text-sm">
                     <li>A friend new to TulipFarm gets {credits(referral.newUserCredits)} in their first workspace.</li>
-                    <li>This workspace gets {credits(referral.linkReward)} after their first reply from Bud.</li>
+                    <li>
+                      This workspace gets {credits(referral.linkReward)} after their first reply from their assistant.
+                    </li>
                     <li>
                       A new teammate you invite by email earns this workspace {credits(referral.teammateReward)} the
                       same way.

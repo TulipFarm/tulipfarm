@@ -1,8 +1,24 @@
 import { z } from 'zod';
 
-export const budGreeting = "Hey, I'm Bud, your personal assistant. What would you like to get done?";
-export const budPersona =
-  "You are Bud, the user's built-in personal assistant in this workspace. Be brief and helpful. Guide the user's goal, not a fixed checklist. Proactively suggested business changes need the user's acceptance and all normal permissions and approvals. After guiding an integration setup, recheck the integration with its existing tools when the user returns; navigation and consent alone are not success. Personal preferences never grant authority.";
+export const defaultAssistantName = 'Bud';
+export const assistantNameMax = 24;
+export const suggestedNameMax = 6;
+export const suggestedNameCount = 4;
+export const assistantNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(assistantNameMax)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} '’-]*$/u);
+export const suggestedNameSchema = assistantNameSchema.max(suggestedNameMax).regex(/^[\p{L}\p{M}]+$/u);
+export const exampleAssistantNames = {
+  garden: ['Sage', 'Fern', 'Clover', 'Basil'],
+  human: ['Max', 'Mia', 'Leo', 'Zoe'],
+  invented: ['Pip', 'Koa', 'Lumi', 'Nori'],
+} as const;
+export const assistantNamingSchema = z.enum(['pending', 'asked', 'named', 'skipped']);
+export const budPersona = (name: string = defaultAssistantName) =>
+  `You are ${name}, the user's built-in personal assistant in this workspace. Be brief and helpful. Guide the user's goal, not a fixed checklist. Proactively suggested business changes need the user's acceptance and all normal permissions and approvals. After guiding an integration setup, recheck the integration with its existing tools when the user returns; navigation and consent alone are not success. Personal preferences never grant authority.`;
 export const budOnboardingSeedSchema = z.strictObject({
   messages: z
     .array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string().trim().min(1).max(2000) }))
@@ -10,8 +26,9 @@ export const budOnboardingSeedSchema = z.strictObject({
   welcome: z.string().trim().min(1).max(1000),
   memory: z.string().trim().max(2000),
   request: z.string().trim().min(1).max(2000).nullable(),
+  askName: z.boolean().default(false),
 });
-export type BudOnboardingSeed = z.infer<typeof budOnboardingSeedSchema>;
+export type BudOnboardingSeed = z.input<typeof budOnboardingSeedSchema>;
 export const budPreferenceTopic = z.enum(['reply-style', 'role', 'goals']);
 const question = z.string().trim().min(1).max(500);
 const value = z
@@ -30,6 +47,10 @@ export const budPreferenceProposeSchema = z.strictObject({
   topic: budPreferenceTopic,
   question,
   value,
+});
+export const budNameSetSchema = z.strictObject({
+  tool: z.literal('bud.name.set'),
+  name: assistantNameSchema,
 });
 export const budPreferenceSchema = z.strictObject({
   id: z.uuid(),
@@ -67,6 +88,9 @@ export const budStateSchema = z.strictObject({
   conversationId: z.uuid().nullable(),
   onboarding: z.enum(['active', 'completed', 'skipped', 'ineligible']),
   bubblesEnabled: z.boolean(),
+  name: assistantNameSchema.default(defaultAssistantName),
+  naming: assistantNamingSchema.default('skipped'),
+  nameSuggestions: z.array(suggestedNameSchema).nullable().default(null),
   outputStyle: outputStyleSchema.default('plain'),
   outputStyleCustom: z.string().nullable().default(null),
   snoozedUntil: z.string().nullable(),
@@ -80,6 +104,10 @@ export const budCommandSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('sync') }),
   z.strictObject({ kind: z.literal('open') }),
   z.strictObject({ kind: z.literal('skip') }),
+  z.strictObject({ kind: z.literal('ask-name') }),
+  z.strictObject({ kind: z.literal('example-names') }),
+  z.strictObject({ kind: z.literal('name'), name: assistantNameSchema }),
+  z.strictObject({ kind: z.literal('skip-name') }),
   z.strictObject({
     kind: z.literal('settings'),
     enabled: z.boolean().optional(),

@@ -239,6 +239,18 @@
       "types": "./dist/inbox-push.d.ts",
       "default": "./dist/inbox-push.js"
     },
+    "./assistant-actor": {
+      "types": "./dist/assistant-actor.d.ts",
+      "default": "./dist/assistant-actor.js"
+    },
+    "./assistant-address": {
+      "types": "./dist/assistant-address.d.ts",
+      "default": "./dist/assistant-address.js"
+    },
+    "./members": {
+      "types": "./dist/members.d.ts",
+      "default": "./dist/members.js"
+    },
     "./web-push": {
       "types": "./dist/web-push.d.ts",
       "default": "./dist/web-push.js"

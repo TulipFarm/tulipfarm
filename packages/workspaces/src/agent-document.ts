@@ -21,6 +21,7 @@ export const agentToolNames = [
   'present.choice',
   'bud.preference.ask',
   'bud.preference.propose',
+  'bud.name.set',
   'api.request',
   'coding.run',
   'secrets.request',

@@ -27,27 +27,28 @@ import { MessageResponse } from '@tulipfarm/sprout/message-response';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Textarea } from '@tulipfarm/sprout/textarea';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { settingsRequest } from './api';
 import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const groups: Record<MemoryGroup, { title: string; hint: string; empty?: string }> = {
-  you: { title: 'You', hint: 'About you and how you like Bud to work with you' },
+  you: { title: 'You', hint: 'About you and how you like your assistant to work with you' },
   topics: {
     title: 'Topics',
     hint: 'Subjects that come up often in your work',
-    empty: 'No topics yet. Bud adds them as subjects come up in your chats.',
+    empty: 'No topics yet. Your assistant adds them as subjects come up in your chats.',
   },
   areas: {
     title: 'Areas',
     hint: 'Ongoing responsibilities you look after',
-    empty: 'No areas yet. Bud adds them as your responsibilities come up in chats.',
+    empty: 'No areas yet. Your assistant adds them as your responsibilities come up in chats.',
   },
   people: {
     title: 'People',
     hint: 'People you work with',
-    empty: 'No people yet. Bud adds them as you mention people you work with.',
+    empty: 'No people yet. Your assistant adds them as you mention people you work with.',
   },
 };
 
@@ -93,6 +94,7 @@ export function describeChanges(changed: MemoryFileChange[], files: MemoryFile[]
 type Load = { kind: 'loading' } | { kind: 'load-error' } | { kind: 'unavailable' } | { kind: 'service-unavailable' };
 
 export function PersonalMemoryEditor({ workspaceId, workspaceName }: { workspaceId: string; workspaceName: string }) {
+  const assistantName = useAssistantName();
   const { auto } = useAutoReview(workspaceId);
   const [files, setFiles] = useState<MemoryFileContent[] | null>(null);
   const [load, setLoad] = useState<Load | null>({ kind: 'loading' });
@@ -141,7 +143,7 @@ export function PersonalMemoryEditor({ workspaceId, workspaceName }: { workspace
   return (
     <FormSection
       title="Memory"
-      description={`What Bud (your TulipFarm assistant) remembers about you and your work in ${workspaceName}. Bud learns from your chats, keeps these notes up to date, and uses them in your private chats. Only you can see this.`}
+      description={`What ${assistantName} (your TulipFarm assistant) remembers about you and your work in ${workspaceName}. ${assistantName} learns from your chats, keeps these notes up to date, and uses them in your private chats. Only you can see this.`}
     >
       {load?.kind === 'loading' ? (
         <StatePanel kind="loading" heading="h3" title="Loading your memory" description="Getting your memory files." />
@@ -303,6 +305,7 @@ function MemoryFileItem({
   onSaved: (file: MemoryFileContent) => void;
   onFiles: (files: MemoryFileContent[], message: string) => void;
 }) {
+  const assistantName = useAssistantName();
   const [state, setState] = useState<FileState>({ kind: 'ready' });
   const [base, setBase] = useState(file);
   const [draft, setDraft] = useState('');
@@ -449,7 +452,7 @@ function MemoryFileItem({
             )}
             {state.kind === 'saved' && (
               <p role="status" className="text-sm text-muted-foreground">
-                Saved. Bud uses the new version from now on.
+                Saved. {assistantName} uses the new version from now on.
               </p>
             )}
           </>
@@ -538,8 +541,8 @@ function MemoryFileItem({
             <AlertDialogTitle>{you ? `Clear ${name}?` : `Delete ${name}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {you
-                ? `This removes everything in ${name}. The file stays, and Bud can fill it in again from your chats.`
-                : 'Bud will forget everything in this file.'}
+                ? `This removes everything in ${name}. The file stays, and ${assistantName} can fill it in again from your chats.`
+                : `${assistantName} will forget everything in this file.`}
             </AlertDialogDescription>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
@@ -558,7 +561,7 @@ function instructionError(error: unknown) {
   const code = status(error);
   const reason = error instanceof TableRequestError ? error.code : undefined;
   if (code === 402) return 'Your workspace is out of credits. Ask a workspace admin to add credits. Your text is kept.';
-  if (code === 429) return 'Bud is busy right now. Wait a moment, then try again. Your text is kept.';
+  if (code === 429) return 'Your assistant is busy right now. Wait a moment, then try again. Your text is kept.';
   if (code === 504) return 'This took too long. Nothing changed. Try again.';
   if (code === 503 || reason === 'model-family-unavailable' || reason === 'not-configured')
     return 'No AI model is available to update memory right now. Try again later, or ask a workspace admin to check models.';
@@ -566,6 +569,7 @@ function instructionError(error: unknown) {
 }
 
 function MemoryInstruction({ path, onChanged, onLost }: { path: string; onChanged: () => void; onLost: () => void }) {
+  const assistantName = useAssistantName();
   const [instruction, setInstruction] = useState('');
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<{ kind: 'done' | 'error'; message: string } | null>(null);
@@ -613,13 +617,13 @@ function MemoryInstruction({ path, onChanged, onLost }: { path: string; onChange
   }
 
   return (
-    <Form label="Tell Bud what to remember" disabled={pending} onSubmit={() => void submit()}>
+    <Form label={`Tell ${assistantName} what to remember`} disabled={pending} onSubmit={() => void submit()}>
       <div className="grid gap-3">
         <Field
           id="memory-instruction"
-          label="Tell Bud what to remember"
+          label={`Tell ${assistantName} what to remember`}
           optional
-          helper="Bud updates the right files at once. Uses workspace credits."
+          helper={`${assistantName} updates the right files at once. Uses workspace credits.`}
         >
           <Textarea
             rows={2}

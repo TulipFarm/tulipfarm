@@ -15,6 +15,7 @@ import { defaultKnowledgeProducts } from '@tulipfarm/knowledge/default-contracts
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { ReadFeedback, ReadError } from '@/components/read-feedback';
 import { integrations } from '@/features/integrations/catalog';
 import {
@@ -369,6 +370,7 @@ function KnowledgePanel({
 }
 
 export default function KnowledgePage() {
+  const assistantName = useAssistantName();
   const { workspace } = workspaceRoute.useRouteContext();
   const { read } = useDefaultKnowledge(workspace.id);
   const api = useMemo(() => knowledgeApi(workspace.id), [workspace.id]);
@@ -378,7 +380,7 @@ export default function KnowledgePage() {
     <PageContent>
       <PageHeader
         title="Knowledge"
-        description="Notes, files and connected sources that Bud can cite. Manage your private preferences in Settings → Assistant & memory."
+        description={`Notes, files and connected sources that ${assistantName} can cite. Manage your private preferences in Settings → Assistant & memory.`}
       />
       <KnowledgeLibrary
         workspaceId={workspace.id}

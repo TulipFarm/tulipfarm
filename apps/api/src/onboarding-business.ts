@@ -388,7 +388,7 @@ function fallbackKnowledgeSynthesis(input: KnowledgeSynthesisInput): KnowledgePr
     '',
     ...facts.map(fact => `- **${fact.label}:** ${fact.detail}`),
     '',
-    `Once you connect your tools, Bud will use these details automatically when helping with **${clean(input.task || 'your daily work', 120)}**.`,
+    `Once you connect your tools, your assistant will use these details automatically when helping with **${clean(input.task || 'your daily work', 120)}**.`,
   ].join('\n');
   const indexedContext = clean(
     `${input.companyName} (${input.domain}): ${summary} Pages read: ${input.pages.map(p => `${p.title} (${p.path})`).join('; ')}.`,

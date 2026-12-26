@@ -8,6 +8,7 @@ import type {
 import { AlertCircleIcon, ChevronRightIcon, ClockIcon, MessageEditIcon, RepeatIcon } from '@tulipfarm/icons';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Status, type StatusState } from '@tulipfarm/sprout/status';
+import { useAssistantName } from '@/features/chat/bud-context';
 import { SuggestionCard, SuggestionGrid, type SuggestionTone } from '@/components/chat-suggestions';
 import { pickHomeGreeting } from '@/features/chat/greeting';
 import { workspaceRoute } from '@/router';
@@ -113,7 +114,7 @@ function summarizeAttention(items: OperationsAttentionItem[]): HomeCard[] {
   return cards;
 }
 
-function buildHomeCards(overview: OperationsOverview): HomeCard[] {
+function buildHomeCards(overview: OperationsOverview, assistantName: string): HomeCard[] {
   const cards = summarizeAttention(overview.attention);
 
   if (cards.length < 3 && overview.summary.running > 0) {
@@ -165,7 +166,7 @@ function buildHomeCards(overview: OperationsOverview): HomeCard[] {
   if (cards.length < 3) {
     cards.push({
       id: 'new-operation',
-      kind: 'Build with Bud',
+      kind: `Build with ${assistantName}`,
       label: 'Set up a new recurring operation',
       tone: 'primary',
       icon: <MessageEditIcon size="md" />,
@@ -209,10 +210,11 @@ export function OperationsHome({
   onAskBud: (prompt: string) => void;
   chatDisabled: boolean;
 }) {
+  const assistantName = useAssistantName();
   const { user } = workspaceRoute.useRouteContext();
   const { workspaceSlug } = workspaceRoute.useParams();
   const greeting = useMemo(() => pickHomeGreeting(user.name, false, new Date()), [user.name]);
-  const cards = buildHomeCards(overview);
+  const cards = buildHomeCards(overview, assistantName);
   const visibleOps = overview.operations.slice(0, MAX_VISIBLE_OPERATIONS);
   const hiddenOpsCount = Math.max(0, overview.operations.length - visibleOps.length);
 

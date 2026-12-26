@@ -773,6 +773,7 @@ export function createConversationExecutor(
             executeTool,
             readPersonalMemory: currentPersonalMemory,
             personalMemory: preloadedPersonalMemory,
+            ...(source.assistantName && { assistantName: source.assistantName }),
             ...(source.outputStyle && { outputStyle: source.outputStyle }),
             settle: settlement => settlements.set(attempt(fence), settlement),
             fence,

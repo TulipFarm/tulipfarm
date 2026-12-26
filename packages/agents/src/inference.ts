@@ -69,6 +69,8 @@ import { isOwnServiceUrl, ownServiceCorrection, ownServiceDomains, ownServiceRef
 import { discoverToolNames, type FrameworkCall } from './tools.ts';
 import { builtinSkillTools, listSkills, readPreloadedOfficialSkill } from './skills.ts';
 import { noteSkillPreload } from './decisions.ts';
+import { assistantNamePrompt } from '@tulipfarm/conversations/assistant-name';
+import { asDefaultAddressedTurns } from './assistant-address.ts';
 import { heldRowGuidance, outputStylePrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
 import {
   nativeChatTools,
@@ -451,7 +453,7 @@ export async function inferWithTools(
   let outputProduced = false;
   const items: LoopItem[] = messages.map(turn => ({ kind: 'turn', turn }));
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
-  const sourceTurns = sourceMessages.map(textTurn);
+  const sourceTurns = asDefaultAddressedTurns(sourceMessages.map(textTurn), tools?.assistantName);
   const buildRequested = asksToBuild(sourceTurns);
   const lookFirst = Boolean(draftFirstRequest(sourceTurns));
   const rowReviewAllowed = buildRequested !== 'only' && (tools?.permissionMode !== 'auto' || lookFirst);
@@ -1648,6 +1650,7 @@ export async function inferWithTools(
   };
   const roundBlocks = () => [
     ...chatSystemBlocks(tools?.projectInstructions, tools?.agentDefinition, toolCallLimit),
+    ...(tools?.assistantName ? [assistantNamePrompt(tools.assistantName)] : []),
     ...(tools?.outputStyle ? [outputStylePrompt(tools.outputStyle)] : []),
     ...(tools?.apps ? [appChatPrompt[tools.apps]] : []),
     ...(catalog?.discovery ? [catalog.discovery] : []),
