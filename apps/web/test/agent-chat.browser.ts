@@ -248,6 +248,13 @@ test('starting a new chat from an agent page creates and stays on the chat', { t
     assert.equal(createdBodies[0]?.agentId, agentId);
     assert.deepEqual(sentModes, ['plan']);
     const firstChatId = createdBodies[0]!.id;
+    const thinkingAgent = page.locator(`[data-slot="reply-progress"] [data-agent-id="${agentId}"]`);
+    await thinkingAgent.waitFor();
+    if (process.env.AGENT_CHAT_SCREENSHOTS)
+      await page.screenshot({ path: `${process.env.AGENT_CHAT_SCREENSHOTS}/agent-thinking.png` });
+
+    await page.goto(`${origin}/${workspace.slug}/chat/${firstChatId}`);
+    await thinkingAgent.waitFor();
 
     await page.goto(`${origin}/${workspace.slug}/agents/${agentId}`);
     await page

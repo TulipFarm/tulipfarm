@@ -474,3 +474,24 @@
     opacity: 0;
   }
 }
+
+.reply-progress-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+@keyframes reply-progress-think {
+  0%,
+  100% {
+    transform: translateY(1px) rotate(-5deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(5deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reply-progress-avatar {
+    animation: reply-progress-think 1.6s ease-in-out infinite;
+  }
+}

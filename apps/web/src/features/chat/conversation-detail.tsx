@@ -19,7 +19,6 @@ import { Message, MessageBubble, MessageContent } from '@tulipfarm/sprout/messag
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@tulipfarm/sprout/popover';
 import type { RichTextEditorHandle } from '@tulipfarm/sprout/rich-text-editor';
 import { useSidebar } from '@tulipfarm/sprout/sidebar';
-import { ToolActivity } from '@tulipfarm/sprout/tool-activity';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { TypedText } from '@tulipfarm/sprout/typed-text';
 import { workspaceRoute } from '@/router';
@@ -94,6 +93,7 @@ import { currentWork, readsAsAnswer, replyProblems } from './progress-messages';
 import { useConversationHistory, useConversationInteraction } from './queries';
 import { turnLabels } from './reply-footer';
 import { ReplyProblems } from './reply-problems';
+import { ReplyProgress } from './reply-progress';
 import { RichMessage } from './rich-message';
 import { SentSkill } from './skill-picker';
 import { useSlashCommandPicker } from './slash-commands';
@@ -1027,9 +1027,7 @@ export function ConversationDetail({
             </MessageContent>
           </Message>
         )}
-        {working && !answerText && (
-          <ToolActivity variant="transcript" items={[]} active activityLabel={activityLabel} />
-        )}
+        {working && !answerText && <ReplyProgress agentId={agent?.id ?? data?.chat.agentId} label={activityLabel} />}
         {working && !answerText && slowTurn && (
           <div className="flex flex-wrap items-center gap-3">
             <p role="status" className="text-sm text-muted-foreground">
