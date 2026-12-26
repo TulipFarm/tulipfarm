@@ -1,4 +1,4 @@
-use super::{Check, Revoked, Unavailable, Worker};
+use super::{Check, Revoked, Unavailable, Worker, failure, transport};
 use anyhow::{Result, ensure};
 use base64::{
     Engine,
@@ -219,7 +219,7 @@ async fn response_body(mut response: reqwest::Response, id: u8) -> Check<Reply> 
     let mut start = 0;
     let mut event = String::new();
     let mut message = true;
-    while let Some(chunk) = response.chunk().await.map_err(|_| Unavailable)? {
+    while let Some(chunk) = response.chunk().await.map_err(transport)? {
         if bytes.len() + chunk.len() > 2097152 {
             return Err(Unavailable);
         }
@@ -294,14 +294,19 @@ impl Session<'_> {
         if let Some(protocol) = &self.protocol {
             request = request.header("MCP-Protocol-Version", protocol);
         }
-        let response = request.send().await.map_err(|_| Unavailable)?;
+        let response = request.send().await.map_err(transport)?;
         match response.status().as_u16() {
             401 => return Err(Revoked),
             202 | 204 if id.is_none() => {
                 return serde_json::from_str("null").map_err(|_| Unavailable);
             }
             200 if id.is_some() => {}
-            _ => return Err(Unavailable),
+            _ => {
+                return Err(match failure(response).await {
+                    Revoked => Unavailable,
+                    decision => decision,
+                });
+            }
         }
         if method == "initialize" {
             self.session = response.headers().get("Mcp-Session-Id").cloned();

@@ -4,7 +4,10 @@ mod graphql;
 mod mcp;
 mod search;
 
-use Decision::{Changed, Granted, Revoked, Unavailable};
+use Decision::{
+    Busy, Changed, Credential, Failed, Granted, RateLimited, Revoked, Storage, TimedOut,
+    Unavailable,
+};
 use anyhow::{Result, ensure};
 use futures_util::TryStreamExt;
 use reqwest::{Client, Response, Url, redirect};
@@ -18,7 +21,7 @@ use std::{
 };
 use tokio::{
     sync::{Semaphore, broadcast},
-    time::timeout,
+    time::{Instant, timeout_at},
 };
 use tulipfarm_keyring::{Keyring, VersionedEnvelope, decrypt_versioned, parse_keyring};
 use tulipfarm_workspaces::{
@@ -32,6 +35,8 @@ use uuid::Uuid;
 
 const CONCURRENT_TARGETS: usize = 8;
 const CONCURRENT_CHECKS: usize = 16;
+const REQUEST_LIMIT: Duration = Duration::from_secs(4);
+const CHECK_LIMIT: Duration = Duration::from_secs(8);
 
 struct Provider {
     base: Url,
@@ -201,7 +206,7 @@ impl Worker {
         request
             .snapshot(&self.store, self.config_hash.as_deref().ok_or(Revoked)?)
             .await
-            .map_err(|_| Unavailable)?
+            .map_err(|_| Storage)?
             .ok_or(Revoked)
     }
 
@@ -215,7 +220,7 @@ impl Worker {
             let current = request
                 .receipt_binding(&self.store)
                 .await
-                .map_err(|_| Unavailable)?;
+                .map_err(|_| Storage)?;
             if let Some(binding) = &current {
                 let mut effective = request.clone();
                 effective.binding = binding.clone();
@@ -225,7 +230,7 @@ impl Worker {
             if request
                 .receipt_binding(&self.store)
                 .await
-                .map_err(|_| Unavailable)?
+                .map_err(|_| Storage)?
                 != current
             {
                 return Err(Unavailable);
@@ -238,11 +243,11 @@ impl Worker {
         *budget = budget.checked_sub(1).ok_or(Unavailable)?;
         let snapshot = self.snapshot(request).await?;
         let token = credential(
-            self.keys.as_ref().ok_or(Unavailable)?,
+            self.keys.as_ref().ok_or(Credential)?,
             request,
             snapshot.envelope,
         )
-        .ok_or(Unavailable)?;
+        .ok_or(Credential)?;
         if let Binding::Personal { proof, .. } = &request.binding
             && proof.transport == tulipfarm_workspaces::history_sources::Transport::OfficialMcp
         {
@@ -987,7 +992,7 @@ impl Worker {
         if !self.provider.allows(request.url()) {
             return Err(Unavailable);
         }
-        self.client.execute(request).await.map_err(|_| Unavailable)
+        self.client.execute(request).await.map_err(transport)
     }
 
     async fn access(&self, op: &Read, url: Url, token: &str) -> Check<()> {
@@ -1001,9 +1006,7 @@ impl Worker {
         match response.status().as_u16() {
             200 => Ok(()),
             302 if logs && log_download(&response) => Ok(()),
-            403 => Err(forbidden(response).await),
-            status if refused(status) => Err(Revoked),
-            _ => Err(Unavailable),
+            _ => Err(failure(response).await),
         }
     }
 
@@ -1022,13 +1025,13 @@ impl Worker {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|s| s.contains("rel=\"next\""));
         let status = response.status().as_u16();
-        match status {
-            200 => {}
-            401 => return Err(Revoked),
-            _ if write_target => return Err(Unavailable),
-            403 => return Err(forbidden(response).await),
-            status if refused(status) => return Err(Revoked),
-            _ => return Err(Unavailable),
+        if status != 200 {
+            let decision = failure(response).await;
+            return Err(if write_target && status != 401 && decision == Revoked {
+                Unavailable
+            } else {
+                decision
+            });
         }
         let data = bytes(&mut response).await?;
         Ok((data, next))
@@ -1055,7 +1058,7 @@ impl Worker {
         let mut guard = Pending {
             worker: self,
             request,
-            decision: Unavailable,
+            decision: TimedOut,
         };
         guard.decision = self.verify(request).await.map_or_else(|d| d, |()| Granted);
         guard.decision
@@ -1072,13 +1075,34 @@ fn encoded(reference: &str) -> String {
 
 async fn bytes(response: &mut Response) -> Check<Vec<u8>> {
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| Unavailable)? {
+    while let Some(chunk) = response.chunk().await.map_err(transport)? {
         if chunk.len() + data.len() > 1048576 {
             return Err(Unavailable);
         }
         data.extend_from_slice(&chunk);
     }
     Ok(data)
+}
+
+fn transport(error: reqwest::Error) -> Decision {
+    if error.is_timeout() { TimedOut } else { Failed }
+}
+
+fn rate_limited(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["rate limit", "rate-limit", "abuse detection"]
+        .iter()
+        .any(|s| text.contains(s))
+}
+
+async fn failure(response: Response) -> Decision {
+    match response.status().as_u16() {
+        403 => forbidden(response).await,
+        429 => RateLimited,
+        status if refused(status) => Revoked,
+        500.. => Failed,
+        _ => Unavailable,
+    }
 }
 
 async fn forbidden(mut response: Response) -> Decision {
@@ -1088,19 +1112,12 @@ async fn forbidden(mut response: Response) -> Decision {
             .get("x-ratelimit-remaining")
             .is_some_and(|v| v == "0")
     {
-        return Unavailable;
+        return RateLimited;
     }
-    let Ok(data) = bytes(&mut response).await else {
-        return Unavailable;
-    };
-    let reason = String::from_utf8_lossy(&data).to_ascii_lowercase();
-    if ["rate limit", "rate-limit", "abuse detection"]
-        .iter()
-        .any(|s| reason.contains(s))
-    {
-        Unavailable
-    } else {
-        Revoked
+    match bytes(&mut response).await {
+        Ok(data) if rate_limited(&String::from_utf8_lossy(&data)) => RateLimited,
+        Ok(_) => Revoked,
+        Err(decision) => decision,
     }
 }
 
@@ -1304,7 +1321,7 @@ impl Verifier {
                 .no_proxy()
                 .redirect(redirect::Policy::none())
                 .user_agent("native-history-verifier")
-                .timeout(Duration::from_secs(2))
+                .timeout(REQUEST_LIMIT)
                 .build()?,
             provider: provider(&settings, repository)?,
         };
@@ -1321,13 +1338,13 @@ impl Authority for Verifier {
         let worker = self.worker.clone();
         let request = request.clone();
         tokio::spawn(async move {
-            timeout(Duration::from_secs(8), async {
-                let _permit = limit.acquire_owned().await.map_err(|_| Unavailable)?;
-                Ok(worker.check(&request).await)
-            })
-            .await
-            .unwrap_or(Err(Unavailable))
-            .unwrap_or_else(|decision| decision)
+            let deadline = Instant::now() + CHECK_LIMIT;
+            let Ok(Ok(_permit)) = timeout_at(deadline, limit.acquire_owned()).await else {
+                return Busy;
+            };
+            timeout_at(deadline, worker.check(&request))
+                .await
+                .unwrap_or(TimedOut)
         })
         .await
         .unwrap_or(Unavailable)

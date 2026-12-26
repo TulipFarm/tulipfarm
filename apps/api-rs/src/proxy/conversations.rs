@@ -50,6 +50,10 @@ fn error_response(plans: bool, error: EntryError) -> Response {
     }
 }
 
+fn messages_unavailable(reason: &'static str) {
+    tracing::warn!(event = "conversation.messages_unavailable", reason);
+}
+
 fn route_uuid(raw: &str) -> Option<Uuid> {
     let parsed = Uuid::parse_str(raw).ok()?;
     (parsed.to_string().eq_ignore_ascii_case(raw)
@@ -67,7 +71,17 @@ pub(super) async fn respond(
     route: ConversationRoute,
 ) -> Response {
     let plans = matches!(route, ConversationRoute::Native(ConversationRead::Plans));
-    let failure = |error| error_response(plans, error);
+    let failure = |error| {
+        if matches!(route, ConversationRoute::Messages) {
+            match error {
+                EntryError::Temporary => messages_unavailable("database-busy"),
+                EntryError::Updating => messages_unavailable("workspace-updating"),
+                EntryError::Unavailable => messages_unavailable("storage-unavailable"),
+                _ => {}
+            }
+        }
+        error_response(plans, error)
+    };
     let Some(collection) = collection else {
         return failure(EntryError::Unavailable);
     };
@@ -125,8 +139,13 @@ pub(super) async fn respond(
         {
             Ok(body) => body.into_response(),
             Err(HistoryError::Entry(error)) => failure(error),
-            Err(HistoryError::Unavailable) => {
-                ([("retry-after", "5")], failure(EntryError::Unavailable)).into_response()
+            Err(HistoryError::Unavailable(reason)) => {
+                messages_unavailable(reason);
+                (
+                    [("retry-after", "5")],
+                    error_response(plans, EntryError::Unavailable),
+                )
+                    .into_response()
             }
         },
     }

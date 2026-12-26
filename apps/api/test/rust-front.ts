@@ -34,6 +34,8 @@ export async function rustFront(app: FastifyInstance, databaseUrl?: string) {
   });
   const closed = once(child, 'close');
   const lines = createInterface({ input: child.stdout });
+  const logs: string[] = [];
+  lines.on('line', line => logs.push(line));
   const close = async () => {
     child.kill('SIGTERM');
     await closed;
@@ -49,6 +51,7 @@ export async function rustFront(app: FastifyInstance, databaseUrl?: string) {
     return {
       address,
       close,
+      logs,
       async inject({
         url,
         method = 'GET',

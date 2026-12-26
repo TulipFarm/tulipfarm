@@ -882,8 +882,26 @@ impl Row {
     }
 }
 
+const HISTORY_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 impl Store {
     pub async fn history_page(
+        &self,
+        user: &str,
+        workspace: Uuid,
+        chat: Uuid,
+        before: Option<i32>,
+        authority: &impl Authority,
+    ) -> Result<Vec<u8>, HistoryError> {
+        tokio::time::timeout(
+            HISTORY_LIMIT,
+            self.checked_page(user, workspace, chat, before, authority),
+        )
+        .await
+        .unwrap_or(Err(HistoryError::Unavailable("request-deadline")))
+    }
+
+    async fn checked_page(
         &self,
         user: &str,
         workspace: Uuid,
@@ -998,7 +1016,7 @@ impl Store {
             drop(page);
             checks = next.resolve(authority).await?;
         }
-        Err(HistoryError::Unavailable)
+        Err(HistoryError::Unavailable("sources-changing"))
     }
 }
 

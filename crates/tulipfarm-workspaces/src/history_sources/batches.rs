@@ -609,7 +609,7 @@ impl Policy {
                     }
                     let before = self.checks.pending.len();
                     let reason = self.source(w, parsed, Context::Dependency).await?;
-                    if self.checks.unavailable {
+                    if self.checks.unavailable.is_some() {
                         return Err(EntryError::Unavailable);
                     }
                     if reason.is_some() && before == self.checks.pending.len() {
@@ -673,7 +673,7 @@ impl Policy {
             let parsed = serde_json::from_value(source).map_err(|_| EntryError::Internal)?;
             let before = self.checks.pending.len();
             let reason = self.source(w, parsed, Context::Dependency).await?;
-            if self.checks.unavailable {
+            if self.checks.unavailable.is_some() {
                 return Err(EntryError::Internal);
             }
             if reason.is_some() && before == self.checks.pending.len() {

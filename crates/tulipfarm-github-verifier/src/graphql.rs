@@ -1,4 +1,4 @@
-use super::{Check, Revoked, Unavailable, Worker};
+use super::{Check, RateLimited, Revoked, Unavailable, Worker};
 use reqwest::Url;
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
@@ -425,6 +425,12 @@ impl Worker {
             .json(&json!({"query":query,"variables":variables}));
         let (bytes, _) = self.provider_response(request, token, true).await?;
         let mut response: Value = serde_json::from_slice(&bytes).map_err(|_| Unavailable)?;
+        if response["errors"]
+            .as_array()
+            .is_some_and(|errors| errors.iter().any(|e| e["type"] == "RATE_LIMITED"))
+        {
+            return Err(RateLimited);
+        }
         if !response["data"].is_object()
             || response
                 .get("errors")
@@ -583,7 +589,7 @@ impl Worker {
         if let Some(errors) = data.get("errors") {
             let errors = errors.as_array().ok_or(Unavailable)?;
             if errors.iter().any(|e| e["type"] == "RATE_LIMITED") {
-                return Err(Unavailable);
+                return Err(RateLimited);
             }
             if !errors.is_empty() {
                 return Err(Revoked);

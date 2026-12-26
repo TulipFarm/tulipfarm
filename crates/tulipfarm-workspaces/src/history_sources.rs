@@ -29,8 +29,8 @@ const REMOVED: &str = "This reply is unavailable because a Knowledge source it u
 pub enum HistoryError {
     #[error(transparent)]
     Entry(#[from] EntryError),
-    #[error("source authorization unavailable")]
-    Unavailable,
+    #[error("source authorization unavailable: {0}")]
+    Unavailable(&'static str),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +39,27 @@ pub enum Decision {
     Changed,
     Revoked,
     Unavailable,
+    RateLimited,
+    TimedOut,
+    Failed,
+    Busy,
+    Credential,
+    Storage,
+}
+
+impl Decision {
+    fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Granted | Self::Changed | Self::Revoked => None,
+            Self::Unavailable => Some("unconfirmed"),
+            Self::RateLimited => Some("github-rate-limited"),
+            Self::TimedOut => Some("github-timeout"),
+            Self::Failed => Some("github-error"),
+            Self::Busy => Some("checks-busy"),
+            Self::Credential => Some("credential-unusable"),
+            Self::Storage => Some("check-storage"),
+        }
+    }
 }
 
 pub trait Authority: Sync {
@@ -1556,7 +1577,7 @@ const CONCURRENT_SOURCES: usize = 6;
 pub(crate) struct Checks {
     outcomes: HashMap<GitHubCheck, Decision>,
     pending: Vec<GitHubCheck>,
-    unavailable: bool,
+    unavailable: Option<&'static str>,
     sources: usize,
     deadline: Option<tokio::time::Instant>,
 }
@@ -1564,7 +1585,9 @@ pub(crate) struct Checks {
 impl Checks {
     fn decision(&mut self, key: GitHubCheck) -> Decision {
         if let Some(answer) = self.outcomes.get(&key) {
-            self.unavailable |= *answer == Decision::Unavailable;
+            if self.unavailable.is_none() || *answer == Decision::RateLimited {
+                self.unavailable = answer.reason().or(self.unavailable);
+            }
             return *answer;
         }
         if self.pending.contains(&key) {
@@ -1572,7 +1595,7 @@ impl Checks {
         }
         self.sources += 1;
         if self.sources > MAX_SOURCES {
-            self.unavailable = true;
+            self.unavailable.get_or_insert("too-many-sources");
         } else {
             self.pending.push(key);
         }
@@ -1580,12 +1603,14 @@ impl Checks {
     }
 
     pub(crate) fn complete(&self) -> Result<bool, HistoryError> {
-        if self.unavailable
-            || self
-                .deadline
-                .is_some_and(|d| tokio::time::Instant::now() >= d)
+        if let Some(reason) = self.unavailable {
+            return Err(HistoryError::Unavailable(reason));
+        }
+        if self
+            .deadline
+            .is_some_and(|d| tokio::time::Instant::now() >= d)
         {
-            return Err(HistoryError::Unavailable);
+            return Err(HistoryError::Unavailable("sources-deadline"));
         }
         Ok(self.pending.is_empty())
     }
@@ -1597,17 +1622,23 @@ impl Checks {
         let deadline = *self
             .deadline
             .get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(10));
-        let checks = futures_util::stream::iter(std::mem::take(&mut self.pending))
+        let mut checks = futures_util::stream::iter(std::mem::take(&mut self.pending))
             .map(|key| async move {
                 let decision = authority.check(&key).await;
                 (key, decision)
             })
-            .buffer_unordered(CONCURRENT_SOURCES)
-            .collect::<Vec<_>>();
-        let decisions = tokio::time::timeout_at(deadline, checks)
+            .buffer_unordered(CONCURRENT_SOURCES);
+        let mut limited = None;
+        while let Some((key, decision)) = tokio::time::timeout_at(deadline, checks.next())
             .await
-            .map_err(|_| HistoryError::Unavailable)?;
-        self.outcomes.extend(decisions);
+            .map_err(|_| HistoryError::Unavailable(limited.unwrap_or("sources-deadline")))?
+        {
+            if decision == Decision::RateLimited {
+                limited = decision.reason();
+            }
+            self.outcomes.insert(key, decision);
+        }
+        drop(checks);
         Ok(self)
     }
 }
@@ -3043,7 +3074,7 @@ impl Policy {
                                     | Read::ProjectItemField { .. }
                             ) =>
                     {
-                        self.checks.unavailable = true;
+                        self.checks.unavailable.get_or_insert("unsupported-source");
                         return Ok(Some(HIDDEN));
                     }
                     (None, Some(batch_id)) if matches!(origin, Origin::Task { .. }) => {
