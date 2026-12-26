@@ -787,6 +787,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
     const failure = outcomes.find(outcome => outcome.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
   } finally {
+    exitWithin(60_000);
     await stopHealth?.();
     await inboxPush?.close();
     await officialSkillsPoller?.stop();
@@ -825,7 +826,12 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
   }
 }
 
-const exitLimitMs = 10_000;
+function exitWithin(ms: number) {
+  setTimeout(() => {
+    log('error', 'lifecycle', 'shutdown_failed');
+    process.exit();
+  }, ms).unref();
+}
 
 export function startWorker(bindings: LocalBindings = {}) {
   return run(bindings)
@@ -835,10 +841,7 @@ export function startWorker(bindings: LocalBindings = {}) {
       process.exitCode = 1;
     })
     .finally(() => {
-      setTimeout(() => {
-        log('error', 'lifecycle', 'shutdown_failed');
-        process.exit();
-      }, exitLimitMs).unref();
+      exitWithin(10_000);
       return Promise.all([closePlanSessions(), telemetry?.shutdown(), shutdownExtensions()]);
     });
 }

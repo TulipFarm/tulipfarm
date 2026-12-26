@@ -729,6 +729,7 @@ const copilotEnv = (home: string) => ({
 
 type CopilotSdk = typeof import('@github/copilot-sdk');
 let copilotClient: Promise<InstanceType<CopilotSdk['CopilotClient']>> | undefined;
+let copilotRuntime: InstanceType<CopilotSdk['CopilotClient']> | undefined;
 
 async function copilot() {
   copilotClient ??= (async () => {
@@ -743,6 +744,7 @@ async function copilot() {
       logLevel: 'error',
       sessionIdleTimeoutSeconds: idleMs / 1000 + 60,
     });
+    copilotRuntime = client;
     await client.start();
     return client;
   })().catch(error => {
@@ -756,6 +758,7 @@ export async function closePlanSessions() {
   for (const pool of sessions.values()) for (const session of pool) session.close();
   const starting = copilotClient;
   copilotClient = undefined;
+  await copilotRuntime?.forceStop().catch(() => undefined);
   const client = await starting?.catch(() => undefined);
   await client?.forceStop().catch(() => undefined);
 }
