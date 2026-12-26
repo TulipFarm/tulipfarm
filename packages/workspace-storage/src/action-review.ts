@@ -46,12 +46,34 @@ export async function isAutoMode(tx: ReviewTransaction, minimumVersion = 113) {
   return (tx.commonVersion ?? minimumVersion) >= minimumVersion && (await readReviewPolicy(tx)).mode === 'auto';
 }
 
+export type ActionRisk = 'low' | 'high';
+
+export async function runsWithoutAsking(tx: ReviewTransaction, risk: ActionRisk) {
+  if ((tx.commonVersion ?? 113) < 113) return false;
+  const { mode } = await readReviewPolicy(tx);
+  return mode === 'auto' || (mode === 'risk' && risk === 'low');
+}
+
 export const autoExternalCallsVersion = 177;
 
 export function autoModeSql(tx: Pick<ReviewTransaction, 'schema' | 'commonVersion'>, minimumVersion = 113) {
   return (tx.commonVersion ?? minimumVersion) < minimumVersion
     ? 'false'
     : `EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_action_review')} WHERE id=1 AND mode='auto')`;
+}
+
+export type PermissionMode = 'auto' | 'risk' | 'ask';
+
+export function permissionModeSql(tx: Pick<ReviewTransaction, 'schema' | 'commonVersion'>) {
+  return (tx.commonVersion ?? 113) < 113
+    ? `'ask'`
+    : `COALESCE((SELECT CASE WHEN mode IN ('auto','risk') THEN mode ELSE 'ask' END FROM ${qualified(tx.schema, 'tf_action_review')} WHERE id=1),'ask')`;
+}
+
+export function runsWithoutAskingSql(tx: Pick<ReviewTransaction, 'schema' | 'commonVersion'>, lowRisk: string) {
+  return (tx.commonVersion ?? 113) < 113
+    ? 'false'
+    : `EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_action_review')} WHERE id=1 AND (mode='auto' OR (mode='risk' AND (${lowRisk}))))`;
 }
 
 export function mcpPolicyAllows(tx: Pick<ReviewTransaction, 'schema' | 'commonVersion'>, action: string) {
@@ -71,6 +93,8 @@ export function shouldAsk(policy: ReviewPolicy, action: ReviewAction) {
       return false;
     case 'ask':
       return policy.actions.includes(action);
+    case 'risk':
+      return action === 'delete-row';
     case 'legacy':
       return !['create-row', 'update-row', 'delete-row'].includes(action);
     default:

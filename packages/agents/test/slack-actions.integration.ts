@@ -624,13 +624,84 @@ for (const fence of ['credential', 'generation'])
     }
   });
 
-test('default conversation sends directly despite a stored destination flag, and a legacy pending action resumes without earlier tools', async () => {
+const askForRisky = f => f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='risk' WHERE id=1`);
+
+test('risky-action mode asks before every agent Slack action, sends once after approval and never after rejection', async () => {
+  const f = await outboundFixture();
+  try {
+    await askForRisky(f);
+    for (const [tool, decision] of [
+      ['slack.message.send', 'approve'],
+      ['slack.thread.reply', 'reject'],
+      ['slack.reaction.add', 'approve'],
+    ]) {
+      const { ids } = await f.queue(f.alice, tool);
+      const sent = f.effects.length;
+      assert.equal(await f.executor.execute(ids), 'waiting');
+      const action = await f.service.read(f.workspace.id, f.alice.userId, ids.callId);
+      assert.equal(action.approvalRequired, true);
+      assert.equal(action.status, 'pending');
+      assert.equal(f.effects.length, sent);
+      await f.decide(f.workspace.id, f.alice.userId, ids.callId, { digest: action.digest, decision });
+      await f.executor.execute(ids);
+      await f.executor.execute(ids);
+      assert.equal(f.effects.length, sent + (decision === 'approve' ? 1 : 0), `${tool} ${decision}`);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('risky-action mode sends a chat Slack message without a second question when the person already approved it', async () => {
+  const f = await outboundFixture();
+  try {
+    await askForRisky(f);
+    const factory = runtime => createSlackActions({ ...f.settings, runtime });
+    for (const [text, asks] of [
+      ['Post the HR update', true],
+      ['Post the HR update. You have my approval.', false],
+    ]) {
+      const chatId = randomUUID();
+      await f.store.create(f.workspace.id, f.bob.userId, { chatId, commandId: randomUUID() });
+      const sent = await f.store.send(f.workspace.id, f.bob.userId, chatId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text }],
+      });
+      const before = f.effects.length;
+      const engine = createConversationExecutor(
+        f.runtime,
+        async ({ executeTool }) => {
+          await executeTool('slack.message.send', true, context =>
+            createChatTools(context.runtime, { slack: factory }).invokeWithSources(context, {
+              tool: 'slack.message.send',
+              destinationId: f.destinationId,
+              text: 'HR update',
+            }),
+          );
+          return { text: 'Done.', sources: [] };
+        },
+        undefined,
+        factory(f.runtime).resumeConversation,
+      );
+      const work = { workspaceId: f.workspace.id, conversationId: chatId, turnId: sent.turnId, generation: 0 };
+      assert.equal(await engine.process(work), asks ? 'idle' : 'completed', text);
+      assert.equal(f.effects.length, before + (asks ? 0 : 1), text);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('default conversation sends directly despite a stored destination flag, and a pending action resumes without earlier tools', async () => {
   const f = await outboundFixture();
   try {
     const factory = runtime => createSlackActions({ ...f.settings, runtime });
-    for (const legacy of [false, true]) {
-      if (legacy) await f.legacyApproval();
-      else
+    for (const source of ['none', 'legacy', 'risk']) {
+      const legacy = source !== 'none';
+      await f.legacyApproval(source === 'legacy');
+      if (source === 'risk') await askForRisky(f);
+      if (!legacy)
         await f.db.platform.query(
           `UPDATE ${f.table('tf_slack_destinations')} SET approval_required=true,version=version+1`,
         );
@@ -691,6 +762,7 @@ test('default conversation sends directly despite a stored destination flag, and
       assert.equal(priorCalls, 1);
     }
     assert.deepEqual(f.effects, [
+      { token: 'Bearer xoxp-bob', name: 'send', channel: 'CHR', text: 'Public update from Bob' },
       { token: 'Bearer xoxp-bob', name: 'send', channel: 'CHR', text: 'Public update from Bob' },
       { token: 'Bearer xoxp-bob', name: 'send', channel: 'CHR', text: 'Public update from Bob' },
     ]);
@@ -767,95 +839,97 @@ test('admin web chat sends when no other channel account has TulipFarm access', 
   }
 });
 
-test('multi-step task resumes a legacy pending Slack approval using its original call and preserves prior completed steps', async () => {
-  const f = await outboundFixture();
-  try {
-    await f.legacyApproval();
-    let selections = 0;
-    const model = syntheticContinuity(async input => {
-      selections++;
-      const context = JSON.parse(input.prompt);
-      return context.results.length
-        ? { kind: 'answer', text: 'The HR update is complete.' }
-        : {
-            kind: 'tool',
-            text: 'Send HR update',
-            call: { tool: 'slack.message.send', destinationId: f.destinationId, text: 'Task HR update' },
-          };
-    });
-    const factory = runtime => createSlackActions({ ...f.settings, runtime });
-    const tasks = createAgentTasks(f.runtime),
-      engine = createTaskRuntime(f.runtime, model, undefined, factory);
-    const task = await tasks.start(f.workspace.id, f.bob.userId, {
-      requestId: randomUUID(),
-      agentId: f.agentId,
-      activationId: f.activationId,
-      scope: f.scope,
-      text: 'Send the update',
-      limits: { toolCalls: 10, credits: 100, activeMilliseconds: 600000 },
-    });
-    await engine.process(f.workspace.id, task.id);
-    await engine.process(f.workspace.id, task.id);
-    assert.equal((await tasks.read(f.workspace.id, f.bob.userId, task.id)).status, 'waiting-approval');
-    assert.equal(selections, 1);
-    const waiting = await tasks.read(f.workspace.id, f.bob.userId, task.id);
-    assert.equal(waiting.toolCalls, 1);
-    assert.deepEqual(await createTaskProgress(f.runtime)(f.workspace.id, task.id), { kind: 'waiting' });
-    const activityCount = (
-      await f.db.platform.query(
-        `SELECT count(*)::int AS n FROM ${f.table('tf_agent_task_activity')} WHERE task_id=$1`,
-        [task.id],
-      )
-    ).rows[0].n;
-    await delay(150);
-    for (let n = 0; n < 3; n++) await engine.process(f.workspace.id, task.id);
-    assert.equal(
-      (await tasks.read(f.workspace.id, f.bob.userId, task.id)).activeMilliseconds,
-      waiting.activeMilliseconds,
-    );
-    assert.equal(
-      (
+for (const source of ['legacy', 'risk'])
+  test(`multi-step task resumes a ${source} pending Slack approval using its original call and preserves prior completed steps`, async () => {
+    const f = await outboundFixture();
+    try {
+      if (source === 'legacy') await f.legacyApproval();
+      else await askForRisky(f);
+      let selections = 0;
+      const model = syntheticContinuity(async input => {
+        selections++;
+        const context = JSON.parse(input.prompt);
+        return context.results.length
+          ? { kind: 'answer', text: 'The HR update is complete.' }
+          : {
+              kind: 'tool',
+              text: 'Send HR update',
+              call: { tool: 'slack.message.send', destinationId: f.destinationId, text: 'Task HR update' },
+            };
+      });
+      const factory = runtime => createSlackActions({ ...f.settings, runtime });
+      const tasks = createAgentTasks(f.runtime),
+        engine = createTaskRuntime(f.runtime, model, undefined, factory);
+      const task = await tasks.start(f.workspace.id, f.bob.userId, {
+        requestId: randomUUID(),
+        agentId: f.agentId,
+        activationId: f.activationId,
+        scope: f.scope,
+        text: 'Send the update',
+        limits: { toolCalls: 10, credits: 100, activeMilliseconds: 600000 },
+      });
+      await engine.process(f.workspace.id, task.id);
+      await engine.process(f.workspace.id, task.id);
+      assert.equal((await tasks.read(f.workspace.id, f.bob.userId, task.id)).status, 'waiting-approval');
+      assert.equal(selections, 1);
+      const waiting = await tasks.read(f.workspace.id, f.bob.userId, task.id);
+      assert.equal(waiting.toolCalls, 1);
+      assert.deepEqual(await createTaskProgress(f.runtime)(f.workspace.id, task.id), { kind: 'waiting' });
+      const activityCount = (
         await f.db.platform.query(
           `SELECT count(*)::int AS n FROM ${f.table('tf_agent_task_activity')} WHERE task_id=$1`,
           [task.id],
         )
-      ).rows[0].n,
-      activityCount,
-    );
-    const id = (
-      await f.db.platform.query(
-        `SELECT a.id FROM ${f.table('tf_slack_actions')} a JOIN ${f.table('tf_agent_runs')} r ON r.id=a.run_id WHERE r.task_id=$1`,
-        [task.id],
-      )
-    ).rows[0].id;
-    const proposal = await f.service.read(f.workspace.id, f.bob.userId, id);
-    await f.decide(f.workspace.id, f.bob.userId, id, { digest: proposal.digest, decision: 'approve' });
-    assert.deepEqual(await createTaskProgress(f.runtime)(f.workspace.id, task.id), { kind: 'runnable' });
-    const runtime = f.createRuntime();
-    try {
-      const resumed = createTaskRuntime(runtime, model, undefined, factory);
-      await resumed.process(f.workspace.id, task.id);
-      assert.equal(selections, 1);
-      await resumed.process(f.workspace.id, task.id);
+      ).rows[0].n;
+      await delay(150);
+      for (let n = 0; n < 3; n++) await engine.process(f.workspace.id, task.id);
+      assert.equal(
+        (await tasks.read(f.workspace.id, f.bob.userId, task.id)).activeMilliseconds,
+        waiting.activeMilliseconds,
+      );
+      assert.equal(
+        (
+          await f.db.platform.query(
+            `SELECT count(*)::int AS n FROM ${f.table('tf_agent_task_activity')} WHERE task_id=$1`,
+            [task.id],
+          )
+        ).rows[0].n,
+        activityCount,
+      );
+      const id = (
+        await f.db.platform.query(
+          `SELECT a.id FROM ${f.table('tf_slack_actions')} a JOIN ${f.table('tf_agent_runs')} r ON r.id=a.run_id WHERE r.task_id=$1`,
+          [task.id],
+        )
+      ).rows[0].id;
+      const proposal = await f.service.read(f.workspace.id, f.bob.userId, id);
+      await f.decide(f.workspace.id, f.bob.userId, id, { digest: proposal.digest, decision: 'approve' });
+      assert.deepEqual(await createTaskProgress(f.runtime)(f.workspace.id, task.id), { kind: 'runnable' });
+      const runtime = f.createRuntime();
+      try {
+        const resumed = createTaskRuntime(runtime, model, undefined, factory);
+        await resumed.process(f.workspace.id, task.id);
+        assert.equal(selections, 1);
+        await resumed.process(f.workspace.id, task.id);
+      } finally {
+        await runtime.close();
+      }
+      assert.equal((await tasks.read(f.workspace.id, f.bob.userId, task.id)).status, 'completed');
+      assert.equal(selections, 2);
+      assert.equal((await tasks.read(f.workspace.id, f.bob.userId, task.id)).toolCalls, 1);
+      assert.deepEqual(
+        (
+          await f.db.platform.query(`SELECT status FROM ${f.table('tf_agent_task_action_receipts')} WHERE call_id=$1`, [
+            id,
+          ])
+        ).rows,
+        [{ status: 'completed' }],
+      );
+      assert.deepEqual(f.effects, [{ token: 'Bearer xoxp-bob', name: 'send', channel: 'CHR', text: 'Task HR update' }]);
     } finally {
-      await runtime.close();
+      await f.close();
     }
-    assert.equal((await tasks.read(f.workspace.id, f.bob.userId, task.id)).status, 'completed');
-    assert.equal(selections, 2);
-    assert.equal((await tasks.read(f.workspace.id, f.bob.userId, task.id)).toolCalls, 1);
-    assert.deepEqual(
-      (
-        await f.db.platform.query(`SELECT status FROM ${f.table('tf_agent_task_action_receipts')} WHERE call_id=$1`, [
-          id,
-        ])
-      ).rows,
-      [{ status: 'completed' }],
-    );
-    assert.deepEqual(f.effects, [{ token: 'Bearer xoxp-bob', name: 'send', channel: 'CHR', text: 'Task HR update' }]);
-  } finally {
-    await f.close();
-  }
-});
+  });
 
 test('slow actual Slack task effect charges outbound duration once and cannot resume inference after exhaustion', async () => {
   const f = await outboundFixture();

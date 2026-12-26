@@ -474,7 +474,10 @@ async function notifySponsor(
   }
   for (const membershipId of recipients) {
     await tx.client.query(
-      `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id,summary) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+      `INSERT INTO ${relation(tx, 'tf_inbox_items')} AS item(id,membership_id,kind,table_id,row_id,source_id,summary) VALUES($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (membership_id,kind,source_id) DO UPDATE
+         SET resolved_at=NULL,done_at=NULL,notified_at=NULL,summary=EXCLUDED.summary,created_at=clock_timestamp()
+         WHERE item.kind='waiting' AND item.resolved_at IS NOT NULL`,
       [
         randomUUID(),
         membershipId,
@@ -722,6 +725,10 @@ export function createRowAssignments(options: {
             await tx.client.query(
               `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='working',reason=NULL,updated_at=clock_timestamp() ${hasAssignmentEvidence(tx) ? ',completion_hold=NULL' : ''} WHERE table_id=$1 AND row_id=$2`,
               [row.table_id, row.row_id],
+            );
+            await tx.client.query(
+              `UPDATE ${relation(tx, 'tf_inbox_items')} SET resolved_at=clock_timestamp() WHERE kind='waiting' AND source_id=$1 AND resolved_at IS NULL`,
+              [taskId],
             );
             await syncRunState(tx, row.table_id, row.row_id, 'working');
           }

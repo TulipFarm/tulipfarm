@@ -5,10 +5,12 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { AccessDenied, McpEgressDenied, withMcpSourceContext } from '@tulipfarm/access';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { projectWorkspaceMemberProfile } from '@tulipfarm/tables/store';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { slackCredentialCipher } from '../../slack/src/index.ts';
 import { createSlackActions } from '../src/slack-actions.ts';
 import { createChatTools } from '../src/tools.ts';
+import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 
 async function notifyFixture() {
   const f = await conversationFixture();
@@ -208,6 +210,97 @@ test('slack.member.notify delivers bot DM with non-spoofable context-block attri
       f.calls[1].body.blocks.slice(1).some(block => block.type === 'context'),
       false,
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test('slack.member.notify in risky-action mode sends notes to yourself but asks before messaging someone else', async () => {
+  const f = await notifyFixture();
+  try {
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='risk' WHERE id=1`);
+    const notify = member =>
+      f.service.notifyMember(
+        { workspaceId: f.workspace.id, actor: f.alice },
+        { tool: 'slack.member.notify', membershipId: member.membershipId, text: 'Hello' },
+      );
+    assert.equal((await notify(f.bob)).error, 'approval-required');
+    assert.equal(f.calls.length, 0);
+    assert.equal((await notify(f.alice)).status, 'sent');
+  } finally {
+    await f.close();
+  }
+});
+
+test('slack.member.notify sends after a plain approval only when that exact message and person were just shown', async () => {
+  const f = await notifyFixture();
+  try {
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='risk' WHERE id=1`);
+    const text = 'The launch moved to Friday.\nPlease update the plan.';
+    const shown =
+      'To Bob Rivera (bob@example.test):\n\n> The launch moved to **Friday**.\n> Please update the plan.\n\nReply "Approved" to send it.';
+    const run = async (reply, answer, attempted, sentText = text) => {
+      const chatId = randomUUID();
+      await f.store.create(f.workspace.id, f.alice.userId, { chatId, commandId: randomUUID() });
+      const say = value =>
+        f.store.send(f.workspace.id, f.alice.userId, chatId, {
+          commandId: randomUUID(),
+          messageId: randomUUID(),
+          parts: [{ kind: 'text', text: value }],
+        });
+      const results = [];
+      const respond = (finalText, call) =>
+        createConversationExecutor(f.runtime, async ({ executeTool }) => {
+          if (call) {
+            const done = await executeTool('slack.member.notify', true, context =>
+              createChatTools(context.runtime, { slack: f.slackFactory }).invokeWithSources(context, {
+                tool: 'slack.member.notify',
+                membershipId: f.bob.membershipId,
+                text: call,
+              }),
+            );
+            results.push(done.result);
+          }
+          return { text: finalText, sources: [] };
+        });
+      const first = await say('Tell Bob the launch moved');
+      const work = turnId => ({ workspaceId: f.workspace.id, conversationId: chatId, turnId, generation: 0 });
+      assert.equal(await respond(reply, attempted ? text : null).process(work(first.turnId)), 'completed');
+      const second = await say(answer);
+      const before = f.calls.length;
+      assert.equal(await respond('Done.', sentText).process(work(second.turnId)), 'completed');
+      return { result: results.at(-1), posted: f.calls.length - before };
+    };
+    const memberId = (
+      await f.db.platform.query(
+        `SELECT member_id FROM ${f.table('tf_workspace_member_accounts')} WHERE membership_id=$1`,
+        [f.bob.membershipId],
+      )
+    ).rows[0].member_id;
+    await f.runtime.transaction(f.workspace.id, commonCompatibility, tx =>
+      projectWorkspaceMemberProfile(
+        { ...tx, workspaceId: f.workspace.id },
+        {
+          memberId,
+          membershipId: f.bob.membershipId,
+          profile: { id: f.bob.userId, revision: '1', name: 'Bob Rivera', email: 'bob@example.test', image: null },
+        },
+      ),
+    );
+    const approved = await run(shown, 'Approved', true);
+    assert.equal(approved.result.status, 'sent', JSON.stringify(approved));
+    assert.equal(approved.posted, 2);
+    for (const [name, attempt] of [
+      ['changed message', () => run(shown, 'Approved', true, 'The launch is cancelled.')],
+      ['shortened message', () => run(shown, 'Approved', true, 'The launch moved')],
+      ['another person', () => run(shown.replace('Bob Rivera (bob@example.test)', 'Carol'), 'Approved', true)],
+      ['message never attempted', () => run(shown, 'Approved', false)],
+      ['declined', () => run(shown, "No, don't send it", true)],
+    ]) {
+      const held = await attempt();
+      assert.equal(held.result.error, 'approval-required', name);
+      assert.equal(held.posted, 0, name);
+    }
   } finally {
     await f.close();
   }

@@ -37,8 +37,10 @@ import { requireAgentPermission } from './saved-policy.ts';
 import { resultSources } from './tool-sources.ts';
 import { toolResultSchema } from './contracts.ts';
 import { frameworkCallSchema, slackMemberNotifySchema } from './tools-catalog.ts';
-import { activeMembers } from './members.ts';
+import { activeMembers, unnamedMember } from './members.ts';
 import { taskRun } from './task-approval-gate.ts';
+import { chatConfirmedShownMessage, chatPreApprovedByPerson } from './chat-action-review.ts';
+import { readReviewPolicy } from '@tulipfarm/workspace-storage/action-review';
 import { requireCurrentConversationSources } from '@tulipfarm/conversations/source-access';
 import { standaloneTurn, turnRequester } from '@tulipfarm/conversations/turn-requester';
 import { canAccessSlackInstallation, SlackChannelAccessError, slackResolveSchema } from '@tulipfarm/slack';
@@ -486,6 +488,14 @@ export function createSlackActions(options: Options) {
     if (canonicalJson(final.members) !== canonicalJson(observed.members)) throw new AccessDenied();
     return { actor, audience: { members: final.members, botUserId: final.botUserId } };
   }
+  async function asksBeforeSending(
+    tx: AgentTransaction,
+    actor: HumanActor,
+    origin: { conversationId: string; turnId: string } | undefined,
+  ) {
+    if ((await readReviewPolicy(tx)).mode !== 'risk') return false;
+    return !origin || !(await chatPreApprovedByPerson(tx, actor, origin));
+  }
   async function prepare(workspaceId: string, runId: string, callId: string, value: unknown) {
     const action = slackActionSchema.parse(value);
     return transaction(workspaceId, async tx => {
@@ -518,6 +528,13 @@ export function createSlackActions(options: Options) {
       const policy = await agentPolicy(tx, runId, callId),
         policyVersion = policy.version;
       const sender: SlackSender = policy.sender === 'app' && hasSender(tx) ? 'app' : 'user';
+      const approvalRequired = workflow
+        ? Number(tx.commonVersion) < 26
+        : await asksBeforeSending(
+            tx,
+            actor,
+            origin ? { conversationId: origin.conversation_id, turnId: runId } : undefined,
+          );
       const digest = createHash('sha256')
         .update(
           canonicalJson({
@@ -549,7 +566,7 @@ export function createSlackActions(options: Options) {
           destination.channel,
           action,
           digest,
-          Boolean(workflow) && Number(tx.commonVersion) < 26,
+          approvalRequired,
           policyVersion,
           providerDigest,
           ...(hasSender(tx) ? [sender] : []),
@@ -1535,6 +1552,29 @@ export function createSlackActions(options: Options) {
             response: {
               error: 'recipient-muted',
               instruction: 'This member has muted TulipFarm Slack notifications. Do not retry; tell the requester.',
+            },
+          };
+      }
+      if (recipient.id !== context.actor.membershipId && (await asksBeforeSending(tx, context.actor, context.origin))) {
+        const member = (await activeMembers(tx, [recipient.id]))[0];
+        const recipients = [member?.name, member?.email].filter(
+          (value): value is string => !!value && value !== unnamedMember,
+        );
+        if (
+          !context.origin ||
+          !(await chatConfirmedShownMessage(tx, context.actor, context.origin, {
+            tool: input.tool,
+            text: input.text,
+            recipients,
+          }))
+        )
+          return {
+            ok: false as const,
+            response: {
+              error: 'approval-required',
+              recipient: recipients[0] ?? null,
+              instruction:
+                'Nothing was sent. This workspace asks before messages to other people. In your reply, name this recipient and quote the exact message on its own lines, then ask the person to reply "Approved". Send it only after they do, without changing a word.',
             },
           };
       }

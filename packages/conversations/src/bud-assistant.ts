@@ -9,7 +9,7 @@ import {
   lockAndResolveHuman,
 } from '@tulipfarm/access';
 import { afterCommit, commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
-import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { runsWithoutAsking } from '@tulipfarm/workspace-storage/action-review';
 import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
 import { notifyConversationChange } from './event-publisher.ts';
 import { recordConversationActivity } from './activity.ts';
@@ -746,7 +746,7 @@ export function createBudAssistant(runtime: ConversationRuntime) {
             memory.revision,
           ],
         );
-        if (inserted.rowCount && 'value' in input && (await isAutoMode(tx))) {
+        if (inserted.rowCount && 'value' in input && (await runsWithoutAsking(tx, 'low'))) {
           await tx.client.query('SAVEPOINT bud_preference_save');
           try {
             await preference(tx, actor, { kind: 'accept-preference', id: callId });

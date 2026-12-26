@@ -8,6 +8,12 @@ import {
   taskMessageSchema,
   taskSummarySchema,
 } from '@tulipfarm/agents/task-contracts';
+import {
+  recoverTaskSchema,
+  taskBatchStatusSchema,
+  taskDecisionSchema,
+  taskProposalViewSchema,
+} from '@tulipfarm/agents/task-approval-contracts';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
@@ -15,6 +21,12 @@ export { taskShownStatus, taskStatusLabels, taskStatusLabel, taskStatusStates, t
 
 export type TaskSummary = z.infer<typeof taskSummarySchema>;
 export const taskListSchema = z.object({ tasks: z.array(taskSummarySchema), nextCursor: z.string().nullable() });
+export type TaskProposal = z.infer<typeof taskProposalViewSchema>;
+const needsOwner = (status: z.infer<typeof taskBatchStatusSchema>) =>
+  !status.superseded &&
+  (status.decision === null
+    ? status.actions.some(action => action.status !== 'completed')
+    : status.decision === 'approve' && status.actions.some(action => action.status === 'failed'));
 export type TaskSources = z.infer<typeof startTaskSchema>['sources'];
 export type TaskCommand =
   | {
@@ -97,6 +109,25 @@ export function taskApi(workspaceId: string) {
           signal,
         ),
       ),
+    openProposals: async (id: string, generation: number, signal: AbortSignal) => {
+      const open: string[] = [];
+      let after: string | null = null;
+      do {
+        const page: { proposals: z.infer<typeof taskBatchStatusSchema>[]; nextCursor: string | null } = z
+          .object({ proposals: z.array(taskBatchStatusSchema), nextCursor: z.string().nullable() })
+          .parse(await request(`/${id}/proposals${after ? `?after=${after}` : ''}`, signal));
+        open.push(...page.proposals.filter(needsOwner).map(proposal => proposal.id));
+        after = page.nextCursor;
+      } while (after);
+      const proposals = await Promise.all(
+        open.map(async proposal => taskProposalViewSchema.parse(await request(`/${id}/proposals/${proposal}`, signal))),
+      );
+      return proposals.filter(proposal => proposal.generation === generation);
+    },
+    decideProposal: async (id: string, proposal: string, input: z.infer<typeof taskDecisionSchema>) =>
+      taskBatchStatusSchema.parse(await request(`/${id}/proposals/${proposal}/decision`, undefined, input)),
+    recoverProposal: async (id: string, proposal: string, input: z.infer<typeof recoverTaskSchema>) =>
+      taskProposalViewSchema.parse(await request(`/${id}/proposals/${proposal}/recover`, undefined, input)),
     read: async (id: string, signal: AbortSignal) => taskSummarySchema.parse(await request(`/${id}`, signal)),
     history: async (id: string, signal: AbortSignal, after = -1) => {
       taskHistoryQuerySchema.parse({ after });

@@ -59,7 +59,7 @@ pub async fn read_review_policy(
 
     let valid = if mode == "ask" {
         rule.is_some() && interpretation.is_some() && !actions.is_empty()
-    } else if mode == "auto" || mode == "legacy" {
+    } else if matches!(mode.as_str(), "auto" | "legacy" | "risk") {
         rule.is_none() && interpretation.is_none() && actions.is_empty()
     } else {
         false
@@ -82,6 +82,7 @@ pub fn should_ask(policy: &ReviewPolicy, action: &str) -> Result<bool, AccessErr
     match policy.mode.as_str() {
         "auto" => Ok(false),
         "ask" => Ok(policy.actions.iter().any(|a| a == action)),
+        "risk" => Ok(action == "delete-row"),
         "legacy" => Ok(!matches!(
             action,
             "create-row" | "update-row" | "delete-row"

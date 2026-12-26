@@ -6,6 +6,7 @@ export const reviewActions = reviewActionSchema.options;
 export const actionReviewSettingsSchema = reviewPolicySchema.extend({ canManage: z.boolean() });
 export const saveReviewSchema = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('auto'), expectedRevision: revision }),
+  z.strictObject({ mode: z.literal('risk'), expectedRevision: revision }),
   z.strictObject({
     mode: z.literal('ask'),
     expectedRevision: revision,

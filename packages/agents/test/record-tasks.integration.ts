@@ -447,6 +447,196 @@ test('named-agent task records preserve exact protected approval with typed reco
       });
     },
   );
+  await t.test('Ask for risky actions holds an unattended delete until the owner decides', async t => {
+    const setMode = mode =>
+      mode === 'ask'
+        ? db.platform.query(
+            `UPDATE ${table('tf_action_review')} SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
+          )
+        : db.platform.query(
+            `UPDATE ${table('tf_action_review')} SET mode=$1, rule=NULL, interpretation=NULL, actions=ARRAY[]::text[] WHERE id=1`,
+            [mode],
+          );
+    const added = [];
+    const addRow = async name => {
+      const id = randomUUID();
+      added.push(id);
+      await tableService.mutate(w.id, user, {
+        kind: 'create',
+        tableId,
+        revision,
+        recordId: id,
+        values: { [fieldId]: { kind: 'text', value: name } },
+      });
+      return id;
+    };
+    const rowOf = id => tableService.read(w.id, user, { tableId, revision, recordId: id });
+    const exists = async id => Boolean(await rowOf(id).catch(() => null));
+    const deleting = async next => {
+      const contexts = [];
+      const engine = createTaskRuntime(runtime, {
+        activeBundle: () => ({ bundle, activationRevision: 1 }),
+        restrictions: () => ({ allowedProviders: ['anthropic'], allowedLocations: ['test'] }),
+        trustedBundle: () => bundle,
+        allowed: () => true,
+        actualModelIds: () => [route.modelId],
+        health: createModelRouteHealth(db.platform, () => 'record-task-test'),
+        budgetPicoUsd: () => '10000000000000',
+        defaultFamily: () => 'claude-opus',
+        infer: async (_resolution, input) => {
+          const context = JSON.parse(input.prompt);
+          contexts.push(context);
+          return {
+            kind: 'success',
+            decision: await next(context, contexts.length),
+            actualModel: route.modelId,
+            requestId: randomUUID(),
+            usage: {
+              kind: 'known',
+              input: 10,
+              output: 2,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cacheWrite5m: 0,
+              cacheWrite1h: 0,
+            },
+          };
+        },
+      });
+      const task = await tasks.start(w.id, user, {
+        requestId: randomUUID(),
+        agentId: agent.agentId,
+        text: 'Delete the row',
+        scope,
+        limits: { toolCalls: 10, credits: 100, activeMilliseconds: 600000 },
+      });
+      const status = async () => (await tasks.read(w.id, user, task.id)).status;
+      const run = async () => {
+        for (let n = 0; n < 12 && (await status()) === 'pending'; n++) await engine.process(w.id, task.id);
+        return status();
+      };
+      const proposals = async () => (await approvals.list(w.id, user, task.id)).proposals;
+      return { task, engine, contexts, status, run, proposals };
+    };
+    const get = id => ({
+      kind: 'tool',
+      text: 'Read the row',
+      call: { tool: 'rows.get', tableId, expectedAppliedRevision: revision, recordId: id },
+    });
+    const remove = (id, token) => ({
+      kind: 'tool',
+      text: 'Delete the row',
+      call: { tool: 'rows.delete', tableId, expectedAppliedRevision: revision, recordId: id, expectedToken: token },
+    });
+    const answer = { kind: 'answer', text: 'Finished.' };
+    await setMode('risk');
+    try {
+      await t.test('a stale delete is re-read, then waits, and runs once after approval', async () => {
+        const id = await addRow('Delete me');
+        const stale = randomUUID();
+        const job = await deleting(({ results }, turn) => {
+          if (turn === 1) return remove(id, stale);
+          if (turn === 2) return get(id);
+          if (turn === 3) return remove(id, results.at(-1).result.token);
+          return answer;
+        });
+        assert.equal(await job.run(), 'waiting-approval');
+        assert.match(JSON.stringify(job.contexts[1].rejectedSteps), /rows\.get/);
+        assert.equal(await exists(id), true);
+        const [waiting] = await job.proposals();
+        assert.equal(waiting.decision, null);
+        await job.engine.process(w.id, job.task.id);
+        assert.equal(await exists(id), true, 'waiting does not turn into permission');
+        const proposal = await approvals.read(w.id, user, job.task.id, waiting.id);
+        assert.deepEqual(
+          proposal.actions.map(action => [action.call.tool, action.recordId]),
+          [['rows.delete', id]],
+        );
+        const approve = { digest: proposal.digest, decision: 'approve' };
+        await decide(w.id, user, job.task.id, proposal.id, approve);
+        await decide(w.id, user, job.task.id, proposal.id, approve);
+        for (let n = 0; n < 8 && (await job.status()) !== 'completed'; n++) await job.engine.process(w.id, job.task.id);
+        assert.equal(await job.status(), 'completed');
+        assert.equal(await exists(id), false);
+        assert.equal((await job.proposals()).length, 1);
+      });
+      await t.test('a rejected delete leaves the row', async () => {
+        const id = await addRow('Keep me');
+        const job = await deleting(({ results }, turn) =>
+          turn === 1 ? get(id) : turn === 2 ? remove(id, results.at(-1).result.token) : answer,
+        );
+        assert.equal(await job.run(), 'waiting-approval');
+        const [waiting] = await job.proposals();
+        const proposal = await approvals.read(w.id, user, job.task.id, waiting.id);
+        await decide(w.id, user, job.task.id, proposal.id, { digest: proposal.digest, decision: 'reject' });
+        for (let n = 0; n < 8 && (await job.status()) !== 'completed'; n++) await job.engine.process(w.id, job.task.id);
+        assert.equal(await job.status(), 'completed');
+        assert.equal(await exists(id), true);
+      });
+      await t.test('a delete queued in Auto does not run after the mode changes', async () => {
+        const id = await addRow('Queued');
+        await setMode('auto');
+        const job = await deleting(async ({ results }, turn) => {
+          if (turn === 1) return get(id);
+          if (turn === 2) return remove(id, results.at(-1).result.token);
+          if (turn === 3) return remove(id, (await rowOf(id)).token);
+          return answer;
+        });
+        for (let n = 0; n < 8 && job.contexts.length < 2; n++) await job.engine.process(w.id, job.task.id);
+        await setMode('risk');
+        assert.equal(await job.run(), 'waiting-approval');
+        assert.equal(job.contexts[2].results.at(-1).result.error, 'deletion-needs-approval');
+        assert.equal(await exists(id), true);
+      });
+      await t.test('a stored batch runs when it only adds or updates, and waits when it also deletes', async () => {
+        const id = await addRow('Before');
+        const stored = async calls => {
+          const job = await deleting(() => answer);
+          await storeTaskProposal({
+            db,
+            table,
+            runtime,
+            workspaceId: w.id,
+            user,
+            taskId: job.task.id,
+            status: 'pending',
+            calls,
+          });
+          return { ...job, result: await job.run() };
+        };
+        const base = { tableId, expectedAppliedRevision: revision, recordId: id };
+        const change = async value => ({
+          tool: 'rows.update',
+          ...base,
+          expectedToken: (await rowOf(id)).token,
+          values: { [fieldId]: { kind: 'text', value } },
+        });
+        assert.equal((await stored([await change('After')])).result, 'completed');
+        assert.equal((await rowOf(id)).values[fieldId].value, 'After');
+        const other = await addRow('Other');
+        const mixed = await stored([
+          await change('Mixed'),
+          { tool: 'rows.delete', ...base, recordId: other, expectedToken: (await rowOf(other)).token },
+        ]);
+        assert.equal(mixed.result, 'waiting-approval');
+        assert.equal((await rowOf(id)).values[fieldId].value, 'After');
+        assert.equal(await exists(other), true);
+      });
+    } finally {
+      for (const recordId of added) {
+        const row = await rowOf(recordId).catch(() => null);
+        if (row)
+          await tableService.mutate(w.id, user, {
+            kind: 'delete',
+            tableId,
+            revision,
+            recordId,
+            expectedToken: row.token,
+          });
+      }
+      await setMode('ask');
+    }
+  });
   await t.test('registry discovery and bounded record list retain filters, count and cursor', async () => {
     const run = await executor.startDelegated(w.id, owner, { activationId: agent.activationId, scope });
     const actor = { kind: 'agent', runId: run.runId };

@@ -762,6 +762,49 @@ export function googleWriteTarget(operation: GoogleOperation): GoogleWriteTarget
   }
 }
 
+const systemMailLabels = new Set(['TRASH', 'SPAM']);
+const removesContent = (requests: readonly object[]) =>
+  requests.some(request => Object.keys(request).some(key => key.startsWith('delete')));
+
+export function googleOperationRisk(operation: GoogleOperation): 'low' | 'high' {
+  if (!isGoogleWrite(operation)) return 'low';
+  switch (operation.kind) {
+    case 'gmail.drafts.create':
+    case 'gmail.drafts.update':
+    case 'gmail.labels.create':
+    case 'gmail.messages.untrash':
+    case 'calendar.calendars.create':
+    case 'sheets.spreadsheets.create':
+    case 'docs.documents.create':
+    case 'slides.presentations.create':
+      return 'low';
+    case 'gmail.messages.modify':
+      return operation.addLabelIds?.some(value => systemMailLabels.has(value)) ? 'high' : 'low';
+    case 'calendar.events.create':
+      return operation.calendarId === 'primary' &&
+        !operation.event.attendees?.length &&
+        operation.event.visibility !== 'public'
+        ? 'low'
+        : 'high';
+    case 'drive.files.create':
+    case 'drive.files.copy':
+      return operation.file.parents?.length ? 'high' : 'low';
+    case 'drive.files.upload':
+      return operation.fileId || operation.file?.parents?.length ? 'high' : 'low';
+    case 'sheets.values.append':
+      return operation.insertDataOption === 'OVERWRITE' ? 'high' : 'low';
+    case 'sheets.values.update':
+    case 'sheets.values.batchUpdate':
+      return 'low';
+    case 'sheets.spreadsheets.batchUpdate':
+    case 'docs.documents.batchUpdate':
+    case 'slides.presentations.batchUpdate':
+      return removesContent(operation.requests) ? 'high' : 'low';
+    default:
+      return 'high';
+  }
+}
+
 export class GoogleOperationError extends Error {
   readonly code:
     | 'target-stale'

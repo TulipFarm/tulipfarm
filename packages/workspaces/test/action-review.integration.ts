@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
-import { readReviewPolicy, reviewActionSchema, shouldAsk } from '@tulipfarm/workspace-storage/action-review';
+import {
+  isAutoMode,
+  readReviewPolicy,
+  reviewActionSchema,
+  shouldAsk,
+} from '@tulipfarm/workspace-storage/action-review';
 import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
 
 const all = reviewActionSchema.options;
@@ -77,5 +82,17 @@ test(
     const auto = await settings.save(w.id, w.userId, { mode: 'auto', expectedRevision: 6 });
     assert.deepEqual([auto.mode, auto.rule, auto.actions], ['auto', null, []]);
     assert.deepEqual(await asked(), []);
+
+    await assert.rejects(settings.save(w.id, member, { mode: 'risk', expectedRevision: 7 }), {
+      code: 'action-review-admin-required',
+    });
+    const risk = await settings.save(w.id, w.userId, { mode: 'risk', expectedRevision: 7 });
+    assert.deepEqual([risk.mode, risk.rule, risk.actions, risk.revision], ['risk', null, [], 8]);
+    assert.deepEqual(await asked(), ['delete-row']);
+    assert.equal(
+      await runtime.transaction(w.id, commonCompatibility, tx => isAutoMode(tx)),
+      false,
+      'External gates must keep asking in the risk mode',
+    );
   },
 );

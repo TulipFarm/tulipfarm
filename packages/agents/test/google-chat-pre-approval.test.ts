@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GoogleLifecycleError } from '@tulipfarm/google-workspace/operations';
-import { verifyChatPreApproval } from '../src/chat-action-review.ts';
+import { chatApproval, verifyChatPreApproval } from '../src/chat-action-review.ts';
 import { invokeGoogleTool } from '../src/google-tools.ts';
 
 const workspaceId = '00000000-0000-4000-8000-000000000001';
@@ -26,14 +26,14 @@ function runtimeForTurn(turn: {
   mode?: 'default' | 'planning';
   createdAt?: string;
   status?: string;
-  policy?: 'auto' | 'ask';
+  policy?: 'auto' | 'ask' | 'risk';
   earlier?: readonly string[];
 }) {
   return {
     transaction: async (_wsId: string, _compat: unknown, fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
         schema: 'ws_test',
-        commonVersion: turn.policy ? 175 : 112,
+        commonVersion: turn.policy ? 194 : 112,
         client: {
           query: async (sql: string) => {
             if (sql.includes('tf_action_review')) {
@@ -155,6 +155,20 @@ test('external actions follow the workspace approval mode', async () => {
       await verifyChatPreApproval(runtimeForTurn(turn) as never, workspaceId, actor, origin),
       runs,
       turn.prompt,
+    );
+});
+
+test('risky-action mode lets low-risk chat actions run, asks for risky ones, and still honours “show me first”', async () => {
+  for (const [prompt, risk, expected] of [
+    ['Add a row to my sheet.', 'low', 'policy'],
+    ['Email Sam the update.', 'high', null],
+    ['Write a reply to Sam, but let me see it first.', 'low', null],
+    ['Send the email without asking for my approval.', 'high', 'person'],
+  ] as const)
+    assert.equal(
+      await chatApproval(runtimeForTurn({ prompt, policy: 'risk' }) as never, workspaceId, actor, origin, risk),
+      expected,
+      prompt,
     );
 });
 

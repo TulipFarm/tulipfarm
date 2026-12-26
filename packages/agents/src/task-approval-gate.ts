@@ -1,4 +1,4 @@
-import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { runsWithoutAsking, runsWithoutAskingSql, type ActionRisk } from '@tulipfarm/workspace-storage/action-review';
 import { z } from 'zod';
 import {
   AccessDenied,
@@ -35,6 +35,16 @@ export const boundRuntime = (tx: AgentTransaction & { commonVersion: number }, w
     return operation({ ...tx, workspaceId });
   },
 });
+const lowRiskTaskTools = ['rows.create', 'rows.update'];
+export const taskBatchRisk = (actions: readonly { call: { tool: string } }[]): ActionRisk =>
+  actions.length && actions.every(action => lowRiskTaskTools.includes(action.call.tool)) ? 'low' : 'high';
+export const taskBatchRunsSql = (tx: Parameters<typeof runsWithoutAskingSql>[0], actions: string) =>
+  runsWithoutAskingSql(
+    tx,
+    `jsonb_array_length(${actions})>0 AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(${actions}) batch
+      WHERE batch#>>'{call,tool}' IS NULL OR batch#>>'{call,tool}' NOT IN (${lowRiskTaskTools.map(tool => `'${tool}'`).join(',')}))`,
+  );
 export async function taskRun(tx: AgentTransaction, runId: string) {
   return z
     .object({
@@ -274,7 +284,8 @@ export async function taskActionEligibility(
       [proposal.id, proposal.digest, owner.membershipId],
     )
   ).rows[0];
-  if (decided ? decided.approved !== true : !(await isAutoMode(tx))) throw new TaskApprovalError('approval-required');
+  if (decided ? decided.approved !== true : !(await runsWithoutAsking(tx, taskBatchRisk(proposal.actions))))
+    throw new TaskApprovalError('approval-required');
   for (const previous of proposal.actions) {
     if (previous.id === callId) break;
     if (

@@ -333,6 +333,15 @@ export const recordConflict = {
     'The row changed after your last read or no read token was supplied. Read it again with rows.get, then retry with the new token.',
 } as const;
 const recordConflictSchema = z.strictObject({ error: z.literal(recordConflict.error), instruction: z.string() });
+export const deletionNeedsApproval = {
+  error: 'deletion-needs-approval',
+  instruction:
+    'Nothing was deleted. This workspace asks a person before a row is deleted, and this step could not ask. In a task, call rows.delete again to ask the owner. Anywhere else, say which row should be deleted so a person can do it.',
+} as const;
+const deletionNeedsApprovalSchema = z.strictObject({
+  error: z.literal(deletionNeedsApproval.error),
+  instruction: z.string(),
+});
 export const taskFileReadResultSchema = z.union([
   z.strictObject({ source: uuidSchema, file: z.string(), url: z.string().nullable(), private: z.boolean() }),
   z.strictObject({ error: z.literal('file-not-found'), instruction: z.string() }),
@@ -438,6 +447,7 @@ export const toolResultSchema = z.union([
   z.strictObject({ commandId: uuidSchema, status: z.enum(['preparing', 'conflict', 'failed']) }),
   z.strictObject({ code: z.enum(['access-denied', 'tool-failed']) }),
   recordConflictSchema,
+  deletionNeedsApprovalSchema,
   z.null(),
 ]);
 export type Scope = z.infer<typeof scopeSchema>;

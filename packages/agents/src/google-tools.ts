@@ -7,7 +7,11 @@ import {
   type HumanActor,
   type AuthorizationTransaction,
 } from '@tulipfarm/access';
-import { GoogleOperationError, type GoogleOperation } from '@tulipfarm/google-workspace/operation-contracts';
+import {
+  GoogleOperationError,
+  googleOperationRisk,
+  type GoogleOperation,
+} from '@tulipfarm/google-workspace/operation-contracts';
 import {
   OfficeSpecError,
   googleConversions,
@@ -21,14 +25,14 @@ import {
   type createGoogleOperations,
 } from '@tulipfarm/google-workspace/operations';
 import { GoogleWorkspaceError, googleAppScopes, type GoogleApp } from '@tulipfarm/google-workspace/contracts';
-import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { runsWithoutAsking, type ActionRisk } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { createFiles } from '@tulipfarm/files';
 import { readOfficeImages } from '@tulipfarm/conversations/file-outputs';
 
 import { agentDefinitionSchema, type AgentDefaults } from './contracts.ts';
 import type { AgentStorage } from './store.ts';
-import { verifyChatActionConfirmation, verifyChatPreApproval } from './chat-action-review.ts';
+import { chatApproval, verifyChatActionConfirmation } from './chat-action-review.ts';
 import {
   googleToolResultSchema,
   googleToolErrorSchema,
@@ -253,7 +257,10 @@ export async function invokeGoogleTool(
       }),
   };
   const service = factory(guarded);
-  const taskAuto = () => guarded.transaction(context.workspaceId, commonCompatibility, async tx => isAutoMode(tx));
+  const taskApproval = (risk: ActionRisk) =>
+    guarded.transaction(context.workspaceId, commonCompatibility, async tx =>
+      (await runsWithoutAsking(tx, risk)) ? ('policy' as const) : null,
+    );
   const { workspaceId, actor, callId, googleConnection } = context;
   const integrationId = call.integrationId ?? googleConnection?.integrationId;
   let data: unknown;
@@ -315,22 +322,23 @@ export async function invokeGoogleTool(
             });
           }
         }
-        const preApproved = context.task
-          ? await taskAuto()
-          : await verifyChatPreApproval(runtime, workspaceId, actor, context.origin);
-        if (operation && preApproved) {
+        const risk = operation ? googleOperationRisk(operation) : 'high';
+        const approval = context.task
+          ? await taskApproval(risk)
+          : await chatApproval(runtime, workspaceId, actor, context.origin, risk);
+        if (operation && approval) {
           try {
             const executed = await service.executePreApproved(
               workspaceId,
               actor.userId,
               { commandId: callId, operation, ...(integrationId ? { integrationId } : {}) },
-              context.task ? 'auto' : 'confirmed',
+              approval === 'policy' ? 'auto' : 'confirmed',
             );
             data = { ...executed, preApproved: true };
             break;
           } catch (error) {
             const askAgain = error instanceof GoogleLifecycleError && error.code === 'operation-approval-required';
-            if (!context.task || !askAgain) throw error;
+            if (approval !== 'policy' || !askAgain) throw error;
           }
         }
         data = await service.propose(workspaceId, actor.userId, {

@@ -11,7 +11,7 @@ export const reviewActionSchema = z.enum([
 ]);
 export type ReviewAction = z.infer<typeof reviewActionSchema>;
 export const reviewPolicySchema = z.object({
-  mode: z.enum(['legacy', 'auto', 'ask']),
+  mode: z.enum(['legacy', 'auto', 'ask', 'risk']),
   revision: z.number().int().nonnegative(),
   rule: z.string().min(1).nullable(),
   interpretation: z.string().min(1).nullable(),

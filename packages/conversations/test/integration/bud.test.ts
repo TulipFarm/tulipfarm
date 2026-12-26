@@ -182,6 +182,12 @@ test('Bud persists one private thread, consent, undo, and quiet nudges per membe
     await bud.command(w.id, w.userId, { kind: 'undo-preference', id: auto });
     assert.equal((await bud.propose(w.id, actor, auto, origin, autoProposal)).status, 'undone');
     assert.equal((await memory.read(w.id, w.userId)).content, '', 'a retried call does not reverse an Undo');
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='risk' WHERE id=1`);
+    const lowRisk = randomUUID();
+    assert.equal((await bud.propose(w.id, actor, lowRisk, origin, autoProposal)).status, 'saved');
+    await bud.command(w.id, w.userId, { kind: 'undo-preference', id: lowRisk });
+    assert.equal((await memory.read(w.id, w.userId)).content, '');
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='auto' WHERE id=1`);
     keep.failWrite = { status: 'rejected', code: 'limit_exceeded' };
     const unsaved = randomUUID();
     assert.equal(

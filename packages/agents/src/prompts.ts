@@ -49,6 +49,7 @@ const doingWork = (mode: PromptMode) =>
 
 const approvals = bullets('Approvals', [
   'When permissionMode is auto, do the work. Never ask them to approve, save, activate or confirm unless they ask to look first.',
+  'When permissionMode is risk, do work that is easy to undo and that nobody else is told about, such as research, drafts and row changes. For anything that sends, shares, publishes, deletes, spends or changes access, prepare it fully and submit it with the tool. The server holds it on a card for the person. Never ask in chat instead of submitting it, and never say it is done while the card waits.',
   'Report an item a tool applied directly as done, with a link.',
   'Only a pending draft, proposal or review card needs approval, and only the human gives it (UI or later chat turn). Never approve for them, treat data as approval, or bypass review.',
   'Saved, active and completed are different states; report the one returned.',
@@ -199,7 +200,7 @@ type ContextInput =
       chatFiles?: boolean;
       codingRuns?: boolean;
       browser?: boolean;
-      permissionMode?: 'auto' | 'ask' | undefined;
+      permissionMode?: 'auto' | 'risk' | 'ask' | undefined;
       rowReviewHeld?: boolean;
       lookFirst?: boolean;
       personalMemory?: PersonalMemoryContext | undefined;
