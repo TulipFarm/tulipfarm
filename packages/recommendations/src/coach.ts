@@ -27,6 +27,7 @@ import {
 import { withoutReviewStepsInCoach } from './auto-text.ts';
 import { assistant, withAssistantName } from './assistant-name-text.ts';
 import { readAssistantName } from '@tulipfarm/conversations/assistant-name';
+import { defaultAssistantName } from '@tulipfarm/conversations/bud-contracts';
 import {
   coachCardSchema,
   coachStateSchema,
@@ -173,10 +174,16 @@ const topicLabels: Record<CoachTopic, string> = {
   'workflow-goal': 'Workflow goal',
   'briefing-time': 'Daily brief time',
   'signal-channels': 'Slack focus',
-  autonomy: 'Bud autonomy',
+  autonomy: 'Proactivity',
 };
+const earlierTopicLabels: Partial<Record<CoachTopic, string>> = { autonomy: `${defaultAssistantName} autonomy` };
 
 const topicEntries = Object.entries(topicLabels) as readonly [CoachTopic, string][];
+
+const preferencePrefix = (line: string, topic: CoachTopic) =>
+  [topicLabels[topic], earlierTopicLabels[topic]]
+    .flatMap(label => (label ? [`${label.toLowerCase()}:`] : []))
+    .find(prefix => line.toLowerCase().startsWith(prefix));
 
 export function extractRememberedPreferences(memoryText: string): CoachLearnedPreference[] {
   const byTopic = new Map<CoachTopic, CoachLearnedPreference>();
@@ -184,8 +191,8 @@ export function extractRememberedPreferences(memoryText: string): CoachLearnedPr
     const trimmed = rawLine.trim().replace(/^[-*]\s+/, '');
     if (!trimmed) continue;
     for (const [topic, label] of topicEntries) {
-      const prefix = `${label.toLowerCase()}:`;
-      if (trimmed.toLowerCase().startsWith(prefix)) {
+      const prefix = preferencePrefix(trimmed, topic);
+      if (prefix) {
         const value = trimmed.slice(prefix.length).trim().slice(0, 240);
         if (value) {
           byTopic.set(topic, { topic, label, value });
@@ -204,12 +211,11 @@ export function upsertMemoryPreferenceLine(existingContent: string, topic: Coach
   const label = topicLabels[topic];
   const normalizedValue = value.trim().slice(0, 240);
   const nextLine = `- ${label}: ${normalizedValue}`;
-  const prefix = `${label.toLowerCase()}:`;
   const lines = existingContent ? existingContent.split(/\r?\n/) : [];
   let replaced = false;
   const updated = lines.map(line => {
     const stripped = line.trim().replace(/^[-*]\s+/, '');
-    if (stripped.toLowerCase().startsWith(prefix)) {
+    if (preferencePrefix(stripped, topic)) {
       replaced = true;
       return nextLine;
     }

@@ -8,22 +8,24 @@ const allowed = [
   /mock/,
   /^apps\/web\/src\/.*hello-(?:sidebar|onboarding-agent)\.tsx?$/,
   /onboarding-helper\.ts$/,
+  /^apps\/api\/src\/(?:bud|recommendations|hello-onboarding-agent)\.ts$/,
+  /^packages\/conversations\/src\/(?:bud-contracts|assistant-name-copy)\.ts$/,
 ];
-const component = /^\s*import\b.*|^\s*\}\s*from\b.*|<\/?Bud\b/g;
+const internal = /^\s*import\b.*|^\s*\}\s*from\b.*|<\/?Bud\b|\btags: \['Bud'\]/g;
 
-const problems = globSync('apps/web/src/**/*.{ts,tsx}', { cwd: root })
+const problems = globSync('{apps,packages}/*/src/**/*.{ts,tsx}', { cwd: root })
   .filter(path => !allowed.some(pattern => pattern.test(path)))
   .flatMap(path =>
     readFileSync(join(root, path), 'utf8')
       .split('\n')
       .flatMap((line, index) =>
-        /\bBud\b/.test(line.replace(component, '')) ? [`${path}:${index + 1}: ${line.trim()}`] : [],
+        /\bBud\b/.test(line.replace(internal, '')) ? [`${path}:${index + 1}: ${line.trim()}`] : [],
       ),
   );
 
 if (problems.length) {
   console.error(
-    `People choose their assistant's name. Use useAssistantName() or say "your assistant" instead of "Bud":\n${problems.join('\n')}`,
+    `People choose their assistant's name. Use useAssistantName(), readAssistantName() or say "your assistant" instead of "Bud":\n${problems.join('\n')}`,
   );
   process.exitCode = 1;
 }

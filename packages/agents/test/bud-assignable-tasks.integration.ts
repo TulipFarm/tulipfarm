@@ -539,3 +539,56 @@ test('an agent run shares a new task with its assignee only when the run may upd
     visible: true,
   });
 });
+
+test('a waiting assistant task and its subtask notes never show the built-in name', async t => {
+  const { runtime, workspace, tableId, tableRevision, tables, query, s } = await setup(t);
+  await query(
+    `INSERT INTO ${s}.tf_agent_assignment_limits(agent_id,concurrent) VALUES($1,1)
+     ON CONFLICT(agent_id) DO UPDATE SET concurrent=1`,
+    [budAgentId],
+  );
+  const create = async (title: string) => {
+    const recordId = randomUUID();
+    await tables.mutate(workspace.id, workspace.userId, {
+      tableId,
+      revision: tableRevision,
+      kind: 'create',
+      recordId,
+      values: {
+        [taskFields.title]: { kind: 'text', value: title },
+        [taskFields.assignee]: { kind: 'actor', actor: budAgentActor },
+      },
+    });
+    return recordId;
+  };
+  const ids = [await create('Claim airline refund'), await create('Book the hotel')];
+  const agentTasks = createAgentTasks(runtime);
+  await createRowAssignments({
+    runtime,
+    start: (wsId, userId, input) => agentTasks.startForWorkflow(wsId, userId, input),
+    pause: async () => {},
+    wake: async () => {},
+  }).step(workspace.id);
+
+  const rowWork = createRowWork(runtime, commonCompatibility);
+  const read = (rowId: string) => rowWork.thread(workspace.id, workspace.userId, tableId, rowId);
+  const reasons = (await Promise.all(ids.map(read))).map(thread => thread.assignment?.reason ?? null);
+  assert.deepEqual(reasons.sort(), ['Waiting: this assignee is already working on 1 row', null]);
+
+  const addNote = (body: string) =>
+    query(
+      `INSERT INTO ${s}.tf_row_thread_items(id,table_id,row_id,kind,author_agent_id,body) VALUES($1,$2,$3,'progress',$4,$5)`,
+      [randomUUID(), tableId, ids[0], budAgentId, body],
+    );
+  await addNote('I assigned to Bud finished: as my own words');
+  await addNote('Subtask TUL-9 ("Pay the fee") assigned to Bud finished: Paid.');
+  assert.deepEqual(
+    (await read(ids[0]!)).items.filter(item => item.kind === 'progress').map(item => item.body),
+    ['I assigned to Bud finished: as my own words', 'Subtask TUL-9 ("Pay the fee") finished: Paid.'],
+  );
+  const activity = await rowWork.taskActivity(workspace.id, workspace.userId);
+  assert.equal(
+    activity.tasks.find(task => task.rowId === ids[0])?.note?.body,
+    'Subtask TUL-9 ("Pay the fee") finished: Paid.',
+  );
+});
