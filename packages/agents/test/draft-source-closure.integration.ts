@@ -11,6 +11,7 @@ import {
 } from '@tulipfarm/access';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { conversationResult, mergeSources } from '../../conversations/src/results.ts';
+import { readableReplies } from '../../conversations/src/source-access.ts';
 import { requireDraftSources } from '../src/draft-sources.ts';
 import { resultSources } from '../src/tool-sources.ts';
 import { createChatTools } from '../src/tools.ts';
@@ -368,4 +369,73 @@ test('answers from a looser file check are never reused by a strict one, or afte
     await requireProtectedSource(loose, actor, source);
     assert.equal(checks, 2);
   });
+});
+
+test('earlier replies check each table once, without mixing columns with rows, people, or a later read', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const sql = (text: string, values: unknown[]) => f.db.platform.query(text, values);
+  const person = () => ({ kind: 'human' as const, membershipId: randomUUID(), userId: randomUUID() });
+  const [reader, outsider] = [person(), person()];
+  const [team, rows, columns] = [randomUUID(), randomUUID(), randomUUID()];
+  for (const { membershipId, userId } of [reader, outsider])
+    await sql(`INSERT INTO ${f.table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
+      membershipId,
+      userId,
+    ]);
+  await sql(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Table readers')`, [team]);
+  await sql(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
+    reader.membershipId,
+    team,
+  ]);
+  for (const [id, permission] of [
+    [rows, 'table.row.read'],
+    [columns, 'table.schema.manage'],
+  ] as const) {
+    await sql(
+      `INSERT INTO ${f.table('tf_table_catalog')} (id,owning_team_id,physical_table,display_name,target_revision) VALUES ($1,$2,$3,'Shared','revision')`,
+      [id, team, `r_${id.replaceAll('-', '')}`],
+    );
+    await sql(`INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,$3)`, [
+      team,
+      id,
+      permission,
+    ]);
+  }
+  const reply = (kind: 'table-rows' | 'table-schema', tableId: string, revision = 'revision') => ({
+    message_id: randomUUID(),
+    sources: [{ kind, tableId, revision }],
+  });
+  const read = async (replies: ReturnType<typeof reply>[], people = [reader]) =>
+    f.runtime.transaction(f.workspace.id, commonCompatibility, async tx => {
+      let queries = 0;
+      const query = tx.client.query.bind(tx.client) as (...args: unknown[]) => unknown;
+      Object.assign(tx.client, { query: (...args: unknown[]) => (queries++, query(...args)) });
+      try {
+        const seen = await withCheckedSources(tx, async () => {
+          const answers: string[][] = [];
+          for (const actor of people)
+            answers.push([...(await readableReplies(tx, actor, randomUUID(), replies, false))]);
+          return answers;
+        });
+        return { seen, queries };
+      } finally {
+        delete (tx.client as { query?: unknown }).query;
+      }
+    });
+
+  const [first, second, schema, denied] = [
+    reply('table-rows', rows),
+    reply('table-rows', rows, 'older revision'),
+    reply('table-schema', columns),
+    reply('table-rows', columns),
+  ];
+  assert.equal((await read([first, second, second, second])).queries, (await read([first])).queries);
+  const everything = [first, second, schema, denied];
+  const allowed = [first, second, schema].map(item => item.message_id);
+  assert.deepEqual((await read(everything, [reader, outsider])).seen, [allowed, []]);
+  assert.deepEqual((await read(everything.toReversed(), [outsider, reader])).seen, [[], allowed.toReversed()]);
+
+  await sql(`DELETE FROM ${f.table('tf_grants')} WHERE asset_id=$1`, [rows]);
+  assert.deepEqual((await read(everything)).seen, [[schema.message_id]]);
 });
