@@ -1,3 +1,4 @@
+mod bud;
 mod conversations;
 mod policy;
 mod snapshot;
@@ -190,6 +191,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         && matches!(method, Method::GET | Method::HEAD)
         && policy.matches_host(&request, true);
     let conversation = conversation_route(&method, request.uri().path());
+    let bud = bud::matches(&method, request.uri().path());
     let route = match (native, request.uri().path()) {
         _ if workspace_request => workspaces::PATH,
         (true, "/") => "/",
@@ -197,6 +199,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, "/v1/health/live") => "/v1/health/live",
         (true, snapshot::AUTH) => snapshot::AUTH,
         (_, snapshot::GUIDE) if native || guide_policy => snapshot::GUIDE,
+        _ if bud => bud::LABEL,
         _ => entry.map_or_else(|| conversations::label(conversation), EntryRoute::label),
     };
     let label = method.as_str();
@@ -207,9 +210,12 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
-            if let Some(read) = conversation {
-                let mut response =
-                    conversations::respond(collection.as_deref(), request, ip, read).await;
+            if bud || conversation.is_some() {
+                let collection = collection.as_deref();
+                let mut response = match conversation {
+                    Some(read) => conversations::respond(collection, request, ip, read).await,
+                    None => bud::respond(collection, request, ip).await,
+                };
                 policy.decorate(&mut response);
                 response.headers_mut().insert(
                     header::CONTENT_TYPE,
@@ -467,6 +473,23 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn only_the_bud_read_is_native() {
+        let path = "/v1/workspaces/w/bud";
+        assert!(bud::matches(&Method::GET, path));
+        assert!(bud::matches(&Method::HEAD, path));
+        assert!(!bud::matches(&Method::POST, path));
+        for other in [
+            "/v1/workspaces//bud",
+            "/v1/workspaces/bud",
+            "/v1/workspaces/w/bud/",
+            "/v1/workspaces/w/bud/onboarding",
+            "/v1/workspaces/w/x/bud",
+        ] {
+            assert!(!bud::matches(&Method::GET, other), "{other}");
+        }
+    }
+
     async fn fixture() -> Result<(SocketAddr, TcpListener, reqwest::Client)> {
         start(Policy::new("direct", None, "https://web.example", 300)?).await
     }
@@ -523,6 +546,8 @@ mod tests {
             (Method::HEAD, "/v1/workspaces/demo"),
             (Method::PUT, "/v1/workspaces/demo/last-used"),
             (Method::GET, "/v1/workspaces/id/governance/me"),
+            (Method::GET, "/v1/workspaces/id/bud"),
+            (Method::HEAD, "/v1/workspaces/id/bud"),
         ] {
             let send = client
                 .request(method, format!("http://{addr}{path}"))

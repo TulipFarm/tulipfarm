@@ -1,3 +1,4 @@
+use crate::health::temporal::Temporal;
 use tulipfarm_workspaces::{self as store, Creation, EntryError, Failure};
 
 use super::EntryRoute;
@@ -21,6 +22,7 @@ pub(super) struct Collection {
     pub(super) store: Arc<store::Store>,
     pub(super) admission: tulipfarm_admission::Admission,
     pub(super) verifier: Verifier,
+    pub(super) temporal: Arc<Temporal>,
     actions: reqwest::Client,
 }
 
@@ -80,7 +82,7 @@ impl Collection {
         key.set_sensitive(true);
         let store = Arc::new(store::Store::configured()?);
         let verifier = Verifier::configured(store.clone())?;
-        let env = tulipfarm_config::env_map_with_secret_files(&["BETTER_AUTH_SECRET"])?;
+        let mut env = tulipfarm_config::env_map_with_secret_files(&["BETTER_AUTH_SECRET"])?;
         let secure = url::Url::parse(
             env.get("BETTER_AUTH_URL")
                 .map_or("http://localhost:3001", String::as_str),
@@ -104,6 +106,7 @@ impl Collection {
             store,
             admission,
             verifier,
+            temporal: Arc::new(Temporal::new(&mut env)),
             actions: reqwest::Client::builder()
                 .default_headers([(header::ORIGIN, origin)].into_iter().collect())
                 .no_proxy()
