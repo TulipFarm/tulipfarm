@@ -436,6 +436,7 @@ export function createWorkflowExecution(deps: {
             language: step.language,
             source: step.source,
             input,
+            ...(step.machine ? { machine: step.machine } : {}),
           };
           if (!jobSchema.safeParse(job).success) return fail('snippet-input-invalid');
           if (!receipt) {
@@ -516,6 +517,7 @@ export function createWorkflowExecution(deps: {
                 githubAccount: step.githubAccount ?? null,
                 githubSecret: step.githubSecret ?? null,
                 planConnectionId: step.planConnectionId ?? null,
+                machine: step.machine,
               });
             } catch {
               return fail('coding-input-invalid');

@@ -1,8 +1,10 @@
 import { z } from 'zod';
-import { sourceSchema, snippetPayloadSchema } from '@tulipfarm/workflow-snippets/protocol';
+import { sourceSchema, snippetPayloadSchema, stepMachineSchema } from '@tulipfarm/workflow-snippets/protocol';
 import { canonical } from '@tulipfarm/workflow-snippets/canonical';
 import { providerTriggerSchema } from './provider-contracts.ts';
 import { outputPathIssues, stepValueEntries } from './output-fields.ts';
+
+export { DEFAULT_CODE_STEP_CPU_MILLIS, DEFAULT_CODE_STEP_MEMORY_MIB } from '@tulipfarm/workflow-snippets/protocol';
 
 const githubLoginSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, 'Expected a GitHub login');
 export const codingModelSchema = z
@@ -287,6 +289,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
     language: z.enum(['javascript', 'typescript', 'python', 'bash']),
     source: z.string().min(1),
     input: valueSchema,
+    machine: stepMachineSchema.optional(),
   }),
   z.strictObject({
     id: name,
@@ -315,6 +318,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
       githubAccount: githubLoginSchema.optional(),
       githubSecret: idSchema.optional(),
       planConnectionId: idSchema.optional(),
+      machine: stepMachineSchema.optional(),
     })
     .refine(step => step.pullRequest || !step.completion || step.completion === 'open', {
       path: ['completion'],
@@ -385,6 +389,7 @@ export const codingStepJobSchema = z.strictObject({
   githubAccount: githubLoginSchema.nullable().default(null),
   githubSecret: idSchema.nullable().default(null),
   planConnectionId: idSchema.nullable().default(null),
+  machine: stepMachineSchema.optional(),
 });
 export type CodingStepJob = z.infer<typeof codingStepJobSchema>;
 const shippingSha = z.string().regex(/^[a-f0-9]{40}$/);
