@@ -54,6 +54,7 @@ import { createPlanDocumentComposition, createPlanDocumentDispatcher } from './p
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { evaluateWorkflowDecision } from '@tulipfarm/agents/decisions';
+import { closePlanSessions } from '@tulipfarm/agents/plan-sessions';
 import { createSlackPromptComposition } from './slack-composition.ts';
 import { chatObjectStore } from '@tulipfarm/workspaces/chat-objects';
 import { createObjectCleanupSweep, createTableSearchSweep } from './table-cleanup.ts';
@@ -824,6 +825,8 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
   }
 }
 
+const exitLimitMs = 10_000;
+
 export function startWorker(bindings: LocalBindings = {}) {
   return run(bindings)
     .catch(error => {
@@ -831,7 +834,13 @@ export function startWorker(bindings: LocalBindings = {}) {
       log('error', 'lifecycle', 'startup_failed');
       process.exitCode = 1;
     })
-    .finally(() => Promise.all([telemetry?.shutdown(), shutdownExtensions()]));
+    .finally(() => {
+      setTimeout(() => {
+        log('error', 'lifecycle', 'shutdown_failed');
+        process.exit();
+      }, exitLimitMs).unref();
+      return Promise.all([closePlanSessions(), telemetry?.shutdown(), shutdownExtensions()]);
+    });
 }
 
 if (import.meta.main) await startWorker();

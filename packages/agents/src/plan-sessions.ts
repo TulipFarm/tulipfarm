@@ -752,6 +752,14 @@ async function copilot() {
   return copilotClient;
 }
 
+export async function closePlanSessions() {
+  for (const pool of sessions.values()) for (const session of pool) session.close();
+  const starting = copilotClient;
+  copilotClient = undefined;
+  const client = await starting?.catch(() => undefined);
+  await client?.forceStop().catch(() => undefined);
+}
+
 export async function copilotPlanModels(token: string): Promise<{ id: string; name: string }[]> {
   const sdk = await import('@github/copilot-sdk');
   const baseDirectory = join(tmpdir(), 'tulipfarm-copilot-check', hash(token));

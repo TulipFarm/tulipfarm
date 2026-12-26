@@ -8,6 +8,7 @@ import { createTemporalClient } from './temporal.ts';
 import { registerWorkspaces, workspaceOperations } from './workspaces.ts';
 import { z } from 'zod';
 import { chatSchema } from '@tulipfarm/conversations/contracts';
+import { closePlanSessions } from '@tulipfarm/agents/plan-sessions';
 import { planListItemSchema } from '@tulipfarm/agents/plan-contracts';
 import { conversationErrorResponses } from './conversations.ts';
 import { protectBusinessRequests, protectWorkspaceRequests } from './business.ts';
@@ -218,7 +219,7 @@ export function buildApp(
   const configureAdmission = registerSecurity(app, authConfig().webOrigin);
   const temporal = createTemporalClient();
   app.addHook('onClose', async () => {
-    await temporal.connection.close();
+    await Promise.all([closePlanSessions(), temporal.connection.close()]);
   });
 
   app.register(swagger, {
