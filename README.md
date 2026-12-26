@@ -1,6 +1,6 @@
 # TulipFarm
 
-**Run AI agents on your team's tables, files and workflows.** Give each agent access to the records it needs and choose which changes to review before they take effect.
+**Build and run your business operations with AI and agents in a shared workspace for your team. Run AI agents on your team's tables, files and workflows.** Give each agent access to the records it needs and choose which changes to review before they take effect.
 
 **Run locally on macOS or Linux** · Requires Docker · Open source
 
