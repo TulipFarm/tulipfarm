@@ -302,7 +302,7 @@ const knowledgeContextSchema = z.object({
       source_id: z.string(),
       source_title: z.string(),
       episode_id: z.string().nullish(),
-      occurred_at: z.string().nullish(),
+      occurred_at: z.iso.datetime({ offset: true }).nullish(),
     }),
   ),
 });
