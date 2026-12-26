@@ -654,8 +654,34 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         [refused, long.documentId].toSorted(),
       );
       for (const id of ids) assert.equal((await w.row(id)).lease_token, null, 'the lease is released');
-      assert.deepEqual(await w.feed.deliver(w.ws.id, [small, second]), { status: 'delivered', documentIds: [] });
+      assert.deepEqual(await w.feed.deliver(w.ws.id, [small, second]), {
+        status: 'delivered',
+        documentIds: [],
+        deferredIds: [],
+      });
       assert.equal(w.keep.calls.filter(call => call.op === 'ingestMany').length, 1, 'nothing left to send');
+    });
+
+    await t.test('documents past the size of one batch are handed back and fit in the next', async () => {
+      const w = await setup();
+      const body = Array.from({ length: 60 }, () =>
+        'The supplier documentation describes international settlement responsibilities. '.repeat(20),
+      ).join('\n\n');
+      const ids = [];
+      for (let index = 0; index < 11; index++) ids.push((await w.note(body, `Appendix ${index}`)).documentId);
+      const first = await w.feed.deliver(w.ws.id, ids);
+      assert.equal(first.status, 'delivered');
+      assert.deepEqual([first.documentIds.length, first.deferredIds.length], [9, 2]);
+      assert.deepEqual([...first.documentIds, ...first.deferredIds].toSorted(), ids.toSorted());
+      const next = await w.feed.deliver(w.ws.id, first.deferredIds);
+      assert.deepEqual(next, {
+        status: 'delivered',
+        documentIds: next.documentIds,
+        deferredIds: [],
+      });
+      assert.deepEqual(next.documentIds.toSorted(), first.deferredIds.toSorted());
+      assert.deepEqual(await w.feed.due(w.ws.id, null, 100), []);
+      assert.equal(w.keep.calls.filter(call => call.op === 'ingest').length, 0);
     });
 
     await t.test('a document edited or removed while its batch is in flight stays due', async () => {

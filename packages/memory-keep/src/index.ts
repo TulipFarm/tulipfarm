@@ -134,10 +134,12 @@ export type KeepKnowledgeDocument = {
   readonly replace?: boolean;
 };
 
+export type KeepDocumentState = 'stored' | 'indexed' | 'unchanged' | 'failed';
+
 export type KeepKnowledgeBatch = {
   readonly documents: readonly {
     readonly sourceId: string;
-    readonly state: string;
+    readonly state: KeepDocumentState;
     readonly error?: { readonly code: string; readonly reason?: string | undefined } | undefined;
   }[];
 };
@@ -262,7 +264,7 @@ const ingestBatchSchema = z.object({
   documents: z.array(
     z.object({
       sourceId: z.string(),
-      state: z.string(),
+      state: z.enum(['stored', 'indexed', 'unchanged', 'failed']),
       error: z.object({ code: z.string(), reason: z.string().optional() }).optional(),
     }),
   ),

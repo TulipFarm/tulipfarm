@@ -30,6 +30,12 @@ const metadataValueBytes = 1024;
 const keepKnowledgeBatchDocuments = 100;
 const batchDocumentsBytes = 1024 * 1024;
 
+const settled = (resumable: boolean) =>
+  `delivered_at=clock_timestamp(), failed_publication_id=NULL, failed_at=NULL, last_error=NULL, attempts=0,
+    next_attempt_at=NULL${
+      resumable ? ', sending_publication_id=NULL, sending_chunks=NULL, sent_ordinal=NULL, timeouts=0' : ''
+    }`;
+
 export type KnowledgeKeepDependencies = {
   readonly client?: () => KeepClient | undefined;
 };
@@ -156,7 +162,7 @@ export type KnowledgeKeepBatchOutcome =
   | { status: 'disabled' };
 
 export type KnowledgeKeepDeliveryOutcome =
-  | { status: 'delivered'; documentIds: string[] }
+  | { status: 'delivered'; documentIds: string[]; deferredIds: string[] }
   | { status: 'unsupported' }
   | { status: 'disabled' };
 
@@ -273,6 +279,13 @@ export function createKnowledgeKeepFeed({
     );
   }
 
+  const release = (workspaceId: string, documentIds: readonly string[], token: string) =>
+    write(
+      workspaceId,
+      `UPDATE $table SET lease_token=NULL, lease_until=NULL WHERE document_id = ANY($1::uuid[]) AND lease_token=$2`,
+      [documentIds, token],
+    );
+
   async function leased(
     workspaceId: string,
     documentId: string,
@@ -300,11 +313,7 @@ export function createKnowledgeKeepFeed({
     try {
       return await work(renew, token);
     } finally {
-      await write(
-        workspaceId,
-        `UPDATE $table SET lease_token=NULL, lease_until=NULL WHERE document_id=$1 AND lease_token=$2`,
-        [documentId, token],
-      );
+      await release(workspaceId, [documentId], token);
     }
   }
 
@@ -426,12 +435,7 @@ export function createKnowledgeKeepFeed({
       }
       await write(
         workspaceId,
-        `UPDATE $table SET publication_id=$2, delivered_at=clock_timestamp(), failed_publication_id=NULL,
-            failed_at=NULL, last_error=NULL, attempts=0, next_attempt_at=NULL${
-              current.resumable
-                ? ', sending_publication_id=NULL, sending_chunks=NULL, sent_ordinal=NULL, timeouts=0'
-                : ''
-            }
+        `UPDATE $table SET publication_id=$2, ${settled(current.resumable)}
           WHERE document_id=$1`,
         [documentId, publicationId],
       );
@@ -447,16 +451,16 @@ export function createKnowledgeKeepFeed({
     const keep = client();
     if (!keep) return { status: 'disabled' };
     const ids = [...new Set(documentIds)];
-    if (!ids.length || ids.length > keepKnowledgeBatchDocuments)
-      throw new Error(`Deliver between 1 and ${keepKnowledgeBatchDocuments} documents`);
+    if (!ids.length) throw new Error('Deliver at least 1 document');
     const token = randomUUID();
-    const small = await tenant.transaction(workspaceId, {}, async tx => {
-      if (!installed(tx)) return [];
+    const { small, deferredIds } = await tenant.transaction(workspaceId, {}, async tx => {
+      if (!installed(tx)) return { small: [], deferredIds: [] };
       const unsent = resumable(tx) ? 'AND k.sent_ordinal IS NULL' : '';
       const { rows } = await tx.client.query(
         `WITH sized AS (
           SELECT d.id AS document_id, p.id AS publication_id, r.id AS revision_id, s.provider, r.title,
-            r.canonical_url, sum(size.bytes) OVER (ORDER BY d.id) AS running
+            r.canonical_url, sum(size.bytes) OVER (ORDER BY d.id) <= $6
+              AND row_number() OVER (ORDER BY d.id) <= $7 AS fits
           FROM ${table(tx, 'documents')} d
           JOIN ${table(tx, 'sources')} s ON s.id=d.source_id
           JOIN ${table(tx, 'publications')} p ON p.id=d.lexical_publication_id AND p.document_id=d.id
@@ -467,24 +471,33 @@ export function createKnowledgeKeepFeed({
           LEFT JOIN ${keepTable(tx)} k ON k.document_id=d.id
           WHERE d.id = ANY($1::uuid[]) AND ${deliverable} AND ${ready}
             AND k.publication_id IS DISTINCT FROM p.id AND k.failed_publication_id IS DISTINCT FROM p.id ${unsent}
+            AND (k.lease_until IS NULL OR k.lease_until < clock_timestamp())
             AND size.chunks BETWEEN 1 AND $4 AND size.bytes <= $5
         ), leased AS (
           INSERT INTO ${keepTable(tx)} AS k (document_id, held, lease_token, lease_until)
-            SELECT document_id, true, $2, clock_timestamp() + make_interval(secs => $3) FROM sized WHERE running <= $6
+            SELECT document_id, true, $2, clock_timestamp() + make_interval(secs => $3) FROM sized WHERE fits
             ON CONFLICT (document_id) DO UPDATE SET held=true, lease_token=excluded.lease_token,
               lease_until=excluded.lease_until
             WHERE k.lease_until IS NULL OR k.lease_until < clock_timestamp()
           RETURNING k.document_id
         )
-        SELECT document_id, publication_id, revision_id, provider, title, canonical_url,
+        SELECT document_id, publication_id, revision_id, provider, title, canonical_url, fits,
           (SELECT jsonb_agg(jsonb_build_object('ordinal', c.ordinal, 'heading', c.heading, 'passage', c.passage)
-              ORDER BY c.ordinal) FROM ${table(tx, 'chunks')} c WHERE c.publication_id=sized.publication_id) AS chunks
-        FROM sized JOIN leased USING (document_id) ORDER BY document_id`,
-        [ids, token, leaseSeconds, batchEpisodes, batchBytes, batchDocumentsBytes],
+              ORDER BY c.ordinal) FROM ${table(tx, 'chunks')} c
+            WHERE c.publication_id=sized.publication_id AND leased.document_id IS NOT NULL) AS chunks
+        FROM sized LEFT JOIN leased USING (document_id)
+        WHERE leased.document_id IS NOT NULL OR NOT fits ORDER BY document_id`,
+        [ids, token, leaseSeconds, batchEpisodes, batchBytes, batchDocumentsBytes, keepKnowledgeBatchDocuments],
       );
-      return z.array(smallSchema).parse(rows);
+      return {
+        small: z.array(smallSchema).parse(rows.filter(row => row.fits)),
+        deferredIds: z
+          .array(z.object({ document_id: z.uuid() }))
+          .parse(rows.filter(row => !row.fits))
+          .map(row => row.document_id),
+      };
     });
-    if (!small.length) return { status: 'delivered', documentIds: [] };
+    if (!small.length) return { status: 'delivered', documentIds: [], deferredIds };
     try {
       options.signal?.throwIfAborted();
       options.progress?.();
@@ -512,18 +525,12 @@ export function createKnowledgeKeepFeed({
       if (result.status === 'not_found') return { status: 'unsupported' };
       if (result.status !== 'ok') throw new KnowledgeKeepUnavailable(failure(result));
       const accepted = new Set(
-        result.value.documents
-          .filter(item => item.state === 'stored' || item.state === 'indexed' || item.state === 'unchanged')
-          .map(item => item.sourceId),
+        result.value.documents.filter(item => item.state !== 'failed').map(item => item.sourceId),
       );
       const delivered = small.filter(item => accepted.has(item.document_id));
       const recorded = await tenant.transaction(workspaceId, {}, async tx => {
-        const cleared = resumable(tx)
-          ? ', sending_publication_id=NULL, sending_chunks=NULL, sent_ordinal=NULL, timeouts=0'
-          : '';
         const { rows } = await tx.client.query(
-          `UPDATE ${keepTable(tx)} k SET publication_id=sent.publication_id, delivered_at=clock_timestamp(),
-              failed_publication_id=NULL, failed_at=NULL, last_error=NULL, attempts=0, next_attempt_at=NULL${cleared}
+          `UPDATE ${keepTable(tx)} k SET publication_id=sent.publication_id, ${settled(resumable(tx))}
             FROM unnest($1::uuid[], $2::uuid[]) AS sent(document_id, publication_id)
             WHERE k.document_id=sent.document_id AND k.lease_token=$3
             RETURNING k.document_id`,
@@ -531,12 +538,12 @@ export function createKnowledgeKeepFeed({
         );
         return z.array(z.object({ document_id: z.uuid() })).parse(rows);
       });
-      return { status: 'delivered', documentIds: recorded.map(row => row.document_id) };
+      return { status: 'delivered', documentIds: recorded.map(row => row.document_id), deferredIds };
     } finally {
-      await write(
+      await release(
         workspaceId,
-        `UPDATE $table SET lease_token=NULL, lease_until=NULL WHERE document_id = ANY($1::uuid[]) AND lease_token=$2`,
-        [small.map(item => item.document_id), token],
+        small.map(item => item.document_id),
+        token,
       );
     }
   }
@@ -586,11 +593,7 @@ export function createKnowledgeKeepFeed({
       ]);
       return { status: 'forgotten', documentIds: leasedIds };
     } finally {
-      await write(
-        workspaceId,
-        `UPDATE $table SET lease_token=NULL, lease_until=NULL WHERE document_id = ANY($1::uuid[]) AND lease_token=$2`,
-        [leasedIds, token],
-      );
+      await release(workspaceId, leasedIds, token);
     }
   }
 

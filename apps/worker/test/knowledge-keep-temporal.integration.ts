@@ -75,9 +75,9 @@ function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true, de
         assert.equal(workspace, workspaceId);
         deliveries.push(documents);
         if (!deliver) return { status: 'unsupported' };
-        const documentIds = deliver(documents);
+        const documentIds = deliver(documents.slice(0, 100));
         for (const document of documentIds) due.delete(document);
-        return { status: 'delivered', documentIds };
+        return { status: 'delivered', documentIds, deferredIds: documents.slice(100) };
       },
       sync: async (workspace, document) => {
         attempts.set(document, (attempts.get(document) ?? 0) + 1);
@@ -239,7 +239,7 @@ test(
       await client.workflow.getHandle(`knowledge-keep-${workspaceId}`).result();
     });
     assert.deepEqual([...fake.due], []);
-    assert.deepEqual(fake.deliveries, [ids.slice(0, 100), ids.slice(100, 200), ids.slice(200, 250)]);
+    assert.deepEqual(fake.deliveries, [ids.slice(0, 250), ids.slice(100, 250), ids.slice(200, 250)]);
     assert.deepEqual(fake.syncs, [large, ...ids.slice(250)], 'a few documents keep the interactive route');
     assert.deepEqual(fake.failures, []);
   },
@@ -260,7 +260,7 @@ test('Keep sync sends documents one at a time when a batch is unsupported or fai
       await client.workflow.getHandle(`knowledge-keep-${workspaceId}`).result();
     });
     assert.deepEqual([...fake.due], []);
-    assert.deepEqual(fake.deliveries, [ids.slice(0, 100)], 'one batch is tried');
+    assert.deepEqual(fake.deliveries, [ids], 'one batch is tried');
     assert.deepEqual(fake.syncs, ids);
     assert.deepEqual(fake.failures, [], 'a failed batch is not a document failure');
   }
