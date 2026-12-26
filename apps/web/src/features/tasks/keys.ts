@@ -8,6 +8,7 @@ export const taskKeys = {
   summary: (id: string) => ['tasks', 'detail', id, 'summary'] as const,
   context: (id: string) => ['tasks', 'detail', id, 'context'] as const,
   history: (id: string, after = -1) => ['tasks', 'detail', id, 'history', { after }] as const,
+  rowApprovals: (id: string) => ['tasks', 'detail', id, 'row-approvals'] as const,
   slack: (id: string) => ['tasks', 'detail', id, 'slack-actions'] as const,
   sources: ['tasks', 'sources'] as const,
   sourceTasks: (after?: string, exclude?: string) =>

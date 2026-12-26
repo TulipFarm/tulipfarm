@@ -677,6 +677,62 @@ test(
   },
 );
 
+test(
+  'an assigned run has one open Inbox item each time it waits for approval, and none while it works',
+  { timeout: 60000 },
+  async t => {
+    const { workspace, s, query, create, assignment, engine } = await harness(t);
+    const row = await create('Tidy the customer list');
+    await engine.step(workspace.id);
+    const taskId = (await assignment(row.id)).current_task_id;
+    const items = () =>
+      query(
+        `SELECT source_id,resolved_at IS NULL AND done_at IS NULL AS open FROM ${s}.tf_inbox_items WHERE row_id=$1`,
+        [row.id],
+      );
+    const move = async status => {
+      await query(`UPDATE ${s}.tf_agent_tasks SET status=$2 WHERE id=$1`, [taskId, status]);
+      await engine.step(workspace.id);
+      await engine.step(workspace.id);
+    };
+    await move('waiting-approval');
+    assert.deepEqual(await items(), [{ source_id: taskId, open: true }]);
+    await move('pending');
+    assert.deepEqual(await items(), [{ source_id: taskId, open: false }]);
+    await query(`UPDATE ${s}.tf_inbox_items SET notified_at=clock_timestamp(),done_at=clock_timestamp()`);
+    await move('waiting-approval');
+    assert.deepEqual(await items(), [{ source_id: taskId, open: true }]);
+    assert.deepEqual(await query(`SELECT notified_at FROM ${s}.tf_inbox_items`), [{ notified_at: null }]);
+  },
+);
+
+test(
+  'the open Inbox item follows the latest reason a run waits, and closes when the run ends',
+  { timeout: 60000 },
+  async t => {
+    const { workspace, s, query, create, assignment, engine } = await harness(t);
+    for (const [status, reason, open] of [
+      ['waiting-clarification', null, [{ summary: 'Asked a question' }]],
+      ['failed', 'internal', []],
+    ]) {
+      const row = await create('Tidy the customer list');
+      await engine.step(workspace.id);
+      const taskId = (await assignment(row.id)).current_task_id;
+      const items = () =>
+        query(
+          `SELECT summary FROM ${s}.tf_inbox_items WHERE row_id=$1 AND kind='waiting' AND resolved_at IS NULL AND done_at IS NULL`,
+          [row.id],
+        );
+      await query(`UPDATE ${s}.tf_agent_tasks SET status='waiting-approval' WHERE id=$1`, [taskId]);
+      await engine.step(workspace.id);
+      assert.deepEqual(await items(), [{ summary: 'An agent run is waiting for your approval' }]);
+      await query(`UPDATE ${s}.tf_agent_tasks SET status=$2,failure_reason=$3 WHERE id=$1`, [taskId, status, reason]);
+      await engine.step(workspace.id);
+      assert.deepEqual(await items(), open);
+    }
+  },
+);
+
 test("an assigned agent is handed the row's description and comment files", { timeout: 60000 }, async t => {
   const { workspace: ws, s, query, tableId, create, assignment, started, engine, transaction } = await harness(t);
   const row = await create('Fix the login error');

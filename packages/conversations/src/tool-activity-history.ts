@@ -175,7 +175,7 @@ export function tablePolicyReceipt(table: (name: string) => string, version: num
     ${
       current
         ? `JOIN ${table('tf_action_review')} policy ON policy.id=1 AND policy.revision=receipt.revision
-      AND (policy.mode='auto' OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions))))`
+      AND (policy.mode IN ('auto','risk') OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions))))`
         : ''
     }
     WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id

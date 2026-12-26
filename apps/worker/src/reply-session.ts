@@ -1,4 +1,4 @@
-import { autoModeSql } from '@tulipfarm/workspace-storage/action-review';
+import { permissionModeSql, type PermissionMode } from '@tulipfarm/workspace-storage/action-review';
 import { AccessDenied, lockAuthorization, withCheckedSources } from '@tulipfarm/access';
 import { matchedInventorySources, readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
@@ -476,8 +476,8 @@ export async function beginReplySession(input: {
       });
       return undefined;
     });
-    const policy = await tx.client.query<{ auto: boolean }>(`SELECT ${autoModeSql(tx)} AS auto`);
-    const permissionMode = policy.rows[0]?.auto ? ('auto' as const) : ('ask' as const);
+    const policy = await tx.client.query<{ mode: PermissionMode }>(`SELECT ${permissionModeSql(tx)} AS mode`);
+    const permissionMode = policy.rows[0]?.mode ?? 'ask';
     const { read, matchedSources, sources, authorized } = await withCheckedSources(tx, async () => {
       const read = readsInventory
         ? await observeChatDetail('inventory', () => readInventory(tx, slackActor))

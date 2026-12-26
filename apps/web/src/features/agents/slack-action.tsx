@@ -33,7 +33,7 @@ export function SlackAction({
   running?: boolean;
 }) {
   const { workspace } = workspaceRoute.useRouteContext();
-  const read = useSlackAction(api, id);
+  const read = useSlackAction(api, id, running);
   const wasRunning = useRef(running);
   useEffect(() => {
     if (wasRunning.current && !running) void read.refresh();

@@ -59,6 +59,7 @@ export const executeTaskActionSchema = z.strictObject({ actionId: uuidSchema });
 export class TaskApprovalError extends Error {
   readonly code:
     | 'approval-required'
+    | 'deletion-needs-approval'
     | 'proposal-conflict'
     | 'stale-proposal'
     | 'task-read-unsupported'

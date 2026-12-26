@@ -48,7 +48,7 @@ const linkedWorkflows = (transaction: AgentTransaction & { commonVersion: number
     },
   } satisfies AgentStorage);
 
-const sidebarPreferencesVersion = 194;
+const sidebarPreferencesVersion = 195;
 const hasSidebarPreferences = (transaction: { commonVersion: number }) =>
   transaction.commonVersion >= sidebarPreferencesVersion;
 

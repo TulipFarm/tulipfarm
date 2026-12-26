@@ -170,6 +170,28 @@ test('explicitChatPreApproval accepts explicit pre-approval statements and rejec
   assert.equal(explicitChatPreApproval('No approval needed — save the file directly.'), true);
   assert.equal(explicitChatPreApproval('I approve this, skip the approval step.'), true);
 
+  for (const text of [
+    'Send this now, I approve.',
+    'Email the team the update. Send it now, I approve',
+    'I approve, send it.',
+    'Email Sam the summary. I approve sending it.',
+    'I approve sharing this file.',
+  ])
+    assert.equal(explicitChatPreApproval(text), true, text);
+  for (const text of [
+    'I approve.',
+    'Reply to Sam that I approve.',
+    'Reply to Sam that I approve sending it.',
+    'Email Sam: thanks, I approve.',
+    'Email Sam: Thanks. I approve sending it.',
+    'Email Sam "Send it now, I approve"',
+    "Don't send it, I approve the wording only.",
+    'I approve of the new logo. Email Sam about it.',
+    'Send it once I approve.',
+    'Send it now, I approve?',
+  ])
+    assert.equal(explicitChatPreApproval(text), false, text);
+
   assert.equal(explicitChatPreApproval('Please send a test email to alice@example.com.'), false);
   assert.equal(explicitChatPreApproval('Can you send it without my approval?'), false);
   assert.equal(explicitChatPreApproval('It is already approved?'), false);
@@ -192,6 +214,10 @@ test('chatActionConfirmation accepts explicit later-turn confirmations and rejec
   assert.equal(chatActionConfirmation('Approve and execute the email.'), true);
   assert.equal(chatActionConfirmation('Send this email.'), true);
   assert.equal(chatActionConfirmation('Looks good, proceed.'), true);
+
+  for (const text of ['confirm', 'Approve', 'I approve.', 'I confirm'])
+    assert.equal(chatActionConfirmation(text), true, text);
+  assert.equal(chatActionConfirmation('Confirm the meeting time with Sam'), false);
 
   assert.equal(chatActionConfirmation('Should I send it?'), false);
   assert.equal(chatActionConfirmation('Approved?'), false);

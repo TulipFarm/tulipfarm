@@ -600,8 +600,7 @@ test(
       assert.equal(proposals[0].operation.event.end.dateTime, '2030-01-07T11:30:00.000+00:00');
       await capture('create-review');
       await page.getByRole('checkbox', { name: 'I authorize this exact change', exact: true }).click();
-      await page.getByRole('button', { name: 'Approve exact Google action', exact: true }).click();
-      await page.getByRole('button', { name: 'Execute approved Google action', exact: true }).click();
+      await page.getByRole('button', { name: 'Approve and run', exact: true }).click();
       await page.getByRole('button', { name: 'Create another event', exact: true }).waitFor();
       await close();
       await openFilters();

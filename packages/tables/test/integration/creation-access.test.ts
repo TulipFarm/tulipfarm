@@ -98,35 +98,36 @@ test(
   },
 );
 
-test(
-  'a table saved without a card is shared with its owning team, and earlier tables keep their access',
-  { timeout: 60000 },
-  async () => {
-    const { db, workspace, s, team, runtime, creator, teammate, outsider, chat, turn, propose, finish, permitted } =
-      fixture;
-    const existing = await createTableWithRows({
-      db,
-      workspace,
-      runtime,
-      definition: tableDefinition({ owningTeamId: team, label: 'Earlier records' }),
-    });
-    const definition = tableDefinition({ owningTeamId: team, label: 'Saved automatically' });
-    const proposal = await propose(definition);
-    await db.platform.query(`UPDATE ${s}.tf_action_review SET mode='auto' WHERE id=1`);
-    await db.platform.query(
-      `INSERT INTO ${s}.tf_action_review_receipts(call_id,conversation_id,turn_id,action,revision,result,input_digest)
+for (const mode of ['risk', 'auto'])
+  test(
+    `a table saved without a card in ${mode} mode is shared with its owning team, and earlier tables keep their access`,
+    { timeout: 60000 },
+    async () => {
+      const { db, workspace, s, team, runtime, creator, teammate, outsider, chat, turn, propose, finish, permitted } =
+        fixture;
+      const existing = await createTableWithRows({
+        db,
+        workspace,
+        runtime,
+        definition: tableDefinition({ owningTeamId: team, label: `Earlier records ${mode}` }),
+      });
+      const definition = tableDefinition({ owningTeamId: team, label: `Saved automatically ${mode}` });
+      const proposal = await propose(definition);
+      await db.platform.query(`UPDATE ${s}.tf_action_review SET mode='${mode}' WHERE id=1`);
+      await db.platform.query(
+        `INSERT INTO ${s}.tf_action_review_receipts(call_id,conversation_id,turn_id,action,revision,result,input_digest)
        SELECT $1,$2,$3,'create-table',revision,$4,$5 FROM ${s}.tf_action_review WHERE id=1`,
-      [proposal.id, chat, turn, { digest: proposal.digest, decision: 'workspace-policy' }, 'c'.repeat(64)],
-    );
-    await finish(proposal);
-    for (const permission of permissions) {
-      assert.equal(await permitted(creator, definition.id, permission), true, `creator ${permission}`);
-      assert.equal(await permitted(teammate, definition.id, permission), true, `teammate ${permission}`);
-      assert.equal(await permitted(outsider, definition.id, permission), false, `outsider ${permission}`);
-      assert.equal(await permitted(teammate, existing.tableId, permission), false, `earlier table ${permission}`);
-    }
-  },
-);
+        [proposal.id, chat, turn, { digest: proposal.digest, decision: 'workspace-policy' }, 'c'.repeat(64)],
+      );
+      await finish(proposal);
+      for (const permission of permissions) {
+        assert.equal(await permitted(creator, definition.id, permission), true, `creator ${permission}`);
+        assert.equal(await permitted(teammate, definition.id, permission), true, `teammate ${permission}`);
+        assert.equal(await permitted(outsider, definition.id, permission), false, `outsider ${permission}`);
+        assert.equal(await permitted(teammate, existing.tableId, permission), false, `earlier table ${permission}`);
+      }
+    },
+  );
 
 test(
   'revoked creation policies stay revoked after tampering, edits, archive and restore',

@@ -22,6 +22,7 @@ import { CalendarActionVisual } from './calendar-action-canvas';
 import {
   googleActionState,
   googleActionTitle,
+  googleApprovalLabel,
   googleExecutionLabel,
   googleReceiptFile,
   type GoogleMutation,
@@ -238,29 +239,28 @@ export function GoogleProposalReview({
     lock.current = true;
     setMutation({ kind: 'pending', action });
     setMessage(null);
+    let step = action;
     try {
-      if (action === 'execute') {
+      if (action !== 'execute') await googleApi.decide(workspaceId, exact, action);
+      if (action === 'approve') {
+        step = 'execute';
+        setMutation({ kind: 'pending', action: step });
+      }
+      if (step === 'execute') {
         const receipt = await googleApi.execute(workspaceId, exact.id);
         if (!receipt) throw new Error('Execution not confirmed');
         setMessage('Execution status received. This action will not be sent again.');
-      } else {
-        await googleApi.decide(workspaceId, exact, action);
-        setMessage(
-          action === 'approve'
-            ? 'Exact action approved. You can now execute it once.'
-            : 'Action rejected. It cannot be executed.',
-        );
-      }
+      } else setMessage('Action rejected. It cannot be executed.');
       await changes.content('google');
       const current = await read.refresh();
-      if (!current || (action === 'execute' ? !current.receipt : !current.decision))
+      if (!current || (step === 'execute' ? !current.receipt : !current.decision))
         throw new Error('Status not confirmed');
       setMutation({ kind: 'idle' });
       setConfirmed(false);
       requestAnimationFrame(() => heading.current?.focus());
     } catch (error) {
-      if (action !== 'reject' && googleActionRefused(error)) setMutation({ kind: 'refused', action });
-      else setMutation({ kind: 'uncertain', action });
+      if (step !== 'reject' && googleActionRefused(error)) setMutation({ kind: 'refused', action: step });
+      else setMutation({ kind: 'uncertain', action: step });
       setMessage(googleError(error));
     } finally {
       lock.current = false;
@@ -329,6 +329,11 @@ export function GoogleProposalReview({
   );
   const state = proposal ? googleActionState(proposal, mutation, review.auto) : null;
   const receiptFile = proposal ? googleReceiptFile(proposal) : null;
+  const approveLabel =
+    proposal &&
+    (mutation.kind === 'pending' && mutation.action === 'execute'
+      ? googleExecutionLabel(proposal.operation, true)
+      : googleApprovalLabel(proposal.operation, mutation.kind === 'pending' && mutation.action === 'approve'));
   const direct = review.auto && proposal?.decision === null;
   if (proposal && !isCalendarAction(proposal.operation) && state)
     return (
@@ -459,15 +464,13 @@ export function GoogleProposalReview({
                 ? 'I reviewed the file and Details and authorize this exact change'
                 : 'I reviewed Details and authorize this exact change'}
             </Label>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Button
                 disabled={blocked || checking || !confirmed}
                 aria-busy={mutation.kind === 'pending' && mutation.action === 'approve'}
                 onClick={() => void mutate('approve', proposal)}
               >
-                {mutation.kind === 'pending' && mutation.action === 'approve'
-                  ? 'Approving exact Google action…'
-                  : 'Approve exact Google action'}
+                {approveLabel}
               </Button>
               <Button
                 variant="outline"
@@ -479,6 +482,7 @@ export function GoogleProposalReview({
                   ? 'Rejecting Google action…'
                   : 'Reject Google action'}
               </Button>
+              <span className="text-xs text-muted-foreground">Runs once · Can’t be undone here</span>
             </div>
           </div>
         )}
@@ -610,13 +614,13 @@ export function GoogleProposalReview({
                 <Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={blocked} />I authorize this exact
                 change
               </Label>
-              <div className="flex flex-wrap gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button
                   disabled={blocked || !confirmed}
-                  aria-busy={mutation.kind === 'pending' && mutation.action === 'approve'}
+                  aria-busy={mutation.kind === 'pending' && mutation.action !== 'reject'}
                   onClick={() => void mutate('approve', proposal)}
                 >
-                  Approve exact Google action
+                  {approveLabel}
                 </Button>
                 <Button
                   variant="outline"
@@ -626,6 +630,7 @@ export function GoogleProposalReview({
                 >
                   Reject Google action
                 </Button>
+                <span className="text-xs text-muted-foreground">Runs once · Can’t be undone here</span>
               </div>
             </div>
           ))}
@@ -810,13 +815,13 @@ export function GoogleProposalReview({
                 <Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={blocked} />I reviewed the
                 complete payload and authorize this exact Google action
               </Label>
-              <div className="flex flex-wrap gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button
                   disabled={blocked || !confirmed}
-                  aria-busy={mutation.kind === 'pending' && mutation.action === 'approve'}
+                  aria-busy={mutation.kind === 'pending' && mutation.action !== 'reject'}
                   onClick={() => void mutate('approve', proposal)}
                 >
-                  Approve exact Google action
+                  {approveLabel}
                 </Button>
                 <Button
                   variant="outline"
@@ -826,6 +831,7 @@ export function GoogleProposalReview({
                 >
                   Reject Google action
                 </Button>
+                <span className="text-xs text-muted-foreground">Runs once · Can’t be undone here</span>
               </div>
             </>
           )}

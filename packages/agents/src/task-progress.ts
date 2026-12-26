@@ -1,6 +1,6 @@
-import { autoModeSql, mcpPolicyAllows } from '@tulipfarm/workspace-storage/action-review';
+import { mcpPolicyAllows } from '@tulipfarm/workspace-storage/action-review';
 import { z } from 'zod';
-import { lockTask } from './task-approval-gate.ts';
+import { lockTask, taskBatchRunsSql } from './task-approval-gate.ts';
 import { relation, type AgentStorage } from './store.ts';
 import { taskReceiptSchema } from './task-contracts.ts';
 import { recoverableTaskModels } from './task-model-accounting.ts';
@@ -126,7 +126,7 @@ export function createTaskProgress(runtime: AgentStorage) {
           .parse(
             (
               await tx.client.query(
-                `SELECT d.decision, ${autoModeSql(tx)} AS auto, EXISTS (
+                `SELECT d.decision, ${taskBatchRunsSql(tx, 'p.actions')} AS auto, EXISTS (
             SELECT 1 FROM jsonb_array_elements(p.actions) a
             JOIN ${relation(tx, 'tf_agent_task_action_receipts')} r ON r.call_id=(a->>'id')::uuid
             WHERE r.status IN ('failed','blocked')

@@ -53,7 +53,7 @@ export const agentModelInputSchema = z
     task: z.literal(true).optional(),
     runtime: z.literal('slackChannel').optional(),
     images: z.literal(true).optional(),
-    permissionMode: z.enum(['auto', 'ask']).optional(),
+    permissionMode: z.enum(['auto', 'risk', 'ask']).optional(),
     personalMemory: z
       .strictObject({
         content: z.string().refine(value => Array.from(value).length <= 16000),

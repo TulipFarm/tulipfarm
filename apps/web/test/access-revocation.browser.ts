@@ -180,7 +180,7 @@ test('private workspace views respect revocation across concurrent refreshes', {
       name: 'I reviewed Details and authorize this exact change',
       exact: true,
     });
-    const approve = review.getByRole('button', { name: 'Approve exact Google action', exact: true });
+    const approve = review.getByRole('button', { name: 'Approve and save to Google', exact: true });
     const invalidate = () => page.evaluate(() => window.dispatchEvent(new Event('tulipfarm:workspace-access-changed')));
     const focus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
     const failedGoogleRefresh = async () => {

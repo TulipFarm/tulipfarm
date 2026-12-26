@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GoogleLifecycleError } from '@tulipfarm/google-workspace/operations';
-import { verifyChatPreApproval } from '../src/chat-action-review.ts';
+import { chatApproval, verifyChatPreApproval } from '../src/chat-action-review.ts';
 import { invokeGoogleTool } from '../src/google-tools.ts';
 
 const workspaceId = '00000000-0000-4000-8000-000000000001';
@@ -26,14 +26,14 @@ function runtimeForTurn(turn: {
   mode?: 'default' | 'planning';
   createdAt?: string;
   status?: string;
-  policy?: 'auto' | 'ask';
+  policy?: 'auto' | 'ask' | 'risk';
   earlier?: readonly string[];
 }) {
   return {
     transaction: async (_wsId: string, _compat: unknown, fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
         schema: 'ws_test',
-        commonVersion: turn.policy ? 175 : 112,
+        commonVersion: turn.policy ? 194 : 112,
         client: {
           query: async (sql: string) => {
             if (sql.includes('tf_action_review')) {
@@ -51,6 +51,7 @@ function runtimeForTurn(turn: {
                 ],
               };
             }
+            if (sql.includes('tf_bud_state')) return { rowCount: 0, rows: [] };
             if (sql.includes('tf_conversation_turns')) {
               if (turn.mode === 'planning') {
                 return { rowCount: 0, rows: [] };
@@ -156,6 +157,43 @@ test('external actions follow the workspace approval mode', async () => {
       runs,
       turn.prompt,
     );
+});
+
+test('risky-action mode lets low-risk chat actions run, asks for risky ones, and still honours “show me first”', async () => {
+  for (const [prompt, risk, expected] of [
+    ['Add a row to my sheet.', 'low', 'policy'],
+    ['Email Sam the update.', 'high', null],
+    ['Write a reply to Sam, but let me see it first.', 'low', null],
+    ['Send the email without asking for my approval.', 'high', 'person'],
+    ['Send this now, I approve.', 'high', 'person'],
+    ["Draft a reply to Sam. Don't send it.", 'high', null],
+  ] as const)
+    assert.equal(
+      await chatApproval(runtimeForTurn({ prompt, policy: 'risk' }) as never, workspaceId, actor, origin, risk),
+      expected,
+      prompt,
+    );
+});
+
+test('refusing to send holds the message but not the draft of it', async () => {
+  for (const policy of ['auto', 'risk'] as const)
+    for (const [prompt, expected] of [
+      ["Draft a reply to Sam. Don't send it.", 'policy'],
+      ['Write the email but do not send it yet.', 'policy'],
+      ['Write a reply to Sam but save it as a draft.', 'policy'],
+      ['Just draft an email to Sam.', 'policy'],
+      ["Draft the email, I'll send it myself.", 'policy'],
+      ["Draft an invite email, but don't create the event.", null],
+      ['Hold off for now.', null],
+      ['Draft a reply for my review.', null],
+      ["Don't create it yet.", null],
+      ['Draft it after my approval.', null],
+    ] as const)
+      assert.equal(
+        await chatApproval(runtimeForTurn({ prompt, policy }) as never, workspaceId, actor, origin, 'low'),
+        expected,
+        `${policy}: ${prompt}`,
+      );
 });
 
 test('google.propose stays on review card for ordinary requests and planning mode', async () => {

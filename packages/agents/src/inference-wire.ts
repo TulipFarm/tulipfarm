@@ -242,7 +242,7 @@ export type ToolModelMeter = (attempt: {
 }) => Promise<(usage: InferenceUsage, outcome?: { rejected: boolean }) => Promise<void>>;
 export type ToolInferenceContext = {
   layout?: boolean | { slack: { interactive: boolean } };
-  permissionMode?: 'auto' | 'ask' | undefined;
+  permissionMode?: 'auto' | 'risk' | 'ask' | undefined;
   readWorkspaceInventory?: (() => Promise<WorkspaceInventory | undefined>) | undefined;
   readPersonalMemory?: (() => Promise<PersonalMemoryContext | undefined>) | undefined;
   catalog?: () => Promise<McpModelCatalog | undefined>;

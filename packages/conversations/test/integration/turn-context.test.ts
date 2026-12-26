@@ -498,6 +498,52 @@ test('a later turn learns the current outcome of table proposals from earlier tu
   }
 });
 
+test('a later turn learns that an earlier review card was dismissed', async () => {
+  const f = await conversationFixture();
+  try {
+    const chat = await chatFixture(f),
+      w = f.workspace;
+    const calls = [];
+    const executor = createConversationExecutor(f.runtime, async ({ messages }) => {
+      calls.push(messages);
+      return 'A card is waiting for you.';
+    });
+    const a = await chat.send('Delete the old contact');
+    assert.equal(await executor.process(chat.work(a)), 'completed');
+    const draftId = randomUUID();
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'rows.delete','completed')`,
+      [draftId, chat.conversationId, a.turnId],
+    );
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,$6,repeat('a',64),'[]')`,
+      [
+        draftId,
+        chat.conversationId,
+        a.turnId,
+        w.membershipId,
+        w.userId,
+        { kind: 'row', input: { tool: 'rows.delete', recordId: 'private-record' } },
+      ],
+    );
+    const cards = () =>
+      calls.at(-1).find(message => message.text.startsWith('Current status of the review cards'))?.text;
+    const b = await chat.send('Is it done?');
+    assert.equal(await executor.process(chat.work(b)), 'completed');
+    assert.match(cards(), /- delete row: waiting for the requester's review$/);
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,'{"decision":"dismiss"}','{"kind":"dismissed"}')`,
+      [draftId, w.membershipId, randomUUID()],
+    );
+    const c = await chat.send('Delete it after all');
+    assert.equal(await executor.process(chat.work(c)), 'completed');
+    assert.match(cards(), /- delete row: dismissed by the requester, not applied$/);
+    assert.doesNotMatch(cards(), /private-record/);
+  } finally {
+    await f.close();
+  }
+});
+
 const unreadableSources = (membershipId, conversationId) => ({
   'google-integration': {
     kind: 'google-integration',

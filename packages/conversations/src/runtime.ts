@@ -698,7 +698,7 @@ export function createConversationExecutor(
               {
                 role: 'user' as const,
                 text: [
-                  'Google proposals prepared earlier in this chat. The requester approves or rejects each one on its review card in this chat; never ask them for an ID. When the latest message asks to proceed, check with google.status, then run an approved one with google.execute.',
+                  'Google proposals prepared earlier in this chat. The requester approves or rejects each one on its review card in this chat; never ask them for an ID. When the latest message approves, confirms or asks to proceed with one, call google.execute with its ID, even while it still awaits review: the server checks that the message approves it and refuses otherwise. If it refuses, ask them to use the card. If several await review and the message does not say which, ask. Never call google.execute when the latest message does not ask for it.',
                   ...source.openGoogleProposals.map(
                     proposal =>
                       `- ${proposal.id} ${proposal.kind}: ${proposal.approved ? 'approved, not executed' : "awaiting the requester's review"}`,
@@ -730,7 +730,18 @@ export function createConversationExecutor(
               },
             ]
           : [];
-        const tail = [...pendingGoogle, ...tableOutcomes, ...procedure, ...replay];
+        const cardOutcomes = source.reviewCards.length
+          ? [
+              {
+                role: 'user' as const,
+                text: [
+                  'Current status of the review cards prepared earlier in this chat, oldest first. This replaces any earlier statement that a card is waiting. Only a card listed as waiting can still be approved. If the latest message asks again for something that was dismissed, rejected or expired, prepare it again with a new tool call.',
+                  ...source.reviewCards,
+                ].join('\n'),
+              },
+            ]
+          : [];
+        const tail = [...pendingGoogle, ...tableOutcomes, ...cardOutcomes, ...procedure, ...replay];
         return { describedHandles, sourceMessages, render, tail };
       });
       const recalled =

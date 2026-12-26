@@ -48,6 +48,7 @@ import {
   needsGeneratedTitle,
   priorHistorySchema,
   readableDrafts,
+  reviewCards,
   protectedOutputSchema,
   skillUnavailable,
   staged,
@@ -661,6 +662,7 @@ export async function loadTurnContext(
               ? await readableDrafts(tx, fence, chat.requester, { closeUnreadable: false })
               : null,
           tableProposals,
+          reviewCards: chat.slack || chat.context ? [] : await reviewCards(tx, fence, chat.requester),
           operation,
           inherited,
           invoked,

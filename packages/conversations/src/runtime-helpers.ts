@@ -746,6 +746,50 @@ export async function readableDrafts(
   return { readable, unavailable: rows.length - readable, agentDraftIds };
 }
 
+const reviewCardStatuses = {
+  waiting: "waiting for the requester's review",
+  dismissed: 'dismissed by the requester, not applied',
+  replaced: 'closed because the change was made another way',
+  unavailable: 'closed, no longer available',
+  approved: 'approved by the requester',
+  applied: 'approved and applied',
+  rejected: 'rejected by the requester, not run',
+  expired: 'expired, not run',
+  succeeded: 'approved and completed',
+  failed: 'approved, but Google rejected it',
+  unconfirmed: 'approved, outcome not confirmed',
+} as const;
+
+const reviewCardStatusNames = Object.keys(reviewCardStatuses) as (keyof typeof reviewCardStatuses)[];
+
+export async function reviewCards(tx: RuntimeTransaction, fence: ReplyFence, actor: HumanActor) {
+  const { rows } = await tx.client.query(
+    `SELECT card,status FROM (
+      SELECT d.id,d.created_at,concat_ws(' ',CASE WHEN d.proposal->>'kind'='row' THEN split_part(d.proposal->'input'->>'tool','.',2) END,d.proposal->>'kind') AS card,
+        CASE WHEN a.draft_id IS NULL THEN 'waiting'
+          WHEN a.outcome->>'kind'='dismissed' THEN CASE WHEN a.input->>'decision'='workspace-policy' THEN 'replaced' ELSE 'dismissed' END
+          WHEN a.outcome->>'kind'='unavailable' THEN 'unavailable'
+          WHEN a.outcome->>'kind'='row' THEN 'applied' ELSE 'approved' END AS status
+      FROM ${table(tx, 'tf_chat_authoring_drafts')} d LEFT JOIN ${table(tx, 'tf_chat_authoring_decisions')} a ON a.draft_id=d.id
+      WHERE d.conversation_id=$1 AND d.turn_id<>$2 AND d.membership_id=$3 AND d.user_id=$4
+      UNION ALL
+      SELECT p.id,p.created_at,p.operation->>'kind' AS card,
+        CASE WHEN r.status IN ('succeeded','failed') THEN r.status WHEN r.proposal_id IS NOT NULL THEN 'unconfirmed'
+          WHEN g.decision='reject' THEN 'rejected' ELSE 'expired' END AS status
+      FROM ${table(tx, 'tf_google_proposals')} p JOIN ${table(tx, 'tf_conversation_tool_calls')} c ON c.id=p.command_id
+      LEFT JOIN ${table(tx, 'tf_google_decisions')} g ON g.proposal_id=p.id LEFT JOIN ${table(tx, 'tf_google_receipts')} r ON r.proposal_id=p.id
+      WHERE c.conversation_id=$1 AND c.turn_id<>$2 AND p.membership_id=$3 AND p.user_id=$4 AND c.tool='google.propose' AND c.status='completed'
+        AND (g.decision='reject' OR (r.proposal_id IS NOT NULL AND g.decision='approve') OR (r.proposal_id IS NULL AND p.expires_at<=clock_timestamp()))
+    ) cards ORDER BY created_at DESC,id DESC LIMIT 10`,
+    [fence.conversationId, fence.turnId, actor.membershipId, actor.userId],
+  );
+  return z
+    .array(z.object({ card: z.string(), status: z.enum(reviewCardStatusNames) }))
+    .parse(rows)
+    .reverse()
+    .map(({ card, status }) => `- ${card}: ${reviewCardStatuses[status]}`);
+}
+
 export async function loadRootConversation(
   tx: RuntimeTransaction,
   work: ReplyWork,

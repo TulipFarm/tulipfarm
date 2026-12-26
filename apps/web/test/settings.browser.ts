@@ -532,6 +532,27 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       assert.deepEqual(write.input, { mode: 'ask', expectedRevision: 3, actions: ['update-row', 'delete-row'] });
       assert.equal(await checked(), 2);
     });
+    await scenario('an admin can switch from Auto to asking only for risky actions', async (page, f) => {
+      f.review = { mode: 'auto', revision: 4, rule: null, interpretation: null, actions: [] };
+      await general(page);
+      const picker = page.getByRole('combobox', { name: 'Permission mode', exact: true });
+      await picker.click();
+      await page.getByRole('option', { name: /^Ask for risky actions/ }).click();
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.getByText('Workspace review settings saved.', { exact: true }).waitFor();
+      const write = f.requests.find(item => item.method === 'PUT' && item.path.endsWith('/action-review'));
+      assert.deepEqual(write.input, { mode: 'risk', expectedRevision: 4 });
+      assert.equal(await page.getByRole('group', { name: 'Ask before', exact: true }).count(), 0);
+      await page.reload();
+      await picker.getByText('Ask for risky actions', { exact: true }).waitFor();
+    });
+    await scenario('a member sees that the assistant asks for risky actions but cannot change it', async (page, f) => {
+      f.role = 'member';
+      f.review = { mode: 'risk', revision: 4, rule: null, interpretation: null, actions: [] };
+      await page.goto(`${origin}/acme/settings`);
+      await page.getByText('Ask for risky actions', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('combobox', { name: 'Permission mode', exact: true }).count(), 0);
+    });
     const saveName = page => page.getByRole('button', { name: 'Save name', exact: true });
     const nav = page => page.getByRole('navigation', { name: 'Settings', exact: true });
     await scenario('audit history recovers from an unavailable read without exposing controls', async (page, f) => {

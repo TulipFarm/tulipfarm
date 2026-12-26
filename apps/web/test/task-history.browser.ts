@@ -649,3 +649,201 @@ test('task outcomes come first and connected-tool controls match the task state'
     });
   }
 });
+
+test(
+  'an unattended delete shows the row, asks again when it changed, and sends one decision',
+  { timeout: 90000 },
+  async t => {
+    const server = await startBuiltApp();
+    t.after(() => server.close());
+    const browser = await chromium.launch(builderBrowserOptions());
+    t.after(() => browser.close());
+    const fixture = agentBuilderFixture();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(15000);
+    const task = taskSummarySchema.parse({
+      id: randomUUID(),
+      agentId: randomUUID(),
+      activationId: randomUUID(),
+      definitionRevision: 'b'.repeat(64),
+      parentTaskId: null,
+      delegationDepth: 0,
+      generation: 1,
+      status: 'waiting-approval',
+      skills: [],
+      scope: [],
+      limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
+      flowId: randomUUID(),
+      activeMilliseconds: '1000',
+      toolCalls: 1,
+      createdAt: '2026-10-05T09:00:00Z',
+      cost: { chargedCreditUnits: '0', heldCreditUnits: '0' },
+    });
+    const [tableId, recordId, customer, stage, won, lost, runId] = Array.from({ length: 7 }, () => randomUUID());
+    const proposal = (optionId, digest) => {
+      const id = randomUUID();
+      const actionId = randomUUID();
+      const token = randomUUID();
+      const values = {
+        [customer]: { kind: 'text', value: 'Harbor Street Bakery' },
+        [stage]: { kind: 'single-select', optionId },
+      };
+      return {
+        id,
+        taskId: task.id,
+        generation: 1,
+        runId,
+        digest: digest.repeat(64),
+        actions: [
+          {
+            id: actionId,
+            call: {
+              tool: 'rows.delete',
+              tableId,
+              recordId,
+              expectedAppliedRevision: 'a'.repeat(40),
+              expectedToken: token,
+            },
+            recordId,
+            token,
+            before: { id: recordId, values },
+            after: null,
+            tableName: 'Customers',
+            fields: [
+              { id: customer, label: 'Customer' },
+              {
+                id: stage,
+                label: 'Stage',
+                options: [
+                  { id: won, label: 'Won' },
+                  { id: lost, label: 'Lost' },
+                ],
+              },
+            ],
+          },
+        ],
+        status: { id, decision: null, superseded: false, actions: [{ id: actionId, status: 'unattempted' }] },
+      };
+    };
+    const earlier = { ...proposal(won, 'e'), generation: 0 };
+    const first = proposal(lost, 'c');
+    const second = proposal(won, 'd');
+    let current = first;
+    let status = 'waiting-approval';
+    const decisions = [];
+    const unexpected = [];
+    const base = `/v1/workspaces/${fixture.workspace.id}`;
+    const shell = new Map([
+      ...workspaceShellReads(fixture.workspace.id),
+      ['/v1/google-workspace/availability', { configured: false }],
+      [`${base}/google-workspace`, { status: 'disconnected' }],
+      [
+        `${base}/governance`,
+        {
+          actorMembershipId: fixture.membership.membershipId,
+          members: [],
+          teams: [],
+          directory: [],
+          tableTeamIds: [],
+          tables: [],
+          grants: [],
+        },
+      ],
+    ]);
+    await page.route('**/v1/**', async route => {
+      if (await serveWorkspaceShellEvent(route, fixture.workspace)) return;
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      const send = json => route.fulfill({ json });
+      const taskPath = `${base}/agent-tasks/${task.id}`;
+      if (path === taskPath) return send({ ...task, status });
+      if (path === `${taskPath}/history`)
+        return send({
+          messages: [
+            {
+              sequence: 0,
+              generation: 0,
+              role: 'owner',
+              text: 'Tidy the customer list.',
+              sources: [],
+              createdAt: task.createdAt,
+            },
+          ],
+          nextCursor: null,
+        });
+      if (path === `${base}/agents/${task.agentId}`)
+        return send({
+          id: task.agentId,
+          name: 'Summary assistant',
+          owningTeamId: null,
+          savedRevision: 'a'.repeat(40),
+          definitionRevision: task.definitionRevision,
+          definition: { name: 'Summary assistant', instructions: 'Summarize the request.', tools: [] },
+          capabilities: ['read', 'invoke'],
+          activations: [{ id: task.activationId, revision: task.definitionRevision, scope: [] }],
+          admin: false,
+        });
+      if (path === `${taskPath}/proposals`)
+        return send({ proposals: [earlier.status, current.status], nextCursor: null });
+      if (path === `${taskPath}/proposals/${earlier.id}`) return send(earlier);
+      if (path === `${taskPath}/proposals/${current.id}` && req.method() === 'GET') return send(current);
+      if (path === `${taskPath}/proposals/${first.id}/recover`) {
+        current = second;
+        return send(second);
+      }
+      if (path.endsWith('/decision')) {
+        decisions.push({ path, body: req.postDataJSON() });
+        if (path.includes(first.id)) return route.fulfill({ status: 409, json: { error: 'stale-proposal' } });
+        status = 'pending';
+        return send({ ...second.status, decision: 'approve' });
+      }
+      if (path.endsWith('/secret-requests')) return send({ requests: [] });
+      if (path.endsWith('/api-calls')) return send({ calls: [] });
+      if (path === `${base}/slack/tasks/${task.id}/actions`) return send({ actions: [] });
+      if (path === `${base}/workspace-mcp/capabilities`)
+        return send({ enabled: false, canManageShared: false, integrationsEnabled: false, dispatchEnabled: false });
+      if (path === `${base}/workspace-mcp/integrations`) return send({ integrations: [] });
+      if (path.includes('/workspace-mcp/selections/'))
+        return send({ id: task.id, version: 0, bindings: [], stale: false, choices: [] });
+      if (path === `${base}/workspace-mcp/actions`) return send({ actions: [], nextCursor: null });
+      if (path === `${base}/github/accounts`) return send({ configured: false, accounts: [] });
+      if (path.endsWith('/investigation'))
+        return send({ investigation: false, version: 0, selected: null, choices: [] });
+      if (path.endsWith('/selection')) return send({ accountId: null, generation: null, version: 0 });
+      if (path.endsWith('/batches')) return send({ batches: [] });
+      if (path === `${base}/conversations/pinned`) return send({ chats: [] });
+      if (path === `${base}/conversations`) return send({ chats: [], nextCursor: null });
+      if (path.endsWith('/recent')) return send([]);
+      if (shell.has(path)) return send(shell.get(path));
+      const response = fixture.respond(req.method(), req.url(), req.postDataJSON());
+      if (response.status >= 400) unexpected.push(`${req.method()} ${path}`);
+      return route.fulfill(response);
+    });
+    try {
+      await page.goto(`${server.origin}/${fixture.workspace.slug}/agent-tasks/${task.id}`);
+      const card = page.getByRole('region', { name: 'Delete a row from Customers', exact: true });
+      await card.getByText('Harbor Street Bakery', { exact: true }).waitFor();
+      await card.getByText('Lost', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Delete row', exact: true }).count(), 1);
+      await page.getByRole('button', { name: 'Pause run', exact: true }).waitFor();
+      await captureBuilderScreenshot(page, 'task-row-delete-approval');
+      await card.getByRole('button', { name: 'Delete row', exact: true }).click();
+      await card.getByText(/^The row changed since you were asked/).waitFor();
+      await card.getByText('Won', { exact: true }).waitFor();
+      await captureBuilderScreenshot(page, 'task-row-delete-approval-refreshed');
+      await card.getByRole('button', { name: 'Delete row', exact: true }).click();
+      await card.waitFor({ state: 'detached' });
+      assert.deepEqual(
+        decisions.map(item => item.body),
+        [
+          { digest: first.digest, decision: 'approve' },
+          { digest: second.digest, decision: 'approve' },
+        ],
+      );
+      assert.deepEqual(unexpected, []);
+    } catch (error) {
+      await captureBrowserFailure(page, 'task-row-delete-approval');
+      throw error;
+    }
+  },
+);

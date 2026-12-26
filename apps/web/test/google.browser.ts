@@ -372,7 +372,7 @@ test(
         await section
           .getByRole('checkbox', { name: /^I reviewed (the file and )?Details and authorize this exact change$/ })
           .check();
-        await click('Approve exact Google action');
+        await section.getByRole('button', { name: /^Approve and (send|run|save to Google)$/ }).click();
       }
       async function legacyOverwriteProposal({ approved = false } = {}) {
         const integration = (
@@ -858,7 +858,7 @@ test(
             },
           });
           await review(proposal);
-          assert.equal(await button('Approve exact Google action').isDisabled(), true);
+          assert.equal(await button('Approve and send').isDisabled(), true);
           assert.equal(
             await section.getByRole('region', { name: 'Proposed action summary', exact: true }).locator('img').count(),
             0,
@@ -871,7 +871,7 @@ test(
               exact: true,
             })
             .waitFor();
-          assert.equal(await button('Approve exact Google action').count(), 0);
+          assert.equal(await button('Approve and send').count(), 0);
           await click('Check Google action status');
           await button('Run approved Google action').waitFor();
           const decisions = mutations.filter(item => item.path.endsWith('/decision'));
@@ -937,7 +937,6 @@ test(
           const proposal = await propose({ kind: 'docs.documents.create', title: `Controlled ${mode}` });
           await review(proposal);
           await approval();
-          await click('Save approved action to Google');
           await section
             .getByText(mode === 'failed' ? /Google rejected this request/ : /Google may have completed this action/)
             .waitFor();
@@ -1010,8 +1009,8 @@ test(
           assert.equal(/approv/i.test(await exact.innerText()), !auto);
           await exact.screenshot({ path: `${shots}${mode}-before.png` });
           const [decisions, runs, writes] = [count('/decision'), count('/execute'), providerWrites.length];
-          if (!auto) await approval();
-          await exact.getByRole('button', { name: auto ? /^(Run|Save) / : /approved/ }).click();
+          if (auto) await exact.getByRole('button', { name: /^(Run|Save) / }).click();
+          else await approval();
           await exact.getByRole('status').filter({ hasText: 'Google Docs' }).first().waitFor();
           assert.equal(count('/decision') - decisions, auto ? 0 : 1);
           assert.equal(count('/execute') - runs, 1);
@@ -1144,7 +1143,10 @@ test(
         stage = 'remaining status transitions';
         const pending = await propose({ kind: 'docs.documents.create', title: 'In progress' });
         await review(pending);
-        await approval();
+        await f.db.platform.query(
+          `INSERT INTO ${f.table('tf_google_decisions')} (proposal_id,membership_id,digest,decision) VALUES ($1,$2,$3,'approve')`,
+          [pending.id, f.member.membershipId, pending.digest],
+        );
         await f.db.platform.query(`INSERT INTO ${f.table('tf_google_receipts')} (proposal_id) VALUES ($1)`, [
           pending.id,
         ]);
