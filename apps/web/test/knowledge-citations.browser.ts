@@ -333,11 +333,6 @@ test(
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
             await page.keyboard.press('Escape');
             await page.getByRole('region', { name: 'Knowledge added' }).getByText('Added', { exact: true }).waitFor();
-            const toolActivity = page
-              .getByRole('listitem')
-              .filter({ hasText: 'Check the table definitions.' })
-              .getByRole('button', { name: /Tool activity.*1 tool/ });
-            await toolActivity.click();
             await page.getByText(narration, { exact: true }).first().waitFor();
             await capture(mobile ? 'source-removal-mobile-before' : 'source-removal-desktop-before');
             await page
@@ -353,9 +348,8 @@ test(
               await page.getByText(removedReply, { exact: true }).first().waitFor();
               assert.equal(await page.getByText(removedReply, { exact: true }).count(), 2);
               assert.equal(await page.getByText('Suppliers are paid within 30 days.', { exact: true }).count(), 0);
-              if ((await toolActivity.getAttribute('aria-expanded')) === 'false') await toolActivity.click();
               assert.equal(await page.getByText(narration, { exact: true }).count(), 0);
-              await page.getByText('Used a tool', { exact: true }).waitFor();
+              assert.equal(await page.getByText('Used a tool', { exact: true }).count(), 0);
               await page
                 .getByText('Good morning. This reply predates the Knowledge source.', { exact: true })
                 .waitFor();

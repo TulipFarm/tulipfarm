@@ -442,8 +442,7 @@ test(
           }),
         { turnId: turn.id, toolId: randomUUID() },
       );
-      await budChat.getByRole('button', { name: /Working… Reading a row/ }).click();
-      await budChat.getByText('Reading a row', { exact: true }).waitFor();
+      await budChat.locator('[data-slot="reply-progress"]').getByText('Reading a row', { exact: true }).waitFor();
       assert.equal(await budChat.locator('[data-slot="canvas"]').count(), 0, 'tool activity cannot open Canvas');
       await page.evaluate(
         turnId =>

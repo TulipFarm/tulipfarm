@@ -601,6 +601,68 @@ test('reasoning tags a chat-completions model leaks never reach streamed text, s
   assert.deepEqual(updates.at(-1), { step: 1, text: 'Done now.' });
 });
 
+test('a step with no sentence is described by the activity of each kind of tool it calls', async t => {
+  const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', model: 'grok-fast' };
+  const round = (text, calls = []) =>
+    streamed(
+      [
+        ...(text ? [{ content: text }] : []),
+        ...calls.map(([name, input], index) => ({
+          tool_calls: [
+            {
+              index,
+              id: `call_${name}_${index}`,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(input) },
+            },
+          ],
+        })),
+      ]
+        .map(delta => ({ ...base, choices: [{ index: 0, delta, finish_reason: null }] }))
+        .concat([{ ...base, choices: [{ index: 0, delta: {}, finish_reason: calls.length ? 'tool_calls' : 'stop' }] }])
+        .map(chunk => `data: ${JSON.stringify(chunk)}\n\n`)
+        .concat('data: [DONE]\n\n')
+        .map(line => encoder.encode(line)),
+    );
+  provider(t, [
+    () =>
+      round('', [
+        ['skills_list', { activity: 'Reading the skill list' }],
+        ['agents_list', { activity: 'Fetching all agents' }],
+        ['tables_list', { activity: 'Checking the Orders table', name: 'Orders' }],
+        ['tables_list', { activity: 'Checking the Contacts table', name: 'Contacts' }],
+      ]),
+    () =>
+      round('I will check your leads too.', [
+        ['tables_list', { activity: 'Checking the Leads table', name: 'Leads' }],
+        ['plans_read', { activity: 'Checking the plan' }],
+      ]),
+    () => round('', [['plans_read', { activity: 'Checking the plan again' }]]),
+    () => round('Done now.'),
+  ]);
+  const notes = [];
+  await inferWithTools(
+    routes.azure,
+    [{ role: 'user', text: 'List my agents and check the Orders and Contacts tables' }],
+    async (call, activity, narration) => {
+      notes.push([call.tool, activity, narration]);
+      return {};
+    },
+    undefined,
+    false,
+    null,
+  );
+  assert.deepEqual(notes, [
+    ['skills.list', 'Reading the skill list', undefined],
+    ['agents.list', 'Fetching all agents', 'Fetching all agents'],
+    ['tables.list', 'Checking the Orders table', 'Checking the Orders table'],
+    ['tables.list', 'Checking the Contacts table', undefined],
+    ['tables.list', 'Checking the Leads table', 'I will check your leads too.'],
+    ['plans.read', 'Checking the plan', undefined],
+    ['plans.read', 'Checking the plan again', undefined],
+  ]);
+});
+
 test('an app chat shows no model text before its reply passes the claim check', async t => {
   const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', model: 'grok-fast' };
   const round = (text, call) =>

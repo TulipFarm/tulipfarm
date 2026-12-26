@@ -331,7 +331,7 @@ test('streamed text and progress must each match the saved generation', () => {
       }),
     });
     assert.equal(oldText.answerText, '');
-    assert.equal(oldText.activity.label, 'Planning next step · Step 4');
+    assert.equal(oldText.activity.label, 'Planning next step');
   }
 });
 
@@ -365,7 +365,6 @@ test('a step saved with its tool leaves the timeline instead of the live narrati
     stream: streamed,
   });
   assert.equal(saved.narration, '');
-  assert.equal(saved.savedNarration, 'Reply text');
   assert.equal(saved.answerText, '');
 });
 
@@ -394,7 +393,7 @@ test('one running-tool interpretation controls both narration and all existing a
   assert.equal(overridden.activity.label, 'Finishing up');
 });
 
-test('thinking names planning between tools and counts decisions only after the first', () => {
+test('thinking names planning between tools and never counts steps', () => {
   assert.deepEqual(reply().activity, { activity: 'working', label: 'Thinking' });
   assert.equal(reply({ stream: stream({ progress: new Map([['turn', progress()]]) }) }).activity.label, 'Thinking');
   assert.equal(reply({ messages: [message({ tools: [tool()] })] }).activity.label, 'Planning next step');
@@ -403,26 +402,25 @@ test('thinking names planning between tools and counts decisions only after the 
       messages: [message({ tools: [tool()] })],
       stream: stream({ progress: new Map([['turn', progress(2, 2, 3)]]) }),
     }).activity.label,
-    'Planning next step · Step 3',
+    'Planning next step',
   );
   assert.equal(
     reply({
       messages: [message({ tools: [tool({ tool: 'web.search', status: 'running' })] })],
       stream: stream({ progress: new Map([['turn', progress(2, 1, 2)]]) }),
     }).activity.label,
-    'Searching · Step 2',
+    'Searching',
   );
 });
 
-test('a reported status names what the reply does and numbers steps only after work tools finish', () => {
+test('a reported status names what the reply does and never names a tool or step number', () => {
   const label = (update: ReturnType<typeof status>, fields: Partial<Input> = {}) =>
     reply({ stream: stream({ progress: new Map([['turn', update]]) }), ...fields }).activity.label;
   assert.equal(label(status({ status: 'thinking' })), 'Thinking');
   assert.equal(label(status({ status: 'thinking', round: 3 })), 'Thinking', 'rounds without work tools are not steps');
-  assert.equal(label(status({ status: 'tool', tool: 'Knowledge' })), 'Using Knowledge…');
-  assert.equal(label(status({ status: 'thinking', toolRounds: 1, round: 2 })), 'Planning next step · Step 2');
-  assert.equal(label(status({ status: 'tool', tool: 'Slack', toolRounds: 1 })), 'Using Slack… · Step 2');
-  assert.equal(label(status({ status: 'tool', toolRounds: 2 })), 'Using a tool… · Step 3');
+  assert.equal(label(status({ status: 'tool', tool: 'Knowledge' })), 'Working');
+  assert.equal(label(status({ status: 'thinking', toolRounds: 1, round: 2 })), 'Planning next step');
+  assert.equal(label(status({ status: 'tool', toolRounds: 2 })), 'Working');
   assert.equal(label(status({ status: 'finishing', toolRounds: 2, round: 4 })), 'Finishing up');
   assert.equal(
     label(status({ status: 'thinking' }), { messages: [message({ tools: [tool()] })] }),
@@ -433,7 +431,7 @@ test('a reported status names what the reply does and numbers steps only after w
     messages: [message({ tools: [tool({ tool: 'web.search', status: 'running' })] })],
     stream: stream({ progress: new Map([['turn', status({ status: 'tool', tool: 'Web search', toolRounds: 1 })]]) }),
   });
-  assert.deepEqual(running.activity, { activity: 'searching', label: 'Using Web search… · Step 2' });
+  assert.deepEqual(running.activity, { activity: 'searching', label: 'Searching' });
   assert.equal(running.status, 'tool');
 });
 
@@ -476,7 +474,7 @@ test('only saved completion ends the spinner, while the visible answer survives 
 test('progress without a status keeps the round-based labels of older workers', () => {
   const legacy = reply({ stream: stream({ progress: new Map([['turn', progress(2, 2, 3)]]) }) });
   assert.equal(legacy.status, undefined);
-  assert.equal(legacy.activity.label, 'Planning next step · Step 3');
+  assert.equal(legacy.activity.label, 'Planning next step');
   assert.equal(legacy.thinking, true);
 });
 
