@@ -4,7 +4,15 @@ import { createKnowledgeKeepFeed, createKnowledgeKeepIndex, createKnowledgeSearc
 export function fakeKnowledgeKeep() {
   const corpora = new Map();
   const calls = [];
-  const state = { available: true, batch: true, sourceLimit: 20000, timeouts: new Set(), beforeIngest: undefined };
+  const state = {
+    available: true,
+    batch: true,
+    sourceLimit: 20000,
+    timeouts: new Set(),
+    refused: new Set(),
+    beforeIngest: undefined,
+    beforeBatch: undefined,
+  };
   const corpus = scope => {
     if (!corpora.has(scope.user)) corpora.set(scope.user, new Map());
     return corpora.get(scope.user);
@@ -34,6 +42,24 @@ export function fakeKnowledgeKeep() {
           episodesUnchanged: 0,
         },
       };
+    },
+    async ingestKnowledgeBatch(input) {
+      calls.push({ op: 'ingestMany', ...input });
+      if (!state.batch) return { status: 'not_found' };
+      await state.beforeBatch?.(input);
+      if (!state.available) return down;
+      const sources = corpus(input.scope);
+      const documents = input.documents.map(({ sourceId, title, collection, metadata = {}, episodes }) => {
+        if (state.refused.has(sourceId)) return { sourceId, state: 'failed', error: { code: 'internal' } };
+        sources.set(sourceId, {
+          title,
+          collection,
+          metadata,
+          episodes: new Map(episodes.map(episode => [episode.id, episode.text])),
+        });
+        return { sourceId, state: 'stored' };
+      });
+      return { status: 'ok', value: { documents } };
     },
     async searchKnowledge(input) {
       calls.push({ op: 'search', ...input });

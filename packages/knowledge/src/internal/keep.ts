@@ -10,6 +10,7 @@ import {
   keepKnowledgeEarlierAllowlistLimit,
   keepWorkspaceKnowledgeScope,
   type KeepClient,
+  type KeepKnowledgeDocument,
   type KeepKnowledgeEpisode,
 } from '@tulipfarm/memory-keep';
 import { log } from '@tulipfarm/observability';
@@ -26,6 +27,8 @@ const searchBudgetTokens = 8000;
 const batchBytes = 128 * 1024;
 const batchEpisodes = 32;
 const metadataValueBytes = 1024;
+const keepKnowledgeBatchDocuments = 100;
+const batchDocumentsBytes = 1024 * 1024;
 
 export type KnowledgeKeepDependencies = {
   readonly client?: () => KeepClient | undefined;
@@ -122,6 +125,15 @@ const stateSchema = z.object({
   sent_ordinal: z.number().int().nullable(),
 });
 const chunkSchema = z.object({ ordinal: z.number().int(), heading: z.string(), passage: z.string() });
+const smallSchema = z.object({
+  document_id: z.uuid(),
+  publication_id: z.uuid(),
+  revision_id: z.uuid(),
+  provider: z.string().nullable(),
+  title: z.string(),
+  canonical_url: z.string().nullable(),
+  chunks: z.array(chunkSchema),
+});
 const dueSchema = z.object({ document_id: z.uuid(), action: z.enum(['deliver', 'forget']) });
 
 export const keepKnowledgeMaxAttempts = 8;
@@ -143,6 +155,11 @@ export type KnowledgeKeepBatchOutcome =
   | { status: 'unsupported' }
   | { status: 'disabled' };
 
+export type KnowledgeKeepDeliveryOutcome =
+  | { status: 'delivered'; documentIds: string[] }
+  | { status: 'unsupported' }
+  | { status: 'disabled' };
+
 export type KnowledgeKeepFailureScope = 'keep' | 'busy' | 'document';
 export type KnowledgeKeepFailureKind = KnowledgeKeepFailureScope | 'permanent';
 export type KnowledgeKeepRecordedFailure = Exclude<KnowledgeKeepFailureKind, 'busy'>;
@@ -159,6 +176,27 @@ export class KnowledgeKeepUnavailable extends Error {
           ? 'busy'
           : 'document';
   }
+}
+
+const episodeOf = (chunk: z.infer<typeof chunkSchema>): KeepKnowledgeEpisode => ({
+  id: String(chunk.ordinal),
+  text: chunk.heading ? `${chunk.heading}\n\n${chunk.passage}` : chunk.passage,
+});
+
+function metadataOf(item: {
+  documentId: string;
+  revisionId: string;
+  publicationId: string;
+  provider: string | null;
+  url: string | null;
+}) {
+  return {
+    documentId: item.documentId,
+    revisionId: item.revisionId,
+    publicationId: item.publicationId,
+    provider: item.provider ?? 'unknown',
+    ...(item.url && Buffer.byteLength(item.url) <= metadataValueBytes ? { url: item.url } : {}),
+  };
 }
 
 export function createKnowledgeKeepFeed({
@@ -313,14 +351,13 @@ export function createKnowledgeKeepFeed({
         ),
     );
     if (!chunks.length) return { status: 'skipped' };
-    const metadata: Record<string, string> = {
+    const metadata = metadataOf({
       documentId,
       revisionId: z.uuid().parse(current.revision_id),
       publicationId,
-      provider: current.provider ?? 'unknown',
-    };
-    if (current.canonical_url && Buffer.byteLength(current.canonical_url) <= metadataValueBytes)
-      metadata.url = current.canonical_url;
+      provider: current.provider,
+      url: current.canonical_url,
+    });
     const resume =
       current.resumable &&
       current.sending_publication_id === publicationId &&
@@ -330,10 +367,7 @@ export function createKnowledgeKeepFeed({
     const batches: { episodes: KeepKnowledgeEpisode[]; through: number }[] = [];
     let size = 0;
     for (const chunk of remaining) {
-      const episode = {
-        id: String(chunk.ordinal),
-        text: chunk.heading ? `${chunk.heading}\n\n${chunk.passage}` : chunk.passage,
-      };
+      const episode = episodeOf(chunk);
       const bytes = Buffer.byteLength(JSON.stringify(episode));
       const last = batches.at(-1);
       if (!last || size + bytes > batchBytes || last.episodes.length >= batchEpisodes) {
@@ -361,7 +395,7 @@ export function createKnowledgeKeepFeed({
           scope: keepWorkspaceKnowledgeScope(workspaceId),
           sourceId: documentId,
           title: z.string().parse(current.title),
-          collection: metadata.provider!,
+          collection: metadata.provider,
           kind: 'document',
           episodes: batch.episodes,
           metadata,
@@ -403,6 +437,108 @@ export function createKnowledgeKeepFeed({
       );
       return { status: 'delivered', publicationId };
     });
+  }
+
+  async function deliver(
+    workspaceId: string,
+    documentIds: readonly string[],
+    options: { signal?: AbortSignal; progress?: () => void } = {},
+  ): Promise<KnowledgeKeepDeliveryOutcome> {
+    const keep = client();
+    if (!keep) return { status: 'disabled' };
+    const ids = [...new Set(documentIds)];
+    if (!ids.length || ids.length > keepKnowledgeBatchDocuments)
+      throw new Error(`Deliver between 1 and ${keepKnowledgeBatchDocuments} documents`);
+    const token = randomUUID();
+    const small = await tenant.transaction(workspaceId, {}, async tx => {
+      if (!installed(tx)) return [];
+      const unsent = resumable(tx) ? 'AND k.sent_ordinal IS NULL' : '';
+      const { rows } = await tx.client.query(
+        `WITH sized AS (
+          SELECT d.id AS document_id, p.id AS publication_id, r.id AS revision_id, s.provider, r.title,
+            r.canonical_url, sum(size.bytes) OVER (ORDER BY d.id) AS running
+          FROM ${table(tx, 'documents')} d
+          JOIN ${table(tx, 'sources')} s ON s.id=d.source_id
+          JOIN ${table(tx, 'publications')} p ON p.id=d.lexical_publication_id AND p.document_id=d.id
+          JOIN ${table(tx, 'revisions')} r ON r.id=p.revision_id
+          CROSS JOIN LATERAL (SELECT count(*) AS chunks,
+              sum(octet_length(c.heading) + octet_length(c.passage)) AS bytes
+            FROM ${table(tx, 'chunks')} c WHERE c.publication_id=p.id) size
+          LEFT JOIN ${keepTable(tx)} k ON k.document_id=d.id
+          WHERE d.id = ANY($1::uuid[]) AND ${deliverable} AND ${ready}
+            AND k.publication_id IS DISTINCT FROM p.id AND k.failed_publication_id IS DISTINCT FROM p.id ${unsent}
+            AND size.chunks BETWEEN 1 AND $4 AND size.bytes <= $5
+        ), leased AS (
+          INSERT INTO ${keepTable(tx)} AS k (document_id, held, lease_token, lease_until)
+            SELECT document_id, true, $2, clock_timestamp() + make_interval(secs => $3) FROM sized WHERE running <= $6
+            ON CONFLICT (document_id) DO UPDATE SET held=true, lease_token=excluded.lease_token,
+              lease_until=excluded.lease_until
+            WHERE k.lease_until IS NULL OR k.lease_until < clock_timestamp()
+          RETURNING k.document_id
+        )
+        SELECT document_id, publication_id, revision_id, provider, title, canonical_url,
+          (SELECT jsonb_agg(jsonb_build_object('ordinal', c.ordinal, 'heading', c.heading, 'passage', c.passage)
+              ORDER BY c.ordinal) FROM ${table(tx, 'chunks')} c WHERE c.publication_id=sized.publication_id) AS chunks
+        FROM sized JOIN leased USING (document_id) ORDER BY document_id`,
+        [ids, token, leaseSeconds, batchEpisodes, batchBytes, batchDocumentsBytes],
+      );
+      return z.array(smallSchema).parse(rows);
+    });
+    if (!small.length) return { status: 'delivered', documentIds: [] };
+    try {
+      options.signal?.throwIfAborted();
+      options.progress?.();
+      const result = await keep.ingestKnowledgeBatch({
+        scope: keepWorkspaceKnowledgeScope(workspaceId),
+        documents: small.map((item): KeepKnowledgeDocument => {
+          const metadata = metadataOf({
+            documentId: item.document_id,
+            revisionId: item.revision_id,
+            publicationId: item.publication_id,
+            provider: item.provider,
+            url: item.canonical_url,
+          });
+          return {
+            sourceId: item.document_id,
+            title: item.title,
+            collection: metadata.provider,
+            kind: 'document',
+            episodes: item.chunks.map(episodeOf),
+            metadata,
+            replace: true,
+          };
+        }),
+      });
+      if (result.status === 'not_found') return { status: 'unsupported' };
+      if (result.status !== 'ok') throw new KnowledgeKeepUnavailable(failure(result));
+      const accepted = new Set(
+        result.value.documents
+          .filter(item => item.state === 'stored' || item.state === 'indexed' || item.state === 'unchanged')
+          .map(item => item.sourceId),
+      );
+      const delivered = small.filter(item => accepted.has(item.document_id));
+      const recorded = await tenant.transaction(workspaceId, {}, async tx => {
+        const cleared = resumable(tx)
+          ? ', sending_publication_id=NULL, sending_chunks=NULL, sent_ordinal=NULL, timeouts=0'
+          : '';
+        const { rows } = await tx.client.query(
+          `UPDATE ${keepTable(tx)} k SET publication_id=sent.publication_id, delivered_at=clock_timestamp(),
+              failed_publication_id=NULL, failed_at=NULL, last_error=NULL, attempts=0, next_attempt_at=NULL${cleared}
+            FROM unnest($1::uuid[], $2::uuid[]) AS sent(document_id, publication_id)
+            WHERE k.document_id=sent.document_id AND k.lease_token=$3
+            RETURNING k.document_id`,
+          [delivered.map(item => item.document_id), delivered.map(item => item.publication_id), token],
+        );
+        return z.array(z.object({ document_id: z.uuid() })).parse(rows);
+      });
+      return { status: 'delivered', documentIds: recorded.map(row => row.document_id) };
+    } finally {
+      await write(
+        workspaceId,
+        `UPDATE $table SET lease_token=NULL, lease_until=NULL WHERE document_id = ANY($1::uuid[]) AND lease_token=$2`,
+        [small.map(item => item.document_id), token],
+      );
+    }
   }
 
   async function forget(
@@ -534,6 +670,6 @@ export function createKnowledgeKeepFeed({
     });
   }
 
-  return { due, sync, forget, recordFailure, pending };
+  return { due, sync, deliver, forget, recordFailure, pending };
 }
 export type KnowledgeKeepFeed = ReturnType<typeof createKnowledgeKeepFeed>;

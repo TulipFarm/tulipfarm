@@ -124,6 +124,24 @@ export type KeepKnowledgeIngest = {
   readonly episodesUnchanged: number;
 };
 
+export type KeepKnowledgeDocument = {
+  readonly sourceId: string;
+  readonly title: string;
+  readonly collection: string;
+  readonly kind: string;
+  readonly episodes: readonly KeepKnowledgeEpisode[];
+  readonly metadata?: Readonly<Record<string, string>>;
+  readonly replace?: boolean;
+};
+
+export type KeepKnowledgeBatch = {
+  readonly documents: readonly {
+    readonly sourceId: string;
+    readonly state: string;
+    readonly error?: { readonly code: string; readonly reason?: string | undefined } | undefined;
+  }[];
+};
+
 export type KeepKnowledgeCitation = {
   readonly sourceId: string;
   readonly sourceTitle: string | null;
@@ -240,6 +258,15 @@ const ingestSchema = z.object({
   replaced: z.boolean(),
   report: z.object({ episodes_added: z.number().int(), episodes_unchanged: z.number().int() }),
 });
+const ingestBatchSchema = z.object({
+  documents: z.array(
+    z.object({
+      sourceId: z.string(),
+      state: z.string(),
+      error: z.object({ code: z.string(), reason: z.string().optional() }).optional(),
+    }),
+  ),
+});
 const knowledgeHitSchema = z.object({
   item: z.object({ id: z.string() }),
   score: z.number(),
@@ -264,6 +291,21 @@ const forgetSourceSchema = z.object({
 const forgetSourcesSchema = z.object({
   forgotten: z.array(z.object({ sourceId: z.string(), receipt: forgetSourceSchema.shape.receipt })),
   missing: z.array(z.string()),
+});
+
+const knowledgeDocument = (document: KeepKnowledgeDocument) => ({
+  source_id: document.sourceId,
+  title: document.title,
+  collection: document.collection,
+  kind: document.kind,
+  episodes: document.episodes.map(episode => ({
+    id: episode.id,
+    text: episode.text,
+    ...(episode.speaker === undefined ? {} : { speaker: episode.speaker }),
+    ...(episode.occurredAt === undefined ? {} : { occurred_at: episode.occurredAt }),
+  })),
+  ...(document.metadata === undefined ? {} : { metadata: document.metadata }),
+  ...(document.replace ? { replace: true } : {}),
 });
 
 const target = (value: KeepTarget) => ('path' in value ? { path: value.path } : { memory_id: value.memoryId });
@@ -480,35 +522,10 @@ export function createKeepClient(options: KeepClientOptions) {
           : result,
       ),
 
-    ingestKnowledge: (input: {
-      readonly scope: KeepScope;
-      readonly sourceId: string;
-      readonly title: string;
-      readonly collection: string;
-      readonly kind: string;
-      readonly episodes: readonly KeepKnowledgeEpisode[];
-      readonly metadata?: Readonly<Record<string, string>>;
-      readonly replace?: boolean;
-    }): Promise<KeepMemoryResult<KeepKnowledgeIngest>> =>
-      run(
-        () =>
-          sdk.knowledge.ingest({
-            scope: input.scope,
-            source_id: input.sourceId,
-            title: input.title,
-            collection: input.collection,
-            kind: input.kind,
-            episodes: input.episodes.map(episode => ({
-              id: episode.id,
-              text: episode.text,
-              ...(episode.speaker === undefined ? {} : { speaker: episode.speaker }),
-              ...(episode.occurredAt === undefined ? {} : { occurred_at: episode.occurredAt }),
-            })),
-            ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-            ...(input.replace ? { replace: true } : {}),
-          }),
-        ingestSchema,
-      ).then(result =>
+    ingestKnowledge: (
+      input: { readonly scope: KeepScope } & KeepKnowledgeDocument,
+    ): Promise<KeepMemoryResult<KeepKnowledgeIngest>> =>
+      run(() => sdk.knowledge.ingest({ scope: input.scope, ...knowledgeDocument(input) }), ingestSchema).then(result =>
         result.status === 'ok'
           ? {
               status: 'ok' as const,
@@ -520,6 +537,20 @@ export function createKeepClient(options: KeepClientOptions) {
               },
             }
           : result,
+      ),
+
+    ingestKnowledgeBatch: (input: {
+      readonly scope: KeepScope;
+      readonly documents: readonly KeepKnowledgeDocument[];
+    }): Promise<KeepMemoryResult<KeepKnowledgeBatch>> =>
+      run(
+        () =>
+          sdk.knowledge.ingestBatch({
+            scope: input.scope,
+            documents: input.documents.map(knowledgeDocument),
+            final: true,
+          }),
+        ingestBatchSchema,
       ),
 
     searchKnowledge: (input: {

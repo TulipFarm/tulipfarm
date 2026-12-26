@@ -15,8 +15,34 @@ function activityContext() {
   }
 }
 
+async function batched<T>(
+  workspace: string,
+  documents: string[],
+  send: (
+    workspaceId: string,
+    documentIds: string[],
+    options: { signal?: AbortSignal; progress?: () => void },
+  ) => Promise<T>,
+  fallback: string,
+) {
+  const context = activityContext();
+  try {
+    return await send(
+      workspaceId.parse(workspace),
+      documents.map(document => documentId.parse(document)),
+      context ? { signal: context.cancellationSignal, progress: () => context.heartbeat() } : {},
+    );
+  } catch (error) {
+    if (context?.cancellationSignal.aborted) throw error;
+    throw ApplicationFailure.nonRetryable(
+      error instanceof Error ? error.message : fallback,
+      error instanceof KnowledgeKeepUnavailable ? knowledgeKeepFailures[error.scope] : knowledgeKeepFailures.permanent,
+    );
+  }
+}
+
 export function createKnowledgeKeepActivities(
-  feed: Pick<KnowledgeKeepFeed, 'due' | 'sync' | 'forget' | 'recordFailure'>,
+  feed: Pick<KnowledgeKeepFeed, 'due' | 'sync' | 'deliver' | 'forget' | 'recordFailure'>,
 ) {
   return {
     async dueKnowledgeKeep(workspace: string, after: string | null, limit: number) {
@@ -40,23 +66,11 @@ export function createKnowledgeKeepActivities(
         );
       }
     },
+    async deliverKnowledgeKeep(workspace: string, documents: string[]) {
+      return batched(workspace, documents, feed.deliver, 'Knowledge Keep delivery failed');
+    },
     async forgetKnowledgeKeep(workspace: string, documents: string[]) {
-      const context = activityContext();
-      try {
-        return await feed.forget(
-          workspaceId.parse(workspace),
-          documents.map(document => documentId.parse(document)),
-          context ? { signal: context.cancellationSignal, progress: () => context.heartbeat() } : {},
-        );
-      } catch (error) {
-        if (context?.cancellationSignal.aborted) throw error;
-        throw ApplicationFailure.nonRetryable(
-          error instanceof Error ? error.message : 'Knowledge Keep forget failed',
-          error instanceof KnowledgeKeepUnavailable
-            ? knowledgeKeepFailures[error.scope]
-            : knowledgeKeepFailures.permanent,
-        );
-      }
+      return batched(workspace, documents, feed.forget, 'Knowledge Keep forget failed');
     },
     async recordKnowledgeKeepFailure(
       workspace: string,

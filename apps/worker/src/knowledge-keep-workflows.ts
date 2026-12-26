@@ -20,13 +20,15 @@ const { syncKnowledgeKeep } = proxyActivities<Activities>({
   heartbeatTimeout: '2 minutes',
   retry: { initialInterval: '10 seconds', backoffCoefficient: 2, maximumInterval: '1 minute', maximumAttempts: 3 },
 });
-const { forgetKnowledgeKeep } = proxyActivities<Activities>({
+const { deliverKnowledgeKeep, forgetKnowledgeKeep } = proxyActivities<Activities>({
   startToCloseTimeout: '2 minutes',
   heartbeatTimeout: '1 minute',
   retry: { maximumAttempts: 1 },
 });
 const page = 100;
 const batchPage = 250;
+const deliverBatch = 100;
+const deliverBatchMinimum = 10;
 const stepsPerRun = 2000;
 const longestWait = 30 * 60_000;
 
@@ -51,6 +53,7 @@ export async function knowledgeKeepSync(input: {
   const firstWait = input.outageWait ?? 60_000;
   let steps = 0;
   let batches = true;
+  let deliverBatches = true;
   while (steps < stepsPerRun) {
     const batching = patched('keep-forget-batch');
     const pageForgetBatch = batching && patched('keep-forget-page-batch');
@@ -72,6 +75,26 @@ export async function knowledgeKeepSync(input: {
           remaining = due.filter(work => work.action !== 'forget');
         } else if (outcome?.status === 'unsupported') batches = false;
       }
+    }
+    if (pageForgetBatch && patched('keep-deliver-page-batch') && deliverBatches) {
+      const delivers = remaining.filter(work => work.action === 'deliver').map(work => work.document_id);
+      const delivered = new Set<string>();
+      for (let start = 0; delivers.length - start >= deliverBatchMinimum; start += deliverBatch) {
+        steps++;
+        const outcome = await deliverKnowledgeKeep(
+          input.workspaceId,
+          delivers.slice(start, start + deliverBatch),
+        ).catch((error: unknown) => {
+          if (isCancellation(error)) throw error;
+          return undefined;
+        });
+        if (outcome?.status === 'disabled') return;
+        if (outcome?.status === 'unsupported') deliverBatches = false;
+        if (outcome?.status !== 'delivered') break;
+        if (outcome.documentIds.length) wait = 0;
+        for (const document of outcome.documentIds) delivered.add(document);
+      }
+      remaining = remaining.filter(work => !delivered.has(work.document_id));
     }
     let outage = false;
     for (let index = 0; index < remaining.length;) {

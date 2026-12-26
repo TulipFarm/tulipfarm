@@ -605,6 +605,103 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.equal(await w.feed.pending(w.ws.id), false);
     });
 
+    await t.test('a batch sends many small documents in one call and leaves the others due', async () => {
+      const w = await setup();
+      const ids = [];
+      for (let index = 0; index < 4; index++) ids.push((await w.note(`supplier appendix ${index}`)).documentId);
+      const [small, second, refused, busy] = ids;
+      const long = await w.note(
+        Array.from({ length: 400 }, (_, index) => `Clause ${index} covers supplier term ${index}. `.repeat(20)).join(
+          '\n\n',
+        ),
+        'Long supplier policy',
+      );
+      const current = await w.note('supplier contacts');
+      assert.equal((await w.feed.sync(w.ws.id, current.documentId)).status, 'delivered');
+      w.keep.state.refused.add(refused);
+
+      let release;
+      const gate = new Promise(resolve => (release = resolve));
+      let entered;
+      const started = new Promise(resolve => (entered = resolve));
+      w.keep.state.beforeIngest = async () => {
+        entered();
+        await gate;
+      };
+      const syncing = w.feed.sync(w.ws.id, busy);
+      await started;
+      w.keep.state.beforeIngest = undefined;
+      const all = [...ids, long.documentId, current.documentId, randomUUID()];
+      const outcome = await w.feed.deliver(w.ws.id, all);
+      release();
+      assert.equal((await syncing).status, 'delivered');
+
+      assert.equal(outcome.status, 'delivered');
+      assert.deepEqual(outcome.documentIds.toSorted(), [small, second].toSorted());
+      const batches = w.keep.calls.filter(call => call.op === 'ingestMany');
+      assert.equal(batches.length, 1);
+      assert.deepEqual(batches[0].scope, keepWorkspaceKnowledgeScope(w.ws.id));
+      assert.deepEqual(
+        batches[0].documents.map(document => document.sourceId),
+        [small, second, refused].toSorted(),
+      );
+      const sent = batches[0].documents.find(document => document.sourceId === small);
+      assert.equal(sent.replace, true);
+      assert.equal(sent.metadata.publicationId, await w.publication(small));
+      assert.equal((await w.row(small)).publication_id, await w.publication(small));
+      assert.deepEqual(
+        (await w.feed.due(w.ws.id, null, 100)).map(work => work.document_id),
+        [refused, long.documentId].toSorted(),
+      );
+      for (const id of ids) assert.equal((await w.row(id)).lease_token, null, 'the lease is released');
+      assert.deepEqual(await w.feed.deliver(w.ws.id, [small, second]), { status: 'delivered', documentIds: [] });
+      assert.equal(w.keep.calls.filter(call => call.op === 'ingestMany').length, 1, 'nothing left to send');
+    });
+
+    await t.test('a document edited or removed while its batch is in flight stays due', async () => {
+      const w = await setup();
+      const edited = await w.note('supplier payment deadline', 'Supplier policy');
+      const removed = await w.note('supplier contacts');
+      w.keep.state.beforeBatch = async () => {
+        await w.note('supplier advance settlement', 'Supplier policy', edited.documentId, edited.revisionId);
+        await w.local.remove(w.ws.id, w.ws.userId, {
+          commandId: randomUUID(),
+          documentId: removed.documentId,
+          expectedRevisionId: removed.revisionId,
+        });
+      };
+      await w.feed.deliver(w.ws.id, [edited.documentId, removed.documentId]);
+      assert.deepEqual(
+        await w.feed.due(w.ws.id, null, 100),
+        [
+          { document_id: edited.documentId, action: 'deliver' },
+          { document_id: removed.documentId, action: 'forget' },
+        ].toSorted((a, b) => (a.document_id < b.document_id ? -1 : 1)),
+      );
+      await w.drain();
+      const stored = w.keep.corpora.get(keepWorkspaceKnowledgeScope(w.ws.id).user);
+      assert.deepEqual([...stored.keys()], [edited.documentId]);
+      assert.match([...stored.get(edited.documentId).episodes.values()].join(), /advance settlement/);
+    });
+
+    await t.test('a batch leaves its documents due when Keep lacks the batch route or does not answer', async () => {
+      const w = await setup();
+      const doc = await w.note('supplier payment deadline', 'Supplier policy');
+      const due = [{ document_id: doc.documentId, action: 'deliver' }];
+      w.keep.state.batch = false;
+      assert.deepEqual(await w.feed.deliver(w.ws.id, [doc.documentId]), { status: 'unsupported' });
+      assert.deepEqual(await w.feed.due(w.ws.id, null, 100), due);
+      w.keep.state.batch = true;
+      w.keep.state.available = false;
+      const error = await w.feed.deliver(w.ws.id, [doc.documentId]).catch(caught => caught);
+      assert.ok(error instanceof KnowledgeKeepUnavailable);
+      assert.equal(error.scope, 'keep');
+      assert.deepEqual(await w.feed.due(w.ws.id, null, 100), due);
+      assert.equal((await w.row(doc.documentId)).lease_token, null, 'the lease is released');
+      w.keep.state.available = true;
+      assert.equal((await w.feed.sync(w.ws.id, doc.documentId)).status, 'delivered');
+    });
+
     await t.test('search sends Keep only readable documents and maps hits into cited results', async () => {
       const w = await setup();
       const supplier = await w.note('supplier advance settlement required before delivery', 'Supplier policy');
@@ -779,6 +876,18 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           raw.value.hits.every(hit => !hit.text.includes('advance settlement')),
           'the old revision is gone',
         );
+
+        const imported = [];
+        for (let index = 0; index < 3; index++)
+          imported.push((await w.note(`shipment ledger number ${index}`)).documentId);
+        const batch = await w.feed.deliver(w.ws.id, imported);
+        if (batch.status === 'delivered') assert.deepEqual(batch.documentIds.toSorted(), imported.toSorted());
+        else assert.equal(batch.status, 'unsupported');
+        await w.drain();
+        const shipments = await ask(w, 'shipment ledger');
+        const importedFound = new Set(shipments.sources.map(source => source.documentId));
+        for (const id of imported) assert.ok(importedFound.has(id), 'every imported document is searchable');
+        console.log(`batch import: ${batch.status}`);
 
         const current = await w.local.get(w.ws.id, w.ws.userId, doc.documentId);
         await w.local.remove(w.ws.id, w.ws.userId, {

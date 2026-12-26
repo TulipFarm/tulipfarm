@@ -83,6 +83,9 @@ One version identifies all apps and images of a release.
 - The development and self-hosted Compose stacks run Keep 0.4.0. Knowledge
   search sends up to 20,000 readable documents in one call instead of 1,000,
   and splits the list for an earlier Keep.
+- Large Knowledge imports reach Keep in batches of up to 100 small documents.
+  Long documents, small changes and an earlier Keep still use one call per
+  document.
 - Background learning from private chats no longer writes personal memory.
   It suggests edits instead, each quoting the member's own words and naming
   the chat, and members confirm or dismiss them under Settings → Account →
