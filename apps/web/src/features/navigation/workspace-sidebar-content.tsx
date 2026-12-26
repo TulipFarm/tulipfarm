@@ -28,7 +28,9 @@ export function WorkspaceSidebarContent({
         workspaceId={workspaceId}
         workspaceSlug={workspaceSlug}
         enabled={sidebarActive}
+        conversations={conversations}
         chats={activeChatsRead.state.kind === 'ready' ? activeChatsRead.state.data.chats : []}
+        hasOlderChats={activeChatsRead.state.kind === 'ready' && activeChatsRead.state.data.nextCursor !== null}
         chatsLoading={activeChatsRead.state.kind === 'loading'}
         chatsError={activeChatsRead.state.kind === 'error' || activeChatsRead.state.kind === 'unavailable'}
         onRetryChats={() => void activeChatsRead.refresh()}

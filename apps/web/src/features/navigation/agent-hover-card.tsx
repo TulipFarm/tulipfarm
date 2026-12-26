@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@tulipfarm/sprout/hover-card';
@@ -41,6 +41,7 @@ export function AgentHoverCard({
   onNavigate?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const row = useRef<HTMLSpanElement>(null);
   const api = useMemo(() => agentApi(workspaceId), [workspaceId]);
   const detail = useAgentDetail(api, agentId, open);
 
@@ -54,8 +55,9 @@ export function AgentHoverCard({
 
   return (
     <HoverCard open={open} onOpenChange={setOpen}>
+      <span ref={row} className="pointer-events-none absolute inset-0" aria-hidden="true" />
       {children}
-      <HoverCardContent side="right" align="start" sideOffset={10}>
+      <HoverCardContent anchor={row} side="right" align="start" sideOffset={10}>
         <div className="agent-hover-card">
           <div className="agent-hover-card-head">
             <span className="agent-hover-card-avatar" aria-hidden="true">

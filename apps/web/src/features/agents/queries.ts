@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import {
   editListed,
   editListedIn,
@@ -35,7 +35,7 @@ export const agentReads = {
   }),
   sidebar: (api: Api) => ({
     key: [...agentKeys.list(), 'sidebar'] as const,
-    load: (signal: AbortSignal) => api.list(signal),
+    load: (signal: AbortSignal) => api.listAll(signal),
   }),
   context: (api: Api) => ({ key: agentKeys.context, load: (signal: AbortSignal) => api.context(signal) }),
   detail: (api: Api, id: string) => ({
@@ -174,7 +174,9 @@ function withoutAgent(data: unknown, key: readonly unknown[], id: string, archiv
     return next;
   return { ...next, count: next.count - 1 };
 }
+type SidebarWrite = { id: string; input: Parameters<Api['setSidebarPreference']>[1] };
 export function useAgentApi(workspaceId: string) {
+  const sidebarWrites = useRef<{ open: SidebarWrite[]; last: Promise<unknown> }>({ open: [], last: Promise.resolve() });
   const changed = useAgentChanges();
   const accessChanged = useAgentAccessChanges();
   const { change } = useFeatureChanges();
@@ -229,6 +231,32 @@ export function useAgentApi(workspaceId: string) {
       configure: (id: string, input: Parameters<Api['configure']>[1]) => permissions(id, api.configure(id, input)),
       updateDataScope: (id: string, input: Parameters<Api['updateDataScope']>[1]) =>
         permissions(id, api.updateDataScope(id, input)),
+      setSidebarPreference: async (id: string, input: Parameters<Api['setSidebarPreference']>[1]) => {
+        const writes = sidebarWrites.current;
+        const write: SidebarWrite = { id, input };
+        const show = (value: SidebarWrite['input']) =>
+          optimistic([agentKeys.lists], data => editListedIn(data, 'agents', id, agent => ({ ...agent, ...value })));
+        writes.open.push(write);
+        const shown = show(input);
+        const sent = writes.last.then(() => shown).then(() => api.setSidebarPreference(id, input));
+        writes.last = sent.catch(() => undefined);
+        try {
+          return await sent;
+        } catch (error) {
+          const newer = Object.assign(
+            {},
+            ...writes.open.filter(other => other !== write && other.id === id).map(other => other.input),
+          );
+          await show({
+            ...(input.pinned !== undefined && newer.pinned === undefined ? { pinned: !input.pinned } : {}),
+            ...(input.hidden !== undefined && newer.hidden === undefined ? { hidden: !input.hidden } : {}),
+          });
+          throw error;
+        } finally {
+          writes.open.splice(writes.open.indexOf(write), 1);
+          if (writes.open.length === 0) void change({ keys: [agentKeys.lists] });
+        }
+      },
       remove: (id: string) => leaving(id, false, () => permissions(id, api.remove(id))),
       archive: (id: string) => leaving(id, false, () => permissions(id, api.archive(id))),
       restore: (id: string) => leaving(id, true, () => saved(id, api.restore(id))),

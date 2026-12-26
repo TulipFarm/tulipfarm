@@ -468,6 +468,10 @@ for the same action across the app:
 | Download / Export          | `DownloadIcon`     |
 | Open external              | `ExternalLinkIcon` |
 | Archive                    | `ArchiveIcon`      |
+| Pin                        | `PinIcon`          |
+| Unpin                      | `PinOffIcon`       |
+| Hide                       | `EyeOffIcon`       |
+| Show                       | `EyeIcon`          |
 | Log out / Sign out         | `LogoutIcon`       |
 | Delete / Remove            | `DeleteIcon`       |
 
@@ -738,7 +742,10 @@ Keep the sidebar header compose control as a direct **New chat** link, with top
 navigation showing **Search**, **Tasks** (plus its quick-add **New task**
 action), and a **More** menu grouping **Data** (Files, Data tables, Knowledge,
 Integrations) and **Automate** (Agents, Workflows, Apps) with **Chats** below,
-followed by the workspace Agents panel. Keep authorization
+followed by the workspace Agents panel. The panel opens on **All agents**: each
+agent with its last chat, pinned agents first and hidden ones in a collapsed
+**Hidden** section. **Recent chats** lists chats with the agent's name. Pins and
+hidden agents belong to each member's account. Keep authorization
 notices on neutral surfaces with warning-colored status text. Explain the impact
 and keep the repair action beside it on desktop, wrapping on phones.
 
