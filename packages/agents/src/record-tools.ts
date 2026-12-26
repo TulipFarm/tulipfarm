@@ -507,6 +507,7 @@ export function createAgentRecordTools(
             if (!(await canAccessTable(tx, actor, table.id, 'table.schema.manage')))
               await requireTablePermission(tx, actor, table.id, 'table.row.read');
           },
+          tx.client,
         );
         return { tables: page.items, nextCursor: page.nextCursor };
       });

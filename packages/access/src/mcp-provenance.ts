@@ -19,7 +19,8 @@ import {
 } from './source-dependencies.ts';
 import { uuidSchema } from './contracts.ts';
 import { githubTaskContext, withoutGitHubSourcesBefore } from './github-task.ts';
-import { pipelinedAll, relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
+import { checkOnce } from './checked-sources.ts';
+import { pipelined, pipelinedAll, relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 
 const referenceSchema = z.union([
   sourceDependencySchema,
@@ -239,6 +240,74 @@ const viewedAgentOrDraftingChat = (
   source.kind === 'agent-definition' ||
   (draftingChatId !== undefined && source.kind === 'private-conversation' && source.conversationId === draftingChatId);
 
+type Definition = Extract<
+  z.infer<typeof referenceSchema>,
+  { kind: 'workspace-skill' | 'workflow-definition' | 'agent-definition' }
+>;
+type DefinitionReferences = { sources: unknown; draftChatId?: string };
+
+const isDefinition = (source: z.infer<typeof referenceSchema>): source is Definition =>
+  source.kind === 'workspace-skill' || source.kind === 'workflow-definition' || source.kind === 'agent-definition';
+
+async function readDefinition(
+  tx: AuthorizationTransaction,
+  source: Definition,
+  readsDrafts: () => Promise<boolean>,
+): Promise<DefinitionReferences[]> {
+  const draftTables = `${table(tx, 'tf_chat_authoring_drafts')} d JOIN ${table(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id`;
+  switch (source.kind) {
+    case 'workspace-skill': {
+      const row = (
+        await tx.client.query(
+          `SELECT definition FROM ${table(tx, 'tf_workspace_skill_revisions')} WHERE skill_id=$1 AND revision=$2`,
+          [source.skillId, source.revision],
+        )
+      ).rows[0];
+      if (!row) throw new AccessDenied();
+      const references: DefinitionReferences[] = [{ sources: row.definition.sources ?? [] }];
+      if (!(await readsDrafts())) return references;
+      const drafts = await tx.client.query(
+        `SELECT d.sources FROM ${draftTables} WHERE d.proposal->>'targetId'=$1 AND c.outcome->>'kind'='skill' AND c.outcome->'receipt'->>'savedRevision'=$2`,
+        [source.skillId, source.revision],
+      );
+      return [...references, ...drafts.rows.map(draft => ({ sources: draft.sources }))];
+    }
+    case 'workflow-definition': {
+      if (!(await readsDrafts())) return [];
+      const drafts = await tx.client.query(
+        `SELECT d.sources FROM ${draftTables} WHERE d.proposal->>'kind'='workflow' AND c.outcome->>'kind'='workflow' AND c.outcome->>'workflowId'=$1 AND c.outcome->>'revision'=$2`,
+        [source.workflowId, source.revision],
+      );
+      return drafts.rows.map(draft => ({ sources: draft.sources }));
+    }
+    case 'agent-definition': {
+      const definitions = await tx.client.query(
+        `SELECT DISTINCT d.definition FROM ${table(tx, 'tf_agent_definitions')} d LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=d.agent_id AND s.definition_revision=d.revision WHERE d.agent_id=$1 AND (s.soul_revision=$2 OR d.revision=$2)`,
+        [source.agentId, source.revision],
+      );
+      if (!definitions.rowCount) throw new AccessDenied();
+      const references: DefinitionReferences[] = definitions.rows.flatMap(row => [
+        { sources: row.definition.sources ?? [] },
+        {
+          sources: skillReferencesSchema
+            .parse(row.definition.skills ?? [])
+            .filter(skill => uuidSchema.safeParse(skill.id).success)
+            .map(skill => ({ kind: 'workspace-skill', skillId: skill.id, revision: skill.revision })),
+        },
+      ]);
+      if (!(await readsDrafts())) return references;
+      const drafts = await tx.client.query(
+        `SELECT d.sources,d.conversation_id FROM ${draftTables} JOIN ${table(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND (a.accepted_revision=$2 OR s.definition_revision=$2) AND c.outcome->>'kind'='agent'`,
+        [source.agentId, source.revision],
+      );
+      return [
+        ...references,
+        ...drafts.rows.map(draft => ({ sources: draft.sources, draftChatId: draft.conversation_id })),
+      ];
+    }
+  }
+}
+
 async function sourceClosure(
   tx: AuthorizationTransaction,
   sources: unknown,
@@ -258,6 +327,7 @@ async function sourceClosure(
   const retained = new Map<string, SourceDependency>();
   const installed = prefetch?.installed ?? new Map<string, boolean>();
   const has = (name: string) => tableInstalled(tx, installed, name);
+  const definitions = new Map<string, Promise<DefinitionReferences[]>>();
   function append(value: unknown, draftChatId?: string) {
     const children = parent ? (edges.get(parent) ?? new Set<string>()) : undefined;
     if (parent && children) edges.set(parent, children);
@@ -329,60 +399,24 @@ async function sourceClosure(
       case 'row-attachment':
         append([{ kind: 'table', tableId: source.tableId }]);
         break;
-      case 'workspace-skill': {
-        if (!savedDefinitions) break;
-        const row = (
-          await tx.client.query(
-            `SELECT definition FROM ${table(tx, 'tf_workspace_skill_revisions')} WHERE skill_id=$1 AND revision=$2`,
-            [source.skillId, source.revision],
-          )
-        ).rows[0];
-        if (!row) throw new AccessDenied();
-        append(row.definition.sources ?? []);
-        if (drafts && (await has('tf_chat_authoring_drafts'))) {
-          const drafts = await tx.client.query(
-            `SELECT d.sources FROM ${table(tx, 'tf_chat_authoring_drafts')} d JOIN ${table(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id WHERE d.proposal->>'targetId'=$1 AND c.outcome->>'kind'='skill' AND c.outcome->'receipt'->>'savedRevision'=$2`,
-            [source.skillId, source.revision],
-          );
-          for (const draft of drafts.rows) append(draft.sources);
-        }
-        break;
-      }
+      case 'workspace-skill':
       case 'workflow-definition':
+      case 'agent-definition':
         if (!savedDefinitions) break;
-        if (drafts && (await has('tf_chat_authoring_drafts'))) {
-          const drafts = await tx.client.query(
-            `SELECT d.sources FROM ${table(tx, 'tf_chat_authoring_drafts')} d JOIN ${table(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id WHERE d.proposal->>'kind'='workflow' AND c.outcome->>'kind'='workflow' AND c.outcome->>'workflowId'=$1 AND c.outcome->>'revision'=$2`,
-            [source.workflowId, source.revision],
+        if (!definitions.has(key))
+          await pipelined(tx.client, () =>
+            pending.slice(index).flatMap(next => {
+              const nextKey = JSON.stringify(next);
+              if (!isDefinition(next) || definitions.has(nextKey)) return [];
+              const read = checkOnce(tx, ['definition', drafts, next], () =>
+                readDefinition(tx, next, async () => drafts && !!(await has('tf_chat_authoring_drafts'))),
+              );
+              definitions.set(nextKey, read);
+              return [read];
+            }),
           );
-          for (const draft of drafts.rows) append(draft.sources);
-        }
+        for (const reference of (await definitions.get(key)) ?? []) append(reference.sources, reference.draftChatId);
         break;
-      case 'agent-definition': {
-        if (!savedDefinitions) break;
-        const definitions = await tx.client.query(
-          `SELECT DISTINCT d.definition FROM ${table(tx, 'tf_agent_definitions')} d LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=d.agent_id AND s.definition_revision=d.revision WHERE d.agent_id=$1 AND (s.soul_revision=$2 OR d.revision=$2)`,
-          [source.agentId, source.revision],
-        );
-        if (!definitions.rowCount) throw new AccessDenied();
-        for (const row of definitions.rows) {
-          append(row.definition.sources ?? []);
-          const skills = skillReferencesSchema.parse(row.definition.skills ?? []);
-          append(
-            skills
-              .filter(skill => uuidSchema.safeParse(skill.id).success)
-              .map(skill => ({ kind: 'workspace-skill', skillId: skill.id, revision: skill.revision })),
-          );
-        }
-        if (drafts && (await has('tf_chat_authoring_drafts'))) {
-          const drafts = await tx.client.query(
-            `SELECT d.sources,d.conversation_id FROM ${table(tx, 'tf_chat_authoring_drafts')} d JOIN ${table(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${table(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND (a.accepted_revision=$2 OR s.definition_revision=$2) AND c.outcome->>'kind'='agent'`,
-            [source.agentId, source.revision],
-          );
-          for (const draft of drafts.rows) append(draft.sources, draft.conversation_id);
-        }
-        break;
-      }
       case 'private-task':
         append([{ kind: 'task', taskId: source.taskId, throughSequence: 2147483647 }]);
         break;
@@ -502,7 +536,9 @@ async function sourceClosure(
         if (source.snapshot) break;
         const read = prefetch?.conversations.has(source.conversationId)
           ? prefetch
-          : await readConversationSources(tx, [source.conversationId], installed);
+          : await checkOnce(tx, ['chat-sources', source.conversationId], () =>
+              readConversationSources(tx, [source.conversationId], installed),
+            );
         const rows = read.conversations.get(source.conversationId);
         if (!rows) throw new AccessDenied();
         if (await has('tf_conversation_model_sources')) {

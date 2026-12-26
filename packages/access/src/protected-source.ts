@@ -19,6 +19,7 @@ import {
   reviewSourceClosure,
   type SourceReview,
 } from './mcp-provenance.ts';
+import { checkersOf, checkOnce } from './checked-sources.ts';
 import { requireMcpSource, requireMcpTaskRun, requirePrivateTaskSource } from './mcp-source.ts';
 import type { SourceDependency } from './source-dependencies.ts';
 import { requireAgentGrant, requireSkillGrant } from './agent-permissions.ts';
@@ -187,31 +188,6 @@ export async function chatReviewClosure(
   return { sources: closure, incidental: review.incidental };
 }
 
-const checkedSources = new WeakMap<object, Map<string, Promise<unknown>>>();
-
-export async function withCheckedSources<T>(tx: AuthorizationTransaction, operation: () => Promise<T>): Promise<T> {
-  if (checkedSources.has(tx.client)) return operation();
-  checkedSources.set(tx.client, new Map());
-  try {
-    return await operation();
-  } finally {
-    checkedSources.delete(tx.client);
-  }
-}
-
-export async function checkOnce<T>(
-  tx: AuthorizationTransaction,
-  key: readonly unknown[],
-  check: () => Promise<T>,
-): Promise<T> {
-  const checked = checkedSources.get(tx.client);
-  if (!checked) return check();
-  const id = JSON.stringify(key);
-  const result = (checked.get(id) as Promise<T> | undefined) ?? check();
-  checked.set(id, result);
-  return result;
-}
-
 export async function requireProtectedSource(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -222,7 +198,7 @@ export async function requireProtectedSource(
 ) {
   return checkOnce(
     tx,
-    ['protected', actor.membershipId, source, runId ?? null, publicOnly, readOnly || !!tx.readOnly],
+    ['protected', actor.membershipId, source, runId ?? null, publicOnly, readOnly || !!tx.readOnly, checkersOf(tx)],
     () => checkProtectedSource(tx, actor, source, runId, publicOnly, readOnly),
   );
 }

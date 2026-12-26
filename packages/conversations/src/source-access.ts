@@ -3,6 +3,7 @@ import {
   SourceAuthorizationUnavailable,
   chatReviewClosure,
   checkOnce,
+  withCheckedSources,
   tableSourceReadable,
   canAccessAsset,
   canAccessTable,
@@ -436,6 +437,34 @@ export async function requireReplyMcpSources(
   if (!kept.some(source => source.kind === 'mcp-integration')) return;
   await requireMcpPrivateConversation(tx, actor, conversationId);
   for (const source of kept) await requireMcpChatSource(tx, actor, source);
+}
+
+export function readableReplies(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  conversationId: string,
+  replies: readonly { message_id: string; sources: readonly SourceDependency[] }[],
+  inProject: boolean,
+): Promise<ReadonlySet<string>> {
+  return withCheckedSources(tx, async () => {
+    const readable = new Set<string>();
+    for (const { message_id, sources } of replies) {
+      if (!(await canReadTableSources(tx, actor, sources))) continue;
+      try {
+        if (inProject) await requireResultSources(tx, actor, conversationId, sources);
+        await requireGitHubSources(tx, actor, sources);
+        await requireGoogleSources(tx, actor, sources);
+        await requireReplyMcpSources(tx, actor, conversationId, sources);
+        await requireKnowledgeSources(tx, actor, sources);
+        await requireWorkflowSources(tx, actor, sources);
+        await requireGoogleFileSources(tx, actor, sources);
+        readable.add(message_id);
+      } catch (error) {
+        if (!(error instanceof AccessDenied)) throw error;
+      }
+    }
+    return readable;
+  });
 }
 
 export async function requireConversationMcpSources(

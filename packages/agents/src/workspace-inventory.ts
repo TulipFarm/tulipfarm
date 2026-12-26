@@ -1,4 +1,4 @@
-import { AccessDenied, currentMember, type HumanActor, type SourceDependency } from '@tulipfarm/access';
+import { currentMember, withCheckedSources, type HumanActor, type SourceDependency } from '@tulipfarm/access';
 import { mergeSources } from '@tulipfarm/conversations/results';
 import { teamLabel } from '@tulipfarm/workspace-storage/team-labels';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
@@ -15,6 +15,7 @@ import type { AgentStorage } from './store.ts';
 import { relation } from './store.ts';
 import { activeMembers } from './members.ts';
 import { memberModelInventory } from './model-availability.ts';
+import { readableItems } from './visible-page.ts';
 import { directoryNameLimit } from './workspace-directory.ts';
 import { readEffectiveCapabilities } from './data-scope.ts';
 import { z } from 'zod';
@@ -141,28 +142,27 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
       sourceOf: (item: T) => SourceDependency,
       bucket: Map<string, SourceDependency[]>,
     ) {
-      const kept: T[] = [];
-      for (const item of items) {
+      const kept = await readableItems(tx.client, items, async item => {
         const source = sourceOf(item);
-        try {
-          const dependencies = await personalDefinitionSources(tx, [source]);
-          await requireDraftSources(tx, actor, [source]);
-          inherited.push(...dependencies);
-          bucket.set(item.id, [source, ...dependencies]);
-          kept.push(item);
-        } catch (error) {
-          if (!(error instanceof AccessDenied)) throw error;
-        }
+        const dependencies = await personalDefinitionSources(tx, [source]);
+        await requireDraftSources(tx, actor, [source]);
+        return dependencies;
+      });
+      for (const { item, result } of kept) {
+        inherited.push(...result);
+        bucket.set(item.id, [sourceOf(item), ...result]);
       }
-      return kept;
+      return kept.map(({ item }) => item);
     }
     const availableModels = await memberModelInventory(tx, actor.membershipId);
-    const readableTables = await keep(tables, tableSource, itemSources.tables);
-    const capabilities = await readEffectiveCapabilities(tx, actor);
-    return {
-      tables: readableTables,
+    const kept = await withCheckedSources(tx, async () => ({
+      tables: await keep(tables, tableSource, itemSources.tables),
       agents: await keep(agents, agentSource, itemSources.agents),
       skills: await keep(skills, skillSource, itemSources.skills),
+    }));
+    const capabilities = await readEffectiveCapabilities(tx, actor);
+    return {
+      ...kept,
       inherited,
       itemSources,
       directoryNames,

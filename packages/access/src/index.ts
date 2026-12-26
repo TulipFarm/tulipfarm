@@ -29,6 +29,7 @@ export * from './github-task.ts';
 export * from './github-read.ts';
 export * from './mcp-provenance.ts';
 export * from './mcp-source.ts';
+export * from './checked-sources.ts';
 export * from './protected-source.ts';
 export * from './workflow-source.ts';
 export * from './team-permissions.ts';
