@@ -291,6 +291,9 @@ jobs:
       - name: Verify native conversation parity
         if: matrix.group == 'workspace'
         run: pnpm --filter @tulipfarm/api test:native-conversations
+      - name: Verify native bud read parity
+        if: matrix.group == 'workspace'
+        run: pnpm --filter @tulipfarm/api test:native-bud
       - name: Run workspace integration checks in parallel
         if: matrix.group == 'workspace'
         env:

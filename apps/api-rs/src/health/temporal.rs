@@ -3,11 +3,15 @@ use std::time::Duration;
 use anyhow::{Result, ensure};
 use temporalio_client::{
     Client, ClientOptions, Connection, ConnectionOptions, TlsOptions, WorkflowGetResultOptions,
-    WorkflowStartOptions, tonic::Request,
+    WorkflowIdReusePolicy, WorkflowStartOptions, errors::WorkflowStartError, tonic::Request,
 };
 use temporalio_common::{
     HasWorkflowDefinition, WorkflowDefinition,
-    protos::temporal::api::workflowservice::v1::DescribeNamespaceRequest,
+    data_converters::MultiArgs2,
+    protos::temporal::api::{
+        common::v1::{Header, Payload},
+        workflowservice::v1::DescribeNamespaceRequest,
+    },
 };
 use tokio::sync::OnceCell;
 use url::Url;
@@ -32,7 +36,36 @@ impl HasWorkflowDefinition for Probe {
     type Run = Self;
 }
 
-pub(super) struct Temporal {
+struct SuggestNames;
+
+impl WorkflowDefinition for SuggestNames {
+    type Input = MultiArgs2<String, String>;
+    type Output = ();
+
+    fn name(&self) -> &str {
+        "suggestAssistantNames"
+    }
+}
+
+impl HasWorkflowDefinition for SuggestNames {
+    type Run = Self;
+}
+
+fn trace_header(context: &opentelemetry::Context) -> Option<Header> {
+    let mut headers = axum::http::HeaderMap::new();
+    tulipfarm_telemetry::inject_http_context(context, &mut headers);
+    let parent = headers.get("traceparent")?.to_str().ok()?;
+    let payload = Payload {
+        metadata: [("encoding".into(), b"json/plain".to_vec())].into(),
+        data: serde_json::to_vec(&serde_json::json!({"traceparent":parent})).ok()?,
+        ..Default::default()
+    };
+    Some(Header {
+        fields: [("_tracer-data".into(), payload)].into(),
+    })
+}
+
+pub(crate) struct Temporal {
     client: OnceCell<Client>,
     namespace: String,
     queue: String,
@@ -75,7 +108,7 @@ fn options(env: &mut Env) -> Result<ConnectionOptions> {
 }
 
 impl Temporal {
-    pub(super) fn new(env: &mut Env) -> Self {
+    pub(crate) fn new(env: &mut Env) -> Self {
         Self {
             client: OnceCell::new(),
             namespace: setting(env, "TEMPORAL_NAMESPACE", "default").to_owned(),
@@ -129,6 +162,33 @@ impl Temporal {
             "isolated-v1",
         )
         .await
+    }
+
+    pub(crate) async fn suggest_names(
+        &self,
+        workspace: Uuid,
+        user: Uuid,
+        context: &opentelemetry::Context,
+    ) -> Result<()> {
+        ensure!(!self.queue.trim().is_empty(), "missing task queue");
+        let options =
+            WorkflowStartOptions::new(&self.queue, format!("assistant-names:{workspace}:{user}"))
+                .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
+                .maybe_header(trace_header(context))
+                .build();
+        let start = async {
+            let input = MultiArgs2(workspace.to_string(), user.to_string());
+            match self
+                .client()
+                .await?
+                .start_workflow(SuggestNames, input, options)
+                .await
+            {
+                Ok(_) | Err(WorkflowStartError::AlreadyStarted { .. }) => Ok(()),
+                Err(error) => Err(error.into()),
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), start).await?
     }
 
     async fn execute(

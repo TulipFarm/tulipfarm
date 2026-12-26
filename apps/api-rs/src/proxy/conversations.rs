@@ -54,7 +54,7 @@ fn messages_unavailable(reason: &'static str) {
     tracing::warn!(event = "conversation.messages_unavailable", reason);
 }
 
-fn route_uuid(raw: &str) -> Option<Uuid> {
+pub(super) fn route_uuid(raw: &str) -> Option<Uuid> {
     let parsed = Uuid::parse_str(raw).ok()?;
     (parsed.to_string().eq_ignore_ascii_case(raw)
         && (parsed.is_nil()

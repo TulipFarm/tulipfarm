@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod bud;
 mod conversation;
 mod entry;
 mod history;
 pub mod history_sources;
+pub use bud::BudState;
 pub use conversation::ConversationRead;
 pub use entry::EntryError;
 
