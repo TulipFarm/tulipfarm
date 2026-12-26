@@ -821,10 +821,6 @@ try {
   await page.getByRole('figure', { name: 'Schema diagram for Change Support tickets table' }).waitFor();
   if (process.env.TABLE_UI_SCREENSHOTS)
     await page.screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/table-review-live-canvas.png` });
-  if (process.env.TABLE_UI_SCREENSHOTS)
-    await page
-      .getByRole('list', { name: 'Tool activity' })
-      .screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/table-review-waiting-tool.png` });
   await page.getByRole('button', { name: 'Close canvas' }).click();
   liveTurn = false;
   await page.reload();

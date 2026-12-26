@@ -389,31 +389,18 @@ try {
   const history = messages.get(chatId);
   history[0].tools = [{ id: randomUUID(), tool: 'tables.list', status: 'running' }];
   await notifyChange(page, workspace.id, userId, 'detail', chatId);
-  const toolActivity = page.locator('[data-slot="tool-activity"]').first();
-  const openToolActivity = async () => {
-    if (!(await page.getByRole('list', { name: 'Tool activity' }).isVisible()))
-      await toolActivity.locator('.sprout-tool-activity-trigger').click();
-  };
-  await page.getByRole('button', { name: 'Working… Listing business tables', exact: true }).click();
-  await page
-    .getByRole('list', { name: 'Tool activity' })
-    .getByText('Listing business tables', { exact: true })
-    .waitFor();
-  assert.match(await page.getByRole('list', { name: 'Tool activity' }).textContent(), /In progress/);
+  const indicator = page.locator('[data-slot="reply-progress"]');
+  await indicator.getByText('Listing business tables', { exact: true }).waitFor();
   history[0].tools[0].status = 'completed';
   history[0].tools.push(
     { id: randomUUID(), tool: 'rows.update', status: 'blocked' },
     { id: randomUUID(), tool: 'web.fetch', status: 'failed' },
   );
   await notifyChange(page, workspace.id, userId, 'detail', chatId);
-  await openToolActivity();
-  await page.getByText('Your admin role already includes full access to tables', { exact: false }).waitFor();
-  assert.match(await page.getByRole('list', { name: 'Tool activity' }).textContent(), /Completed/);
-  await page.getByRole('list', { name: 'Tool activity' }).getByText('Page read failed', { exact: true }).waitFor();
-  await page
-    .getByRole('list', { name: 'Tool activity' })
-    .getByText('Public web retrieval failed. Retry or paste the text.', { exact: true })
-    .waitFor();
+  await page.waitForTimeout(300);
+  await indicator.getByText('Listing business tables', { exact: true }).waitFor();
+  const problems = page.locator('[data-problem-message]');
+  assert.equal(await problems.count(), 0, 'problems wait until the reply stops');
   history[0].turn.status = 'completed';
   history.push({
     id: randomUUID(),
@@ -430,12 +417,18 @@ try {
   const messageList = page.getByRole('list', { name: 'Messages', exact: true });
   assert.deepEqual(await messageList.locator('[data-slot="message-bubble"]').allTextContents(), [
     'Hello 🌱',
+    ...(await problems.locator('[data-slot="message-bubble"]').allTextContents()),
     'Second',
     '🌱 olleH',
     'Part two',
   ]);
+  assert.equal(await problems.count(), 2);
+  await problems.getByText('Your admin role already includes full access to tables', { exact: false }).waitFor();
+  await problems.getByText('Page read failed', { exact: true }).waitFor();
+  await problems.getByText('Public web retrieval failed. Retry or paste the text.', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-tool-id]').count(), 0);
   assert.equal(await messageList.locator('[data-slot="message-header"]').count(), 0);
-  assert.equal(await messageList.getByText('TulipFarm said', { exact: true }).count(), 1);
+  assert.equal(await messageList.getByText('TulipFarm said', { exact: true }).count(), 3);
   await page.reload();
   await page.getByText('🌱 olleH', { exact: true }).waitFor();
   history[1].turn.status = 'failed';

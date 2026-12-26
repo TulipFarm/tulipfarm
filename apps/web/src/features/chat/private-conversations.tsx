@@ -23,7 +23,6 @@ import { useWorkflowHandoff, WorkflowHandoffNotice } from './workflow-handoff';
 import './conversation.css';
 
 export type { AgentChatConfig } from './conversation-detail';
-export { replyContinuesBelow } from './conversation-entry';
 
 const PendingGoogleActions = lazyCard(() =>
   import('./pending-google-actions').then(module => module.PendingGoogleActions),

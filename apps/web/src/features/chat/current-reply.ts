@@ -94,7 +94,6 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
     replyAfter: replying && messages ? lastOfTurn(messages, replying.sequence) : null,
     since: replying?.createdAt ?? pending?.at,
     narration,
-    savedNarration: [...tools].reverse().find(tool => tool.narration)?.narration ?? '',
     answerText,
     layoutJson,
     activity,
@@ -125,27 +124,20 @@ function runningActivity(tool: string): Activity {
 function thinkingOf(
   running: ConversationMessage['tools'][number] | undefined,
   hasTools: boolean,
-  progress?: Pick<StreamProgress, 'round' | 'status' | 'tool' | 'toolRounds'>,
+  progress?: Pick<StreamProgress, 'round' | 'status' | 'toolRounds'>,
 ): Activity {
-  if (progress?.status) {
-    const rounds = progress.toolRounds ?? 0;
-    const step = rounds > 0 ? ` · Step ${rounds + 1}` : '';
-    switch (progress.status) {
-      case 'thinking':
-        return { activity: 'working', label: rounds > 0 ? `Planning next step${step}` : 'Thinking' };
-      case 'tool':
-        return {
-          activity: running ? runningActivity(running.tool).activity : 'working',
-          label: `Using ${progress.tool ?? 'a tool'}…${step}`,
-        };
-      default:
-        return { activity: 'working', label: 'Finishing up' };
-    }
+  switch (progress?.status) {
+    case 'thinking':
+      return { activity: 'working', label: progress.toolRounds ? 'Planning next step' : 'Thinking' };
+    case 'tool':
+      return running ? runningActivity(running.tool) : { activity: 'working', label: 'Working' };
+    case undefined:
+      return running
+        ? runningActivity(running.tool)
+        : { activity: 'working', label: hasTools || (progress?.round ?? 1) > 1 ? 'Planning next step' : 'Thinking' };
+    default:
+      return { activity: 'working', label: 'Finishing up' };
   }
-  const state: Activity = running
-    ? runningActivity(running.tool)
-    : { activity: 'working', label: hasTools || (progress?.round ?? 1) > 1 ? 'Planning next step' : 'Thinking' };
-  return progress && progress.round > 1 ? { ...state, label: `${state.label} · Step ${progress.round}` } : state;
 }
 
 export function useCurrentReply(input: ReplyInput) {
@@ -176,13 +168,12 @@ const idlePhrases = ['Thinking', 'Reading your request', 'Gathering context', 'W
 
 export function useRotatingLabel(label: string | null | undefined) {
   const [tick, setTick] = useState(0);
-  const generic = !!label && /^(Thinking|Planning next step)/.test(label);
+  const generic = !!label && /^(Thinking|Planning next step)$/.test(label);
   useEffect(() => {
     if (!generic) return;
     const timer = setInterval(() => setTick(value => value + 1), 3000);
     return () => clearInterval(timer);
   }, [generic]);
   if (!label || !generic || tick === 0) return label;
-  const suffix = / · Step \d+$/.exec(label)?.[0] ?? '';
-  return `${idlePhrases[tick % idlePhrases.length]}${suffix}`;
+  return idlePhrases[tick % idlePhrases.length];
 }

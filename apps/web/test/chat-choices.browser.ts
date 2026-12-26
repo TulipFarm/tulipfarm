@@ -224,11 +224,8 @@ test(
       await formattedQuestion();
       const canvas = page.getByRole('region', { name: 'Canvas', exact: true });
       assert.equal(await canvas.count(), 0, 'questions do not open a result view');
-      const activity = page
-        .getByRole('region', { name: 'Conversation', exact: true })
-        .locator('[data-slot="tool-activity"]');
-      await activity.getByRole('button', { expanded: false }).click();
-      assert.equal(await activity.locator('[data-tool-id]').count(), 3, 'chat activity excludes both skill reads');
+      assert.equal(await page.locator('[data-tool-id]').count(), 0, 'chat shows no tool calls');
+      assert.equal(await page.locator('[data-slot="reply-progress"]').count(), 0, 'a waiting reply is not working');
       assert.equal(await page.getByRole('button', { name: /Hide canvas/ }).count(), 0);
       assert.equal(await question.getByRole('radio', { name: /TulipFarm app/ }).count(), 1);
       assert.equal(await recommended.isChecked(), false, 'recommendation does not choose an answer');
@@ -276,7 +273,6 @@ test(
         inputBox = await input.boundingBox();
       assert.ok(conversationBox.y + conversationBox.height <= inputBox.y, 'transcript ends above composer');
       assert.ok(cardBox.y + cardBox.height <= inputBox.y + 2, 'docked question sits above composer');
-      await activity.getByRole('button', { expanded: true }).click();
       await input.focus();
       await page.keyboard.press('ArrowUp');
       assert.equal(

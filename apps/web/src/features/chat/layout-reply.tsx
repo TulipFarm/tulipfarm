@@ -430,7 +430,7 @@ export function LayoutReply({
   }, [latest, layout, canvas, messageId, chatId]);
   if (!layout)
     return (
-      <MessageBubble variant="ghost">
+      <MessageBubble variant="muted">
         <p className="whitespace-pre-wrap break-words">{text}</p>
       </MessageBubble>
     );
@@ -447,31 +447,35 @@ export function LayoutReply({
       );
     }
     return (
-      <div data-layout="chat" className="w-full min-w-0 space-y-2 px-3 py-2">
-        <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
-        {notice}
-      </div>
+      <MessageBubble variant="muted">
+        <div data-layout="chat" className="w-full min-w-0 space-y-2">
+          <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
+          {notice}
+        </div>
+      </MessageBubble>
     );
   }
   return (
-    <div data-layout="canvas" className="w-full min-w-0 space-y-3 px-3 py-2">
-      <p className="whitespace-pre-wrap break-words">{layout.summary}</p>
-      {canvas ? (
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={`Open ${layout.title} in Canvas`}
-          aria-pressed={showing}
-          onClick={() => canvas.show(layoutCanvasItem(layout, messageId, chatId))}
-        >
-          <PanelRightIcon aria-hidden />
-          <span className="truncate">{layout.title}</span>
-        </Button>
-      ) : (
-        <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
-      )}
-      {notice}
-    </div>
+    <MessageBubble variant="muted">
+      <div data-layout="canvas" className="w-full min-w-0 space-y-3">
+        <p className="whitespace-pre-wrap break-words">{layout.summary}</p>
+        {canvas ? (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Open ${layout.title} in Canvas`}
+            aria-pressed={showing}
+            onClick={() => canvas.show(layoutCanvasItem(layout, messageId, chatId))}
+          >
+            <PanelRightIcon aria-hidden />
+            <span className="truncate">{layout.title}</span>
+          </Button>
+        ) : (
+          <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
+        )}
+        {notice}
+      </div>
+    </MessageBubble>
   );
 }
 

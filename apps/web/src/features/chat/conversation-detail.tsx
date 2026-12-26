@@ -72,7 +72,6 @@ import {
   GooglePrivateOnly,
   InteractionCard,
   noModelFamilies,
-  replyContinuesBelow,
   type ControlTurn,
   type FallbackControls,
 } from './conversation-entry';
@@ -91,8 +90,10 @@ import { MemoryChanges } from './memory-change';
 import { QuestionDock, usePendingQuestion, useShownRequest } from './pending-question';
 import { usePlanAccount } from './plan-account';
 import { ChatPlans } from './plans';
+import { currentWork, readsAsAnswer, replyProblems } from './progress-messages';
 import { useConversationHistory, useConversationInteraction } from './queries';
 import { turnLabels } from './reply-footer';
+import { ReplyProblems } from './reply-problems';
 import { RichMessage } from './rich-message';
 import { SentSkill } from './skill-picker';
 import { useSlashCommandPicker } from './slash-commands';
@@ -100,8 +101,7 @@ import { OperationsHome } from '@/features/operations/operations-home';
 import { OperationExamples } from '@/features/operations/operation-prompt';
 import { useOperationsOverview } from '@/features/workflows/queries';
 import { StartingTasks } from './starting-tasks';
-import { LiveNarration, StepNarration } from './step-details';
-import { toolActivityItems, visibleActivityTools } from './tool-labels';
+import { isHiddenTool } from './tool-progress';
 import { showAllMeetingsPrompt, UpcomingMeetings } from './upcoming-meetings';
 import { useConversationStream } from './use-conversation-stream';
 import { HomeWelcome } from './welcome';
@@ -226,7 +226,7 @@ export function ConversationDetail({
     () => (savedData ? { ...savedData, messages: reconcileLiveTools(savedData.messages, stream.tools) } : null),
     [savedData, stream.tools],
   );
-  const activityTools = visibleActivityTools(newestTools(data?.messages ?? [], stream.tools));
+  const activityTools = newestTools(data?.messages ?? [], stream.tools).filter(tool => !isHiddenTool(tool));
   const turnWaiting = !!data?.messages.some(message => message.turn?.status === 'waiting');
   const requestIds = (data?.messages ?? []).flatMap(message =>
     message.parts.flatMap(part => (part.kind === 'request' ? [part.requestId] : [])),
@@ -528,7 +528,7 @@ export function ConversationDetail({
   const heading = useRef<HTMLHeadingElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const timelineContent = useRef<HTMLDivElement>(null);
-  const followLatest = useRef<'following' | 'scrolled' | 'inspecting'>('following');
+  const followLatest = useRef<'following' | 'scrolled'>('following');
   const olderScrollHeight = useRef<number | null>(null);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [unseenUpdates, setUnseenUpdates] = useState(false);
@@ -538,10 +538,6 @@ export function ConversationDetail({
     if (startScreen.current) return;
     element.scrollTop = element.scrollHeight;
     pinnedTop.current = element.scrollTop;
-  };
-  const inspectActivity = (live: boolean) => {
-    const element = timeline.current;
-    if (!live || !element || !nearLatest(element)) followLatest.current = 'inspecting';
   };
   const syncLatest = (element: HTMLElement) => {
     const near = startScreen.current || nearLatest(element);
@@ -908,7 +904,6 @@ export function ConversationDetail({
     turn,
     thinking,
     narration,
-    savedNarration,
     answerText,
     layoutJson,
     activity,
@@ -934,14 +929,15 @@ export function ConversationDetail({
         })
     : undefined;
   const currentTool = activityTools.find(tool => (tool.activityStatus ?? tool.status) === 'running');
-  const baseActivityLabel =
-    currentTool && !status
-      ? currentTool.activity?.trim() || currentTool.presentation?.label || toolActivityItems([currentTool])[0]?.label
-      : thinking
-        ? activity.label
-        : null;
-  const activityLabel = useRotatingLabel(baseActivityLabel);
-  const continuesBelow = !!turn && replyContinuesBelow(data?.messages ?? [], turn.id);
+  const working = (thinking || incomingTurns.length > 0) && !read.uncertain;
+  const problems = useMemo(() => replyProblems(data?.messages ?? [], { admin }), [data?.messages, admin]);
+  const turnTools = data?.messages.find(message => !!turn && message.turn?.id === turn.id)?.tools ?? [];
+  const work = currentWork(turnTools) ?? currentWork(currentTool ? [currentTool] : []);
+  const workLabel = !status || status === 'thinking' || status === 'tool' ? work : null;
+  const activityLabel = useRotatingLabel(working ? (workLabel ?? activity.label) : null);
+  const writing =
+    !currentTool && status !== 'tool' && (status !== 'thinking' || readsAsAnswer(narration)) ? narration : '';
+  const replyText = answerText || writing;
   const live = !!narration;
   useEffect(() => {
     if (live) void GitHubChatResponse.preload();
@@ -1015,62 +1011,50 @@ export function ConversationDetail({
         <span className="sr-only">TulipFarm said</span>
         <LayoutPreview chatId={chatId} turnId={turn.id} json={layoutJson} />
       </li>
-    ) : answerText ? (
-      <li key="live-reply" aria-busy={!read.uncertain}>
-        <Message align="start">
-          <MessageContent>
-            <span className="sr-only">TulipFarm said</span>
-            <AssistantText
-              workspaceId={workspace.id}
-              chatId={chatId}
-              text={answerText}
-              streaming={!read.uncertain}
-              rowViews={entryDetails(messages, modelFamilies).rowViews[at] ?? []}
-            />
-          </MessageContent>
-        </Message>
-        {!waiting && !pendingQueued && !turn && !incomingTurns.length && (
-          <ToolActivity
-            key="activity"
-            variant="transcript"
-            items={[]}
-            active={thinking && !read.uncertain}
-            activityLabel={activityLabel}
-          />
+    ) : working || replyText ? (
+      <li key="live-reply" aria-busy={!read.uncertain} className="space-y-2">
+        {replyText && (
+          <Message align="start">
+            <MessageContent>
+              <span className="sr-only">TulipFarm said</span>
+              <AssistantText
+                workspaceId={workspace.id}
+                chatId={chatId}
+                text={replyText}
+                streaming={!read.uncertain}
+                rowViews={entryDetails(messages, modelFamilies).rowViews[at] ?? []}
+              />
+            </MessageContent>
+          </Message>
+        )}
+        {working && !answerText && (
+          <ToolActivity variant="transcript" items={[]} active activityLabel={activityLabel} />
+        )}
+        {working && !answerText && slowTurn && (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="status" className="text-sm text-muted-foreground">
+              This step is taking longer than usual. The reply continues, or you can stop it.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={locked}
+              onClick={() =>
+                submit({
+                  kind: 'cancel',
+                  chatId,
+                  commandId: crypto.randomUUID(),
+                  turnId: slowTurn.id,
+                  expectedGeneration: slowTurn.generation,
+                })
+              }
+            >
+              Stop reply
+            </Button>
+          </div>
         )}
       </li>
-    ) : (
-      thinking &&
-      !read.uncertain && (
-        <li key="live-reply" aria-busy="true" className="space-y-2">
-          {continuesBelow && <ToolActivity variant="transcript" items={[]} active activityLabel={activityLabel} />}
-          {continuesBelow && <LiveNarration text={narration} saved={savedNarration} />}
-          {slowTurn && (
-            <div className="flex flex-wrap items-center gap-3">
-              <p role="status" className="text-sm text-muted-foreground">
-                This step is taking longer than usual. The reply continues, or you can stop it.
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={locked}
-                onClick={() =>
-                  submit({
-                    kind: 'cancel',
-                    chatId,
-                    commandId: crypto.randomUUID(),
-                    turnId: slowTurn.id,
-                    expectedGeneration: slowTurn.generation,
-                  })
-                }
-              >
-                Stop reply
-              </Button>
-            </div>
-          )}
-        </li>
-      )
-    );
+    ) : null;
   const trailingReply = (messages: ConversationMessage[]) =>
     replyAfter === null ? liveReply(messages, messages.length - 1) : null;
   const agentEmpty = !!agent && empty && !compact;
@@ -1427,8 +1411,7 @@ export function ConversationDetail({
             onScroll={event => {
               const element = event.currentTarget;
               if (followLatest.current === 'following' && element.scrollTop === pinnedTop.current) pinLatest(element);
-              else if (followLatest.current !== 'inspecting' && !startScreen.current)
-                followLatest.current = nearLatest(element) ? 'following' : 'scrolled';
+              else if (!startScreen.current) followLatest.current = nearLatest(element) ? 'following' : 'scrolled';
               syncLatest(element);
             }}
           >
@@ -1539,7 +1522,7 @@ export function ConversationDetail({
                                 (live
                                   ? true
                                   : index === history.messages.length - 1
-                                    ? !pending && !incomingTurns.length && !!trailingReply(history.messages)
+                                    ? !pending && !!trailingReply(history.messages)
                                     : next?.author === 'assistant' && !answerOnly(next));
                               return [
                                 answerOnly(message) ? null : (
@@ -1597,38 +1580,14 @@ export function ConversationDetail({
                                         </Button>
                                       </div>
                                     )}
-                                    <ToolActivity
-                                      key="activity"
-                                      variant="transcript"
-                                      items={toolActivityItems(message.tools, { admin, uncertain: read.uncertain })}
-                                      active={
-                                        thinking &&
-                                        !read.uncertain &&
-                                        !!turn &&
-                                        message.turn?.id === turn.id &&
-                                        !continuesBelow
-                                      }
-                                      activityLabel={
-                                        message.turn?.id === turn?.id && !continuesBelow ? activityLabel : undefined
-                                      }
-                                      onToggle={() =>
-                                        inspectActivity(thinking && !!turn && message.turn?.id === turn.id)
-                                      }
-                                    />
+                                    {message.turn && <ReplyProblems problems={problems[index] ?? []} />}
                                     <MemoryChanges tools={message.tools} />
-                                    {message.turn?.id === turn?.id && !continuesBelow && (
-                                      <LiveNarration text={narration} saved={savedNarration} />
-                                    )}
-                                    {message.turn?.status === 'waiting' &&
-                                      (() => {
-                                        const note = message.tools.filter(tool => tool.narration).at(-1)?.narration;
-                                        return note ? <StepNarration text={note} /> : null;
-                                      })()}
                                     {message.parts.map((part, index) =>
                                       part.kind === 'request' ? (
                                         <InteractionCard key={index} api={api} chatId={chatId} reference={part} />
                                       ) : null,
                                     )}
+                                    {!message.turn && <ReplyProblems problems={problems[index] ?? []} />}
                                     {message.tools.map(tool => {
                                       const replyTurn = message.turn;
                                       return tool.tool === 'agents.delegate' ? (
@@ -1686,7 +1645,7 @@ export function ConversationDetail({
                             pending ? (
                               <li
                                 key="pending"
-                                className={`space-y-3 ${trailingReply(history.messages) && !incomingTurns.length ? 'mb-3' : ''} ${!compact && visible ? 'chat-sent-transition' : ''}`.trim()}
+                                className={`space-y-3 ${trailingReply(history.messages) ? 'mb-3' : ''} ${!compact && visible ? 'chat-sent-transition' : ''}`.trim()}
                               >
                                 <Message align="end">
                                   <MessageContent>
@@ -1737,42 +1696,33 @@ export function ConversationDetail({
                                     )}
                                   </MessageContent>
                                 </Message>
-                                {!waiting && !pendingQueued && !turn && !incomingTurns.length && (
-                                  <ToolActivity
-                                    key="activity"
-                                    variant="transcript"
-                                    items={[]}
-                                    active={thinking && !read.uncertain}
-                                    activityLabel={activityLabel}
-                                  />
-                                )}
                               </li>
                             ) : null,
-                            ...incomingTurns.map(incoming => (
-                              <li key={`turn:${incoming.id}`}>
-                                <ToolActivity
-                                  key="activity"
-                                  variant="transcript"
-                                  items={toolActivityItems(incoming.tools, { admin, uncertain: read.uncertain })}
-                                  active={thinking && !read.uncertain}
-                                  activityLabel={activityLabel}
-                                  onToggle={() => inspectActivity(thinking)}
-                                />
-                                {incoming.tools.map(tool =>
-                                  tool.tool === 'agents.delegate' ? (
-                                    <SubagentFanout
-                                      key={`subagents:${tool.id}`}
-                                      tool={tool}
-                                      live={stream.subagents?.get(tool.id)}
-                                      families={modelFamilies}
-                                      stop={key =>
-                                        api.stopSubagent(chatId, incoming.id, tool.id, key, AbortSignal.timeout(15_000))
-                                      }
-                                    />
-                                  ) : null,
-                                )}
-                              </li>
-                            )),
+                            ...incomingTurns
+                              .filter(incoming => incoming.tools.some(tool => tool.tool === 'agents.delegate'))
+                              .map(incoming => (
+                                <li key={`turn:${incoming.id}`}>
+                                  {incoming.tools.map(tool =>
+                                    tool.tool === 'agents.delegate' ? (
+                                      <SubagentFanout
+                                        key={`subagents:${tool.id}`}
+                                        tool={tool}
+                                        live={stream.subagents?.get(tool.id)}
+                                        families={modelFamilies}
+                                        stop={key =>
+                                          api.stopSubagent(
+                                            chatId,
+                                            incoming.id,
+                                            tool.id,
+                                            key,
+                                            AbortSignal.timeout(15_000),
+                                          )
+                                        }
+                                      />
+                                    ) : null,
+                                  )}
+                                </li>
+                              )),
                           ]}
                           {trailingReply(history.messages)}
                           {read.uncertain && (

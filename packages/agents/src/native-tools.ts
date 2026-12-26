@@ -26,7 +26,7 @@ const activitySchema = z
   .min(1)
   .max(120)
   .describe(
-    'Short present-tense phrase that the user sees while the tool runs, such as "Reading your calendar for today". No tool names, IDs, or Markdown.',
+    'Short present-tense phrase that the user sees while the tool runs, such as "Checking the Orders table". Plain words, no tool names, IDs, or Markdown.',
   );
 const activityJson = (() => {
   const { $schema: _dialect, ...schema } = z.toJSONSchema(activitySchema, { io: 'input' });

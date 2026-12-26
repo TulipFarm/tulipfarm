@@ -387,7 +387,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           window.activityHeadings = [];
           new MutationObserver(() => {
             window.activityHeadings.push(
-              [...document.querySelectorAll('[data-slot="tool-activity"] > button')]
+              [...document.querySelectorAll('[data-slot="reply-progress"]')]
                 .map(element => element.textContent)
                 .join(' | '),
             );
@@ -398,14 +398,13 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         ready.resolve();
         const activity = page
           .getByRole('region', { name: 'Conversation', exact: true })
-          .locator('[data-slot="tool-activity"]');
-        await activity.getByRole('button', { name: /Working… Reading a row/ }).click();
-        await activity.locator(`[data-tool-id="${second}"][data-status="running"]`).waitFor();
-        assert.equal(await activity.locator(`[data-tool-id="${first}"][data-status="completed"]`).count(), 1);
-        assert.equal(await activity.locator('[data-tool-id]').count(), 2);
+          .locator('[data-slot="reply-progress"]');
+        await activity.getByText('Reading a row', { exact: true }).waitFor();
+        assert.equal(await activity.count(), 1);
+        assert.equal(await page.locator('[data-tool-id]').count(), 0);
         assert.ok(
           await page.evaluate(() => window.activityHeadings.some(text => text.includes('Finding a Slack channel'))),
-          'the short call was visible in collapsed chat progress before the next call',
+          'the short call was visible in chat progress before the next call',
         );
         assert.equal(await activity.getByText(/Planning next step|Step \d/).count(), 0);
         assert.equal(await page.getByRole('region', { name: 'Canvas', exact: true }).count(), 0);
@@ -460,7 +459,11 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         await page.getByText(answer, { exact: true }).waitFor();
         assert.equal(await page.getByRole('button', { name: 'Stop reply' }).count(), 0);
         assert.equal(await page.getByText(answer, { exact: true }).count(), 1);
-        await page.getByRole('button', { name: /Tool activity · 1 tool · Access denied/ }).waitFor();
+        assert.equal(
+          await page.locator('[data-problem-message]').getByText('Deleting a row', { exact: true }).count(),
+          1,
+          'a denied step stays visible after the reply',
+        );
       },
     );
 
@@ -724,7 +727,10 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           body: `event: text\ndata: ${JSON.stringify({ turnId, generation: 0, epoch: 1, step: 0, seq: 0, offset: 0, text: 'I am checking the table.', reset: true })}\n\n`,
         };
         await open();
-        await page.getByText('I am checking the table.', { exact: true }).waitFor();
+        await page
+          .locator('[data-slot="reply-progress"]')
+          .getByText('Listing business tables', { exact: true })
+          .waitFor();
         await page.clock.runFor(200);
         const reads = state.historyReads;
         await page.clock.fastForward(8000);
@@ -738,7 +744,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
     );
 
     await scenario(
-      'expanded provisional activity survives its saved message arriving',
+      'the progress indicator survives its saved message arriving',
       async ({ page, state, workspace, chatId, history, open }) => {
         history.length = 0;
         const turnId = randomUUID(),
@@ -755,9 +761,8 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         };
         state.events = { status: 200, body: `event: tool\ndata: ${JSON.stringify(tool)}\n\n` };
         await open();
-        const activity = page.getByRole('button', { name: /Working… Reading a row/ });
-        await activity.click();
-        await page.locator(`[data-tool-id="${id}"]`).waitFor();
+        const activity = page.locator('[data-slot="reply-progress"]').getByText('Reading a row', { exact: true });
+        await activity.waitFor();
         history.push({
           id: randomUUID(),
           sequence: 2,
@@ -769,12 +774,8 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         });
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
         await page.getByText('Read the next row', { exact: true }).waitFor();
-        assert.equal(
-          await activity.getAttribute('aria-expanded'),
-          'true',
-          'history catch-up preserves the same expanded activity',
-        );
-        assert.equal(await page.locator(`[data-tool-id="${id}"]`).count(), 1);
+        assert.equal(await activity.count(), 1, 'history catch-up keeps one indicator');
+        assert.equal(await page.locator('[data-tool-id]').count(), 0);
       },
     );
 
@@ -967,26 +968,19 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         const identity = { turnId, generation: 0, epoch: 1, step: 0 };
         state.events = {
           status: 200,
-          body: `retry: 60000\n\nevent: text\ndata: ${JSON.stringify({ ...identity, seq: 0, offset: 0, text: 'I am checking the table.', reset: true })}\n\nevent: progress\ndata: ${JSON.stringify({ ...identity, step: 1, round: 2 })}\n\n`,
+          body: `retry: 60000\n\nevent: text\ndata: ${JSON.stringify({ ...identity, seq: 0, offset: 0, text: 'I am checking the table.', reset: true })}\n\nevent: progress\ndata: ${JSON.stringify({ ...identity, step: 1, round: 2, status: 'thinking' })}\n\n`,
         };
         history[0].tools = [{ id: randomUUID(), tool: 'tables.list', status: 'running' }];
         await open();
-        const thinking = page.getByText(/(Thinking|Planning next step|Drafting|Working|Searching) · Step \d/);
-        await page
-          .getByRole('region', { name: 'Conversation', exact: true })
-          .getByRole('button', { name: /Working… Listing business tables/ })
-          .click();
-        await page
-          .getByRole('region', { name: 'Conversation', exact: true })
-          .locator(`[data-tool-id="${history[0].tools[0].id}"][data-status="running"]`)
-          .waitFor();
-        assert.equal(await thinking.count(), 0, 'the actual running call replaces generic searching/step narration');
-        await page.getByText('I am checking the table.', { exact: true }).waitFor();
+        const indicator = page.locator('[data-slot="reply-progress"]');
+        await indicator.getByText('Listing business tables', { exact: true }).waitFor();
+        assert.equal(await page.locator('[data-tool-id]').count(), 0);
         assert.equal(
-          await page.getByText('TulipFarm said', { exact: true }).count(),
+          await page.getByText('I am checking the table.', { exact: true }).count(),
           0,
-          'narration is not shown as the final answer',
+          'work text is never shown as a message',
         );
+        assert.equal(await page.getByText('TulipFarm said', { exact: true }).count(), 0);
         await screenshot(page, 'working-narration');
         const slow = page.getByText('This step is taking longer than usual. The reply continues, or you can stop it.', {
           exact: true,
@@ -995,14 +989,14 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         await slow.waitFor();
         history[0].tools[0].status = 'completed';
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
-        await page.getByRole('button', { name: /Planning next step · Step 2/ }).waitFor();
+        await indicator.getByText('Listing business tables', { exact: true }).waitFor();
         await slow.waitFor({ state: 'detached' });
         await page.getByLabel('Message', { exact: true }).fill('Keep my draft');
         state.historyStatus = 503;
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor();
         assert.equal(await page.getByLabel('Message', { exact: true }).innerText(), 'Keep my draft');
-        assert.equal(await page.getByText('I am checking the table.', { exact: true }).count(), 1);
+        assert.equal(await page.getByText('I am checking the table.', { exact: true }).count(), 0);
         state.historyStatus = 200;
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).click();
         await page.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor({ state: 'detached' });
@@ -1010,7 +1004,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
         await page.getByText('The table is ready.', { exact: true }).waitFor();
         assert.equal(await page.getByText('I am checking the table.', { exact: true }).count(), 0);
-        assert.equal(await thinking.count(), 0);
+        assert.equal(await indicator.count(), 0);
         assert.equal(await slow.count(), 0);
       },
     );

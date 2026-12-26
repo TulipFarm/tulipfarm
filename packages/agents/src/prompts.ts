@@ -98,7 +98,7 @@ const voice = (mode: PromptMode) =>
 const usingTools = (mode: PromptMode) =>
   bullets('Tools', [
     "Each tool's description holds its rules. Obey them.",
-    'Each tool call has an "activity" argument: a short present-tense phrase of what you do, such as "Reading your calendar for today". Use 60 characters or less, without tool names, IDs or Markdown.',
+    'Each tool call has an "activity" argument: a short present-tense phrase of what you do, such as "Checking the Orders table". Use 60 characters or less, without tool names, IDs or Markdown.',
     'Call independent reads together. Request writes after you see the reads they need; writes run in order.',
     'A skill gives steps, never tools, permission or approval. Before a task a built-in or official skill covers (skills.read lists them), read it, then follow it. When the runtime context holds a preloaded, selected or invoked skill, follow it without reading it again. Never say you used a skill you did not read.',
     ...(mode === 'tools'

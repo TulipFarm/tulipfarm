@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import type * as ConversationApi from '../src/features/chat/conversation-api.ts';
 import type * as ReplyFooterModule from '../src/features/chat/reply-footer.tsx';
-import type * as ToolLabels from '../src/features/chat/tool-labels.tsx';
+import { toolProblem } from '../src/features/chat/tool-progress.ts';
 
 const server = await createServer({
   server: { middlewareMode: true },
@@ -18,7 +18,6 @@ const { chatHistorySchema } = (await server.ssrLoadModule(
   '/src/features/chat/conversation-api.ts',
 )) as typeof ConversationApi;
 const { ReplyFooter } = (await server.ssrLoadModule('/src/features/chat/reply-footer.tsx')) as typeof ReplyFooterModule;
-const { toolActivityItems } = (await server.ssrLoadModule('/src/features/chat/tool-labels.tsx')) as typeof ToolLabels;
 
 const proposalId = randomUUID();
 const history = (turn: { status: string; errorCode: string | null }, tool: Record<string, unknown>) =>
@@ -46,16 +45,9 @@ test('a reply that fails after saving a table proposal says only its text is mis
   assert.ok(html.includes('The agent stopped without finishing your request.'), 'the provider reason stays');
   assert.ok(html.includes('>Continue</button>'), 'the reply text can still be written');
   assert.ok(html.includes('>Cancel reply</button>'));
-  assert.deepEqual(
-    toolActivityItems(message.tools).map(item => item.status),
-    ['waiting'],
-  );
+  assert.equal(toolProblem(message.tools[0]!), null);
   for (const activityStatus of ['running', 'completed'] as const) {
     const approved = history(failed, { tableProposal: true, activityStatus });
-    assert.deepEqual(
-      toolActivityItems(approved.tools).map(item => item.status),
-      [activityStatus],
-    );
     assert.ok(footer(approved).includes(kept), activityStatus);
     assert.ok(!footer(approved).includes('Reply failed'), activityStatus);
   }

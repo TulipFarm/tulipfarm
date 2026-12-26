@@ -834,23 +834,21 @@ Chat owns progress, outcome summaries, questions, and review entry points.
 Canvas is an optional detailed view, not a second activity feed. If a Canvas view
 reads like a chat message, redesign it.
 
-- Put one compact activity disclosure with its owning turn in chat. Start
-  collapsed; preserve the person's expansion choice through streaming, history
-  catch-up, and completion. The heading says “Working…” with the current readable
-  activity, then “Tool activity” with the tool count. This labels tool work, not
-  workflow execution or message delivery. Keep failures, denied access, waiting, cancellation,
-  and unconfirmed outcomes distinct and visible without expanding.
-- Expanded activity shows every loaded visible call once, in execution order.
-  Keep source links. Internal skill discovery, reads, loading, and status checks
-  remain hidden; skill actions and other discovery remain visible. Use the
-  existing **Load older messages** action and local retry feedback, preserving
-  loaded messages and scroll position.
-- Keep completed checks, running rings, status icons, and subdued `field/45`
-  connectors. Respect reduced motion. Status words remain accessible without
-  repeating visible suffixes or competing live announcements.
-- Result summaries and review entry points stay outside collapsed activity.
-  Render each review controller once. Keep the approval and question docks.
-  Plans are a chat-scoped block, not assigned to a message without source evidence.
+- Keep work apart from messages. A muted bubble is always something the assistant
+  is telling the person: an answer or a problem. Work is one quiet line without a
+  bubble. Never show the model's reasoning.
+- While a reply is running, that line names the current step in plain words, such
+  as “Checking the Orders table”, and the next step replaces it. Remove it when
+  the answer starts or the reply stops or waits for someone. It leaves no record.
+- Do not list calls, counts, step numbers, tool names, code, or fetched pages.
+  Internal skill reads, plan updates, and the step that asks a question never
+  appear.
+- When the reply stops, failed, denied, and unconfirmed steps become a message
+  with the cause and the next step. Drop one that a later call got past.
+- Problems from work after an answered question appear below that question.
+- Keep result summaries and review entry points in the chat. Render each review
+  controller once. Keep the approval and question docks. Plans are a chat-scoped
+  block, not assigned to a message without source evidence.
 - Only an explicit action opens or selects a result. Passive updates must not
   open a view, add a tab/history entry, steal selection, focus, or scroll.
   Show offscreen updates through the existing jump-to-latest control.

@@ -3783,12 +3783,18 @@ export async function inferWithTools(
     fileJob.prepare(valid.map(entry => entry.native.name));
     const work = valid.filter(({ native }) => isWorkTool(native.name));
     if (work[0]) report('tool', toolDisplayName(work[0].call.tool));
-    const narrated = work[0];
-    const narration =
-      narrated && carried && !appChat && !directoryExpected && !fileJob.holdPreview && !fileJob.needsCheck(carried)
+    const sentence =
+      work[0] && carried && !appChat && !directoryExpected && !fileJob.holdPreview && !fileJob.needsCheck(carried)
         ? carried
         : undefined;
-    if (narration) carried = '';
+    if (sentence) carried = '';
+    const narrations = new Map<NativeCall, string>();
+    if (sentence) narrations.set(work[0]!.native, sentence);
+    else if (!appChat && !directoryExpected) {
+      for (const { native, call, activity } of work)
+        if (!/^(skills\.|plans\.|present\.choice$|bud\.preference\.ask$|secrets\.request$)/.test(call.tool))
+          narrations.set(native, activity);
+    }
     const outputs: ToolResult[] = [];
     const images: ToolResultImages[] = [];
     const hasWrite = valid.some(entry => !batchesWithReads(entry.call));
@@ -3811,7 +3817,7 @@ export async function inferWithTools(
         const { value, shown } = toolResultImages(
           await finishConfirmedSave(
             entry.call,
-            await execute(entry.call, entry.activity, entry === narrated ? narration : undefined),
+            await execute(entry.call, entry.activity, narrations.get(entry.native)),
           ),
         );
         const waiting = mcpExecutionResultSchema.safeParse(value);
@@ -3830,7 +3836,7 @@ export async function inferWithTools(
           if (stopped) return;
           try {
             const { value, shown } = toolResultImages(
-              await execute(entry.call, entry.activity, entry === narrated ? narration : undefined),
+              await execute(entry.call, entry.activity, narrations.get(entry.native)),
             );
             outputs[index] = executedResult(entry.native, entry.call, value);
             if (shown) images[index] = shown;

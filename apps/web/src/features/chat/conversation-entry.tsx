@@ -87,11 +87,6 @@ export function GooglePrivateOnly({
   );
 }
 
-export function replyContinuesBelow(messages: ConversationMessage[], turnId: string) {
-  const index = messages.findIndex(message => message.turn?.id === turnId);
-  return index >= 0 && messages.slice(index + 1).some(message => message.parts.some(part => part.kind === 'request'));
-}
-
 export function answerOnly(message: ConversationMessage) {
   return (
     !message.turn &&
@@ -156,7 +151,7 @@ export function AssistantText({
 }) {
   const shown = useSmoothText(text, streaming);
   return (
-    <MessageBubble variant="ghost">
+    <MessageBubble variant="muted">
       <GitHubChatResponse
         workspaceId={workspaceId}
         chatId={chatId}
@@ -190,7 +185,7 @@ const EntryActions = memo(function EntryActions({
       stats={stats}
       hover
       html={() => {
-        const parts = entry.current?.querySelectorAll('[data-slot=message-bubble]');
+        const parts = entry.current?.querySelectorAll('[data-slot=message-bubble]:not(:has([data-layout]))');
         return parts?.length ? [...parts].map(part => part.innerHTML).join('') : undefined;
       }}
     />

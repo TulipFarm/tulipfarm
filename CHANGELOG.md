@@ -31,6 +31,11 @@ One version identifies all apps and images of a release.
 
 ### Changed
 
+- Chat no longer shows tool calls. While Bud works, one line says what it is
+  doing, such as "Checking the Orders table", and it goes away when the answer
+  arrives. The "Tool activity" list, with its code and web page details, is
+  gone from chat. Failed and denied steps still say what went wrong and what to
+  do next. Task and workflow runs keep their step lists.
 - In Auto mode, the agent, workflow, trigger and skill screens apply a saved
   change to something already running with one press, without a review dialog
   or a separate activation. The separate step stays when an
