@@ -80,6 +80,9 @@ One version identifies all apps and images of a release.
   `pnpm self-host:setup` set `KEEP_ENDPOINT` and `KEEP_TOKEN` for the API and
   worker; self-host setup also creates the Keep database and login and writes
   `keep.env`.
+- The development and self-hosted Compose stacks run Keep 0.4.0. Knowledge
+  search sends up to 20,000 readable documents in one call instead of 1,000,
+  and splits the list for an earlier Keep.
 - Background learning from private chats no longer writes personal memory.
   It suggests edits instead, each quoting the member's own words and naming
   the chat, and members confirm or dismiss them under Settings → Account →
