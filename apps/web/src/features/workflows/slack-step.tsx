@@ -261,5 +261,12 @@ export function WorkflowSlackAction({
     typeof output.actionId !== 'string'
   )
     return null;
-  return <SlackAction api={api} id={output.actionId} refresh={refresh} />;
+  return (
+    <SlackAction
+      api={api}
+      id={output.actionId}
+      refresh={refresh}
+      running={'status' in output && output.status === 'preparing'}
+    />
+  );
 }

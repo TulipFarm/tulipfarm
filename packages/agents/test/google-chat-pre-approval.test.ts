@@ -165,12 +165,35 @@ test('risky-action mode lets low-risk chat actions run, asks for risky ones, and
     ['Email Sam the update.', 'high', null],
     ['Write a reply to Sam, but let me see it first.', 'low', null],
     ['Send the email without asking for my approval.', 'high', 'person'],
+    ['Send this now, I approve.', 'high', 'person'],
+    ["Draft a reply to Sam. Don't send it.", 'high', null],
   ] as const)
     assert.equal(
       await chatApproval(runtimeForTurn({ prompt, policy: 'risk' }) as never, workspaceId, actor, origin, risk),
       expected,
       prompt,
     );
+});
+
+test('refusing to send holds the message but not the draft of it', async () => {
+  for (const policy of ['auto', 'risk'] as const)
+    for (const [prompt, expected] of [
+      ["Draft a reply to Sam. Don't send it.", 'policy'],
+      ['Write the email but do not send it yet.', 'policy'],
+      ['Write a reply to Sam but save it as a draft.', 'policy'],
+      ['Just draft an email to Sam.', 'policy'],
+      ["Draft the email, I'll send it myself.", 'policy'],
+      ["Draft an invite email, but don't create the event.", null],
+      ['Hold off for now.', null],
+      ['Draft a reply for my review.', null],
+      ["Don't create it yet.", null],
+      ['Draft it after my approval.', null],
+    ] as const)
+      assert.equal(
+        await chatApproval(runtimeForTurn({ prompt, policy }) as never, workspaceId, actor, origin, 'low'),
+        expected,
+        `${policy}: ${prompt}`,
+      );
 });
 
 test('google.propose stays on review card for ordinary requests and planning mode', async () => {

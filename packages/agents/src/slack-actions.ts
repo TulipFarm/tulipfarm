@@ -1571,7 +1571,7 @@ export function createSlackActions(options: Options) {
           return {
             ok: false as const,
             response: {
-              error: 'approval-required',
+              status: 'awaiting-approval',
               recipient: recipients[0] ?? null,
               instruction:
                 'Nothing was sent. This workspace asks before messages to other people. In your reply, name this recipient and quote the exact message on its own lines, then ask the person to reply "Approved". Send it only after they do, without changing a word.',

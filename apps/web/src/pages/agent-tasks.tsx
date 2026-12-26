@@ -184,7 +184,7 @@ export function AgentTasksPage() {
                 kind="empty"
                 icon={TasksIcon}
                 title="No agent runs yet"
-                description="Hand a piece of work to an active agent and follow it here. It changes table rows directly, within the access you gave it."
+                description="Hand a piece of work to an active agent and follow it here. It works within the access you gave it, and may ask you before some changes."
                 sample={<AgentTasksSample />}
               >
                 <Button

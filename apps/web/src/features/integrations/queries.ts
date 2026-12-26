@@ -32,6 +32,7 @@ import { useFeatureContext } from '@/lib/query/provider';
 import { featureReadOptions, freshness, type QueryKey } from '@/lib/query';
 import { conversationKeys } from '@/features/chat/queries';
 import { recommendationKeys } from '@/features/chat/recommendation-keys';
+import { errorStatus, retryDelay, retryRead } from '@/lib/query/policy';
 import { onWindowReturn } from '@/lib/window-return';
 
 function useReadResult<T>(read: ReturnType<typeof useFeatureRead<T>>, key: QueryKey) {
@@ -580,10 +581,24 @@ export function useSlackIntegration(workspaceId: string, enabled = true) {
     load: signal => loadSlackStatus(workspaceId, signal),
   });
 }
-export function useSlackAction(api: Pick<ReturnType<typeof agentApi>, 'slackAction'>, id: string) {
+export function useSlackAction(api: Pick<ReturnType<typeof agentApi>, 'slackAction'>, id: string, preparing: boolean) {
   useIntegrationAuthority('slack');
   const key = integrationKeys.slackAction(id);
-  return useReadResult(useFeatureRead({ key, load: signal => api.slackAction(id, signal) }), key);
+  const awaited = useRef(preparing);
+  useEffect(() => {
+    awaited.current = preparing;
+  }, [preparing]);
+  const notSavedYet = (error: unknown) => awaited.current && errorStatus(error) === 404;
+  return useReadResult(
+    useFeatureRead({
+      key,
+      load: signal => api.slackAction(id, signal),
+      retry: (failures, error) => notSavedYet(error) || retryRead(failures, error),
+      retryDelay: (attempt, error) =>
+        notSavedYet(error) ? Math.min(1000 * 2 ** attempt, 5000) : retryDelay(attempt, error),
+    }),
+    key,
+  );
 }
 export function useIntegrationWorkspace(workspaceId: string | undefined) {
   const key = integrationKeys.navigation(workspaceId);

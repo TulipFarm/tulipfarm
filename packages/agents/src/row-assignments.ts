@@ -477,7 +477,7 @@ async function notifySponsor(
       `INSERT INTO ${relation(tx, 'tf_inbox_items')} AS item(id,membership_id,kind,table_id,row_id,source_id,summary) VALUES($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (membership_id,kind,source_id) DO UPDATE
          SET resolved_at=NULL,done_at=NULL,notified_at=NULL,summary=EXCLUDED.summary,created_at=clock_timestamp()
-         WHERE item.kind='waiting' AND item.resolved_at IS NOT NULL`,
+         WHERE item.kind='waiting' AND (item.resolved_at IS NOT NULL OR item.summary<>EXCLUDED.summary)`,
       [
         randomUUID(),
         membershipId,
@@ -490,6 +490,12 @@ async function notifySponsor(
     );
   }
 }
+
+const resolveWaitingItems = (tx: AgentTransaction, taskId: string) =>
+  tx.client.query(
+    `UPDATE ${relation(tx, 'tf_inbox_items')} SET resolved_at=clock_timestamp() WHERE kind='waiting' AND source_id=$1 AND resolved_at IS NULL`,
+    [taskId],
+  );
 
 async function blocker(
   tx: AgentTransaction,
@@ -726,10 +732,7 @@ export function createRowAssignments(options: {
               `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='working',reason=NULL,updated_at=clock_timestamp() ${hasAssignmentEvidence(tx) ? ',completion_hold=NULL' : ''} WHERE table_id=$1 AND row_id=$2`,
               [row.table_id, row.row_id],
             );
-            await tx.client.query(
-              `UPDATE ${relation(tx, 'tf_inbox_items')} SET resolved_at=clock_timestamp() WHERE kind='waiting' AND source_id=$1 AND resolved_at IS NULL`,
-              [taskId],
-            );
+            await resolveWaitingItems(tx, taskId);
             await syncRunState(tx, row.table_id, row.row_id, 'working');
           }
           continue;
@@ -895,7 +898,8 @@ export function createRowAssignments(options: {
         if (state === 'waiting' && !retry) {
           const summary = (held ? reason : visibleNote || reason) || 'Waiting for a person';
           const wokeDelegator = await notifyDelegatorAgent(tx, row, 'waiting', taskId, summary, parentRowId, privateTo);
-          if (!wokeDelegator) await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
+          if (wokeDelegator) await resolveWaitingItems(tx, taskId);
+          else await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
           await enqueueTaskOriginUpdate(tx, {
             tableId: row.table_id,
             rowId: row.row_id,
@@ -904,6 +908,7 @@ export function createRowAssignments(options: {
             summary,
           });
         }
+        if (state !== 'waiting' || retry) await resolveWaitingItems(tx, taskId);
         if (state === 'done' || state === 'failed') {
           const summary = visibleNote || (state === 'done' ? 'Done' : (reason ?? 'Failed'));
           const wokeDelegator = await notifyDelegatorAgent(tx, row, state, taskId, summary, parentRowId, privateTo);

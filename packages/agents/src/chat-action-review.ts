@@ -25,12 +25,16 @@ import {
   asksForStepCards,
   asksToActivateAgent,
   asksToEditAgent,
+  asksToHoldChange,
   asksToHoldSend,
   asksToKeepInactive,
   asksToHoldPlan,
   conditionalApprovalPhrase,
   withAgentNames,
   asksToSwitchOn,
+  instructions,
+  spoken,
+  withoutDraftOnlyMessage,
 } from './hold-phrases.ts';
 import { readChosenAssistantName } from '@tulipfarm/conversations/assistant-name';
 import { asDefaultAddress, asDefaultAddressedTurns } from './assistant-address.ts';
@@ -128,7 +132,7 @@ const draftDeclinePhrase =
   /\b(?:don't|don’t|do\s+not|never|no|nope|nah|cancel|dismiss|reject|stop|abort|scrap|skip|hold\s+off|not\s+yet|wait)\b/i;
 
 const standaloneConfirmPhrase =
-  /^(?:yes|yep|yeah|yup|sure|ok|okay|alright|lgtm|looks\s+good|sounds\s+good|perfect|confirmed|approved|go\s+ahead|proceed)(?:\s*[,!.]?\s*(?:please|thanks|thank\s+you|go\s+ahead|proceed|do\s+it|create\s+it|save\s+it|activate\s+it|enable\s+it|turn\s+it\s+on))?[!.\s]*$/i;
+  /^(?:yes|yep|yeah|yup|sure|ok|okay|alright|lgtm|looks\s+good|sounds\s+good|perfect|confirmed|approved?|confirm|i\s+(?:approve|confirm)|go\s+ahead|proceed)(?:\s*[,!.]?\s*(?:please|thanks|thank\s+you|go\s+ahead|proceed|do\s+it|create\s+it|save\s+it|activate\s+it|enable\s+it|turn\s+it\s+on))?[!.\s]*$/i;
 
 const explicitActionConfirmPhrase =
   /\b(?:go\s+ahead(?:\s+and\s+(?:create|save|activate|enable|apply|make|build|add|update|delete|move|rename|share|archive|restore|publish|run|do))?|ship\s+it|do\s+it|make\s+it|build\s+it|create\s+it|save\s+it|activate\s+it|enable\s+it|turn\s+it\s+on|apply\s+it|add\s+it|update\s+it|delete\s+it|move\s+it|rename\s+it|share\s+it|archive\s+it|restore\s+it|remember\s+it|create\s+and\s+activate|save\s+(?:(?:it|this|that)\s+)?(?:as\s+)?(?:a\s+)?draft|(?:create|save|activate|enable|apply|approve|confirm|publish)\s+(?:this|that|the)\s+(?:draft|card|agent|workflow|skill|project|table|row|rows|plan|change|changes|update|deletion|edit|one)\b|(?:create|save|activate|enable|apply|approve|confirm|publish)\s+(?:this|that|both|all|them)\b)\b/i;
@@ -159,10 +163,29 @@ const holdReleasePhrase =
 const explicitActionExecuteConfirmPhrase =
   /\b(?:send\s+it|run\s+it|execute\s+it|post\s+it|call\s+it|go\s+ahead(?:\s+and\s+(?:send|run|execute|post|call|apply|do))?|approve\s+and\s+(?:send|run|execute|post|call|apply)|(?:send|run|execute|post|approve)\s+(?:this|that|the)\s+(?:email|message|event|action|proposal|request|call|batch|change|changes|one)\b|(?:send|run|execute|post|approve)\s+(?:this|that|both|all|them)\b)\b/i;
 
+const approvedAct =
+  '(?:send|run|execute|post|publish|share|create|save|update|delete|book|merge|submit|apply|call|forward|invite)';
+const approvedActing = String.raw`(?:send|run|execut|post|publish|shar|creat|sav|updat|delet|book|merg|submit|apply|call|forward|invit)(?:n|t)?ing`;
+const approvedThing = String.raw`(?:it|this|that|them|these|those|(?:the|this|that|these|those)\s+(?:email|message|reply|post|event|invite|file|row|rows|change|changes|action|request)s?)`;
+const directApprovalPhrase = new RegExp(
+  [
+    String.raw`(?:^|[.!;\n]\s*)(?:and\s+)?I\s+approve\s+${approvedActing}\s+${approvedThing}\b`,
+    String.raw`(?:^|[.!;\n]\s*)I\s+approve\s*[,.;!]\s*(?:please\s+|so\s+)?${approvedAct}\s+${approvedThing}(?=\s*(?:now|please|right\s+away|immediately)?\s*[.!]*$)`,
+    String.raw`(?:^|[.!;\n]\s*)(?:(?:ok(?:ay)?|yes|please|and|then)[,\s]+)*${approvedAct}\s+${approvedThing}(?:\s+(?:now|please|right\s+(?:now|away)|immediately|straight\s+away))*\s*[,.;!]?\s*(?:and\s+)?I\s+approve\s*[.!]*$`,
+  ].join('|'),
+  'i',
+);
+const directlyApproves = (text: string) =>
+  !/:(?=\s)/.test(spoken(text)) && directApprovalPhrase.test(instructions(text).trim());
+
 export function explicitChatPreApproval(text: string): boolean {
   const normalized = text.trim();
   if (!normalized || hasQuestionMark(normalized) || chatPreApprovalDeclinePhrase.test(normalized)) return false;
-  if (conditionalApprovalPhrase.test(normalized) || !explicitChatPreApprovalPhrase.test(normalized)) return false;
+  if (
+    conditionalApprovalPhrase.test(normalized) ||
+    !(explicitChatPreApprovalPhrase.test(normalized) || directlyApproves(normalized))
+  )
+    return false;
   const remainder = normalized.replace(new RegExp(explicitChatPreApprovalPhrase.source, 'gi'), ' ');
   return (
     !explicitPreviewOptOut.test(remainder) && !previewOnlyPhrase.test(remainder) && !saveDraftOnlyPhrase.test(remainder)
@@ -179,7 +202,8 @@ export function chatActionConfirmation(text: string): boolean {
     standaloneConfirmPhrase.test(normalized) ||
     explicitActionConfirmPhrase.test(normalized) ||
     explicitActionExecuteConfirmPhrase.test(normalized) ||
-    explicitChatPreApprovalPhrase.test(normalized)
+    explicitChatPreApprovalPhrase.test(normalized) ||
+    directlyApproves(normalized)
   );
 }
 
@@ -251,8 +275,10 @@ export async function chatApproval(
     if (!turn) return null;
     if (explicitChatPreApproval(turn.text)) return 'person';
     if (!(await runsWithoutAsking(tx, risk))) return null;
-    if (await draftAskedFirst(tx, origin.conversationId, actor, turn)) return null;
-    return (await stillDeclined(tx, origin.conversationId, actor, turn, asksToHoldSend, text =>
+    const low = risk === 'low';
+    if (await draftAskedFirst(tx, origin.conversationId, actor, turn, low ? withoutDraftOnlyMessage : undefined))
+      return null;
+    return (await stillDeclined(tx, origin.conversationId, actor, turn, low ? asksToHoldChange : asksToHoldSend, text =>
       holdReleasePhrase.test(text),
     ))
       ? null
@@ -762,6 +788,7 @@ async function draftAskedFirst(
   conversationId: string,
   actor: HumanActor,
   turn: { sequence: number },
+  wording = (text: string) => text,
 ) {
   const name = (s: string) => relation(tx, s);
   const { rows } = await tx.client.query<{ role: string; text: string; rowReviews: string[] }>(
@@ -775,7 +802,8 @@ async function draftAskedFirst(
      WHERE m.conversation_id=$1 AND m.sequence<=$2 ORDER BY m.sequence DESC LIMIT 20`,
     [conversationId, turn.sequence],
   );
-  return Boolean(draftFirstRequest(asDefaultAddressedTurns(rows.reverse(), await readChosenAssistantName(tx, actor))));
+  const turns = asDefaultAddressedTurns(rows.reverse(), await readChosenAssistantName(tx, actor));
+  return Boolean(draftFirstRequest(turns.map(item => ({ ...item, text: wording(item.text) }))));
 }
 
 const asksForReview = async (

@@ -27,6 +27,14 @@ export function googleExecutionLabel(operation: Operation, pending = false, appr
     : `Run ${which}Google action`;
 }
 
+export function googleApprovalLabel(operation: Operation, pending = false) {
+  if (pending) return 'Approving…';
+  if (isGoogleFileSave(operation)) return 'Approve and save to Google';
+  return operation.kind === 'gmail.messages.send' || operation.kind === 'gmail.drafts.send'
+    ? 'Approve and send'
+    : 'Approve and run';
+}
+
 export function googleDestination(operation: Operation | Pick<Operation, 'kind'>) {
   const mime =
     'file' in operation && operation.file && 'mimeType' in operation.file ? operation.file.mimeType : undefined;

@@ -11,6 +11,7 @@ import { slackCredentialCipher } from '../../slack/src/index.ts';
 import { createSlackActions } from '../src/slack-actions.ts';
 import { createChatTools } from '../src/tools.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
+import { toolOutcomeStatus } from '../../conversations/src/tool-activity.ts';
 
 async function notifyFixture() {
   const f = await conversationFixture();
@@ -224,7 +225,9 @@ test('slack.member.notify in risky-action mode sends notes to yourself but asks 
         { workspaceId: f.workspace.id, actor: f.alice },
         { tool: 'slack.member.notify', membershipId: member.membershipId, text: 'Hello' },
       );
-    assert.equal((await notify(f.bob)).error, 'approval-required');
+    const held = await notify(f.bob);
+    assert.equal(held.status, 'awaiting-approval');
+    assert.equal(toolOutcomeStatus(held, 'slack.member.notify'), 'waiting');
     assert.equal(f.calls.length, 0);
     assert.equal((await notify(f.alice)).status, 'sent');
   } finally {
@@ -298,7 +301,7 @@ test('slack.member.notify sends after a plain approval only when that exact mess
       ['declined', () => run(shown, "No, don't send it", true)],
     ]) {
       const held = await attempt();
-      assert.equal(held.result.error, 'approval-required', name);
+      assert.equal(held.result.status, 'awaiting-approval', name);
       assert.equal(held.posted, 0, name);
     }
   } finally {
