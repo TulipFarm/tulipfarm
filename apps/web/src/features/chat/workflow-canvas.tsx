@@ -4,6 +4,7 @@ import { BranchIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { ResultCard } from '@tulipfarm/sprout/result-card';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { useWorkflows } from '@/features/workflows/queries';
 import type { WorkflowReference } from '@/features/workflows/workflow-detail';
 import { conversationApi } from './conversation-api';
 import { useAuthoringDraft } from './queries';
@@ -90,6 +91,7 @@ function WorkflowDraftCanvas({
 }) {
   const api = useMemo(() => conversationApi(workspaceId, () => {}), [workspaceId]);
   const read = useAuthoringDraft(api, chatId, draftId);
+  const workflows = useWorkflows(workspaceId);
   const { requestComposer } = useCanvas();
   const { user } = workspaceRoute.useRouteContext();
   return (
@@ -104,8 +106,12 @@ function WorkflowDraftCanvas({
             />
           );
         const proposal = draft.proposal;
-        const active =
-          draft.status === 'saved' && draft.outcome?.kind === 'workflow' && draft.outcome.activation === 'activated';
+        const outcome = draft.status === 'saved' && draft.outcome?.kind === 'workflow' ? draft.outcome : null;
+        const current =
+          workflows.state.kind === 'ready'
+            ? workflows.state.data.find(item => item.id === outcome?.workflowId)
+            : undefined;
+        const active = outcome?.activation === 'activated' && (current?.enabled ?? true);
         const canvasNotice = notice ?? null;
         return (
           <NamedWorkflowViewer

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
+import { activeChatPlans, createAgentPlans } from '../src/plans.ts';
 import { createChatTools } from '../src/tools.ts';
 import { googleRuntimeFixture } from './google-fixture.ts';
 import { meteredReply } from '../../../apps/worker/src/conversation-activities.ts';
@@ -126,6 +127,12 @@ for (const mode of ['lease', 'omitted-rewrite'])
       assert.equal(await executor.process(work), 'completed');
       const proposals = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_google_proposals')}`)).rows;
       assert.equal(proposals.length, 1);
+      const plan = await createAgentPlans(f.runtime).create(w, f.member.userId, chatId, randomUUID(), {
+        title: 'Update the calendar',
+        tasks: [{ key: 'event', title: 'Update the event' }],
+      });
+      assert.deepEqual(await activeChatPlans(f.runtime, w, { google: proposals[0].id }), [plan.id]);
+      assert.deepEqual(await activeChatPlans(f.runtime, w, { atlassian: proposals[0].id }), []);
       const reviewed = await f.factory(f.runtime).proposal(w, f.member.userId, proposals[0].id);
       assert.equal(reviewed.operation.event.description, mode === 'lease' ? 'Initial QA event.' : 'Team Sync');
       assert.equal(corrections, mode === 'lease' ? 0 : 1);

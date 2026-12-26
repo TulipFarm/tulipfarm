@@ -59,6 +59,7 @@ import {
   recordMutationResultSchema,
   recordRequestStatusSchema,
 } from './table-record-requests.ts';
+import type { ChatPlanWake } from './task-dispatch.ts';
 import { TableError } from '@tulipfarm/tables/service-contracts';
 import { createWorkflows } from '@tulipfarm/workflows';
 import { createTableSchemaHistory, definitionStateSchema, schemaHistorySchema } from './table-schema-history.ts';
@@ -74,6 +75,7 @@ export function registerTableChanges(
     auth: ReturnType<typeof registerAuth>['auth'];
     resolveConfirmationCredential(workspaceId: string): Promise<string>;
     identity?: Pick<Pool, 'query'>;
+    wakePlans?: ChatPlanWake | undefined;
   },
 ) {
   const proposals = createTableProposals(dependencies);
@@ -333,9 +335,11 @@ export function registerTableChanges(
           response: response(proposalStatusSchema),
         },
       },
-      request => {
+      async request => {
         const p = params.parse(request.params);
-        return decisions.decide(p.workspaceId, user(request), p.chatId, p.proposalId, request.body);
+        const status = await decisions.decide(p.workspaceId, user(request), p.chatId, p.proposalId, request.body);
+        await dependencies.wakePlans?.(p.workspaceId, { chatId: p.chatId });
+        return status;
       },
     );
     routes.put(
@@ -349,9 +353,11 @@ export function registerTableChanges(
           response: response(proposalStatusSchema),
         },
       },
-      request => {
+      async request => {
         const p = params.parse(request.params);
-        return decisions.control(p.workspaceId, user(request), p.chatId, p.proposalId, request.body);
+        const status = await decisions.control(p.workspaceId, user(request), p.chatId, p.proposalId, request.body);
+        await dependencies.wakePlans?.(p.workspaceId, { chatId: p.chatId });
+        return status;
       },
     );
     const tableBase = '/workspaces/:workspaceId/tables';

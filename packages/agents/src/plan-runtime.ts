@@ -24,7 +24,9 @@ import { reserveCredits } from '@tulipfarm/workspace-storage/credits';
 import { readExecutionBudgetSettings } from '@tulipfarm/workspace-storage/execution-budgets';
 import {
   advancePlan,
+  awaitsSkippedRepair,
   applyPlanningPrerequisites,
+  neededPrerequisites,
   planBudgetSchema,
   planLifecycleSchema,
   planSpecificationSchema,
@@ -230,6 +232,10 @@ async function admitCoordinator(
   if (binding.newer && (binding.linked || input.tool?.startsWith('plans.'))) throw new TurnSuperseded();
   if (input.requiresClaim && binding.lifecycle === 'draft')
     throw new ToolExecutionError('Conflict', 'plan-approval-required');
+  if (binding.linked && binding.lifecycle === 'failed') {
+    if (input.requiresClaim) throw new ToolExecutionError('Conflict', 'plan-ended');
+    return null;
+  }
   if (
     binding.linked &&
     binding.lifecycle !== 'active' &&
@@ -624,7 +630,7 @@ export function createPlanRuntime(
       }
       const actor = lifecycle === 'active' ? await starter(tx, plan) : null;
       if (actor)
-        for (const check of plan.planning?.prerequisites ?? []) {
+        for (const check of plan.planning ? neededPrerequisites([...nodes.values()], plan.planning) : []) {
           if (check.status !== 'verified' || check.optional) continue;
           try {
             await requirePlanEvidence(tx, actor, plan, check.evidence);
@@ -653,7 +659,8 @@ export function createPlanRuntime(
           ? await settledPlanApprovals(tx, actor, plan)
           : [];
       for (const item of settled) setState(item.task, 'pending', null);
-      for (const change of advancePlan([...nodes.values()])) setState(change.key, change.to, change.reason);
+      for (const change of advancePlan([...nodes.values()], plan.planning ?? undefined))
+        setState(change.key, change.to, change.reason);
 
       const open = await loadAttempts(tx, plan.id, true);
       const all = await loadAttempts(tx, plan.id, false);
@@ -770,13 +777,14 @@ export function createPlanRuntime(
       const repairable =
         plan.planning &&
         outcome === 'failed' &&
-        (
-          await Promise.all(
-            finalNodes
-              .filter(node => node.kind === 'work' && node.state === 'failed')
-              .map(async node => (await failures(tx, plan.id, node.key)) < planTaskAttempts),
-          )
-        ).some(Boolean);
+        (awaitsSkippedRepair(finalNodes) ||
+          (
+            await Promise.all(
+              finalNodes
+                .filter(node => node.kind === 'work' && node.state === 'failed')
+                .map(async node => (await failures(tx, plan.id, node.key)) < planTaskAttempts),
+            )
+          ).some(Boolean));
       if (lifecycle === 'active' && (outcome === 'completed' || (outcome === 'failed' && !repairable))) {
         lifecycle = outcome;
         lifecycleChanges.push({ op: 'lifecycle', to: outcome });
@@ -807,9 +815,13 @@ export function createPlanRuntime(
         await notifyPlanChange(tx, workspaceId, plan);
       }
       const remaining = await loadAttempts(tx, plan.id, true);
+      const workNodes = finalNodes.filter(node => node.kind === 'work');
+      const awaitsOnlyCards =
+        workNodes.some(node => node.assignee?.kind === 'coordinator' && node.state === 'waiting-approval') &&
+        !workNodes.some(node => node.assignee?.kind !== 'coordinator' && node.state === 'failed');
       if (
         lifecycle !== 'active' ||
-        remaining.length === 0 ||
+        (remaining.length === 0 && !awaitsOnlyCards) ||
         finalNodes.some(
           node =>
             node.kind === 'work' &&
@@ -1053,7 +1065,7 @@ export function createPlanRuntime(
     before: readonly PlanNode[],
     after: PlanNode[],
   ) {
-    for (const change of advancePlan(after))
+    for (const change of advancePlan(after, plan.planning ?? undefined))
       Object.assign(
         after.find(node => node.key === change.key)!,
         { state: change.to, reason: change.reason },
@@ -1128,7 +1140,7 @@ export function createPlanRuntime(
           )
         )
           throw new PlanGraphError('invalid-transition', command.task);
-        for (const check of plan.planning.prerequisites)
+        for (const check of neededPrerequisites(nodes, plan.planning))
           if (check.tasks.includes(task.key) && !check.optional)
             await requirePlanEvidence(tx, actor, plan, check.evidence);
         const attempts = await loadAttempts(tx, plan.id, false);
@@ -1232,7 +1244,7 @@ export function createPlanRuntime(
             })),
           );
         if (command.report.outcome === 'passed')
-          for (const check of plan.planning.prerequisites) {
+          for (const check of neededPrerequisites(nodes, plan.planning)) {
             if (task.key === plan.planning.verificationTask || check.tasks.includes(task.key))
               await requirePlanEvidence(tx, actor, plan, check.evidence);
           }

@@ -22,6 +22,7 @@ import {
   asksToHoldPlan,
   conditionalApprovalPhrase,
   withAgentNames,
+  asksToSwitchOn,
 } from './hold-phrases.ts';
 import { draftFirstRequest } from './row-review-request.ts';
 
@@ -185,7 +186,9 @@ export async function verifyChatPreApproval(
     if (explicitChatPreApproval(turn.text)) return true;
     if (!(tx.commonVersion >= 113) || (await readReviewPolicy(tx)).mode !== 'auto') return false;
     if (await draftAskedFirst(tx, origin.conversationId, turn)) return false;
-    return !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToHoldSend, [holdReleasePhrase]));
+    return !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToHoldSend, text =>
+      holdReleasePhrase.test(text),
+    ));
   });
 }
 
@@ -632,7 +635,7 @@ async function stillDeclined(
   actor: HumanActor,
   turn: { text: string; sequence: number },
   declined: (text: string) => boolean,
-  released: RegExp[],
+  released: (text: string) => boolean,
 ): Promise<boolean> {
   const name = (s: string) => relation(tx, s);
   const { rows } = await tx.client.query<{ text: string | null }>(
@@ -645,10 +648,37 @@ async function stillDeclined(
   );
   for (const text of [turn.text, ...rows.map(row => row.text ?? '')]) {
     if (declined(text)) return true;
-    if (released.some(phrase => phrase.test(text))) return false;
+    if (released(text)) return false;
   }
   return false;
 }
+
+const stillKeptInactive = (
+  tx: AgentTransaction,
+  conversationId: string,
+  actor: HumanActor,
+  turn: { text: string; sequence: number },
+  withNames = (text: string) => text,
+) =>
+  stillDeclined(
+    tx,
+    conversationId,
+    actor,
+    turn,
+    text => asksToKeepInactive(text) || asksToKeepInactive(withNames(text)),
+    text => asksToSwitchOn(text) || newAutomationRequest.test(text),
+  );
+
+export const askedToStayInactive = (
+  runtime: AgentStorage,
+  workspaceId: string,
+  actor: HumanActor,
+  origin: NonNullable<Context['origin']>,
+) =>
+  withHuman(runtime, workspaceId, actor, 'read', async tx => {
+    const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
+    return !!turn && stillKeptInactive(tx, origin.conversationId, actor, turn);
+  });
 
 async function draftAskedFirst(tx: AgentTransaction, conversationId: string, turn: { sequence: number }) {
   const name = (s: string) => relation(tx, s);
@@ -717,6 +747,7 @@ export async function policyWrite(
   ) => Promise<Record<string, unknown> | null>,
   options?: {
     keepInactive?: boolean;
+    activate?: boolean | undefined;
     agent?: { id: string; name: string };
     validate?: (
       tx: AgentTransaction,
@@ -787,21 +818,15 @@ export async function policyWrite(
     if (!write) return { eligible: true };
     const bound = boundStorage(tx, workspaceId);
     const keptInactive = () =>
-      stillDeclined(
-        tx,
-        origin.conversationId,
-        actor,
-        turn,
-        text =>
-          asksToKeepInactive(text) || (!!named && asksToKeepInactive(withAgentNames(text, named.names, named.others))),
-        [explicitActivateVerb, newAutomationRequest],
+      stillKeptInactive(tx, origin.conversationId, actor, turn, text =>
+        named ? withAgentNames(text, named.names, named.others) : text,
       );
-    const activate = auto
-      ? intent.activate ||
-        ((action === 'create-agent' || action === 'create-workflow') &&
-          !options?.keepInactive &&
-          !(await keptInactive()))
-      : intent.activate && (!!named || !(await keptInactive()));
+    const asked = options?.activate;
+    const startsActive =
+      asked === true || (auto && (action === 'create-agent' || action === 'create-workflow') && !options?.keepInactive);
+    const activate =
+      asked !== false &&
+      ((intent.activate && (auto || !!named)) || ((intent.activate || startsActive) && !(await keptInactive())));
     const result = await write(bound, tx, policy.revision, activate, intent.choice);
     if (!result) {
       logPolicyFallback(action, 'write-declined');

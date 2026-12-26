@@ -71,6 +71,9 @@ function identity(name: string, call: unknown) {
   return createHash('sha256').update(json).digest('hex');
 }
 
+const claimedStep = z.object({ result: z.object({ attemptId: z.string() }) });
+export const unclaimedStepError = 'plan-claim-required';
+
 type Stop = ToolErrorCategory | 'recorded' | 'unknown' | 'ambiguous' | 'failed' | 'refreshed';
 
 function stopped(reason: Stop) {
@@ -131,6 +134,7 @@ export function turnToolRecovery(readOnlyCall?: ConversationPlanning['readOnlyCa
       }) ?? readOnlyTool(tool)
     );
   const stops = new Map<string, Stop>();
+  const unclaimed = new Set<string>();
   const receiptOnly = new Map<string, Stop>();
   const pending = new Map<string, Promise<void>>();
   let uncertain = false;
@@ -179,6 +183,15 @@ export function turnToolRecovery(readOnlyCall?: ConversationPlanning['readOnlyCa
     if (call === undefined) return;
     if (code === 'review-unavailable' && result?.priorReviewClosed && name.startsWith('rows.')) return;
     if (code === 'table-still-applying' || code === 'table-not-ready' || code === 'table-maintenance') return;
+    if (code === unclaimedStepError) {
+      stops.set(key, 'Conflict');
+      unclaimed.add(key);
+      return;
+    }
+    if (name === 'plans.claim' && claimedStep.safeParse(output).success) {
+      for (const refused of unclaimed) stops.delete(refused);
+      unclaimed.clear();
+    }
     if (refreshTools.has(name)) refreshed.add(key);
     if (code === 'table-ambiguous') stops.set(key, 'ambiguous');
     else if (code === 'table-not-found') stops.set(key, 'NotFound');

@@ -687,6 +687,59 @@ test('stop pauses or prevents a saved task whose start races the stop', { timeou
   assert.deepEqual(woken, []);
 });
 
+test('skipping a running step stops its worker and later scheduling never revives it', { timeout: 120000 }, async t => {
+  const { w, runtime, db, table, starter, starterMember, plans, create, attempts, read } = await setup(t);
+  const agent = await savedTaskAgent(db, w, runtime, starter, starterMember, [], ['rows.list']);
+  const scheduler = createPlanRuntime(runtime, createAgentTasks(runtime));
+  const wake = async () => {};
+  const plan = await create({
+    title: 'Skipped',
+    tasks: [
+      { key: 'saved', title: 'Saved' },
+      { key: 'other', title: 'Other' },
+    ],
+  });
+  await plans.update(w.id, starter, plan.id, randomUUID(), {
+    expectedVersion: 0,
+    mutations: ['saved', 'other'].map(key => ({
+      op: 'assign',
+      key,
+      assignee: { kind: 'agent', agentId: agent.agentId },
+    })),
+  });
+  await scheduler.step(w.id, plan.id, wake);
+  assert.deepEqual(
+    (await read(plan.id)).tasks.map(task => task.state),
+    ['running', 'running'],
+  );
+  await plans.update(w.id, starter, plan.id, randomUUID(), {
+    expectedVersion: (await read(plan.id)).version,
+    mutations: [{ op: 'cancel', key: 'saved', reason: 'The person chose to finish without it.' }],
+  });
+  await scheduler.step(w.id, plan.id, wake);
+  assert.deepEqual(
+    (await read(plan.id)).tasks.map(task => [task.key, task.state]),
+    [
+      ['saved', 'cancelled'],
+      ['other', 'running'],
+    ],
+  );
+  const saved = (await attempts(plan.id)).find(attempt => attempt.key === 'saved');
+  assert.equal(saved.status, 'cancelled');
+  assert.deepEqual(
+    (
+      await db.platform.query(
+        `SELECT a.task_key AS key,t.status FROM ${table('tf_agent_tasks')} t JOIN ${table('tf_agent_plan_attempts')} a ON a.agent_task_id=t.id WHERE a.plan_id=$1 ORDER BY a.task_key`,
+        [plan.id],
+      )
+    ).rows.map(row => [row.key, row.status === 'paused']),
+    [
+      ['other', false],
+      ['saved', true],
+    ],
+  );
+});
+
 test('plans need the source-check migration; an older workspace lists none and reports incompatible storage', async t => {
   const sourceChecks = ({ name }) => name.endsWith('_plan_source_checks.sql');
   const all = await workspaceTableMigrations();

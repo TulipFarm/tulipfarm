@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { enrollmentRepair } from '@tulipfarm/conversations/tool-recovery';
+import { enrollmentRepair, unclaimedStepError } from '@tulipfarm/conversations/tool-recovery';
 import { z } from 'zod';
 import { toolOutcomeStatus } from '@tulipfarm/conversations/tool-activity';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
@@ -11,7 +11,9 @@ const repeatableTools = new Set<string>(['tables.import.file']);
 const rerunAfterWrite = new Set<string>(['apps.preview.build']);
 const repeatable = (call: { tool: string; method?: unknown; action?: unknown; importSelection?: unknown }) =>
   repeatableTools.has(call.tool) || readOnlyCall(call);
-const outputFields = z.looseObject({ error: z.unknown(), status: z.unknown(), executed: z.unknown() }).partial();
+const outputFields = z
+  .looseObject({ error: z.unknown(), status: z.unknown(), executed: z.unknown(), attemptId: z.unknown() })
+  .partial();
 const parseOutput = (output: string) => {
   try {
     return outputFields.safeParse(JSON.parse(output.slice(output.indexOf('{')))).data;
@@ -20,6 +22,9 @@ const parseOutput = (output: string) => {
   }
 };
 const skippedOutput = (output: string) => parseOutput(output)?.executed === false;
+const unclaimedOutput = (output: string) => parseOutput(output)?.error === unclaimedStepError;
+const claimedStep = (call: { tool: string }, output: string) =>
+  call.tool === 'plans.claim' && typeof parseOutput(output)?.attemptId === 'string';
 const failedOutput = (output: string) => {
   const { error, status } = parseOutput(output) ?? {};
   return (typeof error === 'string' && error !== 'approval-pending') || status === 'failed';
@@ -43,9 +48,18 @@ export function createChatToolGuard(
     if (!rerunAfterWrite.has(call.tool)) for (const tool of rerunAfterWrite) writes.delete(fingerprint({ tool }));
     writes.add(fingerprint(call));
   };
-  const skipped = priorResults
-    .filter(({ output }) => skippedOutput(outputText(output)))
-    .map(({ call }) => fingerprint(call));
+  const skipped: string[] = [];
+  const unclaimed = new Set<string>();
+  for (const { call, output } of priorResults) {
+    const text = outputText(output);
+    const parsed = z.looseObject({ tool: z.string() }).safeParse(call).data;
+    if (skippedOutput(text)) skipped.push(fingerprint(call));
+    else if (unclaimedOutput(text)) unclaimed.add(fingerprint(call));
+    else if (parsed && claimedStep(parsed, text)) {
+      skipped.push(...unclaimed);
+      unclaimed.clear();
+    }
+  }
   for (const [index, value] of priorCalls.entries()) {
     if (index === repairIndex) continue;
     const call = z.object({ tool: z.string() }).passthrough().parse(value);
@@ -59,7 +73,8 @@ export function createChatToolGuard(
   const writeFailures = new Map<string, number>();
   const failedWrite = (call: { tool: string; method?: unknown }, output: string) => {
     if (repeatable(call) || !failedOutput(output)) return false;
-    if (!rerunAfterWrite.has(call.tool)) writeFailures.set(call.tool, (writeFailures.get(call.tool) ?? 0) + 1);
+    if (!unclaimedOutput(output) && !rerunAfterWrite.has(call.tool))
+      writeFailures.set(call.tool, (writeFailures.get(call.tool) ?? 0) + 1);
     return true;
   };
   const settledWrite = (call: { tool: string; method?: unknown }, output: string) => {
@@ -121,11 +136,16 @@ export function createChatToolGuard(
       }
       if (failedWrite(call, output)) {
         writes.add(fingerprint(call));
+        if (unclaimedOutput(output)) unclaimed.add(fingerprint(call));
         return;
       }
       if (!repeatable(call)) {
         settledWrite(call, output);
         wrote(call);
+        if (claimedStep(call, output)) {
+          for (const refused of unclaimed) writes.delete(refused);
+          unclaimed.clear();
+        }
         reads.clear();
         idleRounds = 0;
       } else {

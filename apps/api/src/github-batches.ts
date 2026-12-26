@@ -13,6 +13,7 @@ import {
 import type { createGitHubBatches } from '@tulipfarm/github/batches';
 import type { createGitHubBatchDecision } from '@tulipfarm/github/batch-approval';
 import { authConfig, type registerAuth } from './auth.ts';
+import type { ChatPlanWake } from './task-dispatch.ts';
 import { routeValidation } from './route-validation.ts';
 import { sourceCheckUnavailable, workspaceUpdatingError } from './security.ts';
 import { requestSession } from './request-session.ts';
@@ -23,6 +24,7 @@ export function registerGitHubBatches(
     auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>;
     batches: ReturnType<typeof createGitHubBatches>;
     decide: ReturnType<typeof createGitHubBatchDecision>;
+    wakePlans?: ChatPlanWake | undefined;
   },
 ) {
   const params = z.strictObject({ workspaceId: z.uuid(), conversationId: z.uuid() });
@@ -130,13 +132,17 @@ export function registerGitHubBatches(
         async request => {
           const p = item.parse(request.params),
             userId = await user(request.headers);
-          if (action === 'decision') {
-            const decided = await options.decide(p.workspaceId, userId, p.conversationId, p.batchId, request.body);
-            return decided.decision === 'approve'
-              ? options.batches.execute(p.workspaceId, userId, p.conversationId, p.batchId)
-              : decided;
+          try {
+            if (action === 'decision') {
+              const decided = await options.decide(p.workspaceId, userId, p.conversationId, p.batchId, request.body);
+              return decided.decision === 'approve'
+                ? await options.batches.execute(p.workspaceId, userId, p.conversationId, p.batchId)
+                : decided;
+            }
+            return await options.batches[action](p.workspaceId, userId, p.conversationId, p.batchId);
+          } finally {
+            await options.wakePlans?.(p.workspaceId, { chatId: p.conversationId });
           }
-          return options.batches[action](p.workspaceId, userId, p.conversationId, p.batchId);
         },
       );
   });

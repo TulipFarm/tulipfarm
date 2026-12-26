@@ -61,7 +61,7 @@ import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { registerSkills } from './skills.ts';
 import { registerSkillImports } from './skill-imports.ts';
 import { registerAgentTasks } from './agent-tasks.ts';
-import { planDocumentStart, planWake, taskActionWake, taskWake } from './task-dispatch.ts';
+import { planDocumentStart, chatPlanWake, planWake, taskActionWake, taskWake } from './task-dispatch.ts';
 import { registerAgentPlans } from './agent-plans.ts';
 import { createTaskApprovalDecision } from '@tulipfarm/agents/task-approvals';
 import { registerAuthoringDrafts } from './authoring-drafts.ts';
@@ -163,6 +163,8 @@ export function registerStorageComposition(
   registerSkills(app, { runtime, auth: dependencies.auth });
   const wakeTask = taskWake(app, temporal);
   const wakeTaskAction = taskActionWake(app, runtime, wakeTask, wake);
+  const wakePlan = planWake(app, temporal);
+  const wakePlans = chatPlanWake(app, runtime, wakePlan);
   registerExecutionFiles(app, {
     auth: dependencies.auth,
     service: createChatExecution(runtime, { mode: 'off' }, undefined, chatObjects ?? undefined),
@@ -174,6 +176,7 @@ export function registerStorageComposition(
     wake,
     agentSetup,
     githubSubscriptions,
+    wakePlans,
     ...(chatObjects ? { fileBytes: chatObjects } : {}),
   });
   const authoring = registerAgentAuthoringAssistance(app, {
@@ -223,6 +226,7 @@ export function registerStorageComposition(
     };
     registerGitHubBatches(app, {
       auth: dependencies.auth,
+      wakePlans,
       batches: createGitHubBatches(batchOptions),
       decide: createGitHubBatchDecision({
         ...batchOptions,
@@ -242,6 +246,7 @@ export function registerStorageComposition(
   }
   registerTableChanges(app, {
     workflows,
+    wakePlans,
     ...tableProposalOptions(runtime, chatObjects ? { attachments: chatObjects, snapshots: chatObjects } : undefined),
     auth: dependencies.auth,
     resolveConfirmationCredential: confirmation.resolveConfirmationCredential,
@@ -258,7 +263,7 @@ export function registerStorageComposition(
   registerAgentPlans(app, {
     runtime,
     auth: dependencies.auth,
-    wake: planWake(app, temporal),
+    wake: wakePlan,
     identity: dependencies.pool,
     ...(chatObjects ? { documents: { objects: chatObjects, start: planDocumentStart(app, temporal) } } : {}),
   });
@@ -287,6 +292,7 @@ export function registerStorageComposition(
     dependencies.auth,
     accounts ? createAtlassianOperations({ runtime, accounts, bindings: trustedOperationBindings() }) : null,
     confirmation.atlassian,
+    wakePlans,
   );
   const events = createConversationEventHub({
     log: message => app.log.warn(message),
@@ -416,6 +422,7 @@ export function registerStorageComposition(
     runtime,
     operations: google,
     approve: googleApproval.approve,
+    wakePlans,
   });
   if (files) registerFilesGoogleCopy(app, { auth: dependencies.auth, files, google });
   return { runtime, files: files ?? null, wakeTask, claimMcpSelection: mcp.claimTaskSelection, workflows };

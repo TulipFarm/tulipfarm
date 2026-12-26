@@ -439,7 +439,7 @@ const instructions: Record<PlanGraphErrorCode, string> = {
     'Read the Planning skill and provide the original requirements, prerequisite checks, and final verification task.',
   'planning-coverage': 'Keep each original requirement and map every deliverable to the requirement it satisfies.',
   'planning-verification':
-    'Assign final verification to the main agent after every deliverable. Verify all required work before completing it.',
+    'Assign final verification to the main agent after every deliverable. Verify all required work before completing it. If the person chose to skip a step, cancel it and anything that depends on it, then revise this task so its criteria cover the remaining work.',
   'planning-prerequisite':
     'Name real affected tasks and provide evidence for a verified prerequisite or a reason it remains unresolved.',
   'planning-evidence':
@@ -628,7 +628,19 @@ function dependencyBlock(
   }
   return null;
 }
-export function advancePlan(nodes: readonly PlanNode[]): PlanTransition[] {
+function effectivePrerequisites(
+  key: string,
+  needs: Iterable<string>,
+  prerequisites: ReadonlyMap<string, unknown>,
+  state: ReadonlyMap<string, PlanTaskState>,
+  specification: PlanSpecification | undefined,
+) {
+  const direct = [...needs];
+  if (key !== specification?.verificationTask || !direct.some(need => state.get(need) === 'cancelled')) return direct;
+  const remaining = [...prerequisites.keys()].filter(other => other !== key && state.get(other) !== 'cancelled');
+  return remaining.length ? remaining : direct;
+}
+export function advancePlan(nodes: readonly PlanNode[], specification?: PlanSpecification): PlanTransition[] {
   const { prerequisites } = compilePlan(nodes);
   const byKey = new Map(nodes.map(node => [node.key, node]));
   const state = new Map(nodes.map(node => [node.key, node.state]));
@@ -636,13 +648,14 @@ export function advancePlan(nodes: readonly PlanNode[]): PlanTransition[] {
   const changes = new Map<string, PlanTransition>();
   for (let changed = true; changed;) {
     changed = false;
-    for (const [key, needs] of prerequisites) {
+    for (const [key, all] of prerequisites) {
       const from = state.get(key)!;
       if (from !== 'pending' && from !== 'ready' && from !== 'blocked') continue;
+      const needs = effectivePrerequisites(key, all, prerequisites, state, specification);
       const block = byKey.get(key)?.prerequisiteBlock || dependencyBlock(byKey, needs, state, reasons);
       const to: PlanTaskState = block
         ? 'blocked'
-        : [...needs].every(need => state.get(need) === 'completed')
+        : needs.every(need => state.get(need) === 'completed')
           ? 'ready'
           : 'pending';
       const reason = to === 'blocked' ? block : null;
@@ -657,7 +670,7 @@ export function advancePlan(nodes: readonly PlanNode[]): PlanTransition[] {
     change => change.from !== change.to || change.reason !== (byKey.get(change.key)?.reason || null),
   );
 }
-export function missingBlockReasons(nodes: readonly PlanNode[]) {
+export function missingBlockReasons(nodes: readonly PlanNode[], specification?: PlanSpecification) {
   const { prerequisites } = compilePlan(nodes);
   const byKey = new Map(nodes.map(node => [node.key, node]));
   const state = new Map(nodes.map(node => [node.key, node.state]));
@@ -666,9 +679,9 @@ export function missingBlockReasons(nodes: readonly PlanNode[]) {
   const explain = (key: string, seen: Set<string>): string | null => {
     if (reasons.get(key) || state.get(key) !== 'blocked' || seen.has(key)) return reasons.get(key) ?? null;
     seen.add(key);
-    for (const need of prerequisites.get(key) ?? []) explain(need, seen);
-    const reason =
-      byKey.get(key)?.prerequisiteBlock || dependencyBlock(byKey, prerequisites.get(key) ?? [], state, reasons);
+    const needs = effectivePrerequisites(key, prerequisites.get(key) ?? [], prerequisites, state, specification);
+    for (const need of needs) explain(need, seen);
+    const reason = byKey.get(key)?.prerequisiteBlock || dependencyBlock(byKey, needs, state, reasons);
     if (reason) {
       reasons.set(key, reason);
       derived.set(key, reason);
@@ -710,6 +723,19 @@ function outcomeOf(counts: PlanCounts): PlanOutcome {
   if (counts.pending > 0) return 'active';
   return counts.failed + counts.blocked > 0 ? 'failed' : 'completed';
 }
+function verifiedWithoutSkipped(nodes: readonly PlanNode[], specification: PlanSpecification) {
+  const completed = nodes.filter(node => node.kind === 'work' && node.state === 'completed');
+  return completed.length > 1 && completed.some(node => node.key === specification.verificationTask);
+}
+export function awaitsSkippedRepair(nodes: readonly PlanNode[]) {
+  const work = nodes.filter(node => node.kind === 'work');
+  return (
+    work.some(node => node.state === 'completed') &&
+    work.some(node => node.state === 'cancelled') &&
+    work.some(node => node.state === 'blocked') &&
+    work.every(node => ['completed', 'cancelled', 'blocked'].includes(node.state))
+  );
+}
 export function summarizePlan(nodes: readonly PlanNode[], specification?: PlanSpecification) {
   const idx = index(nodes);
   const all = count(nodes.filter(node => node.kind === 'work').map(node => node.state));
@@ -723,7 +749,8 @@ export function summarizePlan(nodes: readonly PlanNode[], specification?: PlanSp
   const outcome =
     (counted === 'completed' || counted === 'empty') &&
     specification &&
-    nodes.some(node => node.kind === 'work' && node.state !== 'completed')
+    nodes.some(node => node.kind === 'work' && node.state !== 'completed') &&
+    !verifiedWithoutSkipped(nodes, specification)
       ? 'failed'
       : counted;
   return {
@@ -962,7 +989,7 @@ export function buildInitialPlan(input: z.infer<typeof createPlanSchema>) {
   );
   validatePlanning(built.nodes, planning);
   const nodes = applyPlanningPrerequisites(built.nodes, planning);
-  for (const change of advancePlan(nodes))
+  for (const change of advancePlan(nodes, planning))
     Object.assign(
       nodes.find(node => node.key === change.key)!,
       { state: change.to, reason: change.reason },
@@ -1098,12 +1125,22 @@ export function validatePlanning(
   }
 }
 
+export function neededPrerequisites(
+  nodes: readonly Pick<PlanNode, 'key' | 'state'>[],
+  specification: PlanSpecification,
+) {
+  const skipped = new Set(nodes.filter(node => node.state === 'cancelled').map(node => node.key));
+  return specification.prerequisites.filter(check => {
+    const work = check.tasks.filter(key => key !== specification.verificationTask);
+    return !work.length || work.some(key => !skipped.has(key));
+  });
+}
 export function applyPlanningPrerequisites(nodes: readonly PlanNode[], specification?: PlanSpecification): PlanNode[] {
+  const needed = specification ? neededPrerequisites(nodes, specification) : [];
   return nodes.map(node => {
-    const unresolved =
-      specification?.prerequisites.filter(
-        check => check.status !== 'verified' && !check.optional && check.tasks.includes(node.key),
-      ) ?? [];
+    const unresolved = needed.filter(
+      check => check.status !== 'verified' && !check.optional && check.tasks.includes(node.key),
+    );
     const prerequisiteBlock = unresolved.length
       ? unresolved.map(check => (check.reason ? `${check.title}: ${check.reason}` : check.title)).join('; ')
       : null;
@@ -1141,9 +1178,11 @@ export function validatePlanReport(
   )
     throw new PlanGraphError('planning-evidence', node.key, undefined, undefined, 'criterion-unproven');
   if (node.key !== specification.verificationTask) return;
+  const others = nodes.filter(task => task.kind === 'work' && task.key !== node.key);
   if (
-    nodes.some(task => task.kind === 'work' && task.key !== node.key && task.state !== 'completed') ||
-    specification.prerequisites.some(check => check.status !== 'verified' && !check.optional)
+    others.some(task => !settledStates.has(task.state)) ||
+    !others.some(task => task.state === 'completed') ||
+    neededPrerequisites(nodes, specification).some(check => check.status !== 'verified' && !check.optional)
   )
     throw new PlanGraphError('planning-verification', node.key);
   const verified = new Map(report.requirements.map(requirement => [requirement.key, requirement]));
@@ -1152,7 +1191,11 @@ export function validatePlanReport(
     verified.size !== specification.requirements.length ||
     specification.requirements.some(requirement => {
       const check = verified.get(requirement.key);
-      return !check || check.outcome !== 'passed' || !check.evidence.length;
+      if (!check) return true;
+      const states = requirement.tasks.map(key => others.find(task => task.key === key)?.state);
+      if (states.every(state => state === 'cancelled')) return check.outcome === 'passed';
+      if (check.outcome !== 'passed') return !states.includes('cancelled');
+      return !check.evidence.length;
     })
   )
     throw new PlanGraphError('planning-evidence', node.key, undefined, undefined, 'requirement-unproven');
@@ -1246,6 +1289,7 @@ export const planViewSchema = z.object({
       reason: z.string().nullable(),
       report: planReportSchema.nullable().default(null),
       reportHidden: z.boolean().default(false),
+      reportOutcome: planReportSchema.shape.outcome.nullable().default(null),
       assignee: z
         .discriminatedUnion('kind', [
           z.object({ kind: z.literal('coordinator') }),

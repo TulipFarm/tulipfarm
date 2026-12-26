@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { AccessDenied } from '@tulipfarm/access';
 import { readWorkspaceInventory } from '@tulipfarm/agents/tools';
+import { createSavedAgentService } from '@tulipfarm/agents/saved-service';
 import { createWorkspaceSkills } from '@tulipfarm/agents/workspace-skills';
 import { createWorkflows } from '@tulipfarm/workflows';
 import { createGeneration } from '@tulipfarm/tables/store';
@@ -325,3 +326,62 @@ test('inventory leaves out only an agent whose skill the requester can no longer
   assert.deepEqual(after.inventory.skills, []);
   assert.ok(!after.sources.some(source => source.kind === 'agent-definition' && source.agentId === withSkill.agentId));
 });
+
+for (const { name, archive, unshare, expected } of [
+  { name: 'archived elsewhere', archive: true, unshare: false, expected: 'completed' },
+  { name: 'no longer shared', archive: false, unshare: true, expected: 'failed' },
+  { name: 'archived elsewhere and no longer shared', archive: true, unshare: true, expected: 'failed' },
+])
+  test(
+    `a running reply that listed an agent is ${expected} when that agent is ${name}`,
+    { timeout: 55000 },
+    async t => {
+      const f = await conversationFixture();
+      t.after(() => f.close());
+      const w = f.workspace;
+      const actor = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+      const { agentId } = await savedTaskAgent(f.db, w, f.runtime, actor.userId, actor.membershipId);
+      await f.db.platform.query(`UPDATE ${f.table('tf_agents')} SET display_name='Billing helper' WHERE id=$1`, [
+        agentId,
+      ]);
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+        [agentId, w.membershipId],
+      );
+      t.after(useModelCatalog());
+      let steps = 0;
+      t.mock.method(globalThis, 'fetch', async (_url, options) => {
+        const body = JSON.parse(options.body);
+        if (isTitleRequest(body)) return Response.json(anthropicText('Projects'));
+        if (isCompletionRequest(body)) return Response.json(completionReply('anthropic'));
+        if (++steps > 1) return Response.json(anthropicText('There are no projects.'));
+        if (archive) await createSavedAgentService(f.runtime).archive(w.id, actor, agentId);
+        if (unshare)
+          for (const grants of ['tf_agent_grants', 'tf_agent_person_grants'])
+            await f.db.platform.query(`DELETE FROM ${f.table(grants)} WHERE agent_id=$1`, [agentId]);
+        return Response.json(anthropicTools([{ tool: 'projects.list' }]));
+      });
+      const chatId = randomUUID();
+      await f.store.create(w.id, actor.userId, { chatId, commandId: randomUUID() });
+      const sent = await f.store.send(w.id, actor.userId, chatId, {
+        messageId: randomUUID(),
+        commandId: randomUUID(),
+        model: 'claude-sonnet',
+        parts: [{ kind: 'text', text: 'List my projects for the Billing helper agent.' }],
+      });
+      await createConversationActivities(f.runtime).processConversationReply({
+        workspaceId: w.id,
+        conversationId: chatId,
+        turnId: sent.turnId,
+        generation: 0,
+      });
+      const { rows } = await f.db.platform.query(
+        `SELECT status,error_code FROM ${f.table('tf_conversation_turns')} WHERE id=$1`,
+        [sent.turnId],
+      );
+      assert.equal(rows[0].status, expected, JSON.stringify(rows[0]));
+      if (expected === 'failed') return assert.equal(rows[0].error_code, 'access-denied');
+      const history = await f.store.history(w.id, actor.userId, chatId);
+      assert.equal(history.messages.at(-1).parts[0].text, 'There are no projects.');
+    },
+  );

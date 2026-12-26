@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  advancePlan,
+  applyPlanningPrerequisites,
   buildInitialPlan,
   createPlanSchema,
   parsePlanWorkerReport,
@@ -405,4 +407,114 @@ test('a required prerequisite cannot later be relaxed to optional', () => {
   const relaxed = { ...plan.planning, prerequisites: [{ ...plan.planning.prerequisites[0], optional: true }] };
   assert.throws(() => validatePlanning(nodes, relaxed, plan.planning), /planning-prerequisite/);
   assert.doesNotThrow(() => validatePlanning(nodes, relaxed, relaxed));
+});
+
+function skippedPlan() {
+  const base = input();
+  const plan = createPlanSchema.parse({
+    ...base,
+    planning: {
+      ...base.planning,
+      prerequisites: [],
+      requirements: [
+        { key: 'triage', description: 'An active alert triage agent', tasks: ['agent'] },
+        { key: 'report', description: 'A daily report', tasks: ['report'] },
+      ],
+    },
+    tasks: [
+      base.tasks[0],
+      { key: 'report', title: 'Create the report', criteria: ['Report exists'], assignee: owner },
+      { ...base.tasks[1], dependsOn: ['agent', 'report'] },
+    ],
+  });
+  return { planning: plan.planning, nodes: buildInitialPlan(plan).nodes };
+}
+const withStates = (nodes, states) => nodes.map(node => ({ ...node, state: states[node.key] ?? node.state }));
+
+test('skipping a step frees only the final check, and only when other work was finished', () => {
+  const { planning, nodes } = skippedPlan();
+  const next = (states, extra = nodes) =>
+    Object.fromEntries(advancePlan(withStates(extra, states), planning).map(change => [change.key, change.to]));
+  assert.equal(next({ agent: 'completed', report: 'cancelled' }).verify, 'ready');
+  assert.equal(next({ agent: 'ready', report: 'cancelled' }).verify, undefined);
+  assert.equal(next({ agent: 'cancelled', report: 'cancelled' }).verify, 'blocked');
+  assert.equal(next({ agent: 'completed', report: 'failed' }).verify, 'blocked');
+  const serial = nodes.map(node => (node.key === 'verify' ? { ...node, dependsOn: ['report'] } : node));
+  assert.equal(next({ agent: 'completed', report: 'cancelled' }, serial).verify, 'ready');
+  assert.equal(next({ agent: 'ready', report: 'cancelled' }, serial).verify, undefined);
+  const chained = [...nodes, { ...nodes[1], key: 'share', dependsOn: ['report'], state: 'pending' }];
+  assert.equal(next({ agent: 'completed', report: 'cancelled' }, chained).share, 'blocked');
+});
+
+test('a plan finished without a skipped step is complete only after its final check passed', () => {
+  const { planning, nodes } = skippedPlan();
+  const outcome = states => summarizePlan(withStates(nodes, states), planning).outcome;
+  assert.equal(outcome({ agent: 'completed', report: 'cancelled', verify: 'completed' }), 'completed');
+  assert.equal(outcome({ agent: 'completed', report: 'cancelled', verify: 'ready' }), 'active');
+  assert.equal(outcome({ agent: 'completed', report: 'cancelled', verify: 'cancelled' }), 'failed');
+  assert.equal(outcome({ agent: 'cancelled', report: 'cancelled', verify: 'cancelled' }), 'failed');
+});
+
+test('the final check cannot report a skipped requirement as met or leave it out', () => {
+  const { planning, nodes } = skippedPlan();
+  const state = withStates(nodes, { agent: 'completed', report: 'cancelled', verify: 'running' });
+  const check = (outcome, override = {}) =>
+    validatePlanReport(
+      state.find(node => node.key === 'verify'),
+      planning,
+      planReportSchema.parse({
+        outcome: 'passed',
+        summary: 'Checked the remaining work.',
+        checks: [{ criterion: 0, outcome: 'passed', evidence }],
+        requirements: [
+          { key: 'triage', outcome: 'passed', evidence },
+          { key: 'report', outcome, evidence: [] },
+        ],
+        ...override,
+      }),
+      state,
+    );
+  assert.doesNotThrow(() => check('blocked'));
+  const unproven = { code: 'planning-evidence', reason: 'requirement-unproven' };
+  assert.throws(() => check('passed'), unproven);
+  assert.throws(() => check('blocked', { requirements: [{ key: 'triage', outcome: 'passed', evidence }] }), unproven);
+  assert.throws(
+    () =>
+      check('blocked', {
+        requirements: [
+          { key: 'triage', outcome: 'blocked', evidence: [] },
+          { key: 'report', outcome: 'blocked', evidence: [] },
+        ],
+      }),
+    unproven,
+  );
+});
+
+test('a prerequisite needed only by skipped steps no longer blocks the final check', () => {
+  const { planning, nodes } = skippedPlan();
+  const token = { key: 'token', title: 'Report token', status: 'blocked', reason: 'No token was given.', evidence: [] };
+  const report = planReportSchema.parse({
+    outcome: 'passed',
+    summary: 'Checked the remaining work.',
+    checks: [{ criterion: 0, outcome: 'passed', evidence }],
+    requirements: [
+      { key: 'triage', outcome: 'passed', evidence },
+      { key: 'report', outcome: 'blocked', evidence: [] },
+    ],
+  });
+  for (const [tasks, needed] of [
+    [['report'], false],
+    [['report', 'verify'], false],
+    [['report', 'agent'], true],
+    [['verify'], true],
+  ]) {
+    const specification = { ...planning, prerequisites: [{ ...token, tasks }] };
+    const state = withStates(nodes, { agent: 'completed', report: 'cancelled', verify: 'pending' });
+    const ready = applyPlanningPrerequisites(state, specification);
+    const verify = ready.find(node => node.key === 'verify');
+    const check = () => validatePlanReport({ ...verify, state: 'running' }, specification, report, ready);
+    assert.equal(!!verify.prerequisiteBlock, tasks.includes('verify') && needed, tasks.join());
+    if (needed) assert.throws(check, { code: 'planning-verification' }, tasks.join());
+    else assert.doesNotThrow(check, tasks.join());
+  }
 });

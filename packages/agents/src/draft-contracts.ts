@@ -297,10 +297,11 @@ export const workflowActivationOutcomeSchema = z.enum([
 ]);
 const inactiveReasons = {
   'not-requested': 'activation wasn’t requested',
+  'kept-off': 'you asked to keep it off',
   'not-allowed': 'you don’t have permission to activate it',
   'setup-missing': 'its access and triggers weren’t set up',
 };
-const inactiveReasonSchema = z.enum(['not-requested', 'not-allowed', 'setup-missing']);
+const inactiveReasonSchema = z.enum(['not-requested', 'kept-off', 'not-allowed', 'setup-missing']);
 export const inactiveAgentReply = (reason: z.infer<typeof inactiveReasonSchema>) =>
   `still inactive because ${inactiveReasons[reason]}.`;
 export const automaticAgentSaveSchema = z

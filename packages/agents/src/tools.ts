@@ -27,6 +27,7 @@ import {
   unlimitedAutoAuthoringVersion,
   verifyChatPreApproval,
   type PrivateBudReview,
+  askedToStayInactive,
 } from './chat-action-review.ts';
 import type { ModelFamilyEligibility } from './model-policy-contracts.ts';
 import { verifiedMcpApps } from './verified-mcp.ts';
@@ -1244,7 +1245,9 @@ export function createChatTools(
             const inactiveReason = active
               ? undefined
               : !activate
-                ? ('not-requested' as const)
+                ? call.activate === false || (!updating && (await isAutoMode(tx)))
+                  ? ('kept-off' as const)
+                  : ('not-requested' as const)
                 : setup
                   ? ('not-allowed' as const)
                   : ('setup-missing' as const);
@@ -1262,6 +1265,7 @@ export function createChatTools(
           {
             ...(updating && { agent: { id: proposal.targetId, name: input.definition.name } }),
             keepInactive: updating && !input.expectedActivationIds?.length,
+            activate: call.activate,
             validate: async (tx, { activate, choice, edit }, text) => {
               if (activate && !setup)
                 throw new z.ZodError([
@@ -1584,18 +1588,23 @@ export function createChatTools(
               issues: [{ path: ['workflowId'], code: 'invalid_type' }],
               instruction: 'Pass a definition to create a workflow, or workflowId to enable or disable one.',
             };
+          if (call.activate === undefined)
+            return {
+              error: 'invalid-arguments',
+              issues: [{ path: ['activate'], code: 'invalid_type' }],
+              instruction: 'Pass activate as true to turn the workflow on or false to turn it off.',
+            };
+          const enable = call.activate;
           const workflowDrafts = createWorkflowDrafts(runtime, workspaceId);
           const current = await workflowDrafts.find(actor, call.workflowId);
           if (!current) throw new AccessDenied();
           if (call.revision && call.revision !== current.revision) return workflowChanged;
-          if (current.enabled === call.activate && (!call.activate || current.activeRevision === current.revision))
+          if (current.enabled === enable && (!enable || current.activeRevision === current.revision))
             return {
-              error: call.activate ? 'already-active' : 'already-disabled',
-              instruction: `No draft was created. The current revision is already ${call.activate ? 'active' : 'disabled'}.`,
+              error: enable ? 'already-active' : 'already-disabled',
+              instruction: `No draft was created. The current revision is already ${enable ? 'active' : 'disabled'}.`,
             };
-          const problem = call.activate
-            ? await workflowDrafts.sourcesProblem(actor, current.definition.triggers)
-            : null;
+          const problem = enable ? await workflowDrafts.sourcesProblem(actor, current.definition.triggers) : null;
           if (problem) return problem;
           const origin = context.origin;
           const woken: Work[] = [];
@@ -1610,7 +1619,7 @@ export function createChatTools(
               const proposal = {
                 kind: 'workflow-activation' as const,
                 targetId: current.id,
-                input: { revision: current.revision, enabled: call.activate, definition: current.definition },
+                input: { revision: current.revision, enabled: enable, definition: current.definition },
               };
               const url = await privateBud!.link(workspaceId, 'workflows', current.id);
               if (!url) return null;
@@ -1625,7 +1634,7 @@ export function createChatTools(
                 `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
                 [callId, actor.membershipId, { decision: 'workspace-policy', revision, digest: draft.digest }, outcome],
               );
-              const enabled = outcome.kind === 'workflow' ? outcome.enabled : call.activate;
+              const enabled = outcome.kind === 'workflow' ? outcome.enabled : enable;
               const recoveredRunId = outcome.kind === 'workflow' ? (outcome.recoveredRunId ?? null) : null;
               const instruction = recoveredRunId
                 ? `Link to the active workflow. The latest failed run (${recoveredRunId}) has been automatically queued to recover from its last completed step — tell the human explicitly that the workflow is active and the failed run is auto-recovering.`
@@ -1651,7 +1660,7 @@ export function createChatTools(
             createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
               kind: 'workflow-activation',
               targetId: current.id,
-              input: { revision: current.revision, enabled: call.activate, definition: current.definition },
+              input: { revision: current.revision, enabled: enable, definition: current.definition },
             }),
           );
         }
@@ -1696,7 +1705,7 @@ export function createChatTools(
               input: {
                 expectedRevision: call.revision ?? null,
                 definition,
-                activate: call.activate || activate,
+                activate,
               },
             };
             const url = await privateBud!.link(workspaceId, 'workflows', targetId);
@@ -1718,7 +1727,9 @@ export function createChatTools(
               ? `Link to the active workflow. The latest failed run (${recoveredRunId}) has been automatically queued to recover from its last completed step — tell the human explicitly that the workflow is saved and active and the failed run is auto-recovering.`
               : enabled
                 ? 'Link to the saved and active workflow. Tell the human it has been saved and activated immediately.'
-                : 'Link to the saved workflow. It is off.';
+                : call.activate === false
+                  ? 'Link to the saved workflow. Tell the human it is off, as asked.'
+                  : 'Link to the saved workflow. Tell the human it is off.';
             return {
               workflowId: targetId,
               url,
@@ -1729,17 +1740,21 @@ export function createChatTools(
               instruction,
             };
           },
-          { keepInactive },
+          { keepInactive, activate: call.activate },
         );
         if (applied && 'result' in applied) {
           if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
           return applied.result;
         }
+        const running = Boolean(call.workflowId) && !keepInactive;
+        const activate =
+          (call.activate ?? !keepInactive) &&
+          (running || !(await askedToStayInactive(runtime, workspaceId, actor, origin)));
         return workflowStale(
-          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
+          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, {
             kind: 'workflow',
             targetId: call.workflowId ?? randomUUID(),
-            input: { expectedRevision: call.revision ?? null, definition, activate: call.activate },
+            input: { expectedRevision: call.revision ?? null, definition, activate },
           }),
         );
       }

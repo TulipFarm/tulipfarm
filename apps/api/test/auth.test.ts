@@ -208,6 +208,77 @@ test('magic links create a session, reject replay and expiry, and sign out', asy
   }
 });
 
+test('a sign-in is renewed only by the request that returns the new cookie', async t => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, options: '-c search_path=app' });
+  const origin = 'http://localhost:5173';
+  const links = [];
+  const auth = createAuth(
+    pool,
+    async ({ url }) => {
+      links.push(url);
+    },
+    async () => {},
+  );
+  const viewer = Fastify();
+  t.after(async () => {
+    await viewer.close();
+    await pool.end();
+  });
+  registerSecurity(viewer, origin);
+  viewer.register(async routes => registerViewer(routes, auth, async () => null), { prefix: '/v1' });
+  await auth.api.signInMagicLink({
+    headers: new Headers({ origin }),
+    body: { email: `renew-${randomUUID()}@example.com` },
+  });
+  const verified = await auth.handler(new Request(links[0]));
+  const cookie = verified.headers
+    .getSetCookie()
+    .map(value => value.split(';')[0])
+    .join('; ');
+  const { session } = await auth.api.getSession({ headers: new Headers({ cookie }) });
+  const expireIn = hours =>
+    pool.query(`UPDATE sessions SET expires_at=now()+$2*interval '1 hour' WHERE id=$1`, [session.id, hours]);
+  const hoursLeft = async () =>
+    Math.round(
+      Number(
+        (
+          await pool.query('SELECT extract(epoch FROM expires_at-now())/3600 AS hours FROM sessions WHERE id=$1', [
+            session.id,
+          ])
+        ).rows[0].hours,
+      ),
+    );
+  const appRequest = async () =>
+    (await viewer.inject({ url: '/v1/viewer', headers: { origin: authConfig().websiteOrigin, cookie } })).json()
+      .authenticated;
+  const checkSession = async () => {
+    const response = await auth.handler(
+      new Request('http://localhost:3001/v1/auth/get-session', { headers: { origin, cookie } }),
+    );
+    assert.equal((await response.json()).session.id, session.id);
+    return response.headers.getSetCookie().filter(value => /session_token=.*Max-Age=604800/.test(value)).length;
+  };
+
+  await expireIn(120);
+  assert.equal(await appRequest(), true);
+  assert.equal(await hoursLeft(), 120, 'A request that cannot return a cookie leaves the renewal for one that can');
+  assert.equal(await checkSession(), 1, 'The browser receives the renewed cookie after an app request came first');
+  assert.equal(await hoursLeft(), 168);
+
+  await expireIn(120);
+  assert.equal(await checkSession(), 1);
+  assert.equal(await hoursLeft(), 168);
+
+  await expireIn(150);
+  assert.equal(await checkSession(), 0);
+  assert.equal(await hoursLeft(), 150);
+
+  await expireIn(1);
+  assert.equal(await appRequest(), true);
+  await expireIn(-1);
+  assert.equal(await appRequest(), false);
+});
+
 test('HTTP auth durably queues encrypted email and enforces origin checks', async t => {
   const oldEnv = { ...process.env };
   Object.assign(process.env, { TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' });

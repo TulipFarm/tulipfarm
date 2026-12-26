@@ -180,8 +180,14 @@ export function usePlan(api: PlanApi, chatId: string, planId: string) {
   });
 }
 
-function taskLabel(task: Pick<PlanTask, 'state' | 'dependsOn'>, starter: boolean) {
-  switch (task.state) {
+const shownState = (task: Pick<PlanTask, 'state'> & Partial<Pick<PlanTask, 'reportOutcome'>>): PlanTask['state'] =>
+  task.state === 'failed' && task.reportOutcome === 'blocked' ? 'blocked' : task.state;
+
+function taskLabel(
+  task: Pick<PlanTask, 'state' | 'dependsOn'> & Partial<Pick<PlanTask, 'reportOutcome'>>,
+  starter: boolean,
+) {
+  switch (shownState(task)) {
     case 'pending':
       return task.dependsOn.length ? 'Waiting on earlier tasks' : 'Not started';
     case 'ready':
@@ -250,8 +256,8 @@ function planTree(view: PlanView): TaskTreeTask[] {
       : {
           id: task.id,
           title: task.title,
-          state: taskStates[task.state],
-          detail: ['waiting-input', 'waiting-approval', 'blocked'].includes(task.state)
+          state: taskStates[shownState(task)],
+          detail: ['waiting-input', 'waiting-approval', 'blocked'].includes(shownState(task))
             ? taskLabel(task, view.canControl)
             : undefined,
         };
@@ -515,7 +521,7 @@ export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
     return {
       id: task.id,
       title: task.title,
-      mark: taskMarks[task.state],
+      mark: taskMarks[shownState(task)],
       label:
         task.state === 'completed' && task.report?.outcome === 'passed' ? 'Verified' : taskLabel(task, view.canControl),
       typeIcon: task.specs[0] ? specIcon(task.specs[0]) : undefined,
@@ -622,7 +628,10 @@ export function planStatus(
     case 'completed':
       return {
         status: view.tasks?.some(
-          task => task.key === view.planning?.verificationTask && task.report?.outcome === 'passed',
+          task =>
+            task.key === view.planning?.verificationTask &&
+            task.report?.outcome === 'passed' &&
+            task.report.requirements.every(requirement => requirement.outcome === 'passed'),
         )
           ? 'Plan verified'
           : 'Plan complete',
@@ -633,14 +642,17 @@ export function planStatus(
   }
 }
 
-export function planProgress(counts: PlanView['counts']) {
+export function planProgress(counts: PlanView['counts'], tasks: PlanView['tasks'] = []) {
+  const notDone = tasks.filter(task => task.state === 'failed' && shownState(task) === 'blocked').length;
   if (counts.total === 0) return counts.cancelled ? `${counts.cancelled} cancelled` : 'No tasks yet';
   const parts = [`${counts.completed} of ${counts.total} done`];
   if (counts.running) parts.push(`${counts.running} working`);
   if (counts.verifying) parts.push(`${counts.verifying} need verification`);
   const waiting = counts['waiting-input'] + counts['waiting-approval'];
   if (waiting) parts.push(`${waiting} waiting for input`);
-  if (counts.failed) parts.push(`${counts.failed} failed`);
+  if (counts.failed > notDone) parts.push(`${counts.failed - notDone} failed`);
+  if (notDone) parts.push(`${notDone} blocked`);
+  if (counts.cancelled) parts.push(`${counts.cancelled} cancelled`);
   return parts.join(' · ');
 }
 
@@ -888,7 +900,7 @@ export function PlanCanvas({
       brief={view.brief}
       status={status}
       tone={tone}
-      progress={planProgress(view.counts)}
+      progress={planProgress(view.counts, view.tasks)}
       tasks={planOutline(view, workspaceSlug)}
     />
   );
@@ -1106,7 +1118,7 @@ function PlanReference({
           </div>
           {!finished && (
             <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
-              {activeTask ? `Working on: ${activeTask.title}` : planProgress(current.counts)}
+              {activeTask ? `Working on: ${activeTask.title}` : planProgress(current.counts, latest?.tasks)}
             </p>
           )}
         </div>
@@ -1134,7 +1146,7 @@ function PlanReference({
       action={{ label: 'Open plan', onClick: showPlan }}
     >
       {latest?.tasks.length ? (
-        <TaskTree tasks={planTree(latest)} summary={planProgress(latest.counts)} />
+        <TaskTree tasks={planTree(latest)} summary={planProgress(latest.counts, latest.tasks)} />
       ) : (
         <p className="text-xs text-muted-foreground tabular-nums">{planProgress(current.counts)}</p>
       )}

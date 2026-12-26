@@ -835,8 +835,11 @@ test('the public listener owns conversation reads and matches Fastify history', 
   }
   await lifecycle(150, '', 404, false);
   await lifecycle(1, forget, 404, false);
-  await lifecycle(143, forget + 'x', 404, true);
-  await lifecycle(1, '', 401, true, expected);
+  await lifecycle(143, forget + 'x', 404, false);
+  await lifecycle(1, '', 401, false, expected);
+  const renewal = await fetch(`${front.address}/v1/auth/get-session`, { headers: { origin, cookie: visitor.cookie } });
+  assert.equal((await renewal.json()).session.id, visitor.session);
+  assert.equal(renewal.headers.getSetCookie().filter(value => /session_token=.*Max-Age=604800/.test(value)).length, 1);
   await lifecycle(-1, forget, 401, false);
   for (const path of paths) {
     await read(path);

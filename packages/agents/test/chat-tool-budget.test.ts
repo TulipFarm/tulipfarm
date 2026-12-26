@@ -588,3 +588,45 @@ test('credit or cancellation admission still stops a long productive turn before
   assert.equal(calls, 12);
   assert.equal(requests, 12);
 });
+
+test('an action refused before its plan step was claimed can run once after the claim', () => {
+  const archive = id => ({ tool: 'agents.archive', agentIds: [id] });
+  const claim = { tool: 'plans.claim', planId: 'plan', task: 'first', expectedVersion: 0 };
+  const refused = { error: 'plan-claim-required', category: 'Conflict', repairable: true };
+  const claimed = { attemptId: 'attempt' };
+  const conflict = { error: 'version-conflict' };
+  const applied = { status: 'applied' };
+
+  const live = createChatToolGuard();
+  live.record(archive('a'), JSON.stringify(refused));
+  assert.equal(live.duplicate(archive('a')), true, 'nothing changed yet');
+  live.record(claim, JSON.stringify(conflict));
+  assert.equal(live.duplicate(archive('a')), true, 'the claim did not succeed');
+  live.record({ ...claim, expectedVersion: 1 }, JSON.stringify(claimed));
+  assert.equal(live.duplicate(archive('a')), false);
+  live.record(archive('a'), JSON.stringify(applied));
+  assert.equal(live.duplicate(archive('a')), true, 'an action that ran stays blocked');
+  live.record({ ...claim, task: 'second' }, JSON.stringify(claimed));
+  assert.equal(live.duplicate(archive('a')), true, 'a later claim does not reopen an action that ran');
+
+  const budget = createChatToolGuard();
+  for (const id of ['a', 'b', 'c']) budget.record(archive(id), JSON.stringify(refused));
+  assert.equal(budget.writeFailuresSpent, false, 'a refusal that ran nothing is not a failed write');
+
+  const resume = (...steps) =>
+    createChatToolGuard(
+      steps.map(([call]) => call),
+      steps.filter(([, output]) => output).map(([call, output]) => ({ call, output })),
+    );
+  assert.equal(resume([archive('a'), refused]).duplicate(archive('a')), true);
+  assert.equal(resume([archive('a'), refused], [claim, claimed]).duplicate(archive('a')), false);
+  const restored = resume([archive('a'), refused]);
+  restored.record(claim, JSON.stringify(claimed));
+  assert.equal(restored.duplicate(archive('a')), false);
+  for (const ran of [applied, undefined]) {
+    const guard = resume([archive('a'), refused], [claim, claimed], [archive('a'), ran]);
+    assert.equal(guard.duplicate(archive('a')), true, 'a call that ran, or may have run, stays blocked');
+    guard.record({ ...claim, task: 'second' }, JSON.stringify(claimed));
+    assert.equal(guard.duplicate(archive('a')), true);
+  }
+});

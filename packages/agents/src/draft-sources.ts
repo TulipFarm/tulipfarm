@@ -49,6 +49,15 @@ export async function archivedEvidenceTargets(
   return new Set(rows.map(row => row.id));
 }
 
+export async function archivedSinceListed(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  listed: readonly SourceDependency[],
+) {
+  const ids = listed.flatMap(source => (source.kind === 'agent-definition' ? [source.agentId] : []));
+  return ids.length ? archivedRestoreTargets(tx, actor, ids) : [];
+}
+
 export async function archivedRestoreTargets(tx: AgentTransaction, actor: HumanActor, agentIds: readonly string[]) {
   const { rows } = await tx.client.query<{ id: string }>(
     `SELECT id FROM ${relation(tx, 'tf_agents')} WHERE id=ANY($1::uuid[]) AND archived_at IS NOT NULL`,

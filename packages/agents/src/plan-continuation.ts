@@ -17,6 +17,7 @@ import {
   advancePlan,
   applyPlanningPrerequisites,
   planLifecycleSchema,
+  neededPrerequisites,
   planSpecificationSchema,
 } from './plan-contracts.ts';
 import { boundRuntime } from './task-approval-gate.ts';
@@ -89,14 +90,12 @@ async function releaseArchived(tx: Transaction, fence: ReplyFence) {
       .map(item => item.task),
   );
   if (!applied.size) return false;
-  const before = applyPlanningPrerequisites(
-    (await loadTasks(tx, plan.id)).map(toNode),
-    (await planSpecification(tx, plan.id)) ?? undefined,
-  );
+  const planning = (await planSpecification(tx, plan.id)) ?? undefined;
+  const before = applyPlanningPrerequisites((await loadTasks(tx, plan.id)).map(toNode), planning);
   const nodes = before.map(node =>
     applied.has(node.key) ? { ...node, state: 'pending' as const, reason: null } : { ...node },
   );
-  for (const change of advancePlan(nodes))
+  for (const change of advancePlan(nodes, planning))
     Object.assign(
       nodes.find(node => node.key === change.key)!,
       { state: change.to, reason: change.reason },
@@ -145,15 +144,18 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
   const attemptNote = attempt
     ? ' You hold an open claim. Submit plans.report for it before you reply, with the honest outcome.'
     : '';
-  const answerNote = view.planning?.prerequisites.some(check => check.userInput && check.status !== 'verified')
+  const needed = view.planning ? neededPrerequisites(view.tasks, view.planning) : [];
+  const answerNote = needed.some(check => check.userInput && check.status !== 'verified')
     ? ' If this message answers an unresolved userInput check, mark it verified with plans.update, resume with plans.start, and continue the work. Otherwise ask for it.'
     : '';
-  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Use plans.read to review delegated results, never as proof. Verify each result independently after the claim in this turn. Do not say the request is complete until final verification passes.${autoApplyNote}${attemptNote}${answerNote}\n${JSON.stringify({ plan: view, attempt })}`;
+  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Use plans.read to review delegated results, never as proof. Verify each result independently after the claim in this turn. If the person chooses to skip or finish without a step, do that in one plans.update: cancel the step and anything that needs it, and revise the final verification so its criteria cover only the remaining work. Then claim and report the final verification with the skipped requirement marked failed, and tell the person what was left out. Never cancel a step on your own to finish sooner. Do not say the request is complete until final verification passes.${autoApplyNote}${attemptNote}${answerNote}\n${JSON.stringify({ plan: view, attempt })}`;
 };
 
 async function unresolvedChecks(tx: Transaction, planId: string) {
   const planning = await planSpecification(tx, planId);
-  const open = (planning?.prerequisites ?? []).filter(check => check.status !== 'verified' && !check.optional);
+  const open = (planning ? neededPrerequisites(await loadTasks(tx, planId), planning) : []).filter(
+    check => check.status !== 'verified' && !check.optional,
+  );
   const list = (checks: typeof open) => checks.map(check => `- ${check.title}: ${check.reason}`).join('\n');
   const questions = open.filter(check => check.userInput);
   const others = open.filter(check => !check.userInput);
@@ -184,6 +186,7 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
       incomplete: z.boolean(),
       newer: z.boolean(),
       ready: z.boolean(),
+      failed: z.boolean(),
       workers: z.boolean(),
       waitingApproval: z.boolean(),
     })
@@ -201,7 +204,8 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
         WHERE c.turn_id=t.id AND (c.status='running' OR s.output IS NULL)) AS incomplete,
       EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_turns')} n WHERE n.conversation_id=t.conversation_id AND n.accepted_sequence>t.accepted_sequence) AS newer,
       EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2
-        AND (w.state='verifying' OR w.coordinator AND w.state IN ('ready','running','failed'))) AS ready,
+        AND (w.state='verifying' OR w.coordinator AND w.state IN ('ready','running'))) AS ready,
+      EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2 AND w.coordinator AND w.state='failed') AS failed,
       (EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=$2 AND NOT a.coordinator AND a.settled_at IS NULL)
         OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2 AND w.kind='work' AND NOT w.coordinator AND w.state='ready')) AS workers,
       EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2
@@ -219,7 +223,10 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
   const reviewed = archiveReviews.length > 0 && !pendingArchive;
   if (
     released ||
-    (mayContinue && (state.ready || (reviewed && state.advanced)) && state.calls > state.previous && state.slices < 100)
+    (mayContinue &&
+      (state.ready || ((reviewed || state.failed) && state.advanced)) &&
+      state.calls > state.previous &&
+      state.slices < 100)
   ) {
     await tx.client.query(
       `UPDATE ${relation(tx, 'tf_conversation_turns')} SET status='queued',generation=generation+1,

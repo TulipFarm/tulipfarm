@@ -203,3 +203,33 @@ test('known reads retry temporary failures with a bound; writes, denials, and de
     assert.equal(attempts, expected);
   }
 });
+
+for (const restored of [false, true])
+  test(`a refusal for a missing plan claim is lifted by the claim, ${restored ? 'after a restart' : 'in one run'}`, async () => {
+    const claim = { tool: 'plans.claim', task: 'first' };
+    const archive = id => ({ tool: 'agents.archive', agentIds: [id] });
+    const refused = { result: { error: 'plan-claim-required', category: 'Conflict' } };
+    let guard = turnToolRecovery();
+    const steps = [];
+    const submit = async (call, output) => {
+      let ran = false;
+      await guard.run(call.tool, false, call, async stop => {
+        if (stop) return stop;
+        ran = true;
+        steps.push([call, output]);
+        return output;
+      });
+      if (restored) {
+        guard = turnToolRecovery();
+        for (const [done, result] of steps) guard.restore(done.tool, 'completed', done, result);
+      }
+      return ran;
+    };
+    for (const id of ['a', 'b', 'c']) assert.equal(await submit(archive(id), refused), true, id);
+    assert.equal(await submit(archive('a'), refused), false, 'nothing changed yet');
+    assert.equal(await submit(claim, { result: { attemptId: 'attempt' } }), true);
+    assert.equal(await submit(archive('a'), { result: { status: 'applied' } }), true);
+    assert.equal(await submit(archive('a'), { result: { status: 'applied' } }), false);
+    assert.equal(await submit({ ...claim, task: 'second' }, { result: { attemptId: 'next' } }), true);
+    assert.equal(await submit(archive('a'), { result: { status: 'applied' } }), false, 'it already ran');
+  });

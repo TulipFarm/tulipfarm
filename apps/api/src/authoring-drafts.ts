@@ -13,6 +13,7 @@ import type { ModelFamilyEligibility } from '@tulipfarm/agents/model-policy';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { authConfig, type registerAuth } from './auth.ts';
 import { authenticateRoutes } from './authenticated-routes.ts';
+import type { ChatPlanWake } from './task-dispatch.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
 import type { AgentSetupOptions } from '@tulipfarm/agents/setup';
@@ -27,6 +28,7 @@ export function registerAuthoringDrafts(
     agentSetup?: AgentSetupOptions | undefined;
     githubSubscriptions?: GitHubSubscriptions | undefined;
     fileBytes?: FileBytes | undefined;
+    wakePlans?: ChatPlanWake | undefined;
   },
 ) {
   const service = createAuthoringDrafts(
@@ -96,9 +98,11 @@ export function registerAuthoringDrafts(
           response: { 200: validation.json(draftOutcomeSchema), ...errors },
         },
       },
-      request => {
+      async request => {
         const p = params.parse(request.params);
-        return service.decide(p.workspaceId, user(request), p.chatId, p.draftId, request.body);
+        const outcome = await service.decide(p.workspaceId, user(request), p.chatId, p.draftId, request.body);
+        await dependencies.wakePlans?.(p.workspaceId, { chatId: p.chatId });
+        return outcome;
       },
     );
   });
