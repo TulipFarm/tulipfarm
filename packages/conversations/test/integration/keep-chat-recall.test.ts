@@ -109,7 +109,10 @@ test(
       await say([{ kind: 'text', text: 'Remind me of the budget for Lisbon?' }]);
       const context = seen.at(-1);
       assert.match(context, new RegExp(recalledHeading.replaceAll('.', '\\.')));
-      assert.match(context, /<excerpt message-id="[0-9a-f-]{36}" role="user">\nThe offsite budget is 40000 euros/u);
+      assert.match(
+        context,
+        /<excerpt message-id="[0-9a-f-]{36}" role="user" date="\d{4}-\d{2}-\d{2}">\nThe offsite budget is 40000 euros/u,
+      );
       assert.ok(
         context.indexOf('Working summary of earlier conversation') < context.indexOf(recalledHeading),
         'excerpts follow the working summary',
@@ -328,8 +331,20 @@ test(
       await say([{ kind: 'text', text: 'Remind me of the offsite budget in Lisbon?' }]);
       assert.match(
         seen.at(-1),
-        /<excerpt message-id="[0-9a-f-]{36}" role="user">\n.*The offsite budget is 40000 euros/u,
+        /<excerpt message-id="[0-9a-f-]{36}" role="user"( date="\d{4}-\d{2}-\d{2}")?>\n.*The offsite budget is 40000 euros/u,
       );
+      const context = await client.knowledgeExcerpts({
+        scope: keepConversationScope(w.id, chatId),
+        query: 'offsite budget Lisbon',
+        sourceIds: [chatId],
+        budgetTokens: 1200,
+      });
+      if (context.status === 'ok') {
+        const offsite = context.value.find(excerpt => excerpt.text.includes('offsite budget is'));
+        assert.equal(offsite.text, 'The offsite budget is 40000 euros, held in Lisbon.', 'only the message text');
+        assert.match(seen.at(-1), new RegExp(`role="user" date="${offsite.occurredAt.slice(0, 10)}">\nThe offsite`));
+      } else assert.equal(context.status, 'not_found');
+      console.log(`context route: ${context.status}`);
       await f.store.remove(w.id, w.userId, chatId, { commandId: randomUUID() });
       assert.deepEqual(await delivery.sync(w.id), { sent: 0, forgotten: 1, failed: 0 });
       const scope = keepConversationScope(w.id, chatId);

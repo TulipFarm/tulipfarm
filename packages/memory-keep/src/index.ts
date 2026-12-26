@@ -164,6 +164,13 @@ export type KeepKnowledgeHit = {
 
 export type KeepKnowledgeSearch = { readonly hits: readonly KeepKnowledgeHit[]; readonly omitted: number };
 
+export type KeepKnowledgeExcerpt = {
+  readonly sourceId: string;
+  readonly episodeId: string | null;
+  readonly occurredAt: string | null;
+  readonly text: string;
+};
+
 export type KeepForgetSourceReceipt = { readonly episodes: number; readonly chunks: number };
 export type KeepForgetSources = {
   readonly forgotten: readonly { readonly sourceId: string; readonly receipt: KeepForgetSourceReceipt }[];
@@ -287,6 +294,18 @@ const knowledgeHitSchema = z.object({
     .nullish(),
 });
 const knowledgeSearchSchema = z.object({ hits: z.array(knowledgeHitSchema), omitted: z.number().int().default(0) });
+const knowledgeContextSchema = z.object({
+  text: z.string(),
+  sources: z.array(
+    z.object({
+      section: z.string(),
+      source_id: z.string(),
+      source_title: z.string(),
+      episode_id: z.string().nullish(),
+      occurred_at: z.string().nullish(),
+    }),
+  ),
+});
 const forgetSourceSchema = z.object({
   receipt: z.object({ episodes: z.number().int(), chunks: z.number().int() }),
 });
@@ -309,6 +328,30 @@ const knowledgeDocument = (document: KeepKnowledgeDocument) => ({
   ...(document.metadata === undefined ? {} : { metadata: document.metadata }),
   ...(document.replace ? { replace: true } : {}),
 });
+
+function excerptsOf({ text, sources }: z.infer<typeof knowledgeContextSchema>): KeepKnowledgeExcerpt[] {
+  const excerpts: KeepKnowledgeExcerpt[] = [];
+  const marker = (index: number) => `\n- [${index + 1}] `;
+  let position = 0;
+  for (const [index, source] of sources.entries()) {
+    const start = text.indexOf(marker(index), position);
+    if (start < 0) break;
+    const next = text.indexOf(marker(index + 1), start + 1);
+    position = next < 0 ? text.length : next;
+    if (source.section !== 'excerpts') continue;
+    const entry = text.slice(start + marker(index).length, position);
+    const title = source.source_title.trim().split(/\s+/).join(' ');
+    const label = `${title}, ${source.occurred_at?.slice(0, 10) ?? 'undated'}, `;
+    const passage = entry.startsWith(label) ? entry.slice(label.length).replace(/^.*?: /, '') : entry;
+    excerpts.push({
+      sourceId: source.source_id,
+      episodeId: source.episode_id ?? null,
+      occurredAt: source.occurred_at ?? null,
+      text: passage.replaceAll('\n  ', '\n'),
+    });
+  }
+  return excerpts;
+}
 
 const target = (value: KeepTarget) => ('path' in value ? { path: value.path } : { memory_id: value.memoryId });
 
@@ -601,6 +644,24 @@ export function createKeepClient(options: KeepClientOptions) {
             }
           : result,
       ),
+
+    knowledgeExcerpts: (input: {
+      readonly scope: KeepScope;
+      readonly query: string;
+      readonly sourceIds: readonly string[];
+      readonly budgetTokens: number;
+    }): Promise<KeepMemoryResult<KeepKnowledgeExcerpt[]>> =>
+      run(
+        () =>
+          sdk.knowledge.context({
+            scope: input.scope,
+            query: input.query,
+            source_ids: input.sourceIds,
+            include: ['excerpts'],
+            budget_tokens: input.budgetTokens,
+          }),
+        knowledgeContextSchema,
+      ).then(result => (result.status === 'ok' ? { status: 'ok' as const, value: excerptsOf(result.value) } : result)),
 
     forgetKnowledgeSource: (input: {
       readonly scope: KeepScope;
