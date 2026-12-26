@@ -18,6 +18,8 @@ import {
   agentCommandStatusSchema,
   agentContextSchema,
   agentDataScopeReceiptSchema,
+  agentSidebarPreferenceReceiptSchema,
+  agentSidebarPreferenceSchema,
   agentDataScopeSchema,
   agentListSchema,
   agentPolicySchema,
@@ -451,6 +453,21 @@ export function registerAgents(
         if (saved.status !== 'preparing') return saved;
         await prepareAgentDefinitionNow(p.workspaceId, saved.commandId);
         return commands.commandStatus(p.workspaceId, actor, saved.commandId);
+      },
+    );
+    routes.put(
+      `${base}/:agentId/sidebar`,
+      {
+        schema: schema(
+          'setAgentSidebarPreferenceV1',
+          agent,
+          agentSidebarPreferenceReceiptSchema,
+          agentSidebarPreferenceSchema,
+        ),
+      },
+      request => {
+        const p = agent.parse(request.params);
+        return service.setSidebarPreference(p.workspaceId, user(request), p.agentId, request.body);
       },
     );
     routes.delete(

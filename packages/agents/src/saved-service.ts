@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
+import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { randomUUID } from 'node:crypto';
 import {
   AccessDenied,
@@ -19,6 +20,9 @@ import {
   agentDataScopeSchema,
   agentPolicySchema,
   agentProjectionSchema,
+  agentSidebarPreferenceReceiptSchema,
+  agentSidebarPreferenceSchema,
+  listedAgentSchema,
   replaceAgentActivationSchema,
   savedAgentSchema,
 } from './saved-contracts.ts';
@@ -43,6 +47,10 @@ const linkedWorkflows = (transaction: AgentTransaction & { commonVersion: number
       return operation({ ...transaction, workspaceId });
     },
   } satisfies AgentStorage);
+
+const sidebarPreferencesVersion = 194;
+const hasSidebarPreferences = (transaction: { commonVersion: number }) =>
+  transaction.commonVersion >= sidebarPreferencesVersion;
 
 type ProjectionReader = (workspaceId: string, projection: z.infer<typeof agentProjectionSchema>) => Promise<unknown>;
 const selectedSchema = savedAgentSchema.extend({ projection: agentProjectionSchema });
@@ -72,14 +80,20 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
     const result = await withHuman(runtime, workspaceId, user, 'read', async (transaction, actor) => {
       const lifecycle = input.archived ? 'a.archived_at IS NOT NULL' : 'a.deleted_at IS NULL';
       const predicate = `a.saved_revision IS NOT NULL AND ${lifecycle} AND ${definitionGrantPredicate(transaction, 'agent', 'a.id', '$2', '$1')}`;
+      const preferences = hasSidebarPreferences(transaction)
+        ? {
+            columns: ', COALESCE(p.pinned, false) AS pinned, COALESCE(p.hidden, false) AS hidden',
+            join: `LEFT JOIN ${relation(transaction, 'tf_agent_sidebar_preferences')} p ON p.agent_id = a.id AND p.membership_id = $2`,
+          }
+        : { columns: '', join: '' };
       const page = await visiblePage(
         input,
         async (after, limit) => {
           const rows = await transaction.client.query(
-            `SELECT a.id, a.display_name AS name, a.owning_team_id AS "owningTeamId", a.saved_revision AS "savedRevision", s.definition_revision AS "definitionRevision" FROM ${relation(transaction, 'tf_agents')} a JOIN ${relation(transaction, 'tf_agent_saved_revisions')} s ON s.agent_id = a.id AND s.soul_revision = a.saved_revision WHERE ${predicate} AND ($3::uuid IS NULL OR a.id > $3) AND strpos(lower(a.display_name),lower($5))>0 ORDER BY a.id LIMIT $4`,
+            `SELECT a.id, a.display_name AS name, a.owning_team_id AS "owningTeamId", a.saved_revision AS "savedRevision", s.definition_revision AS "definitionRevision"${preferences.columns} FROM ${relation(transaction, 'tf_agents')} a JOIN ${relation(transaction, 'tf_agent_saved_revisions')} s ON s.agent_id = a.id AND s.soul_revision = a.saved_revision ${preferences.join} WHERE ${predicate} AND ($3::uuid IS NULL OR a.id > $3) AND strpos(lower(a.display_name),lower($5))>0 ORDER BY a.id LIMIT $4`,
             ['read', actor.membershipId, after ?? null, limit, input.search],
           );
-          return z.array(savedAgentSchema).parse(rows.rows);
+          return z.array(listedAgentSchema).parse(rows.rows);
         },
         item => requireAgentPermission(transaction, actor, item.id, 'read', { archived: input.archived }),
         transaction.client,
@@ -456,6 +470,24 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
     });
   }
 
+  async function setSidebarPreference(workspaceId: string, user: string, agentIdInput: string, value: unknown) {
+    const agentId = uuidSchema.parse(agentIdInput);
+    const input = agentSidebarPreferenceSchema.parse(value);
+    return withHuman(runtime, workspaceId, user, 'read', async (transaction, actor) => {
+      if (!hasSidebarPreferences(transaction)) throw new StorageUnavailableError('updating');
+      await requireAgentPermission(transaction, actor, agentId, 'read');
+      const saved = await transaction.client.query(
+        `INSERT INTO ${relation(transaction, 'tf_agent_sidebar_preferences')} AS p (membership_id, agent_id, pinned, hidden)
+         VALUES ($1, $2, COALESCE($3::boolean, false), COALESCE($4::boolean, false))
+         ON CONFLICT (membership_id, agent_id) DO UPDATE
+           SET pinned = COALESCE($3::boolean, p.pinned), hidden = COALESCE($4::boolean, p.hidden)
+         RETURNING pinned, hidden`,
+        [actor.membershipId, agentId, input.pinned ?? null, input.hidden ?? null],
+      );
+      return agentSidebarPreferenceReceiptSchema.parse(saved.rows[0]);
+    });
+  }
+
   async function remove(workspaceId: string, user: string, agentId: string) {
     return withHuman(runtime, workspaceId, user, 'write', async (transaction, actor) => {
       await requireAgentPermission(transaction, actor, agentId, 'delete');
@@ -464,6 +496,11 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         `UPDATE ${relation(transaction, 'tf_agents')} SET deleted_at = now(), enabled = false, owning_team_id = NULL WHERE id = $1`,
         [agentId],
       );
+      if (hasSidebarPreferences(transaction))
+        await transaction.client.query(
+          `DELETE FROM ${relation(transaction, 'tf_agent_sidebar_preferences')} WHERE agent_id = $1`,
+          [agentId],
+        );
       await transaction.client.query(`DELETE FROM ${relation(transaction, 'tf_agent_eval_sets')} WHERE agent_id = $1`, [
         agentId,
       ]);
@@ -559,6 +596,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
     sharingCandidates,
     policy,
     updatePolicy,
+    setSidebarPreference,
     remove,
     archive,
     restore,

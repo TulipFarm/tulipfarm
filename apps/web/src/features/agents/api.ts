@@ -10,6 +10,8 @@ import {
   archivedAgentSchema,
   agentPolicyDetailSchema,
   agentListSchema,
+  agentSidebarPreferenceReceiptSchema,
+  agentSidebarPreferenceSchema,
   type saveAgentSchema,
   type replaceAgentActivationSchema,
 } from '@tulipfarm/agents/saved-contracts';
@@ -147,6 +149,19 @@ export function agentApi(workspaceId: string) {
           signal,
         ),
       ),
+    listAll: async (signal: AbortSignal) => {
+      const agents: z.infer<typeof agentListSchema>['agents'] = [];
+      let after: string | null = null;
+      do {
+        const query: URLSearchParams = new URLSearchParams({ limit: '100', ...(after ? { after } : {}) });
+        const page = agentListSchema.parse(await request(`?${query}`, 'GET', undefined, signal));
+        agents.push(...page.agents);
+        after = page.nextCursor;
+      } while (after);
+      return { agents };
+    },
+    setSidebarPreference: async (id: string, input: z.infer<typeof agentSidebarPreferenceSchema>) =>
+      agentSidebarPreferenceReceiptSchema.parse(await request(`/${id}/sidebar`, 'PUT', input)),
     context: async (signal: AbortSignal) => {
       const context = agentContextSchema.parse(await request('/authoring-context', 'GET', undefined, signal));
       return { ...context, teams: context.teams.map(team => ({ ...team, name: teamLabel(team.name) })) };

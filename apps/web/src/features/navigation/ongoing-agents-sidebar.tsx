@@ -1,19 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from '@tanstack/react-router';
-import { AddIcon, SearchIcon } from '@tulipfarm/icons';
+import { AddIcon, ChevronDownIcon, ChevronRightIcon, PinIcon, SearchIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { SidebarGroup, SidebarInput, SidebarMenuButton, useSidebar } from '@tulipfarm/sprout/sidebar';
+import { Bud } from '@/features/chat/bud';
 import { useAssistantName } from '@/features/chat/bud-context';
-import { agentApi } from '@/features/agents/api';
-import { agentReads } from '@/features/agents/queries';
-import type { Chat } from '@/features/chat/conversation-api';
+import { agentReads, useAgentApi } from '@/features/agents/queries';
+import type { Chat, ConversationApi } from '@/features/chat/conversation-api';
+import { useConversationList } from '@/features/chat/queries';
 import { AgentHoverCard, AgentHoverTrigger } from '@/features/navigation/agent-hover-card';
 import { BudSidebarItem } from '@/features/navigation/bud-sidebar-item';
 import { ChatStatusHoverCard, deriveChatStatus } from '@/features/navigation/chat-status-hover-card';
+import { SidebarAgentDelete, SidebarAgentMenu, type SidebarAgent } from '@/features/navigation/sidebar-agent-menu';
 import { workflowQueries } from '@/features/workflows/queries';
 import { liveTriggers } from '@/features/workflows/triggers';
 import { useFeatureRead } from '@/lib/query';
+import { workspaceUpdating } from '@/lib/query/policy';
 
 const readStoragePrefix = 'tf:ongoing-chat-read:';
 
@@ -43,7 +46,7 @@ function writeTimestamp(workspaceId: string, key: string, at: number) {
   }
 }
 
-type AgentSidebarTab = 'recent' | 'all';
+type AgentSidebarTab = 'all' | 'recent';
 
 type RecentChatOwner = { kind: 'bud'; name: string } | { kind: 'agent'; agentId: string; name: string };
 
@@ -51,11 +54,66 @@ function segmentsAfter(pathname: string, prefix: string): string[] | null {
   return pathname.startsWith(prefix) ? pathname.slice(prefix.length).split('/') : null;
 }
 
+function AgentRow({
+  agentId,
+  active,
+  conversations,
+  listedChat,
+  searchOlder,
+  children,
+}: {
+  agentId: string;
+  active: boolean;
+  conversations: ConversationApi;
+  listedChat: Chat | undefined;
+  searchOlder: boolean;
+  children: (lastChat: Chat | undefined, state: 'loading' | 'ready' | 'error') => ReactNode;
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  const [seen, setSeen] = useState(false);
+  const lookup = !listedChat && searchOlder;
+
+  useEffect(() => {
+    if (!lookup || seen || !ref.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setSeen(true);
+    });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [lookup, seen]);
+
+  const older = useConversationList(conversations, false, '', 1, null, agentId, 'scoped', lookup && seen);
+  const state =
+    !lookup || older.state.kind === 'ready' ? 'ready' : older.state.kind === 'loading' ? 'loading' : 'error';
+  const lastChat = listedChat ?? (lookup && older.state.kind === 'ready' ? older.state.data.chats[0] : undefined);
+
+  return (
+    <li ref={ref} className="ongoing-agent-row" data-active={active ? 'true' : 'false'}>
+      {children(lastChat, state)}
+    </li>
+  );
+}
+
+function ChatsLoadError({ onRetry }: { onRetry: (() => void) | undefined }) {
+  return (
+    <div className="ongoing-agents-empty" role="alert">
+      <p>Could not load recent chats.</p>
+      {onRetry && (
+        <Button variant="ghost" size="sm" aria-label="Retry loading recent chats" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function OngoingAgentsSidebar({
   workspaceId,
   workspaceSlug,
   enabled,
+  conversations,
   chats,
+  hasOlderChats = false,
   chatsLoading = false,
   chatsError = false,
   onRetryChats,
@@ -63,7 +121,9 @@ export function OngoingAgentsSidebar({
   workspaceId: string;
   workspaceSlug: string;
   enabled: boolean;
+  conversations: ConversationApi;
   chats: readonly Chat[];
+  hasOlderChats?: boolean;
   chatsLoading?: boolean;
   chatsError?: boolean;
   onRetryChats?: () => void;
@@ -71,16 +131,40 @@ export function OngoingAgentsSidebar({
   const assistantName = useAssistantName();
   const { setOpenMobile } = useSidebar();
   const pathname = useLocation({ select: location => location.pathname });
-  const [tab, setTab] = useState<AgentSidebarTab>('recent');
+  const [tab, setTab] = useState<AgentSidebarTab>('all');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  const [deleting, setDeleting] = useState<SidebarAgent | null>(null);
   const [readAt, setReadAt] = useState<Record<string, number>>(() => readTimestamps(workspaceId));
 
-  const agents = useMemo(() => agentApi(workspaceId), [workspaceId]);
+  const agents = useAgentApi(workspaceId);
   const agentsRead = useFeatureRead({
     ...agentReads.sidebar(agents),
     enabled,
   });
+  const listedAgents = agentsRead.state.kind === 'ready' ? agentsRead.state.data.agents : null;
+  const pinned = useMemo(
+    () => listedAgents?.filter(agent => agent.pinned).map(agent => agent.id) ?? [],
+    [listedAgents],
+  );
+  const hidden = useMemo(
+    () => listedAgents?.filter(agent => agent.hidden).map(agent => agent.id) ?? [],
+    [listedAgents],
+  );
+  const setPreference = (agent: SidebarAgent, input: { pinned?: boolean; hidden?: boolean }) => {
+    setPreferenceError(null);
+    agents
+      .setSidebarPreference(agent.id, input)
+      .catch(error =>
+        setPreferenceError(
+          workspaceUpdating(error)
+            ? 'Your workspace is being updated. Try again in a few minutes.'
+            : `Could not update ${agent.name}. Try again.`,
+        ),
+      );
+  };
   const workflowsRead = useFeatureRead({
     ...workflowQueries.list(workspaceId),
     enabled,
@@ -139,22 +223,39 @@ export function OngoingAgentsSidebar({
     return map;
   }, [chats]);
 
+  const lastChatByAgent = useMemo(() => {
+    const map = new Map<string, Chat>();
+    for (const chat of chats) {
+      if (!chat.agentId || chat.archived) continue;
+      const current = map.get(chat.agentId);
+      if (!current || Date.parse(chat.activityAt) > Date.parse(current.activityAt)) map.set(chat.agentId, chat);
+    }
+    return map;
+  }, [chats]);
+
+  const isUnread = (chat: Chat) =>
+    Date.parse(chat.activityAt) > (readAt[chat.id] ?? 0) && activeRoute.chatId !== chat.id;
+
+  const openChat = (chatId: string) => {
+    const now = Date.now();
+    writeTimestamp(workspaceId, chatId, now);
+    setReadAt(current => ({ ...current, [chatId]: now }));
+    setOpenMobile(false);
+  };
+
   const recentChats = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     const rows = chats
-      .filter(chat => !chat.archived)
+      .filter(chat => !chat.archived && !(chat.agentId && hidden.includes(chat.agentId)))
       .map(chat => {
         const owner: RecentChatOwner = chat.agentId
           ? { kind: 'agent', agentId: chat.agentId, name: agentsById.get(chat.agentId) ?? 'Agent' }
           : { kind: 'bud', name: assistantName };
         const activityMs = Date.parse(chat.activityAt);
-        const seenMs = readAt[chat.id] ?? 0;
-        const unread = Number.isFinite(activityMs) && activityMs > seenMs && activeRoute.chatId !== chat.id;
         return {
           chat,
           owner,
           activityMs: Number.isFinite(activityMs) ? activityMs : 0,
-          unread,
         };
       });
     const filtered = normalized
@@ -164,18 +265,122 @@ export function OngoingAgentsSidebar({
         )
       : rows;
     return filtered.sort((a, b) => b.activityMs - a.activityMs);
-  }, [chats, agentsById, query, readAt, activeRoute.chatId]);
+  }, [chats, agentsById, assistantName, query, hidden]);
 
-  const allAgents = useMemo(() => {
+  const matchingAgents = useMemo(() => {
     if (agentsRead.state.kind !== 'ready') return [];
     const normalized = query.trim().toLowerCase();
     const list = normalized
       ? agentsRead.state.data.agents.filter(agent => agent.name.toLowerCase().includes(normalized))
       : [...agentsRead.state.data.agents];
-    return list.sort((a, b) => a.name.localeCompare(b.name));
-  }, [agentsRead.state, query]);
+    const lastActivity = (id: string) => Date.parse(lastChatByAgent.get(id)?.activityAt ?? '') || 0;
+    const pinRank = (id: string) => (pinned.includes(id) ? 1 : 0);
+    return list.sort(
+      (a, b) =>
+        pinRank(b.id) - pinRank(a.id) || lastActivity(b.id) - lastActivity(a.id) || a.name.localeCompare(b.name),
+    );
+  }, [agentsRead.state, query, lastChatByAgent, pinned]);
+  const allAgents = matchingAgents.filter(agent => !hidden.includes(agent.id));
+  const hiddenAgents = matchingAgents.filter(agent => hidden.includes(agent.id));
 
   if (!enabled) return null;
+
+  const showHidden = hiddenOpen || query.trim() !== '';
+  const agentRow = (agent: SidebarAgent) => {
+    const isPinned = pinned.includes(agent.id);
+    const isHidden = hidden.includes(agent.id);
+    const active = activeRoute.agentId === agent.id;
+    const triggers = triggersByAgent.get(agent.id) ?? [];
+    return (
+      <AgentRow
+        key={agent.id}
+        agentId={agent.id}
+        active={active}
+        conversations={conversations}
+        listedChat={lastChatByAgent.get(agent.id)}
+        searchOlder={hasOlderChats}
+      >
+        {(lastChat, state) => {
+          const status = lastChat && deriveChatStatus(lastChat, isUnread(lastChat), triggers);
+          const subtitle =
+            lastChat?.title ??
+            (state === 'loading'
+              ? 'Loading last chat…'
+              : chatsError || state === 'error'
+                ? 'Could not load last chat'
+                : 'No chats yet');
+          return (
+            <>
+              <AgentHoverCard
+                workspaceId={workspaceId}
+                workspaceSlug={workspaceSlug}
+                agentId={agent.id}
+                agentName={agent.name}
+                chatCount={chatCountByAgent.get(agent.id) ?? (lastChat ? 1 : 0)}
+                triggers={triggers}
+                onNavigate={() => setOpenMobile(false)}
+              >
+                <SidebarMenuButton
+                  nativeButton={false}
+                  isActive={active}
+                  render={
+                    lastChat ? (
+                      <Link
+                        to="/$workspaceSlug/agents/$agentId/chats/$chatId"
+                        params={{ workspaceSlug, agentId: agent.id, chatId: lastChat.id }}
+                      />
+                    ) : (
+                      <Link to="/$workspaceSlug/agents/$agentId" params={{ workspaceSlug, agentId: agent.id }} />
+                    )
+                  }
+                  onClick={() => (lastChat ? openChat(lastChat.id) : setOpenMobile(false))}
+                >
+                  <span className="ongoing-agent-inner">
+                    <AgentHoverTrigger
+                      render={
+                        <span className="ongoing-agent-avatar" aria-hidden="true">
+                          <MonsterAvatar agentId={agent.id} size={32} />
+                        </span>
+                      }
+                    />
+                    <span className="ongoing-agent-copy">
+                      <AgentHoverTrigger
+                        render={
+                          <span className="ongoing-agent-chat-primary">
+                            {agent.name}
+                            {isPinned && !isHidden && (
+                              <span className="ongoing-agent-pin">
+                                <PinIcon size="xs" role="img" aria-label="Pinned" />
+                              </span>
+                            )}
+                          </span>
+                        }
+                      />
+                      <span className="ongoing-agent-subname">{subtitle}</span>
+                    </span>
+                    {lastChat && status && status.kind !== 'done' && (
+                      <ChatStatusHoverCard status={status} chatTitle={lastChat.title} agentName={agent.name} />
+                    )}
+                  </span>
+                </SidebarMenuButton>
+              </AgentHoverCard>
+              <SidebarAgentMenu
+                workspaceId={workspaceId}
+                workspaceSlug={workspaceSlug}
+                agent={agent}
+                pinned={isPinned}
+                hidden={isHidden}
+                onPin={on => setPreference(agent, { pinned: on })}
+                onHide={on => setPreference(agent, { hidden: on })}
+                onDelete={() => setDeleting({ id: agent.id, name: agent.name })}
+                onNavigate={() => setOpenMobile(false)}
+              />
+            </>
+          );
+        }}
+      </AgentRow>
+    );
+  };
 
   return (
     <SidebarGroup>
@@ -214,18 +419,6 @@ export function OngoingAgentsSidebar({
 
       {agentsRead.state.kind === 'ready' && (
         <div className="ongoing-agents-tabs" role="tablist" aria-label="Agent list view">
-          <div className="ongoing-agents-tab-slot" data-active={tab === 'recent' ? 'true' : 'false'}>
-            <Button
-              variant={tab === 'recent' ? 'secondary' : 'ghost'}
-              size="sm"
-              role="tab"
-              aria-selected={tab === 'recent'}
-              onClick={() => setTab('recent')}
-            >
-              <span>Recent</span>
-              {!chatsLoading && <span className="ongoing-agents-tab-count">{recentChats.length}</span>}
-            </Button>
-          </div>
           <div className="ongoing-agents-tab-slot" data-active={tab === 'all' ? 'true' : 'false'}>
             <Button
               variant={tab === 'all' ? 'secondary' : 'ghost'}
@@ -236,6 +429,18 @@ export function OngoingAgentsSidebar({
             >
               <span>All agents</span>
               <span className="ongoing-agents-tab-count">{allAgents.length}</span>
+            </Button>
+          </div>
+          <div className="ongoing-agents-tab-slot" data-active={tab === 'recent' ? 'true' : 'false'}>
+            <Button
+              variant={tab === 'recent' ? 'secondary' : 'ghost'}
+              size="sm"
+              role="tab"
+              aria-selected={tab === 'recent'}
+              onClick={() => setTab('recent')}
+            >
+              <span>Recent chats</span>
+              {!chatsLoading && <span className="ongoing-agents-tab-count">{recentChats.length}</span>}
             </Button>
           </div>
         </div>
@@ -259,9 +464,17 @@ export function OngoingAgentsSidebar({
         </div>
       )}
 
+      {preferenceError && (
+        <div className="ongoing-agents-empty" role="alert">
+          <p>{preferenceError}</p>
+        </div>
+      )}
+
+      {tab === 'all' && chatsError && agentsRead.state.kind === 'ready' && <ChatsLoadError onRetry={onRetryChats} />}
+
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {agentsRead.state.kind === 'loading' || (tab === 'recent' && chatsLoading) ? (
-          <div className="ongoing-agents-skeletons" role="status" aria-label="Loading recent agent chats">
+        {agentsRead.state.kind === 'loading' || chatsLoading ? (
+          <div className="ongoing-agents-skeletons" role="status" aria-label="Loading agents and chats">
             {[0, 1, 2, 3, 4].map(index => (
               <div key={index} className="ongoing-agent-skeleton-row" aria-hidden="true">
                 <span className="ongoing-agent-skeleton-avatar" />
@@ -287,14 +500,7 @@ export function OngoingAgentsSidebar({
           </div>
         ) : tab === 'recent' ? (
           chatsError ? (
-            <div className="ongoing-agents-empty" role="alert">
-              <p>Could not load recent chats.</p>
-              {onRetryChats && (
-                <Button variant="ghost" size="sm" aria-label="Retry loading recent chats" onClick={onRetryChats}>
-                  Retry
-                </Button>
-              )}
-            </div>
+            <ChatsLoadError onRetry={onRetryChats} />
           ) : recentChats.length === 0 ? (
             <div className="ongoing-agents-empty">
               {query ? (
@@ -312,22 +518,16 @@ export function OngoingAgentsSidebar({
             </div>
           ) : (
             <ul className="ongoing-agents-list" aria-label="Recent agent chats">
-              {recentChats.map(({ chat, owner, unread }) => {
+              {recentChats.map(({ chat, owner }) => {
                 const active = activeRoute.chatId === chat.id;
                 const agentTriggers = owner.kind === 'agent' ? (triggersByAgent.get(owner.agentId) ?? []) : [];
-                const status = deriveChatStatus(chat, unread, agentTriggers);
-                const markReadAndClose = () => {
-                  const now = Date.now();
-                  writeTimestamp(workspaceId, chat.id, now);
-                  setReadAt(current => ({ ...current, [chat.id]: now }));
-                  setOpenMobile(false);
-                };
-                const avatar = owner.kind === 'agent' && (
+                const status = deriveChatStatus(chat, isUnread(chat), agentTriggers);
+                const avatar = (
                   <span className="ongoing-agent-avatar" aria-hidden="true">
-                    <MonsterAvatar agentId={owner.agentId} size={32} />
+                    {owner.kind === 'agent' ? <MonsterAvatar agentId={owner.agentId} size={32} /> : <Bud size={32} />}
                   </span>
                 );
-                const subname = <span className="ongoing-agent-subname">{owner.name}</span>;
+                const subname = <span className="ongoing-agent-subname">with {owner.name}</span>;
                 const link =
                   owner.kind === 'agent' ? (
                     <Link
@@ -338,12 +538,17 @@ export function OngoingAgentsSidebar({
                     <Link to="/$workspaceSlug/chat/$chatId" params={{ workspaceSlug, chatId: chat.id }} />
                   );
                 const button = (
-                  <SidebarMenuButton nativeButton={false} isActive={active} render={link} onClick={markReadAndClose}>
+                  <SidebarMenuButton
+                    nativeButton={false}
+                    isActive={active}
+                    render={link}
+                    onClick={() => openChat(chat.id)}
+                  >
                     <span className="ongoing-agent-inner">
-                      {avatar && <AgentHoverTrigger render={avatar} />}
+                      {owner.kind === 'agent' ? <AgentHoverTrigger render={avatar} /> : avatar}
                       <span className="ongoing-agent-copy">
                         <span className="ongoing-agent-chat-primary">{chat.title}</span>
-                        {owner.kind === 'agent' && <AgentHoverTrigger render={subname} />}
+                        {owner.kind === 'agent' ? <AgentHoverTrigger render={subname} /> : subname}
                       </span>
                       {status.kind !== 'done' && (
                         <ChatStatusHoverCard status={status} chatTitle={chat.title} agentName={owner.name} />
@@ -373,53 +578,50 @@ export function OngoingAgentsSidebar({
               })}
             </ul>
           )
-        ) : allAgents.length === 0 ? (
+        ) : matchingAgents.length === 0 ? (
           <div className="ongoing-agents-empty">
             {query ? 'No matching agents.' : 'No agents yet. Create one with + above.'}
           </div>
         ) : (
-          <ul className="ongoing-agents-list" aria-label="All workspace agents">
-            {allAgents.map(agent => {
-              const active = activeRoute.agentId === agent.id;
-              return (
-                <li key={agent.id} className="ongoing-agent-row" data-active={active ? 'true' : 'false'}>
-                  <AgentHoverCard
-                    workspaceId={workspaceId}
-                    workspaceSlug={workspaceSlug}
-                    agentId={agent.id}
-                    agentName={agent.name}
-                    chatCount={chatCountByAgent.get(agent.id) ?? 0}
-                    triggers={triggersByAgent.get(agent.id) ?? []}
-                    onNavigate={() => setOpenMobile(false)}
-                  >
-                    <SidebarMenuButton
-                      nativeButton={false}
-                      isActive={active}
-                      render={
-                        <Link to="/$workspaceSlug/agents/$agentId" params={{ workspaceSlug, agentId: agent.id }} />
-                      }
-                      onClick={() => setOpenMobile(false)}
-                    >
-                      <span className="ongoing-agent-inner">
-                        <AgentHoverTrigger
-                          render={
-                            <span className="ongoing-agent-hover-target">
-                              <span className="ongoing-agent-avatar" aria-hidden="true">
-                                <MonsterAvatar agentId={agent.id} size={24} />
-                              </span>
-                              <span className="ongoing-agent-name">{agent.name}</span>
-                            </span>
-                          }
-                        />
-                      </span>
-                    </SidebarMenuButton>
-                  </AgentHoverCard>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <ul className="ongoing-agents-list" aria-label="All workspace agents">
+              {allAgents.map(agentRow)}
+            </ul>
+            {hiddenAgents.length > 0 && (
+              <div className="ongoing-agents-hidden">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={showHidden}
+                  onClick={() => setHiddenOpen(current => !current)}
+                >
+                  {showHidden ? (
+                    <ChevronDownIcon size="sm" aria-hidden="true" />
+                  ) : (
+                    <ChevronRightIcon size="sm" aria-hidden="true" />
+                  )}
+                  Hidden {hiddenAgents.length}
+                </Button>
+                {showHidden && (
+                  <ul className="ongoing-agents-list" aria-label="Hidden agents">
+                    {hiddenAgents.map(agentRow)}
+                  </ul>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
+      {deleting && (
+        <SidebarAgentDelete
+          key={deleting.id}
+          workspaceId={workspaceId}
+          workspaceSlug={workspaceSlug}
+          agent={deleting}
+          viewing={activeRoute.agentId === deleting.id}
+          onClose={() => setDeleting(null)}
+        />
+      )}
     </SidebarGroup>
   );
 }
