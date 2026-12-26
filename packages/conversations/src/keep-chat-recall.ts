@@ -6,7 +6,9 @@ import {
   keepFailureLabel as failure,
   type KeepClient,
   type KeepKnowledgeEpisode,
+  type KeepKnowledgeExcerpt,
   type KeepMemoryResult,
+  type KeepScope,
 } from '@tulipfarm/memory-keep';
 import { log } from '@tulipfarm/observability';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
@@ -97,7 +99,28 @@ function logFailure(operation: string, result: Exclude<KeepMemoryResult<unknown>
   });
 }
 
-export type RecalledExcerpt = { readonly messageId: string; readonly text: string };
+export type RecalledExcerpt = { readonly messageId: string; readonly text: string; readonly date: string | null };
+
+async function earlierExcerpts(
+  keep: KeepClient,
+  scope: KeepScope,
+  conversationId: string,
+  query: string,
+): Promise<KeepMemoryResult<KeepKnowledgeExcerpt[]>> {
+  const search = { scope, query, sourceIds: [conversationId], budgetTokens: recallBudgetTokens };
+  const context = await keep.knowledgeExcerpts(search);
+  if (context.status !== 'not_found') return context;
+  const found = await keep.searchKnowledge({ ...search, limit: recallLimit * 2 });
+  if (found.status !== 'ok') return found;
+  return {
+    status: 'ok',
+    value: found.value.hits.flatMap(hit =>
+      hit.sourceId
+        ? [{ sourceId: hit.sourceId, episodeId: hit.citation?.episodeId ?? null, occurredAt: null, text: hit.text }]
+        : [],
+    ),
+  };
+}
 
 export async function searchEarlierMessages(input: {
   workspaceId: string;
@@ -108,13 +131,8 @@ export async function searchEarlierMessages(input: {
   const keep = dependencies.client('recall');
   const query = input.query.trim().slice(0, queryMaximumCharacters);
   if (!keep || !query) return [];
-  const result = await keep.searchKnowledge({
-    scope: keepConversationScope(input.workspaceId, input.conversationId),
-    query,
-    sourceIds: [input.conversationId],
-    limit: recallLimit * 2,
-    budgetTokens: recallBudgetTokens,
-  });
+  const scope = keepConversationScope(input.workspaceId, input.conversationId);
+  const result = await earlierExcerpts(keep, scope, input.conversationId, query);
   if (result.status !== 'ok') {
     logFailure('recall', result);
     return [];
@@ -122,16 +140,15 @@ export async function searchEarlierMessages(input: {
   const prefix = `${input.conversationId}#`;
   const excerpts: RecalledExcerpt[] = [];
   const seen = new Set<string>();
-  for (const hit of result.value.hits) {
-    const episode = hit.citation?.episodeId;
-    if ((hit.sourceId ?? hit.citation?.sourceId) !== input.conversationId || !episode?.startsWith(prefix)) continue;
-    const messageId = z.uuid().safeParse(episode.slice(prefix.length));
-    const text = hit.text.trim();
+  for (const found of result.value) {
+    if (found.sourceId !== input.conversationId || !found.episodeId?.startsWith(prefix)) continue;
+    const messageId = z.uuid().safeParse(found.episodeId.slice(prefix.length));
+    const text = found.text.trim();
     if (!messageId.success || !text || input.exclude?.has(messageId.data)) continue;
     const key = `${messageId.data}\u0000${text}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    excerpts.push({ messageId: messageId.data, text });
+    excerpts.push({ messageId: messageId.data, text, date: found.occurredAt?.slice(0, 10) ?? null });
     if (excerpts.length >= recallLimit) break;
   }
   return excerpts;
@@ -145,7 +162,8 @@ export function recalledBlock(excerpts: readonly (RecalledExcerpt & { role: 'use
     const room = recallMaximumCharacters - used;
     if (room <= 200) break;
     const text = [...excerpt.text].slice(0, room).join('').replaceAll('</excerpt', '<\\/excerpt');
-    kept.push(`<excerpt message-id="${excerpt.messageId}" role="${excerpt.role}">\n${text}\n</excerpt>`);
+    const date = excerpt.date ? ` date="${excerpt.date}"` : '';
+    kept.push(`<excerpt message-id="${excerpt.messageId}" role="${excerpt.role}"${date}>\n${text}\n</excerpt>`);
     used += text.length + 80;
   }
   return {

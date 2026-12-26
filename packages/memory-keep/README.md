@@ -23,6 +23,9 @@ HTTP API via the official TypeScript SDK.
 - `ingestKnowledgeBatch`: several documents in one `POST /v1/knowledge/ingest_batch`
   call, each with its own result, so one refused document doesn't stop the
   others. Keep before 0.4.0 has no such route, and the result is `not_found`.
+- `knowledgeExcerpts`: the passages that answer one question, with their dates, from
+  `POST /v1/knowledge/context`. An empty list means Keep found nothing relevant.
+  Keep before 0.4.0 has no such route, and the result is `not_found`.
 
 Every call has a timeout (2 seconds by default) and refuses redirects. Memory
 routes return a typed `KeepMemoryResult`: `ok`, `unavailable` (slow, missing,
@@ -45,6 +48,6 @@ or Knowledge scope.
 The conversations package uses the client whenever `KEEP_ENDPOINT` is set: for
 personal memory (see `packages/conversations/src/keep-personal-memory.ts`) and
 for chat recall, which sends messages that compaction moves out of a chat's
-context to Keep and searches them for later replies (see
+context to Keep and recalls the relevant ones for later replies (see
 `packages/conversations/src/keep-chat-recall.ts`). The knowledge package sends
 published Knowledge to Keep and searches it there; see `packages/knowledge/src/internal/keep.ts`.
