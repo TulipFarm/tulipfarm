@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { z } from 'zod';
 import { Badge } from '@tulipfarm/sprout/badge';
-import { preparedReplyItemSchema, type PreparedReplyItem } from '@tulipfarm/google-workspace/public-contracts';
+import { preparedReplyItemSchema, type PreparedReplyItem } from '@tulipfarm/google-workspace/replies-contracts';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
-import type { PreparedReplyItem, ReplyOutcome } from '@tulipfarm/google-workspace/public-contracts';
+import type { PreparedReplyItem, ReplyOutcome } from '@tulipfarm/google-workspace/replies-contracts';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';

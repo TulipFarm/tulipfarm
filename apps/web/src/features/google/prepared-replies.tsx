@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ReplyNotice, ReplySettingsView } from '@tulipfarm/google-workspace/public-contracts';
+import type { ReplyNotice, ReplySettingsView } from '@tulipfarm/google-workspace/replies-contracts';
 import type { ProactivityMode } from '@tulipfarm/workspace-storage/proactivity-contracts';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';

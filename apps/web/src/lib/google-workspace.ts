@@ -20,16 +20,18 @@ import {
   operationRequestSchema,
   proposalRequestSchema,
   googleResultSchema,
-  approveReplySchema,
-  dismissReplySchema,
-  replyOutcomeSchema,
-  replySettingsCommandSchema,
-  replySettingsViewSchema,
   type GoogleAccountSummary,
   type GoogleApp,
   type GoogleBeginOptions,
   type GoogleGrantsUpdate,
 } from '@tulipfarm/google-workspace/public-contracts';
+import {
+  approveReplySchema,
+  dismissReplySchema,
+  replyOutcomeSchema,
+  replySettingsCommandSchema,
+  replySettingsViewSchema,
+} from '@tulipfarm/google-workspace/replies-contracts';
 import { proactivitySchema, type Proactivity } from '@tulipfarm/workspace-storage/proactivity-contracts';
 import { apiOrigin } from './auth';
 import { requestJson, requestSignal, responseError } from './http';
