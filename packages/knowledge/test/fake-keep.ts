@@ -4,7 +4,7 @@ import { createKnowledgeKeepFeed, createKnowledgeKeepIndex, createKnowledgeSearc
 export function fakeKnowledgeKeep() {
   const corpora = new Map();
   const calls = [];
-  const state = { available: true, batch: true, timeouts: new Set(), beforeIngest: undefined };
+  const state = { available: true, batch: true, sourceLimit: 20000, timeouts: new Set(), beforeIngest: undefined };
   const corpus = scope => {
     if (!corpora.has(scope.user)) corpora.set(scope.user, new Map());
     return corpora.get(scope.user);
@@ -38,6 +38,7 @@ export function fakeKnowledgeKeep() {
     async searchKnowledge(input) {
       calls.push({ op: 'search', ...input });
       if (!state.available) return down;
+      if (input.sourceIds?.length > state.sourceLimit) return { status: 'rejected', code: 'invalid' };
       const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
       const hits = [];
       for (const [sourceId, source] of corpus(input.scope)) {
