@@ -186,6 +186,9 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Chat no longer ends with "I couldn't finish this request" when a correct reply
+  names a table that the chat table lookup leaves out, such as Tasks. When a
+  reply is rejected, Bud now gets the actual reason.
 - Chats whose replies read many GitHub repositories load again instead of
   returning 503. A reply is hidden when its GitHub source was renamed or
   deleted, and the rest of the chat still loads. A step no longer shows as
