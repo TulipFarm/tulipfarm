@@ -54,6 +54,7 @@ import { createPlanDocumentComposition, createPlanDocumentDispatcher } from './p
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { evaluateWorkflowDecision } from '@tulipfarm/agents/decisions';
+import { closePlanSessions } from '@tulipfarm/agents/plan-sessions';
 import { createSlackPromptComposition } from './slack-composition.ts';
 import { chatObjectStore } from '@tulipfarm/workspaces/chat-objects';
 import { createObjectCleanupSweep, createTableSearchSweep } from './table-cleanup.ts';
@@ -786,6 +787,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
     const failure = outcomes.find(outcome => outcome.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
   } finally {
+    exitWithin(60_000);
     await stopHealth?.();
     await inboxPush?.close();
     await officialSkillsPoller?.stop();
@@ -824,6 +826,13 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
   }
 }
 
+function exitWithin(ms: number) {
+  setTimeout(() => {
+    log('error', 'lifecycle', 'shutdown_failed');
+    process.exit();
+  }, ms).unref();
+}
+
 export function startWorker(bindings: LocalBindings = {}) {
   return run(bindings)
     .catch(error => {
@@ -831,7 +840,10 @@ export function startWorker(bindings: LocalBindings = {}) {
       log('error', 'lifecycle', 'startup_failed');
       process.exitCode = 1;
     })
-    .finally(() => Promise.all([telemetry?.shutdown(), shutdownExtensions()]));
+    .finally(() => {
+      exitWithin(10_000);
+      return Promise.all([closePlanSessions(), telemetry?.shutdown(), shutdownExtensions()]);
+    });
 }
 
 if (import.meta.main) await startWorker();

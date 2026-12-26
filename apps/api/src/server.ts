@@ -21,6 +21,7 @@ try {
 }
 const telemetry = startTelemetry(buildInfo, { serviceName: service });
 const buildApp = role === 'jobs' ? (await import('./jobs-app.ts')).buildJobsApp : (await import('./app.ts')).buildApp;
+const { closePlanSessions } = await import('@tulipfarm/agents/plan-sessions');
 const { logUnconfiguredIntegrations } = await import('./integration-status.ts');
 
 const { loadModelCatalog } = await import('@tulipfarm/config');
@@ -64,7 +65,11 @@ async function shutdown() {
     log('error', 'lifecycle', 'shutdown_failed');
     process.exitCode = 1;
   } finally {
-    await Promise.all([telemetry?.shutdown(), shutdownExtensions()]);
+    setTimeout(() => {
+      log('error', 'lifecycle', 'shutdown_failed');
+      process.exit();
+    }, 10_000).unref();
+    await Promise.all([closePlanSessions(), telemetry?.shutdown(), shutdownExtensions()]);
   }
 }
 
