@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 const { filename } = JSON.parse(process.argv[2]);
 process.stdin.resume();
 switch (filename) {
@@ -45,6 +47,18 @@ switch (filename) {
         ].includes(key),
     );
     process.stdout.write(JSON.stringify({ kind: 'failed', failure: unexpected.length ? 'malformed' : 'unsupported' }));
+    break;
+  }
+  case 'slow':
+  case 'slow-1':
+  case 'slow-2':
+  case 'slow-3':
+    setTimeout(() => process.stdout.write('{"kind":"failed","failure":"unsupported"}'), 200);
+    setTimeout(() => process.exit(0), 250);
+    break;
+  case 'kill-order': {
+    const first = readFileSync('/proc/self/oom_score_adj', 'utf8').trim() === '1000';
+    process.stdout.write(JSON.stringify({ kind: 'failed', failure: first ? 'unsupported' : 'malformed' }));
     break;
   }
   case 'pid':

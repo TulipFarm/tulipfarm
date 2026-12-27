@@ -210,6 +210,12 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Reading a large file no longer stops other chats. When memory runs out, Linux
+  now stops the file reader instead of the worker, and the worker reads one file
+  at a time.
+- Files read at the same time now wait their turn. Before, a third file could
+  fail in chat, or be marked unreadable in Knowledge, only because two others
+  were being read.
 - A chat reply that is interrupted while it works now picks up where it stopped
   and finishes by itself. Work it already saved is kept and not repeated. Before,
   it ended with an error and waited for you to press **Continue**. Replies in

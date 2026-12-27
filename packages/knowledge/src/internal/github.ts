@@ -35,7 +35,7 @@ import {
   type GitHubRepositoryAccess,
   type GitHubRepositoryMark,
 } from '../github-contracts.ts';
-import { KnowledgeParseError, KnowledgeParserBusy } from '../parser.ts';
+import { KnowledgeParseError } from '../parser.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
 import { KnowledgeError, knowledgeLimits, lexicalInput, revisionInput } from './contracts.ts';
 import { tracksKnowledgeUsage } from '../storage-ports.ts';
@@ -245,16 +245,6 @@ export function createGitHubKnowledge({
   };
   const sweepBatch = githubCorpusLimits.listPageSize;
   const corpus = createGitHubCorpusAdapter(provider);
-  async function parse(input: Parameters<typeof parseDocument>[0]) {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await parseDocument(input);
-      } catch (error) {
-        if (!(error instanceof KnowledgeParserBusy) || attempt >= 600) throw error;
-        await wait(100);
-      }
-    }
-  }
   async function retryTransient<T>(operation: () => Promise<T>) {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -1522,7 +1512,7 @@ export function createGitHubKnowledge({
       const content = Buffer.from(stored.markdown);
       if (content.byteLength !== stored.original.bytes || digest(content) !== stored.original.sha256)
         throw new KnowledgeError('integrity');
-      const parsed = await parse({
+      const parsed = await parseDocument({
         bytes: content,
         filename: 'github-document.md',
         mediaType: 'text/markdown',
