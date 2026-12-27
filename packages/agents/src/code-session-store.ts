@@ -1055,24 +1055,52 @@ export async function appendCodeSessionTerminalChunk(
   );
 }
 
-export async function appendCodeSessionActivity(
+export function createCodeSessionActivityWriter(
   storage: CodeSessionStorage,
   workspaceId: string,
-  input: { sessionId: string; stage: CodeSessionStage; activity: readonly CodingActivity[] },
-): Promise<void> {
-  await storage.transaction(workspaceId, codeSessionCompatibility, async tx => {
-    for (const { kind, text } of input.activity) {
-      const chunk = kind === 'text' ? stripStageMarkerLines(text) : text;
-      if (!chunk) continue;
-      await appendCodeSessionTerminalChunkInTx(tx, {
-        sessionId: input.sessionId,
-        stage: input.stage,
-        stream: kind === 'text' ? 'stdout' : 'system',
-        chunk,
-      });
+  { sessionId, stage, resumed }: { sessionId: string; stage: CodeSessionStage; resumed: boolean },
+) {
+  let saved: string[] | null = resumed ? null : [];
+  let next = -1;
+  const replayed = (chunk: string) => {
+    if (!saved) return false;
+    next = next < 0 ? saved.indexOf(chunk) : next;
+    if (next >= 0 && saved[next] === chunk) {
+      next += 1;
+      return true;
     }
-  });
+    saved = [];
+    return false;
+  };
+  return async (activity: readonly CodingActivity[]): Promise<void> => {
+    await storage.transaction(workspaceId, codeSessionCompatibility, async tx => {
+      saved ??= await loadStageRunChunks(tx, sessionId, stage);
+      for (const { kind, text } of activity) {
+        const chunk = kind === 'text' ? stripStageMarkerLines(text) : text;
+        if (!chunk || replayed(chunk)) continue;
+        await appendCodeSessionTerminalChunkInTx(tx, {
+          sessionId,
+          stage,
+          stream: kind === 'text' ? 'stdout' : 'system',
+          chunk,
+        });
+      }
+    });
+  };
 }
+
+async function loadStageRunChunks(tx: CodeSessionTransaction, sessionId: string, stage: CodeSessionStage) {
+  const table = qualified(tx.schema, 'tf_code_session_terminal_chunks');
+  const result = await tx.client.query(
+    `SELECT chunk FROM ${table} WHERE session_id = $1 AND stage = $2 AND id > coalesce(
+       (SELECT max(id) FROM ${table} WHERE session_id = $1 AND stage = $2 AND stream = 'system' AND starts_with(chunk, $3)), 0)
+     ORDER BY id`,
+    [sessionId, stage, stageStartPrefix(stage)],
+  );
+  return result.rows.map(row => z.object({ chunk: z.string() }).parse(row).chunk);
+}
+
+export const stageStartPrefix = (stage: CodeSessionStage) => `[${stage}] Starting `;
 
 export async function listCodeSessionTerminalChunks(
   storage: CodeSessionStorage,

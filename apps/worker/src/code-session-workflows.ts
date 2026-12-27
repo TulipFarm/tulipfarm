@@ -18,6 +18,7 @@ import type {
   CodeSessionView,
 } from '@tulipfarm/agents/code-session-contracts';
 import type { CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
+import { resumableRetry } from './resumable-retry.ts';
 
 export type CodeSessionSignal =
   | { kind: 'answer'; requestId: string; answer: CodeSessionRequestAnswer }
@@ -96,6 +97,11 @@ const acts = proxyActivities<CodeSessionActivities>({
   heartbeatTimeout: '5 minutes',
   retry: { maximumAttempts: 2 },
 });
+const stageActs = proxyActivities<Pick<CodeSessionActivities, 'runCodeSessionStage'>>({
+  startToCloseTimeout: '4 hours',
+  heartbeatTimeout: '5 minutes',
+  retry: resumableRetry,
+});
 
 export async function codeSession(input: { workspaceId: string; sessionId: string }): Promise<void> {
   const { workspaceId, sessionId } = input;
@@ -120,7 +126,7 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
     const scope = new CancellationScope();
     activeStageScope = scope;
     try {
-      return await scope.run(() => acts.runCodeSessionStage(workspaceId, sessionId, stage, context));
+      return await scope.run(() => stageActs.runCodeSessionStage(workspaceId, sessionId, stage, context));
     } catch (error) {
       if (stopped && isCancellation(error)) return null;
       throw error;

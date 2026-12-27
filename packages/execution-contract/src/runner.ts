@@ -116,6 +116,21 @@ export async function runExecutionJob(
   signal: AbortSignal,
   onStdout?: (data: Buffer) => Promise<void>,
 ): Promise<ExecutionJobOutput> {
+  const started = await backend.startJob(
+    { ...job, command, deadline: new Date(Date.now() + timeoutMs).toISOString() },
+    { signal },
+  );
+  return followExecutionJob(backend, job, started, outputLimit, signal, onStdout);
+}
+
+export async function followExecutionJob(
+  backend: ExecutionBackend,
+  job: ExecutionJob,
+  initial: ExecutionJobState,
+  outputLimit: number,
+  signal: AbortSignal,
+  onStdout?: (data: Buffer) => Promise<void>,
+): Promise<ExecutionJobOutput> {
   const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
   let after = 0;
   let bytes = 0;
@@ -141,10 +156,7 @@ export async function runExecutionJob(
     }
     return seen;
   }
-  let state = await backend.startJob(
-    { ...job, command, deadline: new Date(Date.now() + timeoutMs).toISOString() },
-    { signal },
-  );
+  let state = initial;
   let wait = defaultPollMs;
   let pollErrors = 0;
   while (state.state === 'running') {
