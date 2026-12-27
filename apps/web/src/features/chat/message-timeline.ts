@@ -1,8 +1,7 @@
-import { monsterAvatar, monsterAvatarPresets } from '@tulipfarm/sprout/monster-avatar';
+import { monsterAvatar } from '@tulipfarm/sprout/monster-avatar';
+import { budColor } from './bud';
 import type { ConversationMessage } from './conversation-api';
 import { saidMessages } from './progress-messages';
-
-const budColor = monsterAvatarPresets.find(preset => preset.name === 'Bud')?.config.color;
 
 export const chatColor = (agentId: string | null | undefined) => (agentId ? monsterAvatar(agentId).color : budColor);
 
