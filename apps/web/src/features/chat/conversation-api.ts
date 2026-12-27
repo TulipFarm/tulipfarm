@@ -235,7 +235,19 @@ const fileAudienceSchema = z.discriminatedUnion('status', [
   }),
 ]);
 const replyRatingsSchema = z.object({
-  ratings: z.array(z.object({ messageId: z.uuid(), rating: z.enum(['up', 'down']) })),
+  ratings: z.array(
+    z.object({
+      messageId: z.uuid(),
+      rating: z.enum(['up', 'down']),
+      lesson: z
+        .object({
+          status: z.enum(['pending', 'learned', 'nothing', 'failed', 'undone']),
+          summary: z.string().nullable(),
+        })
+        .nullable()
+        .default(null),
+    }),
+  ),
 });
 export type ReplyRatings = z.infer<typeof replyRatingsSchema>['ratings'];
 export type ReplyRating = ReplyRatings[number]['rating'];
@@ -414,6 +426,9 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
     },
     async rate(chatId: string, messageId: string, rating: ReplyRating | null, signal: AbortSignal) {
       await request(`/${chatId}/messages/${messageId}/rating`, 'PUT', signal, { rating }, true);
+    },
+    async forgetLesson(chatId: string, messageId: string, signal: AbortSignal) {
+      await request(`/${chatId}/messages/${messageId}/lesson`, 'DELETE', signal, undefined, true);
     },
     async maintenance(chatId: string, signal: AbortSignal): Promise<MaintenanceView> {
       return maintenanceViewSchema.parse(await request(`/${chatId}/maintenance`, 'GET', signal, undefined, true));

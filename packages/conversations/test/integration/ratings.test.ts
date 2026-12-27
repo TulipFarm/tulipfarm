@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createProjects } from '../../src/projects.ts';
 import { createConversations } from '../../src/index.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
-import { conversationFixture } from '../fixture.ts';
+import { conversationFixture, olderRuntime } from '../fixture.ts';
 
 async function setup(t) {
   const f = await conversationFixture();
@@ -57,8 +57,8 @@ test('each member keeps one rating per reply, and can change or remove it', { ti
   assert.deepEqual(await ratings(w.userId), []);
   await store.rate(w.id, w.userId, chatId, reply, { rating: 'up' });
   await store.rate(w.id, colleague.user, chatId, reply, { rating: 'down' });
-  assert.deepEqual(await ratings(w.userId), [{ messageId: reply, rating: 'up' }]);
-  assert.deepEqual(await ratings(colleague.user), [{ messageId: reply, rating: 'down' }]);
+  assert.deepEqual(await ratings(w.userId), [{ messageId: reply, rating: 'up', lesson: null }]);
+  assert.deepEqual(await ratings(colleague.user), [{ messageId: reply, rating: 'down', lesson: null }]);
 
   await Promise.all(
     Array.from({ length: 6 }, (_, index) =>
@@ -69,7 +69,7 @@ test('each member keeps one rating per reply, and can change or remove it', { ti
   await store.rate(w.id, w.userId, chatId, reply, { rating: null });
   await store.rate(w.id, w.userId, chatId, reply, { rating: null });
   assert.deepEqual(await ratings(w.userId), []);
-  assert.deepEqual(await ratings(colleague.user), [{ messageId: reply, rating: 'down' }]);
+  assert.deepEqual(await ratings(colleague.user), [{ messageId: reply, rating: 'down', lesson: null }]);
 
   await assert.rejects(store.ratings(w.id, outsider.user, chatId), /Resource not found/);
   for (const [user, message] of [
@@ -88,18 +88,7 @@ test('each member keeps one rating per reply, and can change or remove it', { ti
 test('a workspace without the ratings migration shows none and refuses to save one', { timeout: 60000 }, async t => {
   const { workspace: w, runtime, answered } = await setup(t);
   const { chatId, reply } = await answered();
-  const older = new Proxy(runtime, {
-    get: (target, key) =>
-      key === 'transaction'
-        ? (id, compatibility, operation, ...rest) =>
-            target.transaction(
-              id,
-              compatibility,
-              tx => operation(new Proxy(tx, { get: (t, k) => (k === 'commonVersion' ? 198 : Reflect.get(t, k)) })),
-              ...rest,
-            )
-        : Reflect.get(target, key),
-  });
+  const older = olderRuntime(runtime, 198);
   const store = createConversations(older);
   assert.deepEqual(await store.ratings(w.id, w.userId, chatId), { ratings: [] });
   await assert.rejects(store.rate(w.id, w.userId, chatId, reply, { rating: 'up' }), {

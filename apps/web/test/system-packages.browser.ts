@@ -188,6 +188,7 @@ async function packageFixture(browser, { legacy = false, adminWithoutTeams = fal
         json: { available: 1000, granted: 1000, used: 0, held: 0, days: [], breakdown: [], series: [] },
       });
     if (/\/conversations\/[\w-]+\/events$/.test(path)) return route.fulfill({ status: 204 });
+    if (/\/conversations\/[\w-]+\/ratings$/.test(path)) return route.fulfill({ json: { ratings: [] } });
     if (/\/conversations\/[\w-]+$/.test(path)) {
       if (request.method() === 'PUT') {
         state.chatCreates.push(request.postDataJSON());

@@ -99,6 +99,7 @@ import { readCompaction } from './compaction.ts';
 import { recordConversationActivity } from './activity.ts';
 import { readMaintenance, resumeMaintenance } from './maintenance.ts';
 import { insertSkillPart, type ChatSkills, type InvokedSkill } from './skill-invocations.ts';
+import { noteFollowUp, noteRating, readLessons, undoLesson, type ReplyLessonWork } from './reply-lessons.ts';
 import { turnImageModelsVersion, type TurnImageModels } from './turn-image-models.ts';
 
 import {
@@ -424,6 +425,7 @@ export type ConversationAdmission = {
       code: NonNullable<z.infer<typeof sendMessageSchema>['code']>;
     },
   ) => Promise<{ sessionId: string }>;
+  learnFromRating?: (work: ReplyLessonWork) => void;
 };
 
 type HistoryPhase =
@@ -689,6 +691,10 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     );
   }
 
+  function startLesson(tx: AuthorizationTransaction, work: ReplyLessonWork) {
+    afterCommit(tx.client, () => admission.learnFromRating?.(work));
+  }
+
   async function sendInTransaction(
     tx: AuthorizationTransaction & { commonVersion: number },
     actor: HumanActor,
@@ -818,6 +824,9 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id, message_id, ordinal, kind, layout_action) VALUES ($1,$2,$3,'layout-action',$4)`,
             [chatId, input.messageId, input.parts.length, JSON.stringify(action)],
           );
+        if (admission.learnFromRating && input.parts.some(part => part.kind === 'text'))
+          for (const lesson of await noteFollowUp(tx, actor, chatId, input.messageId))
+            startLesson(tx, { workspaceId, conversationId: chatId, membershipId: actor.membershipId, ...lesson });
         const codeStart = input.mode === 'code' && input.code && admission.startCodeSession ? input.code : null;
         const responder = packageInstall
           ? 'package-install-v1'
@@ -1738,7 +1747,10 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
          WHERE conversation_id = $1 AND membership_id = $2 ORDER BY message_id`,
         [chatId, actor.membershipId],
       );
-      return replyRatingsSchema.parse({ ratings: rows });
+      const lessons = await readLessons(tx, actor, chatId);
+      return replyRatingsSchema.parse({
+        ratings: rows.map(row => ({ ...row, lesson: lessons.get(row.messageId) ?? null })),
+      });
     });
   }
 
@@ -1775,7 +1787,26 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
            WHERE conversation_id = $1 AND membership_id = $2 AND message_id = $3`,
           [chatId, actor.membershipId, messageId],
         );
+      const revision = await noteRating(tx, actor, chatId, messageId, rating, !!admission.learnFromRating);
+      if (revision)
+        startLesson(tx, {
+          workspaceId,
+          conversationId: chatId,
+          messageId,
+          membershipId: actor.membershipId,
+          revision,
+        });
       return { rating };
+    });
+  }
+
+  async function forgetLesson(workspaceId: string, userId: string, chatIdInput: string, messageIdInput: string) {
+    const chatId = uuidSchema.parse(chatIdInput);
+    const messageId = uuidSchema.parse(messageIdInput);
+    return human(workspaceId, userId, async (tx, actor) => {
+      await owned(tx, actor, chatId);
+      await undoLesson(tx, actor, chatId, messageId);
+      return { undone: true as const };
     });
   }
 
@@ -1992,6 +2023,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     pin,
     ratings,
     rate,
+    forgetLesson,
     remove,
     move,
     retry: (workspaceId: string, userId: string, chatId: string, turnId: string, value: unknown) =>

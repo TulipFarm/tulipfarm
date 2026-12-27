@@ -45,56 +45,109 @@ interface RatingTarget {
   messageId: string;
 }
 
-type RatingSave = 'idle' | 'saving' | 'failed';
+type RatingSave = 'idle' | 'saving' | 'failed' | 'kept' | 'changed';
+
+const saveFailures: Partial<Record<RatingSave, string>> = {
+  failed: "Couldn't save your rating. Try again.",
+  kept: "Couldn't undo that. Try again.",
+  changed: 'That memory has changed since. You can edit it in Settings, under Assistant & memory.',
+};
+
+const failureStatus = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined;
 
 const ratingChoices = [
   { value: 'up', label: 'Good response', Icon: ThumbsUpIcon },
   { value: 'down', label: 'Bad response', Icon: ThumbsDownIcon },
 ] as const;
 
-function RatingItems({
-  target: { api, chatId, messageId },
-  save,
-  onSave,
-}: {
-  target: RatingTarget;
-  save: RatingSave;
-  onSave: (save: RatingSave) => void;
-}) {
+function useRating({ api, chatId, messageId }: RatingTarget, onSave: (save: RatingSave) => void) {
   const key = conversationKeys.ratings(chatId);
-  const { state } = useFeatureRead({ key, load: signal => api.ratings(chatId, signal) });
+  const { state, restart } = useFeatureRead({
+    key,
+    load: signal => api.ratings(chatId, signal),
+    pollWhile: ratings => ratings.some(item => item.lesson?.status === 'pending'),
+    maxChecks: 1000,
+  });
   const optimistic = useOptimisticUpdate();
   const { change } = useFeatureChanges();
-  const current =
-    state.kind === 'ready' ? (state.data.find(item => item.messageId === messageId)?.rating ?? null) : null;
-  const rate = async (rating: ReplyRating | null) => {
+  const current = state.kind === 'ready' ? state.data.find(item => item.messageId === messageId) : undefined;
+  const save = async (next: ReplyRatings[number] | null, send: (signal: AbortSignal) => Promise<void>) => {
     onSave('saving');
     const undo = await optimistic([key], data => [
       ...(data as ReplyRatings).filter(item => item.messageId !== messageId),
-      ...(rating ? [{ messageId, rating }] : []),
+      ...(next ? [next] : []),
     ]);
     try {
-      await api.rate(chatId, messageId, rating, requestSignal(new AbortController().signal));
+      await send(requestSignal(new AbortController().signal));
+      restart();
       onSave('idle');
-    } catch {
+    } catch (error) {
       undo();
-      onSave('failed');
+      onSave(next?.lesson?.status === 'undone' ? (failureStatus(error) === 409 ? 'changed' : 'kept') : 'failed');
     } finally {
       void change({ keys: [key] });
     }
   };
+  return {
+    ready: state.kind === 'ready',
+    current,
+    rate: (rating: ReplyRating | null) =>
+      save(rating && { messageId, rating, lesson: null }, signal => api.rate(chatId, messageId, rating, signal)),
+    forget: () =>
+      current &&
+      save({ ...current, lesson: { status: 'undone', summary: null } }, signal =>
+        api.forgetLesson(chatId, messageId, signal),
+      ),
+  };
+}
+
+interface RatingProps {
+  target: RatingTarget;
+  save: RatingSave;
+  onSave: (save: RatingSave) => void;
+}
+
+function RatingItems({ target, save, onSave }: RatingProps) {
+  const { ready, current, rate } = useRating(target, onSave);
   return ratingChoices.map(({ value, label, Icon }) => (
     <DropdownMenuCheckboxItem
       key={value}
-      checked={current === value}
+      checked={current?.rating === value}
       closeOnClick
-      disabled={state.kind !== 'ready' || save === 'saving'}
+      disabled={!ready || save === 'saving'}
       onCheckedChange={checked => void rate(checked ? value : null)}
     >
       <Icon size="sm" aria-hidden="true" />
       {label}
     </DropdownMenuCheckboxItem>
   ));
+}
+
+type LessonStatus = NonNullable<ReplyRatings[number]['lesson']>['status'];
+
+function LessonLine({ target, save, onSave }: RatingProps) {
+  const { current, rate, forget } = useRating(target, onSave);
+  const lesson = current?.lesson;
+  const lines: Partial<Record<LessonStatus, { text: string; action?: { label: string; run: () => unknown } }>> = {
+    pending: { text: 'Learning…' },
+    learned: { text: `Learned: ${lesson?.summary}`, action: { label: 'Undo', run: forget } },
+    failed: {
+      text: "Couldn't learn from this rating.",
+      action: { label: 'Try again', run: () => current && rate(current.rating) },
+    },
+  };
+  const { text = '', action } = (lesson && lines[lesson.status]) ?? {};
+  return (
+    <div role="status" className={text ? 'flex items-center gap-x-1 text-sm text-muted-foreground' : 'sr-only'}>
+      {text && <span className="min-w-0 break-words">{text}</span>}
+      {action && (
+        <Button size="sm" variant="ghost" disabled={save === 'saving'} onClick={() => void action.run()}>
+          {action.label}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 export interface MessageMenuProps {
@@ -162,9 +215,10 @@ export function MessageRow({ menu, children }: { menu: MessageMenuProps | null; 
           Couldn't copy. Select the text or try again.
         </p>
       )}
-      {ratingSave === 'failed' && (
+      {rating && <LessonLine target={rating} save={ratingSave} onSave={setRatingSave} />}
+      {saveFailures[ratingSave] && (
         <p role="alert" className="text-sm text-destructive">
-          Couldn't save your rating. Try again.
+          {saveFailures[ratingSave]}
         </p>
       )}
       <span role="status" className="sr-only">

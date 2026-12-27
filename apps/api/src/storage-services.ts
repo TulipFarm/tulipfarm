@@ -46,6 +46,7 @@ import { registerSystemPackageSweep } from './system-package-sweep.ts';
 import { registerGoogleHeartbeatDispatch } from './google-heartbeat-dispatch.ts';
 import { registerMessageDispatch } from './messages-dispatch.ts';
 import { registerTableDispatch } from './table-dispatch.ts';
+import { createReplyLearning } from './reply-learning.ts';
 import { createReplyDispatch, registerConversationDispatch } from './conversation-dispatch.ts';
 
 export type StorageServiceDependencies = {
@@ -133,6 +134,11 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
   const conversations = createConversations(runtime, chatSkills, {
     pinTurn: (tx, _workspaceId, familyId) => pinTurnImageModels(tx, familyId),
     retryTurn: resumeOwnerEndedPlans,
+    learnFromRating: createReplyLearning({
+      temporal,
+      taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm',
+      log: app.log,
+    }),
     startCodeSession: async (tx, input) => {
       const session = await createCodeSessionInTx(tx, {
         ownerMembershipId: input.actor.membershipId,

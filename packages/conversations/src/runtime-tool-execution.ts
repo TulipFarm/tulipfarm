@@ -206,7 +206,7 @@ export function createTurnToolExecutor(deps: {
         await requireFileSources(tx, chat.requester, fileSources);
         await requireReplyMcpSources(tx, chat.requester, fence.conversationId, inheritedSources);
         flushDeferredRemoteSourceChecks();
-        const memory = await readPersonalMemoryContext(tx, chat.requester, source.currentMessage.text);
+        const memory = await readPersonalMemoryContext(tx, chat.requester, source.currentMessage.text, chat.agent_id);
         if (memory?.content)
           afterCommit(tx.client, () => {
             inheritedSources.push({ kind: 'personal-memory', membershipId: chat.requester.membershipId });
