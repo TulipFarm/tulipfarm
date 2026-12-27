@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createProjects } from '../../src/projects.ts';
 import { createConversations } from '../../src/index.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
-import { conversationFixture } from '../fixture.ts';
+import { conversationFixture, olderRuntime } from '../fixture.ts';
 
 async function setup(t) {
   const f = await conversationFixture();
@@ -88,18 +88,7 @@ test('each member keeps one rating per reply, and can change or remove it', { ti
 test('a workspace without the ratings migration shows none and refuses to save one', { timeout: 60000 }, async t => {
   const { workspace: w, runtime, answered } = await setup(t);
   const { chatId, reply } = await answered();
-  const older = new Proxy(runtime, {
-    get: (target, key) =>
-      key === 'transaction'
-        ? (id, compatibility, operation, ...rest) =>
-            target.transaction(
-              id,
-              compatibility,
-              tx => operation(new Proxy(tx, { get: (t, k) => (k === 'commonVersion' ? 197 : Reflect.get(t, k)) })),
-              ...rest,
-            )
-        : Reflect.get(target, key),
-  });
+  const older = olderRuntime(runtime, 198);
   const store = createConversations(older);
   assert.deepEqual(await store.ratings(w.id, w.userId, chatId), { ratings: [] });
   await assert.rejects(store.rate(w.id, w.userId, chatId, reply, { rating: 'up' }), {

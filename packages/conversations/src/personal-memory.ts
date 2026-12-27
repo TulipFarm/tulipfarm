@@ -16,6 +16,7 @@ import {
   deletePersonalMemorySchema,
   deleteMemoryFileSchema,
   memoryFilePathSchema,
+  memoryGroup,
   memoryInstructionSchema,
   saveMemoryFileSchema,
   type MemoryInstructionResult,
@@ -25,6 +26,7 @@ import {
 import {
   forgetKeepMemory,
   personalMemoryMode,
+  PersonalMemoryRejected,
   PersonalMemoryUnavailable,
   readKeepMemory,
   readKeepMemoryState,
@@ -199,7 +201,10 @@ export async function writeOwnMemoryFile(
   input: SaveMemoryFile,
   idempotencyKey?: string,
 ) {
-  const written = await writeMemoryFile(await keepChange(tx, actor), saveMemoryFileSchema.parse(input), idempotencyKey);
+  const file = saveMemoryFileSchema.parse(input);
+  if (file.expectedRevisionId === null && memoryGroup(file.path) === 'agents')
+    throw new PersonalMemoryRejected('invalid');
+  const written = await writeMemoryFile(await keepChange(tx, actor), file, idempotencyKey);
   if (written.operation !== 'unchanged') await direct(tx, actor);
   return written;
 }

@@ -994,15 +994,6 @@ export const agentEditRoute = createRoute({
       .parse(search),
   component: AgentEditPage,
 });
-export const workspaceOperationsRoute = createRoute({
-  getParentRoute: () => workspaceRoute,
-  path: 'operations',
-  component: lazyRouteComponent(routePage('operations')),
-});
-export const workspaceOperationRoute = createRoute({
-  getParentRoute: () => workspaceOperationsRoute,
-  path: '$operationId',
-});
 export const workspaceWorkflowsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'workflows',
@@ -1329,7 +1320,6 @@ export const router = createRouter({
       importSkillRoute,
       skillImportRoute,
       skillDetailRoute,
-      workspaceOperationsRoute.addChildren([workspaceOperationRoute]),
       workspaceWorkflowsRoute.addChildren([workspaceWorkflowRoute]),
       workspaceCalendarRoute,
       workspaceSettingsRoute,

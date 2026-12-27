@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { createAttachments } from '../../src/attachments.ts';
 import { createConversations } from '../../src/index.ts';
 import { configureKeepPersonalMemory, createPersonalMemoryService } from '../../src/personal-memory.ts';
 import { createReplyLessons, parseLearnedRule, swapMemoryLine } from '../../src/reply-lessons.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { fakeKeep } from '../fake-keep.ts';
-import { conversationFixture } from '../fixture.ts';
+import { conversationFixture, olderRuntime } from '../fixture.ts';
 
 const celsius = {
   rule: 'Prefers temperatures in Celsius unless asked.',
@@ -39,12 +40,12 @@ async function setup(t) {
     other.id,
     other.user,
   ]);
-  const say = async (chatId, text, answer = 'It is 68°F.') => {
+  const send = async (chatId, parts, answer) => {
     const messageId = randomUUID();
     const sent = await store.send(w.id, w.userId, chatId, {
       commandId: randomUUID(),
       messageId,
-      parts: [{ kind: 'text', text }],
+      parts,
     });
     await createConversationExecutor(f.runtime, async () => ({ text: answer, sources: [] })).process({
       workspaceId: w.id,
@@ -55,6 +56,7 @@ async function setup(t) {
     return (await store.history(w.id, w.userId, chatId)).messages.filter(({ author }) => author === 'assistant').at(-1)
       .id;
   };
+  const say = (chatId, text, answer = 'It is 68°F.') => send(chatId, [{ kind: 'text', text }], answer);
   const chat = async (text = 'What is the weather?', answer) => {
     const chatId = randomUUID();
     await store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
@@ -81,7 +83,26 @@ async function setup(t) {
     const { revision } = await memory.read(w.id, w.userId);
     await memory.save(w.id, w.userId, { content, expectedRevision: revision });
   };
-  return { f, w, keep, jobs, store, lessons, other, say, chat, rate, undo, prepare, learn, lesson, file, save };
+  return {
+    f,
+    w,
+    memory,
+    keep,
+    jobs,
+    store,
+    lessons,
+    other,
+    send,
+    say,
+    chat,
+    rate,
+    undo,
+    prepare,
+    learn,
+    lesson,
+    file,
+    save,
+  };
 }
 
 test('a model answer that is not one safe rule is refused', () => {
@@ -163,6 +184,34 @@ test('the message after a thumbs down sharpens the same rule once', { timeout: 6
   assert.equal(jobs.length, 3);
 });
 
+test('a file sent before the correction does not use up the follow-up', { timeout: 60000 }, async t => {
+  const { f, w, jobs, chat, rate, learn, lesson, send, say } = await setup(t);
+  const objects = new Map();
+  const attachments = createAttachments(f.runtime, {
+    putIfAbsent: async (key, body) => void objects.set(key, Buffer.from(body)),
+    read: async key => objects.get(key),
+    remove: async key => void objects.delete(key),
+  });
+  const first = await chat();
+  await rate(first, 'down');
+  const body = Buffer.from('Paris');
+  const attachmentId = randomUUID();
+  await attachments.reserve(w.id, w.userId, first.chatId, attachmentId, {
+    filename: 'city.txt',
+    mediaType: 'text/plain',
+    size: body.length,
+    sha256: createHash('sha256').update(body).digest('hex'),
+  });
+  await attachments.upload(w.id, w.userId, first.chatId, attachmentId, body);
+  await send(first.chatId, [{ kind: 'attachment', attachmentId }], 'Got it.');
+  assert.equal(jobs.length, 1);
+  await say(first.chatId, 'Show me in celsius', '20°C');
+  assert.equal(jobs.length, 2);
+  const input = await learn(jobs[1], celsius);
+  assert.equal(input.followUp, 'Show me in celsius');
+  assert.equal((await lesson(first)).status, 'learned');
+});
+
 test('changing or removing a rating takes its rule back, even mid-job', { timeout: 60000 }, async t => {
   const { jobs, chat, rate, learn, lessons, lesson, file, prepare } = await setup(t);
   const first = await chat();
@@ -224,7 +273,7 @@ test('a failed or stuck lesson can be tried again', { timeout: 60000 }, async t 
 });
 
 test('an agent rule is kept with that agent only', { timeout: 60000 }, async t => {
-  const { f, w, jobs, chat, rate, undo, learn, file } = await setup(t);
+  const { f, w, jobs, chat, rate, undo, learn, file, memory } = await setup(t);
   const agentId = randomUUID();
   const revision = 'a'.repeat(64);
   const run = (sql, values) => f.db.platform.query(sql, values);
@@ -248,7 +297,19 @@ test('an agent rule is kept with that agent only', { timeout: 60000 }, async t =
   await rate(first, 'down');
   const input = await learn(jobs[0], { ...poems, scope: 'agent' });
   assert.equal(input.agent, 'Poet');
-  assert.equal(await file(`/agents/${agentId}.md`), `- ${poems.rule}`);
+  const path = `/agents/${agentId}.md`;
+  assert.equal(await file(path), `- ${poems.rule}`);
+  const { revisionId, content } = await memory.readFile(w.id, w.userId, { path });
+  await memory.saveFile(w.id, w.userId, { path, content: `${content}\n- Rhymes.`, expectedRevisionId: revisionId });
+  assert.equal(await file(path), `- ${poems.rule}\n- Rhymes.`);
+  await assert.rejects(
+    memory.saveFile(w.id, w.userId, {
+      path: `/agents/${randomUUID()}.md`,
+      content: '- Rhymes.',
+      expectedRevisionId: null,
+    }),
+    { name: 'PersonalMemoryRejected' },
+  );
   assert.ok(!(await file()));
 
   await rate(plain, 'down');
@@ -257,7 +318,7 @@ test('an agent rule is kept with that agent only', { timeout: 60000 }, async t =
   assert.deepEqual(general.savedRules, []);
   assert.equal(await file(), `- ${celsius.rule}`);
   await undo(first);
-  assert.ok(!(await file(`/agents/${agentId}.md`)));
+  assert.equal(await file(path), '- Rhymes.');
   assert.equal(w.id, jobs[0].workspaceId);
 });
 
@@ -276,18 +337,7 @@ test('shared chats, erased chats and older workspaces never keep a lesson', { ti
   await rate(moved, 'down');
   assert.equal(await learn({ ...jobs[1], membershipId: other.id }, poems), null);
 
-  const older = new Proxy(f.runtime, {
-    get: (target, key) =>
-      key === 'transaction'
-        ? (id, compatibility, operation, ...rest) =>
-            target.transaction(
-              id,
-              compatibility,
-              tx => operation(new Proxy(tx, { get: (o, k) => (k === 'commonVersion' ? 198 : Reflect.get(o, k)) })),
-              ...rest,
-            )
-        : Reflect.get(target, key),
-  });
+  const older = olderRuntime(f.runtime, 199);
   const before = createConversations(older, undefined, { learnFromRating: work => jobs.push(work) });
   const plain = await chat();
   await before.rate(w.id, w.userId, plain.chatId, plain.reply, { rating: 'down' });

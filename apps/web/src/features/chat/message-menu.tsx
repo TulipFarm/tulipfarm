@@ -118,29 +118,26 @@ function RatingItems({ target, save, onSave }: RatingProps) {
       disabled={!ready || save === 'saving'}
       onCheckedChange={checked => void rate(checked ? value : null)}
     >
-      <Icon aria-hidden="true" />
+      <Icon size="sm" aria-hidden="true" />
       {label}
     </DropdownMenuCheckboxItem>
   ));
 }
 
+type LessonStatus = NonNullable<ReplyRatings[number]['lesson']>['status'];
+
 function LessonLine({ target, save, onSave }: RatingProps) {
   const { current, rate, forget } = useRating(target, onSave);
   const lesson = current?.lesson;
-  const text =
-    lesson?.status === 'pending'
-      ? 'Learning…'
-      : lesson?.status === 'learned'
-        ? `Learned: ${lesson.summary}`
-        : lesson?.status === 'failed'
-          ? "Couldn't learn from this rating."
-          : '';
-  const action =
-    lesson?.status === 'learned'
-      ? { label: 'Undo', run: forget }
-      : lesson?.status === 'failed'
-        ? { label: 'Try again', run: () => rate(current!.rating) }
-        : undefined;
+  const lines: Partial<Record<LessonStatus, { text: string; action?: { label: string; run: () => unknown } }>> = {
+    pending: { text: 'Learning…' },
+    learned: { text: `Learned: ${lesson?.summary}`, action: { label: 'Undo', run: forget } },
+    failed: {
+      text: "Couldn't learn from this rating.",
+      action: { label: 'Try again', run: () => current && rate(current.rating) },
+    },
+  };
+  const { text = '', action } = (lesson && lines[lesson.status]) ?? {};
   return (
     <div role="status" className={text ? 'flex items-center gap-x-1 text-sm text-muted-foreground' : 'sr-only'}>
       {text && <span className="min-w-0 break-words">{text}</span>}
@@ -205,7 +202,7 @@ export function MessageRow({ menu, children }: { menu: MessageMenuProps | null; 
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={copyMessage}>
-                <CopyIcon aria-hidden="true" />
+                <CopyIcon size="sm" aria-hidden="true" />
                 Copy
               </DropdownMenuItem>
               {rating && <RatingItems target={rating} save={ratingSave} onSave={setRatingSave} />}

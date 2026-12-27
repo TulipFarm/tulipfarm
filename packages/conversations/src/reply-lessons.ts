@@ -24,7 +24,7 @@ import {
   requireConversationMcpSources,
 } from './source-access.ts';
 
-export const replyLessonsVersion = 199;
+export const replyLessonsVersion = 200;
 const staleAfterSeconds = 180;
 const excerptCharacters = 6000;
 
@@ -277,7 +277,8 @@ export async function noteFollowUp(tx: Tx, actor: HumanActor, conversationId: st
        AND m.id=l.message_id AND f.id=$3 AND f.conversation_id=$1 AND m.sequence<f.sequence
        AND EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_parts')} p WHERE p.message_id=f.id AND p.kind='text')
        AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_messages')} b
-         WHERE b.conversation_id=$1 AND b.author_kind='human' AND b.sequence>m.sequence AND b.sequence<f.sequence)
+         WHERE b.conversation_id=$1 AND b.author_kind='human' AND b.sequence>m.sequence AND b.sequence<f.sequence
+           AND EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_parts')} p WHERE p.message_id=b.id AND p.kind='text'))
      RETURNING l.message_id AS "messageId", l.revision`,
     [conversationId, actor.membershipId, followUpId, randomUUID()],
   );
@@ -378,6 +379,7 @@ export function createReplyLessons(runtime: ConversationRuntime) {
               `SELECT f.id FROM ${table(tx, 'tf_conversation_messages')} f
                WHERE f.conversation_id=$1 AND f.author_kind='human' AND f.membership_id=$3
                  AND f.sequence>(SELECT sequence FROM ${table(tx, 'tf_conversation_messages')} WHERE id=$2)
+                 AND EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_parts')} p WHERE p.message_id=f.id AND p.kind='text')
                ORDER BY f.sequence LIMIT 1`,
               [work.conversationId, work.messageId, work.membershipId],
             )

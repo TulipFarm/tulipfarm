@@ -787,7 +787,7 @@ Ask for a workspace name, then an account if signed out. **Edit** returns to
 the name. Signed-in users confirm with **Create workspace**. Open chat with
 the visitor's original message as an editable draft, or offer optional
 examples if there is no message. Never send automatically or require a tool
-connection during signup. Operations can be configured separately.
+connection during signup.
 
 Every auth page keeps the animated agent gradient in the aside. Moving between
 steps focuses the page title, which is underlined only for keyboard focus.

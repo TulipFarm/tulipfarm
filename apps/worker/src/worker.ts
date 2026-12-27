@@ -48,8 +48,6 @@ import { createModelBundleRegistry } from './model-bundle-registry.ts';
 import { createReplyDispatcher } from './reply-dispatch.ts';
 import { createTaskDispatcher, createTaskRecovery } from './task-dispatch.ts';
 import { createWorkflowDispatcher } from './workflow-dispatch.ts';
-import { createOperationDispatch } from './operation-dispatch.ts';
-import { createOperationSamples } from './operation-sample-composition.ts';
 import { createPlanComposition, createPlanDispatcher } from './plan-composition.ts';
 import { createPlanDocumentComposition, createPlanDocumentDispatcher } from './plan-document-composition.ts';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
@@ -215,8 +213,6 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
   const sweepTelemetry: ReturnType<typeof createBackgroundJob>[] = [];
   let recommendations: ReturnType<typeof createRecommendationComposition> | undefined;
   let memberProfiles: ReturnType<typeof createMemberProfileComposition> | undefined;
-  let operations: ReturnType<typeof createOperationDispatch> | undefined;
-  let operationSamples: ReturnType<typeof createOperationSamples> | undefined;
   let agentLessons: ReturnType<typeof createAgentLessonComposition> | undefined;
   let rowAssignments: ReturnType<typeof createRowAssignmentComposition> | undefined;
   let inboxPush: ReturnType<typeof createInboxPushComposition> | undefined;
@@ -245,8 +241,6 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
         source: coreResources.memberProfiles,
         discover: coreResources.readyTaskWorkspaces,
       });
-      operations = createOperationDispatch(coreResources.runtime, coreResources.readyTaskWorkspaces);
-      operationSamples = createOperationSamples(coreResources.platformPool, coreResources.runtime);
       agentLessons = createAgentLessonComposition({
         runtime: coreResources.runtime,
         discover: coreResources.readyTaskWorkspaces,
@@ -695,7 +689,6 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
             activities: {
               ...activities,
               ...coreResources?.activities,
-              ...operations?.activities,
               ...agents?.activities,
               ...(tasks ? meteredTaskActivities(tasks.activities) : {}),
               ...taskRecovery,
@@ -799,8 +792,6 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
     await officialSkillsPoller?.stop();
     await rowAssignments?.close();
     await memberProfiles?.close();
-    await operations?.close();
-    await operationSamples?.close();
     await agentLessons?.close();
     await socialPublisher?.close();
     await recommendations?.close();
