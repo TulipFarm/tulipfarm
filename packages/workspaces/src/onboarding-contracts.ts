@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { currentTerm } from '@tulipfarm/config/legacy-terms';
 import { createWorkspaceSchema } from './contracts.ts';
-import { operationDefinitionSchema, operationInputSchema } from './operation-contracts.ts';
 import { onboardingGoalIds, onboardingPersonas, onboardingWorkAreaIds, starterAgentIds } from './onboarding-catalog.ts';
 
 export const onboardingTokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -68,7 +67,6 @@ export const onboardingDetailsSchema = createWorkspaceSchema
   .pick({ name: true, slug: true })
   .extend({
     accountType: z.enum(['personal', 'business']),
-    operation: operationDefinitionSchema.optional(),
     firstChatPrompt: z.string().trim().min(1).max(1000).optional(),
     autoSlug: z.boolean().optional(),
     messages: z
@@ -85,8 +83,7 @@ export const onboardingDetailsSchema = createWorkspaceSchema
     profile: onboardingProfileSchema.optional(),
   })
   .strict();
-export const onboardingInputSchema = onboardingDetailsSchema.extend({ operation: operationInputSchema.optional() });
-export const saveOnboardingDetailsSchema = onboardingInputSchema.partial({ slug: true });
+export const saveOnboardingDetailsSchema = onboardingDetailsSchema.partial({ slug: true });
 export const saveOnboardingSchema = z
   .object({
     token: onboardingTokenSchema,

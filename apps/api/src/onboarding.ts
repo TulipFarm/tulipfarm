@@ -11,7 +11,6 @@ import {
   onboardingProfileSchema,
   workspaceUrlAvailabilitySchema,
 } from '@tulipfarm/workspaces/onboarding-contracts';
-import { needsQuotePercentage, operationInputSchema } from '@tulipfarm/workspaces/operation-contracts';
 import {
   saveOnboarding,
   resumeOnboarding,
@@ -35,7 +34,6 @@ import { routeValidation } from './route-validation.ts';
 import { workspaceUpdatingError } from './security.ts';
 import { workspaceLimitOptions } from './workspaces.ts';
 import { requestSession } from './request-session.ts';
-import { saveOperation } from './operation-drafts.ts';
 
 const validation = routeValidation({
   target: 'openapi-3.0',
@@ -142,7 +140,6 @@ export function registerOnboarding(
     );
     const preferences = resumeOnboardingSchema.extend({
       workspaceId: z.uuid(),
-      operation: operationInputSchema.optional(),
       profile: onboardingProfileSchema.optional(),
     });
     routes.post<{ Body: z.infer<typeof preferences> }>(
@@ -165,27 +162,17 @@ export function registerOnboarding(
         const session = await requestSession(request, auth);
         if (!session) return reply.code(401).send({ error: 'Sign in to save your preferences.' });
         const input = request.body;
-        if (!input.operation && !input.profile) return reply.code(400).send({ error: 'Choose what to personalize.' });
+        if (!input.profile) return reply.code(400).send({ error: 'Choose what to personalize.' });
         const draft = await resumeOnboarding(pool, input.token, session.user.id);
         const workspace = await pool.query(
           'SELECT id FROM app.workspaces WHERE id = $1 AND created_by = $2 AND request_id = $3',
           [input.workspaceId, session.user.id, draft.id],
         );
         if (!workspace.rowCount) return reply.code(404).send({ error: 'Workspace unavailable.' });
-        if (input.operation) {
-          const result = await saveOperation(pool, session.user.id, input.workspaceId, {
-            id: draft.id,
-            revision: 0,
-            definition: input.operation,
-            preview: true,
-          });
-          if (result === 'conflict') throw new OnboardingConflict();
-        }
-        if (input.profile)
-          await keepOnboardingProfile(pool, input.workspaceId, session.user.id, {
-            ...draft.details,
-            profile: input.profile,
-          });
+        await keepOnboardingProfile(pool, input.workspaceId, session.user.id, {
+          ...draft.details,
+          profile: input.profile,
+        });
         return { saved: true };
       },
     );
@@ -258,15 +245,6 @@ export function registerOnboarding(
             }
           }
           workspace = created!;
-        }
-        if (saved.details.operation) {
-          const result = await saveOperation(pool, session.user.id, workspace.id, {
-            id: saved.id,
-            revision: 0,
-            definition: saved.details.operation,
-            preview: !needsQuotePercentage(saved.details.operation),
-          });
-          if (result === 'conflict') throw new OnboardingConflict();
         }
         await keepOnboardingProfile(pool, workspace.id, session.user.id, saved.details).catch((error: unknown) =>
           request.log.error({ err: error }, 'Onboarding profile could not be kept'),

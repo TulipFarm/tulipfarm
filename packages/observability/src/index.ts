@@ -1585,7 +1585,6 @@ export const backgroundJobs = [
   'inbox-web-push',
   'recommendation-spend-projection',
   'member-profile-dispatch',
-  'operation-dispatch',
   'member-profile-projection',
   'agent-lessons',
   'social-publisher',
