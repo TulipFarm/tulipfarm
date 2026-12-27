@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { constants } from 'node:os';
 import { z } from 'zod';
-import { KnowledgeParseError, KnowledgeParserBusy, failureSchema, metadataSchema, parserLimits } from './contracts.js';
+import { KnowledgeParseError, failureSchema, metadataSchema, parserLimits } from './contracts.js';
 import type { KnowledgeParseDiagnostics, KnowledgeParseInput, KnowledgeParseReason } from './contracts.js';
 import {
   extractionSchema,
@@ -17,6 +17,32 @@ import {
 import type { KnowledgeExtraction, MediaBatchHeader, MediaBytes, MediaItem } from './media-contracts.js';
 
 let active = 0;
+const waiting: (() => void)[] = [];
+
+function acquire(signal?: AbortSignal): Promise<void> {
+  if (active < parserLimits.concurrency) {
+    active += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    };
+    const cancel = () => {
+      waiting.splice(waiting.indexOf(start), 1);
+      reject(new KnowledgeParseError('resource-limited', { reason: 'cancelled' }));
+    };
+    waiting.push(start);
+    signal?.addEventListener('abort', cancel, { once: true });
+  });
+}
+
+function release() {
+  const next = waiting.shift();
+  if (next) next();
+  else active -= 1;
+}
 
 export const parserRetry = Object.freeze({ attempts: 3, initialDelayMs: 500 });
 
@@ -167,10 +193,9 @@ async function runSandbox(
   }
   if (input.bytes.byteLength === 0) throw new KnowledgeParseError('malformed');
   if (options.signal?.aborted) throw new KnowledgeParseError('resource-limited', { reason: 'cancelled' });
-  if (active >= parserLimits.concurrency) throw new KnowledgeParserBusy();
   if (process.platform !== 'linux' && process.platform !== 'darwin')
     throw new KnowledgeParseError('resource-limited', { reason: 'unsupported-platform' });
-  active += 1;
+  await acquire(options.signal);
   try {
     return await execute(
       input,
@@ -185,7 +210,7 @@ async function runSandbox(
       options,
     );
   } finally {
-    active -= 1;
+    release();
   }
 }
 
@@ -205,7 +230,7 @@ function execute(
         '/bin/sh',
         [
           '-c',
-          `ulimit -c 0 && ulimit -f 0 && ulimit -t 25 && ${memoryLimit}exec nice -n ${parserLimits.niceness} "$@"`,
+          `{ echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; ulimit -c 0 && ulimit -f 0 && ulimit -t 25 && ${memoryLimit}exec nice -n ${parserLimits.niceness} "$@"`,
           'knowledge-parser',
           process.execPath,
           '--max-old-space-size=256',

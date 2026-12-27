@@ -210,6 +210,12 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Reading a large file no longer stops other chats. When memory runs out, Linux
+  now stops the file reader instead of the worker, and the worker reads one file
+  at a time.
+- Files read at the same time now wait their turn. Before, a third file could
+  fail in chat, or be marked unreadable in Knowledge, only because two others
+  were being read.
 - A chat reply that is only a table or chart no longer shrinks to a thin strip.
 - When Bud lists or counts every table, it now includes Tasks.
 - Table and chart answers no longer fail over a small slip in how the model wrote

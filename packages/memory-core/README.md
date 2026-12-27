@@ -103,7 +103,11 @@ completes.
 `parseKnowledgeDocument` retries transient process failures (spawn, abnormal
 exit, invalid output, memory sampling) up to `parserRetry.attempts` times with
 exponential backoff from `parserRetry.initialDelayMs`. Timeouts and memory
-limits fail at once because the same bytes fail the same way. Hosts that queue
+limits fail at once because the same bytes fail the same way. Each process
+parses one document at a time, in the order they arrive; the time limit starts
+when a document's turn comes, and cancelling a waiting document removes it. On
+Linux the parser marks itself as the first process to stop when memory runs
+out, so the worker that started it keeps running. Hosts that queue
 parse work retry provider and transient failures with their own exponential
 backoff (local Knowledge: 30 seconds doubling, capped at one hour, 8 attempts).
 
