@@ -66,6 +66,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
       search?: string | undefined;
       archived?: boolean | undefined;
       summaries?: boolean | undefined;
+      about?: boolean | undefined;
     } = {},
   ) {
     const input = z
@@ -75,6 +76,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         search: z.string().trim().max(120).default(''),
         archived: z.boolean().default(false),
         summaries: z.boolean().default(false),
+        about: z.boolean().default(false),
       })
       .parse(query);
     const result = await withHuman(runtime, workspaceId, user, 'read', async (transaction, actor) => {
@@ -86,14 +88,17 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
             join: `LEFT JOIN ${relation(transaction, 'tf_agent_sidebar_preferences')} p ON p.agent_id = a.id AND p.membership_id = $2`,
           }
         : { columns: '', join: '' };
+      const about = input.about && !input.archived;
       const page = await visiblePage(
         input,
         async (after, limit) => {
           const rows = await transaction.client.query(
-            `SELECT a.id, a.display_name AS name, a.owning_team_id AS "owningTeamId", a.saved_revision AS "savedRevision", s.definition_revision AS "definitionRevision"${preferences.columns} FROM ${relation(transaction, 'tf_agents')} a JOIN ${relation(transaction, 'tf_agent_saved_revisions')} s ON s.agent_id = a.id AND s.soul_revision = a.saved_revision ${preferences.join} WHERE ${predicate} AND ($3::uuid IS NULL OR a.id > $3) AND strpos(lower(a.display_name),lower($5))>0 ORDER BY a.id LIMIT $4`,
+            `SELECT a.id, a.display_name AS name,${about ? ` left(d.definition->>'instructions', 240) AS about, team.name AS "owningTeam",` : ''} a.owning_team_id AS "owningTeamId", a.saved_revision AS "savedRevision", s.definition_revision AS "definitionRevision"${preferences.columns} FROM ${relation(transaction, 'tf_agents')} a JOIN ${relation(transaction, 'tf_agent_saved_revisions')} s ON s.agent_id = a.id AND s.soul_revision = a.saved_revision${about ? ` JOIN ${relation(transaction, 'tf_agent_definitions')} d ON d.agent_id = s.agent_id AND d.revision = s.definition_revision LEFT JOIN ${relation(transaction, 'tf_teams')} team ON team.id = a.owning_team_id` : ''} ${preferences.join} WHERE ${predicate} AND ($3::uuid IS NULL OR a.id > $3) AND strpos(lower(a.display_name),lower($5))>0 ORDER BY a.id LIMIT $4`,
             ['read', actor.membershipId, after ?? null, limit, input.search],
           );
-          return z.array(listedAgentSchema).parse(rows.rows);
+          return z
+            .array(listedAgentSchema.extend({ about: z.string().optional(), owningTeam: z.string().nullish() }))
+            .parse(rows.rows);
         },
         item => requireAgentPermission(transaction, actor, item.id, 'read', { archived: input.archived }),
         transaction.client,

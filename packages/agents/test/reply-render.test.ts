@@ -127,14 +127,40 @@ test('the design option rejects only canvas design problems, and invalid layouts
   assert.match(parseReplyRender({ ...wall, title: '' }).error, /^Invalid layout: /);
 });
 
-const layoutTurn = async (t, format, replies, { route = nativeRoutes[format], layout = true, progress } = {}) => {
+const textFirstStream = ({ choices: [{ message, finish_reason }], usage }) =>
+  new Response(
+    [
+      { choices: [{ index: 0, delta: { content: message.content }, finish_reason: null }] },
+      {
+        choices: [
+          {
+            index: 0,
+            delta: { tool_calls: message.tool_calls?.map((call, index) => ({ index, ...call })) },
+            finish_reason,
+          },
+        ],
+        usage,
+      },
+    ]
+      .map(event => `data: ${JSON.stringify(event)}\n\n`)
+      .join('') + 'data: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } },
+  );
+
+const layoutTurn = async (
+  t,
+  format,
+  replies,
+  { route = nativeRoutes[format], layout = true, progress, answerText } = {},
+) => {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const body = JSON.parse(options.body);
     if (isCompletionRequest(body)) return Response.json(completionReply(format));
     requests.push(body);
     assert.ok(replies.length, 'no further model round expected');
-    return Response.json(nativeReply(format, replies.shift()));
+    const answer = nativeReply(format, replies.shift());
+    return answerText ? textFirstStream(answer) : Response.json(answer);
   });
   const result = await inferWithTools(
     route,
@@ -143,7 +169,7 @@ const layoutTurn = async (t, format, replies, { route = nativeRoutes[format], la
     undefined,
     false,
     null,
-    { layout, ...(progress ? { progress } : {}) },
+    { layout, ...(progress ? { progress } : {}), ...(answerText ? { answerText } : {}) },
   );
   return { result, requests };
 };
@@ -161,6 +187,62 @@ for (const format of formats) {
     assert.match(error.output, /Invalid layout\. Fix these/);
   });
 }
+
+const text = [{ id: 'root', component: 'Text', text: 'Valkey.' }];
+const surface = { catalogId: 'sprout/basic@2', components: text };
+const withMessage = message => ({ ...chatReply, messages: [message] });
+for (const [label, message] of [
+  ['without a surface ID', { version: '1.0', createSurface: surface }],
+  ['without a version', { createSurface: { ...surface, surfaceId: 'main' } }],
+  ['named by a type key', { version: '1.0', type: 'createSurface', ...surface }],
+  ['named by a type key with a surface ID', { version: '1.0', type: 'createSurface', surfaceId: 'main', ...surface }],
+])
+  test(`a layout message ${label} is accepted as the message it describes`, () => {
+    const parsed = parseReplyRender(withMessage(message));
+    assert.ok(parsed.ok, parsed.error);
+    assert.equal(parsed.input.messages.length, 1);
+    assert.equal(parsed.input.messages[0].version, '1.0');
+    assert.deepEqual(parsed.input.messages[0].createSurface.components, text);
+  });
+
+test('a layout message that cannot be understood is rejected with the shape to send', () => {
+  for (const message of [
+    { version: '1.0', type: 'deleteEverything', ...surface },
+    { version: '0.8', createSurface: { ...surface, surfaceId: 'main' } },
+    { version: '1.0', createSurface: 'root' },
+    { version: '1.0', type: 'createSurface', createSurface: surface },
+  ]) {
+    const parsed = parseReplyRender(withMessage(message));
+    assert.equal(parsed.ok, false, JSON.stringify(message));
+    assert.match(parsed.error, /^Invalid layout: /);
+    assert.ok(parsed.error.includes('{"version": "1.0", "createSurface": {'), parsed.error);
+  }
+  assert.equal(parseReplyRender({ ...chatReply, title: '' }).error.includes('createSurface'), false);
+});
+
+test('notes the model writes while it redoes a rejected layout never reach the chat', async t => {
+  const shown = [];
+  const { result } = await layoutTurn(
+    t,
+    'azure',
+    [
+      { text: 'Counting the rows.', ...render(invalidReply) },
+      { text: 'I used the wrong key. Fixing that.', calls: [...render(chatReply).calls, use('web.search')] },
+      { text: 'Trying again.', ...render(chatReply) },
+    ],
+    { answerText: update => shown.push(update.text) },
+  );
+  assert.deepEqual(result, { text: chatReply.summary, layout: chatReply });
+  assert.deepEqual(
+    shown.filter(text => text),
+    ['Counting the rows.', chatReply.summary],
+  );
+});
+
+test('a plain-text answer after a rejected layout is still the reply', async t => {
+  const { result } = await layoutTurn(t, 'azure', [render(invalidReply), { text: 'Use Valkey.' }]);
+  assert.deepEqual(result, { text: 'Use Valkey.' });
+});
 
 const slack = { slack: { interactive: true } };
 const slackReply = {
@@ -423,6 +505,7 @@ for (const [label, layout, checks] of [
 
 test('the layout reference for charts and reports comes only with a visual request or a failed layout', async t => {
   assert.match(generativeUiPrompt, /- ChoicePicker /);
+  assert.match(generativeUiPrompt, /- Table \{/);
   assert.doesNotMatch(generativeUiPrompt, /- Chart \{|# Canvas reports/);
   assert.match(layoutExtras, /# Canvas reports[\s\S]*- Chart \{/);
   const reminders = [];

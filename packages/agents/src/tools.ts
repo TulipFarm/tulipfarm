@@ -80,7 +80,9 @@ import {
   proposalRepeatsWaitingCard,
   settleWrittenRowCards,
 } from './chat-row-guard.ts';
-import { guessedChatTable } from './chat-table-lookup.ts';
+import { guessedChatTable, matchesTableName } from './chat-table-lookup.ts';
+import { tasksTableId } from './task-reminders.ts';
+import type { ChatToolInvokeContext } from './tools-subsystems.ts';
 import { createTableService } from '@tulipfarm/tables/service';
 import { executionCompatibility } from '@tulipfarm/tables/execution';
 import {
@@ -385,6 +387,18 @@ export function createChatTools(
           .parse(rows.rows),
       };
     });
+  async function tasksNote(
+    { workspaceId, actor, origin }: Pick<ChatToolInvokeContext, 'workspaceId' | 'actor' | 'origin'>,
+    name?: string,
+  ) {
+    if (!origin || (name && !matchesTableName(name, 'Tasks'))) return {};
+    const tasks = await withHuman(runtime, workspaceId, actor, 'read', tx => tasksTableId(tx));
+    return tasks
+      ? {
+          note: 'The workspace also has a Tasks table, which this list leaves out. When the request covers every table, call tasks.list for it before you answer.',
+        }
+      : {};
+  }
   async function archivedMatch(workspaceId: string, actor: HumanActor, search: string) {
     const name = search.trim().toLowerCase();
     const { tables } = await tableService.definitions(workspaceId, actor, { search, archived: true, limit: 5 });
@@ -574,8 +588,10 @@ export function createChatTools(
           ...(call.name ? { search: call.name } : {}),
           ...(call.after ? { after: call.after } : {}),
         });
-        if (page.tables.length || call.archived || call.after || !call.name || page.nextCursor) return page;
-        return { ...page, ...(await archivedMatch(workspaceId, actor, call.name)) };
+        const note = call.archived || page.nextCursor ? {} : await tasksNote(context, call.name);
+        if (page.tables.length || call.archived || call.after || !call.name || page.nextCursor)
+          return { ...page, ...note };
+        return { ...page, ...note, ...(await archivedMatch(workspaceId, actor, call.name)) };
       }
       case 'rows.page':
         return tableService.list(workspaceId, actor, {
@@ -1004,15 +1020,28 @@ export function createChatTools(
           name: call.name,
           excludeTasks: Boolean(context.origin),
         });
-        if (page.tables.length || call.after || !call.name) return page;
-        return { ...page, ...(await archivedMatch(workspaceId, actor, call.name)) };
+        const note = page.nextCursor ? {} : await tasksNote(context, call.name);
+        if (page.tables.length || call.after || !call.name) return { ...page, ...note };
+        return { ...page, ...note, ...(await archivedMatch(workspaceId, actor, call.name)) };
       }
       case 'schema.context':
         return { ...(await resources.authoringContext(workspaceId, actor, call.tableId)), newIds: freshIds() };
       case 'rows.get':
         return resources.getRecord(workspaceId, actor, call.tableId, call.expectedAppliedRevision, call.recordId);
-      case 'agents.list':
-        return agents.list(workspaceId, actor, { after: call.after, limit: call.limit, archived: call.archived });
+      case 'agents.list': {
+        const page = await agents.list(workspaceId, actor, {
+          after: call.after,
+          limit: call.limit,
+          archived: call.archived,
+          about: true,
+        });
+        if (call.archived) return page;
+        const linked = page.agents.map(async agent => {
+          const url = await privateBud?.link(workspaceId, 'agents', agent.id);
+          return { ...agent, ...(url ? { url } : {}) };
+        });
+        return { ...page, agents: await Promise.all(linked) };
+      }
       case 'agents.context': {
         const context = await agents.context(workspaceId, actor);
         const sharing = await agents.sharingCandidates(workspaceId, actor.userId);

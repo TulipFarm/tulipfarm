@@ -35,6 +35,7 @@ import { credentialCipher as teamCipher } from '../../../packages/integrations/s
 import { readMigrations } from '../../database/src/migrations.ts';
 import { apiBinary } from '../src/api-binary.ts';
 import { mintAccessToken } from '../src/access-token-secret.ts';
+import { toolNarration } from '@tulipfarm/conversations/tool-narration';
 import { logsOrigin, personalReadCases, readCasesProvider, runReadCases, teamReadCases } from './history-read-cases.ts';
 import { seedReceipts, sitesDomain } from './history-receipt-cases.ts';
 import { rustFront } from './rust-front.ts';
@@ -1343,13 +1344,14 @@ test('the public listener owns conversation reads and matches Fastify history', 
     await db.platform.query(
       `WITH c AS (
         INSERT INTO ${calls}(id,conversation_id,turn_id,sequence,tool,status,activity,narration)
-        SELECT $1,$2,id,1,$3,'completed','Stored activity','Stored narration'
+        SELECT $1,$2,id,1,$3,'completed','Stored activity',$5
         FROM ${turns} WHERE conversation_id=$2 AND accepted_sequence=51 RETURNING *)
        INSERT INTO ${steps}(call_id,turn_id,call,sources,output)
        SELECT id,turn_id,jsonb_build_object('tool',tool),'[]',$4 FROM c`,
-      [receiptId, chat, tool, { result, sources: [] }],
+      [receiptId, chat, tool, { result, sources: [] }, toolNarration('Stored message', 'Stored narration')],
     );
     const receipt = (await compare(messages)).messages.at(-3).tools[0];
+    assert.deepEqual([receipt.said, receipt.narration], ['Stored message', 'Stored narration']);
     for (const [key, value] of Object.entries(expected)) assert.deepEqual(receipt[key], value);
     const removed = {
       kind: 'knowledge-document',
@@ -1363,6 +1365,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
     await db.platform.query(`UPDATE ${steps} SET sources=$2 WHERE call_id=$1`, [receiptId, JSON.stringify([removed])]);
     const redacted = (await compare(messages)).messages.at(-3).tools[0];
     assert.equal(redacted.presentation.label, 'Used a tool');
+    assert.deepEqual([redacted.said, redacted.narration], [null, null]);
     await db.platform.query(`DELETE FROM ${steps} WHERE call_id=$1`, [receiptId]);
     await db.platform.query(`DELETE FROM ${calls} WHERE id=$1`, [receiptId]);
   }

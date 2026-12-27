@@ -71,12 +71,13 @@ import {
   GooglePrivateOnly,
   InteractionCard,
   noModelFamilies,
+  QueuedNote,
   type ControlTurn,
   type FallbackControls,
 } from './conversation-entry';
 import { CommandFeedback, ConversationRead } from './conversation-feedback';
 import { useConversationCommand } from './conversation-state';
-import { useCurrentReply, useRotatingLabel, type OutgoingMessage } from './current-reply';
+import { useCurrentReply, type OutgoingMessage } from './current-reply';
 import { parseChatDraft, type ChatDraft } from './editor-document';
 import { emptyChatDocument } from './editor-extensions';
 import { ConversationFileReference, ConversationGoogleFileReference, useRichFileMentions } from './file-mentions';
@@ -89,7 +90,7 @@ import { MemoryChanges } from './memory-change';
 import { QuestionDock, usePendingQuestion, useShownRequest } from './pending-question';
 import { usePlanAccount } from './plan-account';
 import { ChatPlans } from './plans';
-import { currentWork, readsAsAnswer, replyProblems } from './progress-messages';
+import { currentWork, replyProblems, saidMessages } from './progress-messages';
 import { useConversationHistory, useConversationInteraction } from './queries';
 import { turnLabels } from './reply-footer';
 import { ReplyProblems } from './reply-problems';
@@ -107,7 +108,10 @@ import { useConversationStream } from './use-conversation-stream';
 import { HomeWelcome } from './welcome';
 import { workflowCanvasItem } from './workflow-canvas';
 
-const LayoutPreview = lazyCard(() => import('./layout-reply').then(module => module.LayoutPreview));
+const LayoutPreview = lazyCard(
+  () => import('./layout-reply').then(module => module.LayoutPreview),
+  ({ activity }) => activity,
+);
 const SubagentFanout = lazyCard(() => import('./subagent-fanout').then(module => module.SubagentFanout));
 const GitHubBatches = lazyCard(() => import('./github-batches').then(module => module.GitHubBatches));
 
@@ -934,10 +938,8 @@ export function ConversationDetail({
   const turnTools = data?.messages.find(message => !!turn && message.turn?.id === turn.id)?.tools ?? [];
   const work = currentWork(turnTools) ?? currentWork(currentTool ? [currentTool] : []);
   const workLabel = !status || status === 'thinking' || status === 'tool' ? work : null;
-  const activityLabel = useRotatingLabel(working ? (workLabel ?? activity.label) : null);
-  const writing =
-    !currentTool && status !== 'tool' && (status !== 'thinking' || readsAsAnswer(narration)) ? narration : '';
-  const replyText = answerText || writing;
+  const activityLabel = working ? (workLabel ?? activity.label) : null;
+  const replyText = answerText || narration;
   const live = !!narration;
   useEffect(() => {
     if (live) void GitHubChatResponse.preload();
@@ -1009,7 +1011,19 @@ export function ConversationDetail({
     layoutJson && turn ? (
       <li key="live-reply" aria-busy={!read.uncertain}>
         <span className="sr-only">TulipFarm said</span>
-        <LayoutPreview chatId={chatId} turnId={turn.id} json={layoutJson} />
+        <LayoutPreview
+          chatId={chatId}
+          turnId={turn.id}
+          json={layoutJson}
+          activity={
+            working && (
+              <ReplyProgress
+                agentId={agent?.id ?? data?.chat.agentId}
+                label={status === 'done' || status === 'finishing' ? activity.label : 'Writing the answer'}
+              />
+            )
+          }
+        />
       </li>
     ) : working || replyText ? (
       <li key="live-reply" aria-busy={!read.uncertain} className="space-y-2">
@@ -1417,10 +1431,12 @@ export function ConversationDetail({
               ref={timelineContent}
               className={
                 compact
-                  ? 'w-full space-y-3 py-3'
+                  ? empty
+                    ? 'w-full space-y-3 py-3'
+                    : 'flex min-h-full w-full flex-col justify-end gap-3 py-3 *:empty:hidden'
                   : empty
                     ? 'mx-auto w-full max-w-3xl space-y-8 pt-8 pb-6 sm:pt-16'
-                    : 'mx-auto w-full max-w-3xl space-y-6 py-6 sm:py-8'
+                    : 'mx-auto flex min-h-full w-full max-w-3xl flex-col justify-end gap-6 pt-6 pb-2 *:empty:hidden sm:pt-8'
               }
             >
               {data?.chat.archived && (
@@ -1522,6 +1538,10 @@ export function ConversationDetail({
                                   : index === history.messages.length - 1
                                     ? !pending && !!trailingReply(history.messages)
                                     : next?.author === 'assistant' && !answerOnly(next));
+                              const stopped =
+                                message.turn?.status === 'cancelled' &&
+                                !history.messages.some(item => item.stoppedTurnId === message.turn?.id);
+                              const neverStarted = message.turn?.epoch === 1;
                               return [
                                 answerOnly(message) ? null : (
                                   <li
@@ -1554,30 +1574,17 @@ export function ConversationDetail({
                                       disabled={locked}
                                       retryHandoff={retryHandoff}
                                       control={controlEntry}
+                                      queueLabel={queuedMessages.includes(message) ? queueLabel : undefined}
+                                      canceled={stopped && neverStarted}
                                     />
-                                    {queuedMessages.includes(message) && message.turn && (
-                                      <div className="flex flex-col items-end gap-2">
-                                        <p role="status" className="text-sm text-muted-foreground">
-                                          {queueLabel}
-                                        </p>
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          disabled={locked}
-                                          onClick={() =>
-                                            submit({
-                                              kind: 'cancel',
-                                              chatId,
-                                              commandId: crypto.randomUUID(),
-                                              turnId: message.turn!.id,
-                                              expectedGeneration: message.turn!.generation,
-                                            })
-                                          }
-                                        >
-                                          Remove queued message
-                                        </Button>
-                                      </div>
-                                    )}
+                                    {saidMessages(message.tools).map(item => (
+                                      <Message key={`said:${item.id}`} align="start" data-said>
+                                        <MessageContent>
+                                          <span className="sr-only">TulipFarm said</span>
+                                          <AssistantText workspaceId={workspace.id} chatId={chatId} text={item.text} />
+                                        </MessageContent>
+                                      </Message>
+                                    ))}
                                     {message.turn && <ReplyProblems problems={problems[index] ?? []} />}
                                     <MemoryChanges tools={message.tools} />
                                     {message.parts.map((part, index) =>
@@ -1627,14 +1634,13 @@ export function ConversationDetail({
                                       pickGitHub={pickGitHub}
                                       correct={() => composerInput.current?.focus()}
                                     />
-                                    {message.turn?.status === 'cancelled' &&
-                                      !history.messages.some(item => item.stoppedTurnId === message.turn?.id) && (
-                                        <Message align="start">
-                                          <MessageContent>
-                                            <p className="text-xs text-muted-foreground">{turnLabels.cancelled}</p>
-                                          </MessageContent>
-                                        </Message>
-                                      )}
+                                    {stopped && !neverStarted && (
+                                      <Message align="start">
+                                        <MessageContent>
+                                          <p className="text-xs text-muted-foreground">{turnLabels.cancelled}</p>
+                                        </MessageContent>
+                                      </Message>
+                                    )}
                                   </li>
                                 ),
                                 live,
@@ -1680,11 +1686,7 @@ export function ConversationDetail({
                                     {waiting && (
                                       <p className="self-end text-xs text-muted-foreground">Sending when ready</p>
                                     )}
-                                    {pendingQueued && (
-                                      <p role="status" className="self-end text-sm text-muted-foreground">
-                                        {queueLabel}
-                                      </p>
-                                    )}
+                                    {pendingQueued && <QueuedNote label={queueLabel} />}
                                     {unconfirmed && (
                                       <p className="self-end text-xs text-muted-foreground">
                                         {write.state.kind === 'uncertain' && write.state.unsent

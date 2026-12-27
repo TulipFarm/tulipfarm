@@ -263,8 +263,7 @@ test(
       await budChat.getByText(budGreeting, { exact: true }).waitFor();
       assert.equal(history.length, 1);
       await shot('bud-onboarding');
-      await budChat.getByRole('button', { name: 'Skip setup', exact: true }).click();
-      await budChat.getByRole('button', { name: 'Skip setup', exact: true }).waitFor({ state: 'hidden' });
+      assert.equal(await budChat.getByRole('button', { name: 'Skip setup', exact: true }).count(), 0);
       state.onboarding = 'completed';
       await emit('changed');
       await budChat.getByRole('button', { name: 'Continue', exact: true }).click();

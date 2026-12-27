@@ -298,8 +298,14 @@ export function createBudAssistant(runtime: ConversationRuntime) {
     return prior;
   }
   async function candidate(tx: AuthorizationTransaction, actor: HumanActor, row: z.infer<typeof stateRow>) {
-    if (!row.bubbles_enabled || row.onboarding === 'active' || (row.snoozed_until && row.snoozed_until > new Date()))
-      return null;
+    if (!row.bubbles_enabled || (row.snoozed_until && row.snoozed_until > new Date())) return null;
+    if (row.onboarding === 'active') {
+      const sent = await tx.client.query(
+        `SELECT 1 FROM ${table(tx, 'tf_conversation_turns')} WHERE conversation_id=$1 LIMIT 1`,
+        [row.conversation_id],
+      );
+      if (!sent.rowCount) return null;
+    }
     const pending = z
       .object({ id: z.uuid(), question: z.string() })
       .optional()

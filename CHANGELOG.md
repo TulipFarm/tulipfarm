@@ -31,6 +31,13 @@ One version identifies all apps and images of a release.
 
 ### Changed
 
+- Bud opens a reply that needs work with a short message of its own, such as
+  "Checking your agents now.", and that message stays above the answer. Agents in
+  a reply show their picture and link to the agent. Rows and columns use the
+  table component. A failed read that Bud recovers from no longer shows as a
+  problem.
+- Short chats start at the bottom, just above the message box, instead of at the
+  top of the page.
 - Chat no longer shows tool calls. While Bud works, one line says what it is
   doing, such as "Checking the Orders table", and it goes away when the answer
   arrives. The "Tool activity" list, with its code and web page details, is
@@ -180,12 +187,31 @@ One version identifies all apps and images of a release.
 
 ### Removed
 
+- Bud's chat no longer shows **Let's set up something useful** or **Skip setup**.
+  Bud's suggestions can start after your first message to Bud. Before, they
+  waited until setup was finished or skipped.
 - The earlier personal memory system: its workspace storage, its direct
   learning into members' memory, and undoing a forget from chat. Workspace
   migration 0100 drops its `tf_personal_memory` and `tf_keep_memory` tables.
 
 ### Fixed
 
+- A chat reply that is only a table or chart no longer shrinks to a thin strip.
+- When Bud lists or counts every table, it now includes Tasks.
+- Table and chart answers no longer fail over a small slip in how the model wrote
+  them. Before, a reply could lose its table and show only a one-line summary, or
+  briefly show the model's note to itself about fixing it.
+- A long table answer shows **Writing the answer** until it is done. Before, the
+  chat could look idle for several seconds.
+- A message waiting its turn shows a small **Queued** note with **Cancel**, right
+  under the message. Canceling it no longer says you stopped the reply.
+- A failed reply no longer blocks a chat. A new message is answered right away,
+  along with any messages that were stuck behind the failed reply, and the failed
+  reply keeps a short reason. Before, new messages waited until you retried or
+  canceled the failed reply.
+- When several messages are waiting in a chat, each reply starts as soon as the
+  one before it ends. Before, there could be a wait of up to 30 seconds between
+  replies.
 - Chat no longer ends with "I couldn't finish this request" when a correct reply
   names a table that the chat table lookup leaves out, such as Tasks. When a
   reply is rejected, Bud now gets the actual reason.

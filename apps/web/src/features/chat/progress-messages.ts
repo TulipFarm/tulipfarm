@@ -9,8 +9,6 @@ const lineLimit = 120;
 
 const fitsLine = (text: string) => text.length <= lineLimit && !text.includes('\n');
 
-export const readsAsAnswer = (text: string) => !fitsLine(text.trim());
-
 function workLabel(tool: Tool) {
   if (askingTools.has(tool.tool) || toolProblem(tool)) return null;
   const narration = tool.narration?.trim();
@@ -24,12 +22,27 @@ export function currentWork(tools: readonly Tool[]) {
   return label(running) ?? label(tools) ?? null;
 }
 
+export function saidMessages(tools: readonly Tool[]) {
+  const shown = new Set<string>();
+  return tools.flatMap(tool => {
+    const text = tool.said?.trim();
+    if (!text || askingTools.has(tool.tool) || shown.has(text)) return [];
+    shown.add(text);
+    return [{ id: tool.id, text }];
+  });
+}
+
+const workspaceRead =
+  /^(tables|rows|schema|tasks|agents|workflows)\.(list|get|page|read|runs|status|inspect|context|definitions|summarize)$/;
+
 function gotPast(tools: readonly Tool[], index: number) {
+  const step = tools[index]!;
+  const failedRead = workspaceRead.test(step.tool) && (step.activityStatus ?? step.status) === 'failed';
   return tools
     .slice(index + 1)
     .some(
       later =>
-        later.tool === tools[index]!.tool &&
+        (failedRead || later.tool === step.tool) &&
         !toolProblem(later) &&
         ['completed', 'waiting'].includes(later.activityStatus ?? later.status),
     );

@@ -4,7 +4,14 @@ import { Button } from '@tulipfarm/sprout/button';
 import { MessageFooter } from '@tulipfarm/sprout/message';
 import type { ConversationMessage } from './conversation-api';
 import { contextFailure } from './compaction-copy';
-import { planFailureAction, proposalKeptNote, replyFailure, replyRetrying, retryAction } from './reply-failure-copy';
+import {
+  passedReplyNote,
+  planFailureAction,
+  proposalKeptNote,
+  replyFailure,
+  replyRetrying,
+  retryAction,
+} from './reply-failure-copy';
 
 export const turnLabels = {
   queued: 'Reply queued',
@@ -37,6 +44,15 @@ export function ReplyFooter({
   const retry = turn.status === 'failed' ? retryAction(turn, tools) : null;
   const quiet = ['queued', 'processing', 'completed', 'cancelled'].includes(turn.status) && !retrying;
   if (quiet) return null;
+  const passed = turn.status === 'blocked' ? passedReplyNote(turn.errorCode) : null;
+  if (passed)
+    return (
+      <MessageFooter>
+        <p role="status" className="text-xs text-muted-foreground">
+          {proposalKeptNote(tools) ?? passed}
+        </p>
+      </MessageFooter>
+    );
   return (
     <MessageFooter>
       <div className="space-y-2">

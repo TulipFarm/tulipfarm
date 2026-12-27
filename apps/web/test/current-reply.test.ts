@@ -218,7 +218,7 @@ test('a follow-up waits behind a saved question or approval without working indi
     assert.equal(result.queuedKey, null);
     assert.equal(result.processingKey, null);
     assert.deepEqual(result.queuedMessages, [queued]);
-    assert.equal(result.queueLabel, 'Waiting for your answer above. This message will be answered next.');
+    assert.equal(result.queueLabel, 'Queued until you answer above');
     const pending = reply({ messages: [waiting], outgoing, command: sending });
     assert.equal(pending.pending, outgoing);
     assert.equal(pending.pendingQueued, true);
@@ -240,7 +240,7 @@ test('answering a question shows the resumed reply before queued follow-ups beco
     assert.equal(result.turn, resumed.turn);
     assert.equal(result.thinking, true);
     assert.deepEqual(result.queuedMessages, [queued]);
-    assert.equal(result.queueLabel, 'This message will be answered after the reply above.');
+    assert.equal(result.queueLabel, 'Queued');
     assert.equal(result.queuedKey, status === 'queued' ? 'turn:3' : null);
   }
   resumed.turn!.status = 'completed';
@@ -250,41 +250,22 @@ test('answering a question shows the resumed reply before queued follow-ups beco
   assert.equal(next.queuedKey, 'follow-up-turn:0');
 });
 
-test('a follow-up behind a failed reply waits for retry or cancel without looking stalled', () => {
+test('a message sent after a failed reply shows as thinking, not as waiting behind it', () => {
   const failed = message({ turn: { id: 'failed-turn', generation: 1, status: 'failed' } });
+  const sent = reply({ messages: [failed], outgoing, command: sending });
+  assert.equal(sent.pending, outgoing);
+  assert.equal(sent.pendingQueued, false);
+  assert.equal(sent.thinking, true);
   const queued = message({
     id: 'follow-up',
     sequence: 2,
     turn: { id: 'follow-up-turn', generation: 0, status: 'queued' },
   });
-  const messages = [failed, queued];
-  const blocked = currentReply(input({ messages }));
-  assert.equal(blocked.turn, undefined);
-  assert.equal(blocked.thinking, false);
-  assert.equal(blocked.queuedKey, null);
-  assert.deepEqual(blocked.queuedMessages, [queued]);
-  assert.equal(
-    blocked.queueLabel,
-    'The reply above stopped. Retry or cancel it, and this message will be answered next.',
-  );
-  failed.tools = [tool()];
-  assert.equal(
-    currentReply(input({ messages })).queueLabel,
-    'The reply above stopped. Continue or cancel it, and this message will be answered next.',
-  );
-  failed.turn!.errorCode = 'context-limit';
-  assert.equal(
-    currentReply(input({ messages })).queueLabel,
-    'The reply above stopped. Retry or cancel it, and this message will be answered next.',
-  );
-  failed.turn!.errorCode = 'model-refusal';
-  assert.equal(
-    currentReply(input({ messages })).queueLabel,
-    'The reply above stopped. Cancel it, and this message will be answered next.',
-  );
-  failed.turn!.status = 'cancelled';
-  const next = currentReply(input({ messages }));
+  assert.deepEqual(currentReply(input({ messages: [failed, queued] })).queuedMessages, []);
+  failed.turn!.status = 'blocked';
+  const next = currentReply(input({ messages: [failed, queued] }));
   assert.equal(next.turn, queued.turn);
+  assert.equal(next.thinking, true);
   assert.deepEqual(next.queuedMessages, []);
   assert.equal(next.queuedKey, 'follow-up-turn:0');
 });
@@ -358,10 +339,10 @@ test('running tools and later decisions turn streamed text into narration, not a
   assert.equal(final.answerText, 'Final answer');
 });
 
-test('a step saved with its tool leaves the timeline instead of the live narration', () => {
+test('text saved with its tool is no longer streamed as well', () => {
   const streamed = stream({ previews: new Map([['turn', preview()]]) });
   const saved = reply({
-    messages: [message({ tools: [tool({ status: 'running', narration: 'Reply text' })] })],
+    messages: [message({ tools: [tool({ status: 'running', said: 'Reply text' })] })],
     stream: streamed,
   });
   assert.equal(saved.narration, '');

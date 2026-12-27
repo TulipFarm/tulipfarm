@@ -1348,7 +1348,7 @@ test('native chat tool schemas accept and reject the same arguments as the serve
   t.diagnostic(`Native chat request size: ${wireSize} characters`);
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const validators = Object.fromEntries(nativeChatTools().tools.map(tool => [tool.name, ajv.compile(tool.parameters)]));
-  const valid = call => validators[call.name](call.input);
+  const valid = call => validators[call.name]({ opening: '', ...call.input });
   assert.equal(
     valid(use('web.fetch', { url: 'https://example.com/' })),
     true,
@@ -3268,7 +3268,7 @@ test('each prompt mode composes its own sections from one stable base', () => {
   assert.equal(toolSystemPrompt.includes('select_action'), false);
   assert.ok(toolSystemPrompt.includes('plans.create'));
   assert.equal(agentToolSystemPrompt.includes('plans.create'), false);
-  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6400, 'the chat platform prompt stays lean');
+  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6600, 'the chat platform prompt stays lean');
 });
 
 test('a chosen reply style follows the chat prompt as an escaped system block', async t => {

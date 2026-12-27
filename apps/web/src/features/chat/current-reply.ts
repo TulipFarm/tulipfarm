@@ -6,7 +6,6 @@ import type { ConversationMessage, SkillReference } from './conversation-api';
 import type { CommandState } from './conversation-state';
 import type { ConversationStreamSnapshot } from './conversation-stream';
 import type { FileReference } from './draft-files';
-import { retryAction } from './reply-failure-copy.ts';
 
 export type OutgoingMessage = {
   id: string;
@@ -36,16 +35,12 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
     message => message.turn && !['completed', 'cancelled', 'blocked'].includes(message.turn.status),
   );
   const replying = first?.turn && ['queued', 'processing'].includes(first.turn.status) ? first : undefined;
+  const ahead = first?.turn?.status === 'failed' ? undefined : first;
   const queuedMessages =
-    messages?.filter(message => message.turn?.status === 'queued' && first && message.sequence > first.sequence) ?? [];
-  const pendingQueued = !!pending && !!first && !unconfirmed;
-  const failedRetry = first?.turn?.status === 'failed' ? retryAction(first.turn, first.tools) : null;
+    messages?.filter(message => message.turn?.status === 'queued' && ahead && message.sequence > ahead.sequence) ?? [];
+  const pendingQueued = !!pending && !!ahead && !unconfirmed;
   const queueLabel =
-    first?.turn?.status === 'failed'
-      ? `The reply above stopped. ${failedRetry ? `${failedRetry.verb} or cancel` : 'Cancel'} it, and this message will be answered next.`
-      : first?.turn && ['waiting', 'reconciling'].includes(first.turn.status)
-        ? 'Waiting for your answer above. This message will be answered next.'
-        : 'This message will be answered after the reply above.';
+    ahead?.turn && ['waiting', 'reconciling'].includes(ahead.turn.status) ? 'Queued until you answer above' : 'Queued';
   const turn = replying?.turn;
   const tools = replying?.tools ?? [];
   const preview = turn && stream.previews.get(turn.id);
@@ -64,7 +59,8 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
       : '';
   const live = !!previewText && !layoutJson && turn?.status === 'processing' && progress?.status !== 'done';
   const shown = live || !!stepText;
-  const narration = shown && !tools.some(tool => tool.narration?.includes(previewText.trim())) ? previewText : '';
+  const narration =
+    shown && !tools.some(tool => (tool.said ?? tool.narration)?.includes(previewText.trim())) ? previewText : '';
   const answerText = shown || layoutJson ? '' : previewText;
   const activity = thinkingOf(running, tools.length > 0, progress);
   const queuedKey = turn?.status === 'queued' ? `${turn.id}:${turn.generation}` : null;
@@ -162,18 +158,4 @@ export function useCurrentReply(input: ReplyInput) {
     stalledTurn: queuedKey && stalledKey === queuedKey ? reply.turn : null,
     slowTurn: processingKey && slowKey === processingKey && !reply.answerText && !reply.layoutJson ? reply.turn : null,
   };
-}
-
-const idlePhrases = ['Thinking', 'Reading your request', 'Gathering context', 'Working it out', 'Putting it together'];
-
-export function useRotatingLabel(label: string | null | undefined) {
-  const [tick, setTick] = useState(0);
-  const generic = !!label && /^(Thinking|Planning next step)$/.test(label);
-  useEffect(() => {
-    if (!generic) return;
-    const timer = setInterval(() => setTick(value => value + 1), 3000);
-    return () => clearInterval(timer);
-  }, [generic]);
-  if (!label || !generic || tick === 0) return label;
-  return idlePhrases[tick % idlePhrases.length];
 }

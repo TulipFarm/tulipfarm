@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readToolNarration } from '@tulipfarm/conversations/tool-narration';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -583,7 +584,7 @@ test('reasoning tags a chat-completions model leaks never reach streamed text, s
     routes.azure,
     [{ role: 'user', text: 'Hi' }],
     async (_call, _activity, narration) => {
-      narrations.push(narration);
+      narrations.push(readToolNarration(narration).said);
       return { text: 'page' };
     },
     undefined,
@@ -601,7 +602,7 @@ test('reasoning tags a chat-completions model leaks never reach streamed text, s
   assert.deepEqual(updates.at(-1), { step: 1, text: 'Done now.' });
 });
 
-test('a step with no sentence saves the activity phrase of each work call', async t => {
+test('a work call saves its activity phrase, and keeps the sentence before it as a separate message', async t => {
   const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', model: 'grok-fast' };
   const round = (text, calls = []) =>
     streamed(
@@ -645,7 +646,8 @@ test('a step with no sentence saves the activity phrase of each work call', asyn
     routes.azure,
     [{ role: 'user', text: 'List my agents and check the Orders and Contacts tables' }],
     async (call, activity, narration) => {
-      notes.push([call.tool, activity, narration]);
+      const { said, narration: line } = readToolNarration(narration);
+      notes.push([call.tool, activity, line, said]);
       return {};
     },
     undefined,
@@ -653,14 +655,84 @@ test('a step with no sentence saves the activity phrase of each work call', asyn
     null,
   );
   assert.deepEqual(notes, [
-    ['skills.list', 'Reading the skill list', undefined],
-    ['agents.list', 'Fetching all agents', 'Fetching all agents'],
-    ['tables.list', 'Checking the Orders table', 'Checking the Orders table'],
-    ['tables.list', 'Checking the Contacts table', 'Checking the Contacts table'],
-    ['tables.list', 'Checking the Leads table', 'I will check your leads too.'],
-    ['plans.read', 'Checking the plan', undefined],
-    ['plans.read', 'Checking the plan again', undefined],
+    ['skills.list', 'Reading the skill list', null, null],
+    ['agents.list', 'Fetching all agents', 'Fetching all agents', null],
+    ['tables.list', 'Checking the Orders table', 'Checking the Orders table', null],
+    ['tables.list', 'Checking the Contacts table', 'Checking the Contacts table', null],
+    ['tables.list', 'Checking the Leads table', 'Checking the Leads table', 'I will check your leads too.'],
+    ['plans.read', 'Checking the plan', null, null],
+    ['plans.read', 'Checking the plan again', null, null],
   ]);
+});
+
+test('the first work call opens the reply once, and written text wins over its opening', async t => {
+  const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', model: 'grok-fast' };
+  const round = (text, calls = []) =>
+    streamed(
+      [
+        ...(text ? [{ content: text }] : []),
+        ...calls.map(([name, input], index) => ({
+          tool_calls: [
+            {
+              index,
+              id: `call_${name}_${index}`,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(input) },
+            },
+          ],
+        })),
+      ]
+        .map(delta => ({ ...base, choices: [{ index: 0, delta, finish_reason: null }] }))
+        .concat([{ ...base, choices: [{ index: 0, delta: {}, finish_reason: calls.length ? 'tool_calls' : 'stop' }] }])
+        .map(chunk => `data: ${JSON.stringify(chunk)}\n\n`)
+        .concat('data: [DONE]\n\n')
+        .map(line => encoder.encode(line)),
+    );
+  const orders = opening => ['tables_list', { opening, activity: 'Checking the Orders table', name: 'Orders' }];
+  for (const [first, expected] of [
+    [
+      round('', [
+        ['skills_list', { opening: 'Checking your orders now.', activity: 'Reading the skill list' }],
+        orders(''),
+      ]),
+      [['skills.list', 'Checking your orders now.']],
+    ],
+    [
+      round('', [['tools_search', { opening: 'Checking your orders now.', query: 'agents_list' }]]),
+      [['tables.list', 'Checking your orders now.']],
+    ],
+    [
+      round('I will look at your orders.', [orders('Checking your orders now.')]),
+      [['tables.list', 'I will look at your orders.']],
+    ],
+    [round('', [orders('   ')]), [['tables.list', 'Now the leads.']]],
+    [round('', [orders('x'.repeat(400))]), [['tables.list', 'Now the leads.']]],
+    [round('', [orders(null)]), [['tables.list', 'Now the leads.']]],
+  ]) {
+    provider(t, [
+      () => first,
+      () =>
+        round('', [
+          ['tables_list', { opening: 'Now the leads.', activity: 'Checking the Leads table', name: 'Leads' }],
+        ]),
+      () => round('Done now.'),
+    ]);
+    const notes = [];
+    await inferWithTools(
+      routes.azure,
+      [{ role: 'user', text: 'Check the Orders and Leads tables' }],
+      async (call, _activity, narration) => {
+        const { said } = readToolNarration(narration);
+        if (said) notes.push([call.tool, said]);
+        return {};
+      },
+      undefined,
+      false,
+      null,
+    );
+    assert.deepEqual(notes, expected);
+    t.mock.restoreAll();
+  }
 });
 
 test('an app chat shows no model text before its reply passes the claim check', async t => {

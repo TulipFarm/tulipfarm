@@ -8,6 +8,16 @@ import {
 
 export const defaultDispatchGraceMs = 5_000;
 
+export function replyWorkflow(work: ReplyWork) {
+  return {
+    workflowId: `conversation-reply-v1-${work.workspaceId}-${work.turnId}-${work.generation}`,
+    taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm',
+    args: [work],
+    workflowIdConflictPolicy: 'USE_EXISTING' as const,
+    workflowIdReusePolicy: 'ALLOW_DUPLICATE' as const,
+  };
+}
+
 export function createConversationDispatch(options: {
   runtime: ConversationRuntime;
   start: (work: ReplyWork, source: ChatDispatchSource) => Promise<void>;

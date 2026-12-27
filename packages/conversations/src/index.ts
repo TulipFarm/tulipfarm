@@ -17,6 +17,7 @@ import { budCompatibility, clearBudConversation } from './bud-assistant.ts';
 import { z } from 'zod';
 import { withoutTrailingControlMarker } from './reply-text.ts';
 import { transcriptOrder } from './transcript-order.ts';
+import { readToolNarration } from './tool-narration.ts';
 import { googleToolActivity } from './google-tool-activity.ts';
 import { browserNotOpened } from './browser-receipts.ts';
 import { tableNotProposed } from './table-receipts.ts';
@@ -69,6 +70,7 @@ import { getTurnStreamBuffer, publishRealtimeEvent, turnStreamKey } from '@tulip
 import { AttachmentError } from './attachments.ts';
 import { cancelExecutionTurn, chatExecutionVersion, deleteChatExecution, hasExecutionWork } from './execution.ts';
 import { interruptToolReceipts } from './tool-receipts.ts';
+import { releaseFailedReply } from './runtime-helpers.ts';
 import { keepStoppedReply } from './stopped-replies.ts';
 import { notifyConversationChange } from './event-publisher.ts';
 import {
@@ -924,6 +926,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             `INSERT INTO ${table(tx, 'tf_conversation_outbox')} (turn_id, conversation_id, generation) VALUES ($1,$2,0)`,
             [turnId, chatId],
           );
+          await releaseFailedReply(tx, chatId);
         }
         if (!packageInstall && !codeStart && tx.commonVersion >= 1) {
           await tx.client.query(
@@ -1374,7 +1377,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
                     };
                   },
                 )),
-                narration: hidden.size ? null : (row.narration ?? null),
+                ...readToolNarration(hidden.size ? null : row.narration),
                 presentation: hidden.size
                   ? toolPresentation(row.tool)
                   : await storedToolPresentation(tx, actor, row.tool, row.call, row.stored_activity, row.id, saved),

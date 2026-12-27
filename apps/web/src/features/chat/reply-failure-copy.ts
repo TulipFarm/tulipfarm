@@ -131,6 +131,18 @@ export function replyFailure(code: string | null | undefined, retry: RetryAction
   return (code && stopReasons[code]) || unknownStop;
 }
 
+const stoppedForGood = new Set(['requester-unavailable', 'membership-removed', 'slack-execution-unknown']);
+
+export function passedReplyNote(code: string | null | undefined): string | null {
+  if (!code || stoppedForGood.has(code)) return null;
+  if (code === 'credits-exhausted') return 'No reply. The workspace was out of credits.';
+  if (code === 'model-refusal') return 'No reply. The model declined this request.';
+  if (code === 'model-configuration') return "No reply. The selected model wasn't available.";
+  if (code === 'model-quota' || code.endsWith('-usage-limit')) return "No reply. The model's usage limit was reached.";
+  if (code.startsWith('model-') && !code.startsWith(modelFallbackPrefix)) return 'No reply. The model had a problem.';
+  return 'This reply stopped before it finished.';
+}
+
 export function proposalKeptNote(
   tools: readonly {
     tableProposal?: true | undefined;

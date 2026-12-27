@@ -842,16 +842,19 @@ Canvas is an optional detailed view, not a second activity feed. If a Canvas vie
 reads like a chat message, redesign it.
 
 - Keep work apart from messages. A muted bubble is always something the assistant
-  is telling the person: an answer or a problem. Work is one quiet line without a
+  is telling the person: a short opening message, an answer, or a problem. The
+  opening message stays above the answer. Work is one quiet line without a
   bubble. Never show the model's reasoning.
 - While a reply is running, that line names the current step in plain words, such
-  as “Checking the Orders table”, and the next step replaces it. Remove it when
+  as “Checking the Orders table”, and the next step replaces it. Before the first step it says “Thinking”; never fill
+  the wait with made-up steps. Remove it when
   the answer starts or the reply stops or waits for someone. It leaves no record.
 - Do not list calls, counts, step numbers, tool names, code, or fetched pages.
   Internal skill reads, plan updates, and the step that asks a question never
   appear.
 - When the reply stops, failed, denied, and unconfirmed steps become a message
-  with the cause and the next step. Drop one that a later call got past.
+  with the cause and the next step. Drop one that a later call got past, and
+  a failed workspace read once any later step works.
 - Problems from work after an answered question appear below that question.
 - Keep result summaries and review entry points in the chat. Render each review
   controller once. Keep the approval and question docks. Plans are a chat-scoped

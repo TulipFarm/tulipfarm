@@ -63,6 +63,7 @@ import {
 } from './row-review-request.ts';
 import { createChatToolGuard } from './chat-tool-guard.ts';
 import { enrollmentPrompt } from '@tulipfarm/conversations/tool-recovery';
+import { toolNarration } from '@tulipfarm/conversations/tool-narration';
 import { createFileJobGuard, fileListingEmpty, fileListingFailed, fileListingQuery } from './chat-file-jobs.ts';
 import { apiRefusedReply } from './api-call-guard.ts';
 import { isOwnServiceUrl, ownServiceCorrection, ownServiceDomains, ownServiceRefusal } from './own-service.ts';
@@ -78,6 +79,7 @@ import {
   agentDraftContextSchema,
   nativeToolName,
   requestedTools,
+  openingSchema,
   toolSearchName,
   type NativeCall,
   type NativeTool,
@@ -507,13 +509,14 @@ export async function inferWithTools(
     requestedTables().length > 0 && (rowRecoveryPrefilter.test(request) || tableReplyPrefilter.test(request));
   let inventoryAnswerChecked = false;
   let rowReviewIntentChecked = !rowReviewCandidate;
+  let redoingLayout = false;
   const answerText: ToolInferenceContext['answerText'] =
     invitationLookup(sourceMessages) || !tools?.answerText
       ? undefined
       : update => {
           if (
             !directoryCheckNeeded &&
-            (!update.text || rowReviewIntentChecked) &&
+            (!update.text || (rowReviewIntentChecked && !redoingLayout)) &&
             !chatToolNameMention.test(update.text) &&
             !activeBuiltinSkills.has('agent-authoring') &&
             !((inventoryCheckNeeded() || rowWriteRequested) && !inventoryAnswerChecked) &&
@@ -554,6 +557,8 @@ export async function inferWithTools(
     call => z.object({ tool: z.string().regex(/^rows\.(?:create|update|delete)/) }).safeParse(call).success,
   );
   let carried = '';
+  let opening = '';
+  let opened = false;
   let requestStep = 0;
   let budgetSpent = false;
   let layoutFailures = 0;
@@ -851,7 +856,9 @@ export async function inferWithTools(
   };
   let toolRounds = 0;
   let decisionAt = { step: 0, round: 1 };
+  let revising = false;
   const report = (status: ReplyStatus, tool?: string) => {
+    if (status === 'tool') revising = false;
     try {
       tools?.progress?.({ ...decisionAt, status, ...(tool ? { tool } : {}), toolRounds });
     } catch {}
@@ -1839,6 +1846,7 @@ export async function inferWithTools(
     cardClaimed = false;
     workToolUsed = workBefore;
     carried = '';
+    opening = '';
     forceRender = false;
     forceTool = undefined;
     rowTools = [];
@@ -2165,7 +2173,7 @@ export async function inferWithTools(
           await compactContext(step, triggerTokens, mcp, finalizing);
       }
       decisionAt = { step: requestStep, round: step + 1 };
-      report('thinking');
+      report(revising ? 'finishing' : 'thinking');
       let answerStep = requestStep;
       let served: z.output<typeof inferenceRouteSchema> | undefined;
       const currentReminder = reminder;
@@ -2372,6 +2380,7 @@ export async function inferWithTools(
       return finish('Check the agent card for the current save status.', true);
     }
     const { selected, mcp, answerStep, activeCatalog } = sent;
+    redoingLayout = false;
     if (fileQuery !== undefined) return listFiles(fileQuery);
     if (
       authoringTool &&
@@ -2436,6 +2445,10 @@ export async function inferWithTools(
     let rendered: { input: ReplyRenderInput; text: string } | undefined;
     if (renderer && selected.calls.some(call => call.name === renderer.name)) {
       const only = selected.calls.length === 1 && selected.calls[0];
+      const redo = (output: string) => {
+        redoingLayout = true;
+        return failed(output);
+      };
       const failed = (output: string) => ({
         kind: 'results' as const,
         results: selected.calls.map(call => ({
@@ -2447,7 +2460,7 @@ export async function inferWithTools(
         })),
       });
       if (!only) {
-        reject(failed(`Not run. Finish other tools first, then call ${renderer.name} alone.`).results, 'render-batch', [
+        reject(redo(`Not run. Finish other tools first, then call ${renderer.name} alone.`).results, 'render-batch', [
           renderer.name,
         ]);
         items.splice(-1, 0, { kind: 'model', text: selected.text, calls: selected.calls, raw: selected.raw });
@@ -2459,7 +2472,7 @@ export async function inferWithTools(
         log('info', 'activity', 'call_failed', { operation: 'chat.layout-redesign', 'error.type': 'layout-design' });
         items.push(
           { kind: 'model', text: selected.text, calls: selected.calls, raw: selected.raw },
-          failed(parsed.error),
+          redo(parsed.error),
         );
         continue;
       }
@@ -2478,7 +2491,7 @@ export async function inferWithTools(
         }
         items.push(
           { kind: 'model', text: selected.text, calls: selected.calls, raw: selected.raw },
-          failed(parsed.error),
+          redo(parsed.error),
         );
         continue;
       }
@@ -3084,6 +3097,7 @@ export async function inferWithTools(
         );
       completionStatusObserver.getStore()?.(checked.status);
       if (checked.status !== 'continue') return accept();
+      revising = true;
       if (tableCheckNeeded) inventoryRecovery = true;
       preview('');
       if (activeBuiltinSkills.has('agent-authoring') && !authoringDraftMade) {
@@ -3243,7 +3257,7 @@ export async function inferWithTools(
           kind: 'turn',
           turn: {
             role: 'user',
-            text: `That reply can't be sent yet. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}${rowReviewMissing && rowReviewCandidate && !fieldChangeOnly() ? `${heldRowGuidance} ${rowTools.length ? `Next, call in this order: ${rowTools.join(', ')}. ` : ''}` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
+            text: `That reply can't be sent yet, and the person never saw it, so do not mention or correct it. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}${rowReviewMissing && rowReviewCandidate && !fieldChangeOnly() ? `${heldRowGuidance} ${rowTools.length ? `Next, call in this order: ${rowTools.join(', ')}. ` : ''}` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
           },
         },
       );
@@ -3463,7 +3477,8 @@ export async function inferWithTools(
             return offered.has(call.name)
               ? []
               : [result(call, `Not run. ${toolSearchName} loads its schema now; call it in the next step.`, true)];
-          const query = z.object({ query: z.string() }).safeParse(call.input);
+          const query = z.object({ opening: openingSchema, query: z.string() }).safeParse(call.input);
+          if (query.success) opening ||= query.data.opening;
           const before = loaded.size;
           const names = query.success ? active.search(query.data.query) : [];
           for (const name of names) lastUsed.set(name, step);
@@ -3652,6 +3667,7 @@ export async function inferWithTools(
         continue;
       }
     }
+    for (const { resolved: entry } of resolved) if (entry.ok) opening ||= entry.opening ?? '';
     let valid = resolved.flatMap(({ native, resolved }) =>
       resolved.ok ? [{ native, call: resolved.call, activity: resolved.activity }] : [],
     );
@@ -3791,18 +3807,23 @@ export async function inferWithTools(
     fileJob.prepare(valid.map(entry => entry.native.name));
     const work = valid.filter(({ native }) => isWorkTool(native.name));
     if (work[0]) report('tool', toolDisplayName(work[0].call.tool));
+    const first = carried || (opened ? '' : opening);
+    if (opened || work[0]) opening = '';
     const sentence =
-      work[0] && carried && !appChat && !directoryExpected && !fileJob.holdPreview && !fileJob.needsCheck(carried)
-        ? carried
+      work[0] && first && !appChat && !directoryExpected && !fileJob.holdPreview && !fileJob.needsCheck(first)
+        ? first
         : undefined;
-    if (sentence) carried = '';
+    if (sentence) {
+      carried = '';
+      opened = true;
+    }
     const narrations = new Map<NativeCall, string>();
-    if (sentence) narrations.set(work[0]!.native, sentence);
-    else if (!appChat && !directoryExpected) {
+    if (!appChat && !directoryExpected) {
       for (const { native, call, activity } of work)
         if (!/^(skills\.|plans\.|present\.choice$|bud\.preference\.ask$|secrets\.request$)/.test(call.tool))
           narrations.set(native, activity);
     }
+    if (sentence) narrations.set(work[0]!.native, toolNarration(sentence, narrations.get(work[0]!.native)));
     const outputs: ToolResult[] = [];
     const images: ToolResultImages[] = [];
     const hasWrite = valid.some(entry => !batchesWithReads(entry.call));

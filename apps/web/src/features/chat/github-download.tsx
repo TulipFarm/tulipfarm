@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { MessageResponse, MessageTableViewport } from '@tulipfarm/sprout/message-response';
 import { apiOrigin } from '@/lib/auth';
 import { KnowledgeCitation, knowledgeCitationId } from './knowledge-citation';
+import { withoutOpenLink } from './streaming-markdown';
 
 export const githubReconnectHref = '#github-reconnect';
 
@@ -74,6 +76,12 @@ export function workflowPath(href: string, workspaceSlug: string) {
   return /^[0-9a-f-]{36}$/.test(id) ? id : null;
 }
 
+export function agentPath(href: string, workspaceSlug: string) {
+  const prefix = `/${encodeURIComponent(workspaceSlug)}/agents/`;
+  const id = href.startsWith(prefix) ? href.slice(prefix.length) : '';
+  return /^[0-9a-f-]{36}$/.test(id) ? id : null;
+}
+
 export function GitHubChatResponse({
   workspaceId,
   chatId,
@@ -108,6 +116,16 @@ export function GitHubChatResponse({
               {label}
             </Link>
           );
+        const agentId = workspaceSlug && agentPath(href, workspaceSlug);
+        if (agentId)
+          return (
+            <span className="inline-flex items-center gap-1.5 align-bottom font-medium">
+              <MonsterAvatar agentId={agentId} size={18} />
+              <Link to="/$workspaceSlug/agents/$agentId" params={{ workspaceSlug, agentId }}>
+                {label}
+              </Link>
+            </span>
+          );
         const citation = knowledgeCitationId(href);
         if (citation)
           return (
@@ -124,7 +142,7 @@ export function GitHubChatResponse({
         );
       }}
     >
-      {children}
+      {streaming ? withoutOpenLink(children) : children}
     </MessageResponse>
   );
   return boundedTables === undefined ? (

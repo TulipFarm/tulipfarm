@@ -314,7 +314,7 @@ test('existing rows can be found and patched without discovering a write tool', 
   const bytes = catalog.tools
     .filter(tool => ['rows_list', 'rows_update_batch'].includes(tool.name))
     .reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)), 0);
-  assert.ok(bytes < 4500, `lookup and partial-update definitions must fit their prompt budget: ${bytes} bytes`);
+  assert.ok(bytes < 4700, `lookup and partial-update definitions must fit their prompt budget: ${bytes} bytes`);
   const row = {
     recordId: '11111111-1111-4111-8111-111111111111',
     expectedToken: '22222222-2222-4222-8222-222222222222',
