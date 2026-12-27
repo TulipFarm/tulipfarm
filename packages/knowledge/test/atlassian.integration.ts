@@ -13,6 +13,7 @@ import {
 } from '../dist/index.js';
 import { keepBackedSearch } from './fake-keep.ts';
 import { createFiles } from '@tulipfarm/files';
+import { stopBetweenItems } from './stop-between-items.ts';
 
 async function bounded(operation) {
   for (let attempt = 0; ; attempt++) {
@@ -874,6 +875,43 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           [],
         );
         await combined.close();
+      });
+      await t.test('a stop between pages leaves the source queued and the next pass finishes', async () => {
+        const owned = [...state.pages].filter(
+          ([id, page]) => pageIn({ kind: 'space', id: '9001' }, id) && page.viewers.has(people.get(ws.userId)),
+        );
+        assert.ok(owned.length >= 2);
+        await stopBetweenItems({
+          service: atlassian,
+          provider,
+          configure: () =>
+            atlassian.configure(ws.id, ws.userId, {
+              commandId: randomUUID(),
+              selection: {
+                product: 'confluence',
+                cloudId: CLOUD,
+                targets: [{ kind: 'space', id: '9001', descendants: false }],
+              },
+              memberIds: [],
+            }),
+          prepare: () => {
+            state.omit = false;
+            state.listError = null;
+            state.accessError = null;
+            state.accessGate = null;
+          },
+          due: () => atlassian.due(ws.id),
+          row: async sourceId =>
+            (
+              await db.platform.query(
+                `SELECT generation::int AS generation,lease_token,sync_state,failure,next_attempt_at<=clock_timestamp() AS due FROM ${table('atlassian_sources')} WHERE source_id=$1`,
+                [sourceId],
+              )
+            ).rows[0],
+          finish: sync,
+          live: after,
+          expected: owned.length,
+        });
       });
       await search.close();
     } finally {

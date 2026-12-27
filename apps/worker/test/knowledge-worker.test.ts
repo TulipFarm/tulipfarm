@@ -33,7 +33,7 @@ test('one worker serves every knowledge part on the knowledge queue with the sam
   assert.equal(options.taskQueue, 'fixture-knowledge');
   assert.equal(options.namespace, 'fixture-space');
   assert.equal(options.maxConcurrentActivityTaskExecutions, 6);
-  assert.equal(options.shutdownGraceTime, '40 seconds');
+  assert.equal(options.shutdownGraceTime, '5 seconds');
   assert.deepEqual(Object.keys(options.activities), [
     'processKnowledge',
     'processSlackKnowledge',

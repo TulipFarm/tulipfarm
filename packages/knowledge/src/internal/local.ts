@@ -15,6 +15,7 @@ import { FileError, requireReadableFile, type createFiles } from '@tulipfarm/fil
 import { afterCommit, qualified, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { trackEvent } from '@tulipfarm/observability';
 import { KnowledgeParseError, transientParseFailure } from '../parser.ts';
+import { stoppedBy, type KnowledgeProcessOptions } from './stopped.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
 import {
   knowledgeCommandSchema,
@@ -660,6 +661,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
   }
   async function process(
     value: KnowledgeWork,
+    { signal }: KnowledgeProcessOptions = {},
   ): Promise<{ disposition: 'ready' | 'failed' | 'retry' | 'busy' | 'stale' }> {
     denyMcpEgress();
     const work = knowledgeWorkSchema.parse(value);
@@ -735,6 +737,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
           documentId: claim.revision.document_id,
           revisionId: work.revisionId,
           membershipId: claim.actor.membershipId,
+          ...(signal ? { signal } : {}),
         }),
       );
       return await transaction(work.workspaceId, claim.actor, false, async (tx, actor) => {
@@ -763,6 +766,19 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
         return { disposition: 'ready' };
       });
     } catch (error) {
+      if (stoppedBy(signal, error))
+        return jobTransaction(work.workspaceId, 'read', async tx => {
+          const released = await tx.client.query(
+            `UPDATE ${table(tx, 'jobs')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,dispatched_at=NULL,dispatch_after=clock_timestamp() WHERE revision_id=$1 AND generation=$2 AND lease_token=$3`,
+            [work.revisionId, work.generation, token],
+          );
+          if (!released.rowCount) return { disposition: 'stale' };
+          await tx.client.query(
+            `UPDATE ${table(tx, 'work')} SET parsing='queued',failure=NULL,attempts=greatest(attempts-1,0) WHERE revision_id=$1 AND parsing='parsing'`,
+            [work.revisionId],
+          );
+          return { disposition: 'retry' };
+        });
       const failure = recognitionFailed(error)
         ? 'provider'
         : recognitionRefused(error)

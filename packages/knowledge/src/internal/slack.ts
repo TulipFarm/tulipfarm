@@ -29,6 +29,7 @@ import {
   type SlackThreadObservation,
 } from '../slack-contracts.ts';
 import { KnowledgeParseError } from '../parser.ts';
+import { requeueStoppedSource, stoppedBy, type KnowledgeProcessOptions } from './stopped.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
 import { KnowledgeAccountChanged, KnowledgeError, lexicalInput, revisionInput } from './contracts.ts';
 import { importStatus } from './import-status.ts';
@@ -855,7 +856,10 @@ export function createSlackKnowledge({
         throw error;
     }
   }
-  async function process(value: SlackKnowledgeWork): Promise<{ disposition: 'ready' | 'retry' | 'stale' | 'busy' }> {
+  async function process(
+    value: SlackKnowledgeWork,
+    { signal }: KnowledgeProcessOptions = {},
+  ): Promise<{ disposition: 'ready' | 'retry' | 'stale' | 'busy' }> {
     denyMcpEgress();
     const work = slackKnowledgeWorkSchema.parse(value);
     const token = randomUUID();
@@ -872,7 +876,7 @@ export function createSlackKnowledge({
     });
     if (typeof claim === 'string') return { disposition: claim };
     try {
-      return await run(work, token, claim);
+      return await run(work, token, claim, signal);
     } finally {
       authorized.delete(token);
     }
@@ -881,6 +885,7 @@ export function createSlackKnowledge({
     work: SlackKnowledgeWork,
     token: string,
     claim: Source,
+    signal: AbortSignal | undefined,
   ): Promise<{ disposition: 'ready' | 'retry' | 'stale' | 'busy' }> {
     if (claim.state === 'paused') {
       try {
@@ -928,6 +933,7 @@ export function createSlackKnowledge({
               );
               if (page.nextCursor && page.nextCursor === cursor.page) throw new SlackCorpusError('invalid-cursor');
               for (const item of page.observations) {
+                signal?.throwIfAborted();
                 if (item.conversationId !== conversation.conversation_id)
                   throw new SlackCorpusError('invalid-response');
                 await ingest(work, token, claim, item);
@@ -964,6 +970,7 @@ export function createSlackKnowledge({
         );
         const verified = new Map<string, boolean>();
         for (const row of rows) {
+          signal?.throwIfAborted();
           let accessible = verified.get(row.conversation_id);
           if (accessible === undefined) {
             try {
@@ -1022,6 +1029,8 @@ export function createSlackKnowledge({
       });
       return { disposition: 'retry' };
     } catch (error) {
+      if (stoppedBy(signal, error))
+        return transaction(work.workspaceId, 'read', tx => requeueStoppedSource(tx, 'slack', work, token));
       return transaction(work.workspaceId, 'read', async tx => {
         const owned = await tx.client.query(
           `SELECT failure FROM ${table(tx, 'slack_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 FOR NO KEY UPDATE`,
