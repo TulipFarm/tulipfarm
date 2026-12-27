@@ -375,11 +375,9 @@
 }
 
 .naming-own [data-slot='input'] {
-  --sprout-input: transparent;
-  --sprout-border: transparent;
-  --sprout-surface: transparent;
-  --sprout-danger: transparent;
   --sprout-focus-width: 0px;
+  border-color: transparent;
+  background-color: transparent;
   padding-inline: 0;
 }
 

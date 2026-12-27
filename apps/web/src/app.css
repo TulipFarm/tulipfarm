@@ -2421,18 +2421,27 @@
     align-self: flex-end;
   }
   .chat-own-message > [data-slot='message-bubble'] {
-    --sprout-primary: var(--chat-own-fill);
-    --sprout-on-primary: #fff;
-    --sprout-text: #fff;
-    --sprout-muted: #fff;
-    --sprout-info: #fff;
-    --sprout-border: color-mix(in oklab, #fff 40%, transparent);
-    --sprout-line: var(--sprout-border);
-    --sprout-surface: var(--chat-own-inset);
-    --sprout-secondary: var(--chat-own-inset);
+    --sprout-message-bubble-fill: var(--chat-own-fill);
+    --sprout-message-bubble-ink: #fff;
     --muted-foreground: #fff;
     max-width: 100%;
     border-radius: 1.25rem;
+  }
+  .chat-own-message .sprout-message-rich-text :is(a, blockquote) {
+    color: #fff;
+  }
+  .chat-own-message .sprout-message-rich-text :is(blockquote, hr) {
+    border-color: color-mix(in oklab, #fff 40%, transparent);
+  }
+  .chat-own-message .sprout-message-rich-text :is(pre, :not(pre) > code) {
+    background-color: var(--chat-own-inset);
+  }
+  .chat-own-message .sprout-message-rich-text .sprout-rich-text-keyword {
+    background-color: var(--chat-own-inset);
+    color: #fff;
+  }
+  .chat-own-message .sprout-rich-text-keyword-status .sprout-rich-text-keyword-glyph > * {
+    color: #fff;
   }
 
   .chat-message-menu {
