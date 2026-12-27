@@ -9,6 +9,7 @@ import {
   type RunnableExecutionConfiguration,
 } from '@tulipfarm/execution-contract';
 import { commonCompatibility, qualified, workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
+import { codingGitSecret } from './coding-runs.ts';
 
 export const WARM_SNAPSHOT_COMMON_VERSION = 173;
 export const WARM_SNAPSHOT_TTL_DAYS = 14;
@@ -233,15 +234,8 @@ export function buildWarmSnapshotScript(input: {
     'REPO="$WORK/repo"',
     'mkdir -p "$WORK"',
     'rm -rf "$REPO"',
-    'ASKPASS=$(mktemp)',
-    'cleanup() { rm -f "$ASKPASS"; }',
-    'trap cleanup EXIT',
-    'cat > "$ASKPASS" <<\'EOF\'\n#!/bin/sh\ncase "$1" in\n  *Username*) printf \'%s\\n\' x-access-token ;;\n  *) printf \'%s\\n\' "${GITHUB_TOKEN:-}" ;;\nesac\nEOF',
-    'chmod 700 "$ASKPASS"',
-    'export GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0',
+    'export GIT_TERMINAL_PROMPT=0',
     `git clone --depth 1 --branch ${shellQuote(input.branch)} --single-branch ${shellQuote(`https://github.com/${repository}.git`)} "$REPO"`,
-    'unset GITHUB_TOKEN GIT_ASKPASS',
-    'rm -f "$ASKPASS"',
     'cd "$REPO"',
     'HEAD_SHA=$(git rev-parse HEAD)',
     `LOCKFILE_HASH=$({ for f in ${lockfileHashFiles}; do if [ -f "$f" ]; then printf '%s\\n' "$f"; cat "$f"; fi; done; } | sha256sum | awk '{print $1}')`,
@@ -591,7 +585,7 @@ export async function buildWarmSnapshot(input: {
         workspaceId: input.workspaceId,
         profile,
         deadline,
-        env: { GITHUB_TOKEN: input.githubToken },
+        secrets: [codingGitSecret(input.githubToken)],
       },
       signal,
     );

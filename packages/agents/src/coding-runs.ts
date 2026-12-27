@@ -507,20 +507,23 @@ export function codingPlanSecret(
   return plan[agent];
 }
 
-export function codingRunSecrets(
-  agent: CodingAgent,
-  planToken: string,
-  githubToken: string,
-  piRoute?: PiRoute,
-): ExecutionSecret[] {
-  const git: ExecutionSecret = {
+export function codingGitSecret(githubToken: string): ExecutionSecret {
+  return {
     name: 'git',
     value: Buffer.from(`x-access-token:${githubToken}`).toString('base64'),
     hosts: ['github.com'],
     header: 'Authorization',
     format: 'Basic {value}',
   };
-  return [git, codingPlanSecret(agent, planToken, piRoute ? { piRoute } : undefined)];
+}
+
+export function codingRunSecrets(
+  agent: CodingAgent,
+  planToken: string,
+  githubToken: string,
+  piRoute?: PiRoute,
+): ExecutionSecret[] {
+  return [codingGitSecret(githubToken), codingPlanSecret(agent, planToken, piRoute ? { piRoute } : undefined)];
 }
 
 export function codingRunDigest(call: ResolvedCodingRunCall, planOwnerMembershipId: string) {
