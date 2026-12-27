@@ -374,8 +374,8 @@ export function createTableCleanup(options: {
           WHERE cleanup_pending_at IS NULL AND last_used_at<=clock_timestamp()-interval '30 days'
           AND NOT EXISTS(SELECT 1 FROM ${table(tx, 'tf_table_proposals')} p, jsonb_array_elements(p.manifest->'plans') plan
             WHERE p.redacted_at IS NULL AND p.membership_id=o.membership_id AND p.conversation_id=o.conversation_id
-              AND (plan->'input'->'reference'->>'kind')=o.kind
-              AND COALESCE(plan->'input'->'reference'->>'attachmentId',plan->'input'->'reference'->>'resultId')=o.reference_id::text)
+              AND replace(plan->'input'->'reference'->>'kind','stored-file','file')=o.kind
+              AND COALESCE(plan->'input'->'reference'->>'attachmentId',plan->'input'->'reference'->>'fileId',plan->'input'->'reference'->>'resultId')=o.reference_id::text)
           AND NOT EXISTS(SELECT 1 FROM ${table(tx, 'tf_conversation_turns')} t WHERE t.id=o.turn_id AND t.status IN ('queued','processing','waiting','reconciling','failed'))
           LIMIT $1 FOR UPDATE OF o SKIP LOCKED)`,
               [limit],

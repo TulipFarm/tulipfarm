@@ -48,7 +48,7 @@ const proposalFailures = {
     'The table failed to activate because its stored schema definition did not match the approved proposal. Tell the person what failed and offer to create a fresh proposal.',
 } as const;
 const importNotPrepared =
-  'No proposal was created. This is not a permission denial: the import plan does not name a source prepared in this reply. Call tables.import.attachments, then tables.import.file for the chosen attachment in this same reply, and copy the attachmentId and contentDigest it returns into the plan unchanged. For an integration import, use the resultId of a completed read in this chat. Never invent or reuse references from earlier replies.';
+  'No proposal was created. This is not a permission denial: the import plan does not name a source prepared in this reply. Prepare the file in this same reply with tables.import.file, using an attachmentId and contentDigest from tables.import.attachments for a chat attachment or a fileId for a file in Files, and copy the reference it returns into the plan unchanged. For an integration import, use the resultId of a completed read in this chat. Never invent or reuse references from earlier replies.';
 
 const quoted = (value: string | null) => (value === null ? 'an empty value' : `"${value}"`);
 const choices = (expected: string[] | undefined) => (expected?.length ? ` (${expected.join(', ')})` : '');
@@ -132,6 +132,7 @@ export const createsTable = (plan: ProposalManifest['plans'][number]) =>
 export function tableReviewSummary(
   plans: ProposalManifest['plans'],
   attachments: readonly { attachmentId: string; filename: string }[],
+  files: ReadonlyMap<string, string> = new Map(),
 ) {
   const changes = plans.map(plan => {
     const table = JSON.stringify(plan.after.label);
@@ -143,7 +144,9 @@ export function tableReviewSummary(
               attachments.find(file => file.attachmentId === reference.attachmentId)?.filename ??
                 reference.attachmentId,
             )
-          : `integration result ${reference.resultId}`;
+          : reference.kind === 'stored-file'
+            ? JSON.stringify(files.get(reference.fileId) ?? 'a file in Files')
+            : `integration result ${reference.resultId}`;
       return `Import ${plan.effectCount} row changes into ${table} from ${source}.`;
     }
     if (plan.input.kind === 'records') return `Review ${plan.effectCount} row changes in ${table}.`;

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { evalLimits } from './eval-case-contracts.ts';
-import { FileError } from '@tulipfarm/files';
+import { FileError, readableStoredFile } from '@tulipfarm/files';
 import { fileNameSchema } from '@tulipfarm/files/contracts';
 import type { ReviewCardReference, ReviewCardState } from '@tulipfarm/conversations/results';
 import { z } from 'zod';
@@ -93,6 +93,7 @@ import {
   tableImportFailure,
   preparePastedImport,
   importLimits,
+  type ImportReference,
   type TableImportOptions,
 } from '@tulipfarm/tables/imports';
 import { currentTableSources, humanReadableTableFiles, requireTableSources } from './table-sources.ts';
@@ -387,6 +388,31 @@ export function createChatTools(
           .parse(rows.rows),
       };
     });
+  const storedFile = (workspaceId: string, actor: HumanActor, fileId: string) =>
+    withHuman(runtime, workspaceId, actor, 'read', tx =>
+      readableStoredFile({ ...tx, workspaceId }, actor, fileId),
+    ).catch((error: unknown) => {
+      if (error instanceof AccessDenied) return undefined;
+      throw error;
+    });
+  async function importReviewSummary(
+    workspaceId: string,
+    actor: HumanActor,
+    origin: Parameters<typeof chatAttachments>[2],
+    plans: Parameters<typeof tableReviewSummary>[0],
+  ) {
+    const references = plans.flatMap(plan => (plan.input.kind === 'import' ? [plan.input.reference] : []));
+    const { attachments } = references.some(reference => reference.kind === 'file')
+      ? await chatAttachments(workspaceId, actor, origin)
+      : { attachments: [] };
+    const files = new Map<string, string>();
+    for (const reference of references) {
+      if (reference.kind !== 'stored-file' || files.has(reference.fileId)) continue;
+      const file = await storedFile(workspaceId, actor, reference.fileId);
+      if (file) files.set(file.id, file.name);
+    }
+    return tableReviewSummary(plans, attachments, files);
+  }
   async function tasksNote(
     { workspaceId, actor, origin }: Pick<ChatToolInvokeContext, 'workspaceId' | 'actor' | 'origin'>,
     name?: string,
@@ -676,40 +702,56 @@ export function createChatTools(
         const fields = (await listTableDefinitions(workspaceId, actor))
           .filter(table => !call.tableId || table.id === call.tableId)
           .map(table => table.definition.fields.map(field => field.label));
-        const prepare = (attachmentId: string, contentDigest: string) =>
-          imports.prepareFile(
-            runtime,
-            workspaceId,
-            actor,
-            origin,
-            { kind: 'file', attachmentId, contentDigest },
-            parsed.data,
-            fields,
-          );
+        let stored: { kind: 'stored-file'; fileId: string; contentDigest: string } | undefined;
+        const prepare = (target: ImportReference) =>
+          imports.prepareFile(runtime, workspaceId, actor, origin, target, parsed.data, fields);
+        const prepareStored = async (fileId: string | undefined) => {
+          const file = z.uuid().safeParse(fileId).success ? await storedFile(workspaceId, actor, fileId!) : undefined;
+          if (!file) return undefined;
+          stored = { kind: 'stored-file', fileId: file.id, contentDigest: file.sha256 };
+          return prepare(stored);
+        };
         try {
-          let reference;
+          let reference = await prepareStored(call.fileId);
           try {
-            if (!z.uuid().safeParse(call.attachmentId).success || !/^[0-9a-f]{64}$/.test(call.contentDigest))
-              throw new TableImportError('attachment-unknown');
-            reference = await prepare(call.attachmentId, call.contentDigest);
+            if (
+              !reference &&
+              (call.fileId ||
+                !z.uuid().safeParse(call.attachmentId).success ||
+                !/^[0-9a-f]{64}$/.test(call.contentDigest ?? ''))
+            )
+              throw new TableImportError(call.fileId ? 'file-not-found' : 'attachment-unknown');
+            reference ??= await prepare({
+              kind: 'file',
+              attachmentId: call.attachmentId!,
+              contentDigest: call.contentDigest!,
+            });
           } catch (error) {
-            if (!(error instanceof TableImportError) || error.code !== 'attachment-unknown') throw error;
+            if (!(error instanceof TableImportError) || !['attachment-unknown', 'file-not-found'].includes(error.code))
+              throw error;
             const { attachments } = await chatAttachments(workspaceId, actor, origin);
-            const match =
-              attachments.find(item => item.attachmentId === call.attachmentId) ??
-              (attachments.length === 1 ? attachments[0] : undefined);
-            if (!match)
+            const given = call.fileId ?? call.attachmentId;
+            const match = attachments.find(item => item.attachmentId === given);
+            if (!match) reference = await prepareStored(call.attachmentId);
+            const chosen = match ?? (!call.fileId && attachments.length === 1 ? attachments[0] : undefined);
+            if (!reference && !chosen)
               return {
-                ...tableImportFailure(error),
+                ...tableImportFailure(error, Boolean(call.fileId)),
                 attachments,
-                instruction:
-                  'The file is attached to this chat. Call tables.import.file again with the attachmentId and contentDigest of the right file from attachments. Do not ask the person to attach it again and do not invent IDs or digests.',
+                instruction: attachments.length
+                  ? 'No file was prepared. Call tables.import.file again with the attachmentId and contentDigest of the right file from attachments, or with the fileId of a file in Files, such as one execution.run saved. Do not ask the person to attach a listed file again and do not invent IDs or digests.'
+                  : 'No file was prepared, and this chat has no attachments. If you made the file with execution.run, call tables.import.file again with the id it returned as fileId. If the file is in Files, find its id with files.list. Ask the person for the file only when it is in neither place. Never invent IDs or digests.',
               };
-            reference = await prepare(match.attachmentId, match.contentDigest);
+            reference ??= await prepare({
+              kind: 'file',
+              attachmentId: chosen!.attachmentId,
+              contentDigest: chosen!.contentDigest,
+            });
           }
+          const source = reference;
           const prepared = await runtime
             .transaction(workspaceId, executionCompatibility, async tx => {
-              const snapshot = await imports.readSnapshot(tx as never, actor, origin, reference);
+              const snapshot = await imports.readSnapshot(tx as never, actor, origin, source);
               return {
                 columns: [...new Set(snapshot.rows.flatMap(row => Object.keys(row)))],
                 adjustments: snapshot.adjustments ?? [],
@@ -731,7 +773,8 @@ export function createChatTools(
         } catch (error) {
           if (!(error instanceof TableImportError)) throw error;
           return {
-            ...tableImportFailure(error),
+            ...tableImportFailure(error, Boolean(stored)),
+            ...(stored ? { fileId: stored.fileId, contentDigest: stored.contentDigest, reference: stored } : {}),
             ...(error.code === 'invalid-selection' ? { example: importSelectionExample } : {}),
           };
         }
@@ -917,12 +960,7 @@ export function createChatTools(
                 error: 'review-unavailable',
                 instruction: 'The review is no longer available for approval. Nothing in it has been applied.',
               };
-            const attachments = review.manifest.plans.some(
-              plan => plan.input.kind === 'import' && plan.input.reference.kind === 'file',
-            )
-              ? (await chatAttachments(workspaceId, actor, origin)).attachments
-              : [];
-            reviewSummary = tableReviewSummary(review.manifest.plans, attachments);
+            reviewSummary = await importReviewSummary(workspaceId, actor, origin, review.manifest.plans);
           }
           if (review.content === 'available' && hasImport)
             tables = review.manifest.plans.map(plan => ({ id: plan.input.tableId, name: plan.after.label }));
@@ -3018,15 +3056,15 @@ export function createChatTools(
               });
               continue;
             }
-            const attachments = review.manifest.plans.some(
-              plan => plan.input.kind === 'import' && plan.input.reference.kind === 'file',
-            )
-              ? (await chatAttachments(workspaceId, actor, { conversationId, sources: [] })).attachments
-              : [];
             states.push({
               reference,
               status: 'pending',
-              summary: tableReviewSummary(review.manifest.plans, attachments),
+              summary: await importReviewSummary(
+                workspaceId,
+                actor,
+                { conversationId, sources: [] },
+                review.manifest.plans,
+              ),
             });
           }
         } catch (error) {

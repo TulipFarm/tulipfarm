@@ -144,11 +144,15 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
   const attemptNote = attempt
     ? ' You hold an open claim. Submit plans.report for it before you reply, with the honest outcome.'
     : '';
+  const asked = view.tasks.filter(task => task.assignee?.kind === 'coordinator' && task.state === 'waiting-input');
+  const inputNote = asked.length
+    ? ` Steps waiting for the person: ${asked.map(task => task.key).join(', ')}. Their state reason says what is needed. If this message gives it, ${plan.lifecycle === 'paused' ? 'resume with plans.start, then ' : ''}claim that step again with plans.claim and continue. Otherwise answer the message and ask for it.`
+    : '';
   const needed = view.planning ? neededPrerequisites(view.tasks, view.planning) : [];
   const answerNote = needed.some(check => check.userInput && check.status !== 'verified')
     ? ' If this message answers an unresolved userInput check, mark it verified with plans.update, resume with plans.start, and continue the work. Otherwise ask for it.'
     : '';
-  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Use plans.read to review delegated results, never as proof. Verify each result independently after the claim in this turn. If the person chooses to skip or finish without a step, do that in one plans.update: cancel the step and anything that needs it, and revise the final verification so its criteria cover only the remaining work. Then claim and report the final verification with the skipped requirement marked failed, and tell the person what was left out. Never cancel a step on your own to finish sooner. Do not say the request is complete until final verification passes.${autoApplyNote}${attemptNote}${answerNote}\n${JSON.stringify({ plan: view, attempt })}`;
+  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Use plans.read to review delegated results, never as proof. Verify each result independently after the claim in this turn. If the person chooses to skip or finish without a step, do that in one plans.update: cancel the step and anything that needs it, and revise the final verification so its criteria cover only the remaining work. Then claim and report the final verification with the skipped requirement marked failed, and tell the person what was left out. Never cancel a step on your own to finish sooner. Do not say the request is complete until final verification passes.${autoApplyNote}${attemptNote}${inputNote}${answerNote}\n${JSON.stringify({ plan: view, attempt })}`;
 };
 
 async function unresolvedChecks(tx: Transaction, planId: string) {
@@ -189,6 +193,7 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
       failed: z.boolean(),
       workers: z.boolean(),
       waitingApproval: z.boolean(),
+      waitingInput: z.boolean(),
     })
     .parse(
       (
@@ -209,7 +214,9 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
       (EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=$2 AND NOT a.coordinator AND a.settled_at IS NULL)
         OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2 AND w.kind='work' AND NOT w.coordinator AND w.state='ready')) AS workers,
       EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2
-        AND w.coordinator AND w.state='waiting-approval') AS "waitingApproval"
+        AND w.coordinator AND w.state='waiting-approval') AS "waitingApproval",
+      EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2
+        AND w.coordinator AND w.state='waiting-input') AS "waitingInput"
       FROM ${relation(tx, 'tf_conversation_turns')} t WHERE t.id=$1`,
           [fence.turnId, plan.id],
         )
@@ -247,7 +254,8 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
     );
     return { kind: 'continue' };
   }
-  if (mayContinue && state.waitingApproval && !reviewed && !state.ready) return { kind: 'complete' };
+  if (mayContinue && ((state.waitingApproval && !reviewed) || state.waitingInput) && !state.ready)
+    return { kind: 'complete' };
   const version = plan.version + 1;
   const before = (await loadTasks(tx, plan.id)).map(toNode),
     nodes = before.map(node => ({ ...node }));

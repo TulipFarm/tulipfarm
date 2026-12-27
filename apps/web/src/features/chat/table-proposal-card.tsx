@@ -732,7 +732,14 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                     <Disclosure title={`Import mapping · ${plan.after.label}`}>
                       <section className="space-y-3">
                         <p className="text-sm">
-                          Source {plan.input.reference.kind === 'file' ? 'attached file' : 'integration result'}
+                          Source{' '}
+                          {
+                            {
+                              file: 'attached file',
+                              'stored-file': 'file in Files',
+                              integration: 'integration result',
+                            }[plan.input.reference.kind]
+                          }
                         </p>
                         <ul className="space-y-1 text-sm">
                           {plan.input.mappings.map(mapping => (
