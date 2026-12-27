@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { assistantNameMax, assistantNameSchema } from '@tulipfarm/conversations/bud-contracts';
-import { ChevronDownIcon, ChevronUpIcon, HelpCircleIcon } from '@tulipfarm/icons';
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, EditIcon, HelpCircleIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { ChoiceList } from '@tulipfarm/sprout/choice-list';
 import { Field } from '@tulipfarm/sprout/field';
@@ -138,19 +138,24 @@ export function NamingCard({ onReturnFocus }: { onReturnFocus?: (() => void) | u
             Finding name ideas…
           </p>
         )}
-        <Field id="assistant-name" label="Assistant name" optional error={error}>
-          <Input
-            value={typed}
-            placeholder="Type a name"
-            autoComplete="off"
-            maxLength={assistantNameMax}
-            onChange={event => {
-              setTyped(event.target.value);
-              setPicked([]);
-              setError(undefined);
-            }}
-          />
-        </Field>
+        <div className="naming-own" data-checked={typed.trim() ? '' : undefined}>
+          <span aria-hidden="true" className="naming-own-mark">
+            {typed.trim() ? <CheckIcon size="xs" /> : <EditIcon size="xs" />}
+          </span>
+          <Field id="assistant-name" label="Assistant name" labelVisibility="screen-reader" optional error={error}>
+            <Input
+              value={typed}
+              placeholder="Type your own"
+              autoComplete="off"
+              maxLength={assistantNameMax}
+              onChange={event => {
+                setTyped(event.target.value);
+                setPicked([]);
+                setError(undefined);
+              }}
+            />
+          </Field>
+        </div>
         <FormFooter
           layout="compact"
           summary={

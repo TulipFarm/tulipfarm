@@ -90,6 +90,8 @@ import { MemoryChanges } from './memory-change';
 import { QuestionDock, usePendingQuestion, useShownRequest } from './pending-question';
 import { usePlanAccount } from './plan-account';
 import { ChatPlans } from './plans';
+import { OwnBubble } from './message-menu';
+import { chatColor, messageGap, runTime, startsRun } from './message-timeline';
 import { currentWork, replyProblems, saidMessages } from './progress-messages';
 import { useConversationHistory, useConversationInteraction } from './queries';
 import { turnLabels } from './reply-footer';
@@ -1007,9 +1009,11 @@ export function ConversationDetail({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  const liveGap = (messages: ConversationMessage[], at: number) =>
+    pending && at === messages.length - 1 ? 'mt-3' : messageGap('assistant', messages[at]);
   const liveReply = (messages: ConversationMessage[], at: number) =>
     layoutJson && turn ? (
-      <li key="live-reply" aria-busy={!read.uncertain}>
+      <li key="live-reply" aria-busy={!read.uncertain} className={`pr-8 ${liveGap(messages, at)}`}>
         <span className="sr-only">TulipFarm said</span>
         <LayoutPreview
           chatId={chatId}
@@ -1026,7 +1030,7 @@ export function ConversationDetail({
         />
       </li>
     ) : working || replyText ? (
-      <li key="live-reply" aria-busy={!read.uncertain} className="space-y-2">
+      <li key="live-reply" aria-busy={!read.uncertain} className={`space-y-3 ${liveGap(messages, at)}`}>
         {replyText && (
           <Message align="start">
             <MessageContent>
@@ -1036,7 +1040,7 @@ export function ConversationDetail({
                 chatId={chatId}
                 text={replyText}
                 streaming={!read.uncertain}
-                rowViews={entryDetails(messages, modelFamilies).rowViews[at] ?? []}
+                rowViews={entryDetails(messages).rowViews[at] ?? []}
               />
             </MessageContent>
           </Message>
@@ -1525,19 +1529,12 @@ export function ConversationDetail({
                           foreground: visible && !compact,
                         }}
                       >
-                        <ol aria-label="Messages" className={compact ? 'space-y-3' : 'space-y-8'}>
+                        <ol aria-label="Messages" data-chat-color={chatColor(agent?.id ?? data?.chat.agentId)}>
                           {[
                             ...history.messages.flatMap((message, index) => {
                               const live = index === replyAfter ? liveReply(history.messages, index) : null;
-                              const next = history.messages[index + 1];
-                              const answered =
-                                message.author === 'human' &&
-                                !!message.turn &&
-                                (live
-                                  ? true
-                                  : index === history.messages.length - 1
-                                    ? !pending && !!trailingReply(history.messages)
-                                    : next?.author === 'assistant' && !answerOnly(next));
+                              const previous = history.messages[index - 1];
+                              const starts = startsRun(message.createdAt, previous?.createdAt);
                               const stopped =
                                 message.turn?.status === 'cancelled' &&
                                 !history.messages.some(item => item.stoppedTurnId === message.turn?.id);
@@ -1552,22 +1549,24 @@ export function ConversationDetail({
                                           ? `turn:${message.turn.id}`
                                           : message.id
                                     }
-                                    className={answered ? 'mb-3 space-y-3' : 'space-y-3'}
+                                    className={`flex flex-col gap-3 ${starts ? (previous ? 'mt-6' : '') : messageGap(message.author, previous)}`}
                                   >
+                                    {starts && (
+                                      <p className="text-center text-xs text-muted-foreground">
+                                        <time dateTime={message.createdAt}>{runTime(message.createdAt)}</time>
+                                      </p>
+                                    )}
                                     <ConversationEntry
                                       api={api}
                                       chatId={chatId}
                                       slug={workspaceSlug}
                                       message={message}
                                       latest={index === history.messages.length - 1}
-                                      rowViews={entryDetails(history.messages, modelFamilies).rowViews[index]!}
-                                      stats={entryDetails(history.messages, modelFamilies).stats[index]}
+                                      rowViews={entryDetails(history.messages).rowViews[index]!}
                                       modelName={entryModelName}
-                                      fallbackTurn={entryDetails(history.messages, modelFamilies).fallbacks.get(
-                                        message.id,
-                                      )}
+                                      fallbackTurn={entryDetails(history.messages).fallbacks.get(message.id)}
                                       fallbackControls={
-                                        entryDetails(history.messages, modelFamilies).fallbacks.has(message.id)
+                                        entryDetails(history.messages).fallbacks.has(message.id)
                                           ? fallbackControls
                                           : undefined
                                       }
@@ -1577,14 +1576,22 @@ export function ConversationDetail({
                                       queueLabel={queuedMessages.includes(message) ? queueLabel : undefined}
                                       canceled={stopped && neverStarted}
                                     />
-                                    {saidMessages(message.tools).map(item => (
-                                      <Message key={`said:${item.id}`} align="start" data-said>
-                                        <MessageContent>
-                                          <span className="sr-only">TulipFarm said</span>
-                                          <AssistantText workspaceId={workspace.id} chatId={chatId} text={item.text} />
-                                        </MessageContent>
-                                      </Message>
-                                    ))}
+                                    {saidMessages(message.tools).length > 0 && (
+                                      <div className="space-y-1">
+                                        {saidMessages(message.tools).map(item => (
+                                          <Message key={`said:${item.id}`} align="start" data-said>
+                                            <MessageContent>
+                                              <span className="sr-only">TulipFarm said</span>
+                                              <AssistantText
+                                                workspaceId={workspace.id}
+                                                chatId={chatId}
+                                                text={item.text}
+                                              />
+                                            </MessageContent>
+                                          </Message>
+                                        ))}
+                                      </div>
+                                    )}
                                     {message.turn && <ReplyProblems problems={problems[index] ?? []} />}
                                     <MemoryChanges tools={message.tools} />
                                     {message.parts.map((part, index) =>
@@ -1649,40 +1656,42 @@ export function ConversationDetail({
                             pending ? (
                               <li
                                 key="pending"
-                                className={`space-y-3 ${trailingReply(history.messages) ? 'mb-3' : ''} ${!compact && visible ? 'chat-sent-transition' : ''}`.trim()}
+                                className={`flex flex-col gap-3 ${messageGap('human', history.messages.at(-1))} ${!compact && visible ? 'chat-sent-transition' : ''}`.trim()}
                               >
                                 <Message align="end">
                                   <MessageContent>
                                     {pending.skill && <SentSkill skill={pending.skill} />}
-                                    <MessageBubble variant="secondary">
-                                      <RichMessage
-                                        content={pending.content}
-                                        file={reference =>
-                                          reference.source === 'tulipfarm' ? (
-                                            <ConversationFileReference
-                                              workspaceId={workspace.id}
-                                              slug={workspaceSlug}
-                                              fileId={reference.id}
-                                            />
-                                          ) : (
-                                            (() => {
-                                              const item = pending.references.find(
-                                                candidate =>
-                                                  candidate.source === 'google' && candidate.id === reference.id,
-                                              );
-                                              return item?.source === 'google' ? (
-                                                <ConversationGoogleFileReference
-                                                  slug={workspaceSlug}
-                                                  fileId={item.id}
-                                                  name={item.name}
-                                                  mimeType={item.mediaType}
-                                                />
-                                              ) : null;
-                                            })()
-                                          )
-                                        }
-                                      />
-                                    </MessageBubble>
+                                    <OwnBubble>
+                                      <MessageBubble>
+                                        <RichMessage
+                                          content={pending.content}
+                                          file={reference =>
+                                            reference.source === 'tulipfarm' ? (
+                                              <ConversationFileReference
+                                                workspaceId={workspace.id}
+                                                slug={workspaceSlug}
+                                                fileId={reference.id}
+                                              />
+                                            ) : (
+                                              (() => {
+                                                const item = pending.references.find(
+                                                  candidate =>
+                                                    candidate.source === 'google' && candidate.id === reference.id,
+                                                );
+                                                return item?.source === 'google' ? (
+                                                  <ConversationGoogleFileReference
+                                                    slug={workspaceSlug}
+                                                    fileId={item.id}
+                                                    name={item.name}
+                                                    mimeType={item.mediaType}
+                                                  />
+                                                ) : null;
+                                              })()
+                                            )
+                                          }
+                                        />
+                                      </MessageBubble>
+                                    </OwnBubble>
                                     {waiting && (
                                       <p className="self-end text-xs text-muted-foreground">Sending when ready</p>
                                     )}

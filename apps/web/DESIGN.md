@@ -841,6 +841,12 @@ Chat owns progress, outcome summaries, questions, and review entry points.
 Canvas is an optional detailed view, not a second activity feed. If a Canvas view
 reads like a chat message, redesign it.
 
+- Group messages by sender: 4px between messages from the same sender, 12px when
+  the sender changes and 24px before a time. A person's own message uses the
+  agent's color with white text.
+- Each message has one `…` menu, shown on hover or focus. It holds the date, Copy
+  and, on replies, Good response and Bad response. Never show model names,
+  timings or request IDs there.
 - Keep work apart from messages. A muted bubble is always something the assistant
   is telling the person: a short opening message, an answer, or a problem. The
   opening message stays above the answer. Work is one quiet line without a

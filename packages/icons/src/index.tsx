@@ -132,6 +132,8 @@ export { TasksIcon } from './icons/tasks.tsx';
 export { TelescopeIcon } from './icons/telescope.tsx';
 export { TerminalIcon } from './icons/terminal.tsx';
 export { TextAlignLeftIcon } from './icons/text-align-left.tsx';
+export { ThumbsDownIcon } from './icons/thumbs-down.tsx';
+export { ThumbsUpIcon } from './icons/thumbs-up.tsx';
 export { TruckIcon } from './icons/truck.tsx';
 export { UndoIcon } from './icons/undo.tsx';
 export { UploadIcon } from './icons/upload.tsx';

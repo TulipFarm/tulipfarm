@@ -104,6 +104,8 @@ import { turnImageModelsVersion, type TurnImageModels } from './turn-image-model
 import {
   archiveChatSchema,
   pinChatSchema,
+  rateReplySchema,
+  replyRatingsSchema,
   chatDestinationSchema,
   chatSchema,
   deleteChatSchema,
@@ -146,6 +148,8 @@ export {
   renameChatSchema,
   archiveChatSchema,
   pinChatSchema,
+  rateReplySchema,
+  replyRatingsSchema,
   deleteChatSchema,
 } from './contracts.ts';
 type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
@@ -272,6 +276,8 @@ const lastMessagePreviewColumn = (tx: AuthorizationTransaction & { commonVersion
       WHERE q.conversation_id=c.id AND q.membership_id=$2 AND q.expires_at>now()
         AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_approval_resolutions')} r WHERE r.request_id=q.id))) AS "needsReview"`;
 
+const ratingsVersion = 199;
+const hasRatings = (tx: { commonVersion: number }) => tx.commonVersion >= ratingsVersion;
 const pinnedColumn = (tx: AuthorizationTransaction, membership: string) =>
   hasPins(tx)
     ? `EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_pins')} pin WHERE pin.conversation_id = c.id AND pin.membership_id = ${membership}) AS pinned`
@@ -1722,6 +1728,57 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     });
   }
 
+  async function ratings(workspaceId: string, userId: string, chatIdInput: string) {
+    const chatId = uuidSchema.parse(chatIdInput);
+    return human(workspaceId, userId, async (tx, actor) => {
+      await owned(tx, actor, chatId);
+      if (!hasRatings(tx)) return { ratings: [] };
+      const { rows } = await tx.client.query(
+        `SELECT message_id AS "messageId", rating FROM ${table(tx, 'tf_conversation_ratings')}
+         WHERE conversation_id = $1 AND membership_id = $2 ORDER BY message_id`,
+        [chatId, actor.membershipId],
+      );
+      return replyRatingsSchema.parse({ ratings: rows });
+    });
+  }
+
+  async function rate(
+    workspaceId: string,
+    userId: string,
+    chatIdInput: string,
+    messageIdInput: string,
+    value: unknown,
+  ) {
+    const chatId = uuidSchema.parse(chatIdInput);
+    const messageId = uuidSchema.parse(messageIdInput);
+    const { rating } = rateReplySchema.parse(value);
+    return human(workspaceId, userId, async (tx, actor) => {
+      if (!hasRatings(tx)) throw new StorageUnavailableError('incompatible_version');
+      await owned(tx, actor, chatId);
+      const reply = await tx.client.query(
+        `SELECT 1 FROM ${table(tx, 'tf_conversation_messages')}
+         WHERE conversation_id = $1 AND id = $2 AND author_kind = 'assistant'`,
+        [chatId, messageId],
+      );
+      if (!reply.rowCount) throw new AccessDenied();
+      if (rating)
+        await tx.client.query(
+          `INSERT INTO ${table(tx, 'tf_conversation_ratings')} (conversation_id, membership_id, message_id, rating)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (conversation_id, membership_id, message_id)
+             DO UPDATE SET rating = EXCLUDED.rating, rated_at = clock_timestamp()`,
+          [chatId, actor.membershipId, messageId, rating],
+        );
+      else
+        await tx.client.query(
+          `DELETE FROM ${table(tx, 'tf_conversation_ratings')}
+           WHERE conversation_id = $1 AND membership_id = $2 AND message_id = $3`,
+          [chatId, actor.membershipId, messageId],
+        );
+      return { rating };
+    });
+  }
+
   async function remove(workspaceId: string, userId: string, chatIdInput: string, value: unknown) {
     const chatId = uuidSchema.parse(chatIdInput);
     const input = deleteChatSchema.parse(value);
@@ -1933,6 +1990,8 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     rename,
     archive,
     pin,
+    ratings,
+    rate,
     remove,
     move,
     retry: (workspaceId: string, userId: string, chatId: string, turnId: string, value: unknown) =>

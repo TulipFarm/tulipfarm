@@ -9,6 +9,8 @@ import { ConversationConflict, moveChatSchema, type createConversations } from '
 import {
   archiveChatSchema,
   pinChatSchema,
+  rateReplySchema,
+  replyRatingsSchema,
   chatDestinationSchema,
   chatSchema,
   controlResultSchema,
@@ -912,6 +914,40 @@ export function registerConversations(
         if ('title' in input) return service.rename(workspaceId, user(request), chatId, input);
         if ('pinned' in input) return service.pin(workspaceId, user(request), chatId, input);
         return service.archive(workspaceId, user(request), chatId, input);
+      },
+    );
+    routes.get(
+      `${base}/:chatId/ratings`,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'listConversationRatingsV1',
+          'List the replies the requester rated in a chat',
+          chatParams,
+          replyRatingsSchema,
+        ),
+      },
+      async (request, reply) => {
+        const { workspaceId, chatId } = chatParams.parse(request.params);
+        reply.header('Cache-Control', 'no-store');
+        return service.ratings(workspaceId, user(request), chatId);
+      },
+    );
+    routes.put(
+      `${base}/:chatId/messages/:messageId/rating`,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'rateConversationReplyV1',
+          'Rate a reply up or down, or remove the rating',
+          messageParams,
+          rateReplySchema,
+          rateReplySchema,
+        ),
+      },
+      request => {
+        const { workspaceId, chatId, messageId } = messageParams.parse(request.params);
+        return service.rate(workspaceId, user(request), chatId, messageId, request.body);
       },
     );
     routes.delete(
