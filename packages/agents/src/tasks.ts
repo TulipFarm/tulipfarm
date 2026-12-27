@@ -7,8 +7,10 @@ import { storedToolPresentation, storedToolStatus } from '@tulipfarm/conversatio
 import {
   AccessDenied,
   canAccessAsset,
+  checkOnce,
   deferRemoteSourceChecks,
   SourceAuthorizationUnavailable,
+  withCheckedSources,
   withoutRemoteSourceChecks,
   githubTaskContext,
   type HumanActor,
@@ -140,8 +142,9 @@ export function createAgentTasks(
     user: string,
     operation: (tx: AgentTransaction & { commonVersion: number }, actor: HumanActor) => Promise<T>,
     mode: 'read' | 'write' = 'read',
+    options: { cancelWithCaller?: boolean } = {},
   ) {
-    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx => {
+    return runtime.transaction(uuidSchema.parse(workspaceId), { ...commonCompatibility, ...options }, async tx => {
       return operation(tx, await lockAndResolveHuman(tx, user, mode));
     });
   }
@@ -164,7 +167,14 @@ export function createAgentTasks(
     user: string,
     operation: (tx: AgentTransaction & { commonVersion: number }, actor: HumanActor) => Promise<T>,
   ) {
-    const read = () => transaction(workspaceId, user, (tx, actor) => operation({ ...tx, readOnly: true }, actor));
+    const read = () =>
+      transaction(
+        workspaceId,
+        user,
+        (tx, actor) => withCheckedSources(tx, () => operation({ ...tx, readOnly: true }, actor)),
+        'read',
+        { cancelWithCaller: true },
+      );
     return runtime.transactionBound ? read() : deferRemoteSourceChecks(read);
   }
   async function eligible(tx: AgentTransaction, actor: HumanActor, agentId: string, activationId?: string) {
@@ -215,6 +225,18 @@ export function createAgentTasks(
       throw new AgentTaskError('activation-selection-required');
     return selected;
   }
+  function requireSourceTable(tx: AgentTransaction, actor: HumanActor, tableId: string, runId?: string) {
+    return checkOnce(tx, ['task-table', actor.membershipId, tableId, runId ?? null], async () => {
+      if (!(await canAccessAsset(tx, actor, tableId, 'table.row.read'))) throw new AccessDenied();
+      if (runId && !(await canAccessAsset(tx, { kind: 'agent', runId }, tableId, 'table.row.read')))
+        throw new AccessDenied();
+    });
+  }
+  function requireDefinitionSources(tx: AgentTransaction, actor: HumanActor, taskId: string, runId?: string) {
+    return checkOnce(tx, ['task-definition', actor.membershipId, taskId, runId ?? null], () =>
+      requireTaskDefinitionSources(tx, actor, taskId, runId),
+    );
+  }
   async function sourcesAllowed(
     tx: AgentTransaction,
     actor: HumanActor,
@@ -251,11 +273,9 @@ export function createAgentTasks(
     }
     for (const source of sources) {
       if (source.kind === 'table') {
-        if (!(await canAccessAsset(tx, actor, source.tableId, 'table.row.read'))) throw new AccessDenied();
-        if (runId && !(await canAccessAsset(tx, { kind: 'agent', runId }, source.tableId, 'table.row.read')))
-          throw new AccessDenied();
+        await requireSourceTable(tx, actor, source.tableId, runId);
       } else if (source.kind === 'row-attachment') {
-        if (!(await canAccessAsset(tx, actor, source.tableId, 'table.row.read'))) throw new AccessDenied();
+        await requireSourceTable(tx, actor, source.tableId);
         if (runId) await requireMcpTaskRun(tx, actor, runId);
       } else if (source.kind === 'attachment') {
         const allowed = await tx.client.query(
@@ -291,10 +311,10 @@ export function createAgentTasks(
         );
       } else if (source.kind === 'mcp-integration') {
         if (runId) await requireMcpTaskRun(tx, actor, runId);
-        await requireMcpSource(tx, actor, source);
+        await checkOnce(tx, ['task-mcp', actor.membershipId, source], () => requireMcpSource(tx, actor, source));
       } else if (source.kind === 'task') {
         await owned(tx, actor, source.taskId);
-        await requireTaskDefinitionSources(tx, actor, source.taskId, runId);
+        await requireDefinitionSources(tx, actor, source.taskId, runId);
         const key = `${source.taskId}/${source.throughSequence}`;
         if (visited.has(key)) continue;
         visited.add(key);
@@ -748,7 +768,7 @@ export function createAgentTasks(
         if (task.parentTaskId !== parent.id || task.delegationDepth !== parent.delegationDepth + 1)
           throw new AccessDenied();
       }
-      await requireTaskDefinitionSources(tx, actor, id);
+      await requireDefinitionSources(tx, actor, id);
       await retainedSources(tx, actor, id);
       const latest =
         task.status === 'completed'
@@ -1014,7 +1034,10 @@ export function createAgentTasks(
       return taskReceiptSchema.parse(await owned(tx, actor, id));
     });
   }
-  async function retainedSources(tx: AgentTransaction, actor: HumanActor, id: string) {
+  function retainedSources(tx: AgentTransaction, actor: HumanActor, id: string) {
+    return checkOnce(tx, ['task-retained', actor.membershipId, id], () => checkRetainedSources(tx, actor, id));
+  }
+  async function checkRetainedSources(tx: AgentTransaction, actor: HumanActor, id: string) {
     const row = (
       await tx.client.query(
         `SELECT max(sequence) AS sequence FROM ${relation(tx, 'tf_agent_task_messages')} WHERE task_id=$1`,
@@ -1072,7 +1095,7 @@ export function createAgentTasks(
         }
         if (query.search) {
           try {
-            await requireTaskDefinitionSources(tx, actor, row.id);
+            await requireDefinitionSources(tx, actor, row.id);
             const first = taskMessageSchema
               .optional()
               .parse(
@@ -1167,7 +1190,7 @@ export function createAgentTasks(
     query: z.infer<typeof taskHistoryQuerySchema>,
   ) {
     await owned(tx, actor, id);
-    await requireTaskDefinitionSources(tx, actor, id);
+    await requireDefinitionSources(tx, actor, id);
     await retainedSources(tx, actor, id);
     const githubContext = await githubTaskContext(tx, id);
     const rows = z

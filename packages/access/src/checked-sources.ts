@@ -1,4 +1,4 @@
-import type { AuthorizationTransaction } from './index.ts';
+import { SourceAuthorizationUnavailable, type AuthorizationTransaction } from './index.ts';
 
 const checkedSources = new WeakMap<object, Map<string, Promise<unknown>>>();
 
@@ -38,7 +38,12 @@ export async function checkOnce<T>(
   const checked = checkedSources.get(tx.client);
   if (!checked) return check();
   const id = JSON.stringify(key);
-  const result = (checked.get(id) as Promise<T> | undefined) ?? check();
+  const known = checked.get(id) as Promise<T> | undefined;
+  if (known) return known;
+  const result = check();
   checked.set(id, result);
+  result.catch((error: unknown) => {
+    if (error instanceof SourceAuthorizationUnavailable && checked.get(id) === result) checked.delete(id);
+  });
   return result;
 }
