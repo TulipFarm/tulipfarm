@@ -19,6 +19,7 @@ import { requireFixedTableTitle } from './identities.ts';
 import { valueSchema, type TableDefinition } from './definition.ts';
 import { effectiveProposalSources } from './proposal-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
+import { requireReadableFile } from '@tulipfarm/files';
 import { blockedTableProposalSchema, redactedManifestSchema, type ImportAdjustment } from './proposal-contracts.ts';
 import { table, tableDatabaseError, type TableRuntime, type TableTransaction } from './service-store.ts';
 import {
@@ -415,6 +416,13 @@ function operations(options: TableProposalOptions) {
     plan: Extract<ProposalPlan, { kind: 'import' }>,
   ) {
     const reference = plan.reference;
+    if (reference.kind === 'stored-file') {
+      const file = await requireReadableFile(tx, actor, reference.fileId).catch((error: unknown) => {
+        if (error instanceof AccessDenied) return undefined;
+        throw error;
+      });
+      return file?.sha256 === reference.contentDigest;
+    }
     return reference.kind === 'file'
       ? Boolean(
           (

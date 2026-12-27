@@ -165,6 +165,12 @@ call `plans.report` with `outcome: "waiting-approval"` (never `"failed"`),
 summarize what is waiting for approval, and ask the person to approve the card
 in chat. After they approve it, re-claim the task with `plans.claim`, verify the
 applied result, and report `outcome: "passed"`.
+When only the person can give what is missing, such as a file, an answer, or a
+choice, call `plans.report` with `outcome: "waiting-input"` (never `"blocked"` or
+`"failed"`), say what is needed in the summary, and ask for it in your reply.
+This keeps the plan open and uses no attempt. After they reply, re-claim the task
+and continue. First check that your own tools cannot supply it: a file you made
+in this chat is in Files, so use it instead of asking the person to attach it.
 Use fresh receipt IDs from this claim's work in the same turn, not old receipts
 from prerequisite research. A paused task resumes by checking existing actions
 before making a new write.
@@ -223,7 +229,7 @@ step yourself to finish sooner or to get past a failure.
 If verification fails, name the unmet requirement. Add bounded repair and another
 verification attempt within the same plan and remaining budget when safe.
 Use `plans.update` to add repair work and retry failed tasks. Each task permits
-at most three failed attempts. Stop with a concrete blocker when that limit or
+at most three failed attempts; `blocked`, `failed` and `unknown` each use one. Stop with a concrete blocker when that limit or
 the plan budget is reached. Do not loop indefinitely or silently lower the
 original goal. The final `plans.report` must include every original requirement
 key as well as the verification task's own criteria.

@@ -16,7 +16,7 @@ import {
 } from '@tulipfarm/access';
 import type { AttachmentBytes } from '@tulipfarm/conversations/attachments';
 import { mergeSources } from '@tulipfarm/conversations/results';
-import { createFiles } from '@tulipfarm/files';
+import { createFiles, readableStoredFile } from '@tulipfarm/files';
 import { canonicalJson } from './canonical.ts';
 import { importAdjustmentsSchema, type ImportAdjustment } from './proposal-contracts.ts';
 import { table, type TableRuntime, type TableTransaction } from './service-store.ts';
@@ -37,6 +37,7 @@ const importErrorCategories = {
   'invalid-selection': 'Validation',
   'ambiguous-selection': 'Validation',
   'attachment-unknown': 'NotFound',
+  'file-not-found': 'NotFound',
   'snapshot-unavailable': 'Retryable',
   'snapshot-conflict': 'Conflict',
   'digest-mismatch': 'Conflict',
@@ -75,6 +76,10 @@ const importFailures: Record<
 > = {
   'attachment-unknown': {
     reason: 'The file reference doesn’t match a file attached to this chat.',
+    fix: 'reference',
+  },
+  'file-not-found': {
+    reason: 'The file isn’t in Files, is in the trash, or isn’t shared with you.',
     fix: 'reference',
   },
   'invalid-selection': {
@@ -136,6 +141,22 @@ const assistantSteps = {
   choose:
     'Use the requested destination table to disambiguate the listed candidates. If more than one still matches, ask the person which sheet and header row to use; never guess.',
 };
+const storedPersonSteps: Partial<typeof personSteps> = {
+  reference: 'Ask again and the assistant will pick the file from Files again.',
+  value: 'Correct the value in the file, then ask again.',
+  file: 'Fix the file, then ask again.',
+};
+const storedFileMustChange =
+  'If you made this file with execution.run in this chat, fix the program, save a corrected file and call tables.import.file with the new fileId; never drop, change or guess source values to make it pass. Otherwise tell the person the reason and ask them to correct the file.';
+const storedAssistantSteps: Partial<typeof assistantSteps> = {
+  reference:
+    'Call tables.import.file again with the exact fileId that execution.run or files.list returned. Never invent a fileId.',
+  value: `If the conversion for that column does not match its destination field type, correct the selection and call tables.import.file again in this reply. ${storedFileMustChange}`,
+  selection: 'Correct the selection and call tables.import.file again in this reply with the same fileId.',
+  file: storedFileMustChange,
+  prepared:
+    'Do not call tables.import.file again for this file in this reply, and do not schedule a retry. Continue now: call tables.propose with the reference in this result as the import reference.',
+};
 
 function failureWhere(location: ImportFailureLocation) {
   const { row, sourceRow, source = 'file', column, value } = location;
@@ -146,8 +167,10 @@ function failureWhere(location: ImportFailureLocation) {
   ].join(', ');
 }
 
-export function tableImportFailure(error: TableImportError) {
+export function tableImportFailure(error: TableImportError, stored = false) {
   const { reason, fix } = importFailures[error.code];
+  const personStep = (stored && storedPersonSteps[fix]) || personSteps[fix];
+  const assistantStep = (stored && storedAssistantSteps[fix]) || assistantSteps[fix];
   const where = error.location ? `: ${failureWhere(error.location)}` : '';
   const candidates = error.candidates?.length
     ? ` Candidates: ${error.candidates.map(item => `${item.sheet ? `"${item.sheet}" ` : ''}row ${item.row}`).join(', ')}.`
@@ -155,13 +178,13 @@ export function tableImportFailure(error: TableImportError) {
   return {
     error: 'import-file-failed' as const,
     code: error.code,
-    reason: `${reason.replace(/\.$/, '')}${where}. ${personSteps[fix]}${candidates}`,
+    reason: `${reason.replace(/\.$/, '')}${where}. ${personStep}${candidates}`,
     ...(error.candidates ? { candidates: error.candidates } : {}),
     ...(error.location ? { location: error.location } : {}),
     instruction:
       fix === 'prepared'
-        ? `The file is already prepared from an earlier call in this reply; no review was created yet. This is not a permission denial. ${assistantSteps[fix]}`
-        : `No file was prepared and no review was created. This is not a permission denial, and tables.import.file is available. ${assistantSteps[fix]} Tell the person this reason, with its data row and file row as given, not a guessed one.`,
+        ? `The file is already prepared from an earlier call in this reply; no review was created yet. This is not a permission denial. ${assistantStep}`
+        : `No file was prepared and no review was created. This is not a permission denial, and tables.import.file is available. ${assistantStep} Tell the person this reason, with its data row and file row as given, not a guessed one.`,
   };
 }
 const objectPrefix = 'resource-imports';
@@ -169,9 +192,11 @@ const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).d
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const referenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('file'), attachmentId: z.uuid(), contentDigest: digestSchema }),
+  z.strictObject({ kind: z.literal('stored-file'), fileId: z.uuid(), contentDigest: digestSchema }),
   z.strictObject({ kind: z.literal('integration'), resultId: z.uuid(), contentDigest: digestSchema }),
 ]);
 export type ImportReference = z.infer<typeof referenceSchema>;
+type FileReference = Exclude<ImportReference, { kind: 'integration' }>;
 export type ImportOrigin = { conversationId: string; turnId: string; sources: readonly SourceDependency[] };
 const nameSchema = z
   .string()
@@ -958,6 +983,17 @@ const envelopeSchema = z.strictObject({
   selection: integrationImportSelectionSchema,
 });
 
+export const storedImportSource = (
+  actor: HumanActor,
+  reference: { fileId: string; contentDigest: string },
+  representation: 'text' | 'extracted' = 'extracted',
+): SourceDependency => ({
+  kind: 'library-file',
+  fileId: reference.fileId,
+  membershipId: actor.membershipId,
+  read: { readAt: new Date().toISOString(), sha256: reference.contentDigest, representation },
+});
+
 export function createTableImports(options: TableImportOptions) {
   async function owned(tx: TableTransaction, actor: HumanActor, origin: ImportOrigin) {
     await requireNoMcpDerived(tx, [
@@ -982,8 +1018,13 @@ export function createTableImports(options: TableImportOptions) {
     tx: TableTransaction,
     actor: HumanActor,
     origin: ImportOrigin,
-    reference: Extract<ImportReference, { kind: 'file' }>,
-  ) {
+    reference: FileReference,
+  ): Promise<{ path: string; size: number }> {
+    if (reference.kind === 'stored-file') {
+      const file = await readableStoredFile(tx, actor, reference.fileId);
+      if (file.sha256 !== reference.contentDigest) throw new TableImportError('digest-mismatch');
+      return { path: file.path, size: file.size };
+    }
     const result = await tx.client.query(
       `SELECT a.object_key,a.size,a.sha256 FROM ${table(tx, 'tf_conversation_attachments')} a
       JOIN ${table(tx, 'tf_conversation_parts')} p ON p.attachment_id=a.id AND p.conversation_id=a.conversation_id AND p.message_id=a.message_id
@@ -991,19 +1032,24 @@ export function createTableImports(options: TableImportOptions) {
       [reference.attachmentId, origin.conversationId, actor.membershipId, reference.contentDigest],
     );
     if (!result.rowCount) throw new AccessDenied();
-    return validated(
+    const stored = validated(
       z.object({ object_key: z.uuid(), size: z.int().positive(), sha256: digestSchema }),
       result.rows[0],
       'byte-limit',
     );
+    return { path: `${tx.workspaceId}/${stored.object_key}`, size: stored.size };
   }
-  const fileKey = (
-    tx: TableTransaction,
-    actor: HumanActor,
-    origin: ImportOrigin,
-    reference: Extract<ImportReference, { kind: 'file' }>,
-  ) =>
-    `${tx.workspaceId}/${objectPrefix}/${actor.membershipId}/${origin.conversationId}/${origin.turnId}/file-${reference.attachmentId}-${reference.contentDigest}.json`;
+  async function fileBytes(stored: { path: string; size: number }, reference: FileReference) {
+    if (stored.size < 1 || stored.size > importLimits.bytes) throw new TableImportError('byte-limit');
+    const bytes = await options.attachments.read(stored.path, stored.size);
+    if (bytes.byteLength !== stored.size || sha(bytes) !== reference.contentDigest)
+      throw new TableImportError('digest-mismatch');
+    return bytes;
+  }
+  const referenceId = (reference: FileReference) =>
+    reference.kind === 'stored-file' ? reference.fileId : reference.attachmentId;
+  const fileKey = (tx: TableTransaction, actor: HumanActor, origin: ImportOrigin, reference: FileReference) =>
+    `${tx.workspaceId}/${objectPrefix}/${actor.membershipId}/${origin.conversationId}/${origin.turnId}/file-${referenceId(reference)}-${reference.contentDigest}.json`;
   const resultKey = (tx: TableTransaction, actor: HumanActor, origin: ImportOrigin, id: string) =>
     `${tx.workspaceId}/${objectPrefix}/${actor.membershipId}/${origin.conversationId}/result-${id}.json`;
   async function reserve(
@@ -1011,7 +1057,7 @@ export function createTableImports(options: TableImportOptions) {
     actor: HumanActor,
     origin: ImportOrigin,
     key: string,
-    kind: ImportReference['kind'],
+    kind: 'file' | 'integration',
     referenceId: string,
   ) {
     await tx.client.query(
@@ -1075,22 +1121,22 @@ export function createTableImports(options: TableImportOptions) {
     ) =>
       safe(async () => {
         const reference = validated(referenceSchema, input, 'invalid-selection');
-        if (reference.kind !== 'file') throw new TableImportError('invalid-selection');
+        if (reference.kind === 'integration') throw new TableImportError('invalid-selection');
         const selection = validated(fileImportPreparationSchema, decision, 'invalid-selection');
         await runtime.transaction(workspaceId, commonCompatibility, async tx => {
           await owned(tx, actor, origin);
           await attachment(tx, actor, origin, reference).catch(error => {
-            throw error instanceof AccessDenied ? new TableImportError('attachment-unknown') : error;
+            throw error instanceof AccessDenied
+              ? new TableImportError(reference.kind === 'stored-file' ? 'file-not-found' : 'attachment-unknown')
+              : error;
           });
-          await reserve(tx, actor, origin, fileKey(tx, actor, origin, reference), 'file', reference.attachmentId);
+          await reserve(tx, actor, origin, fileKey(tx, actor, origin, reference), 'file', referenceId(reference));
         });
         return runtime.transaction(workspaceId, commonCompatibility, async tx => {
           await owned(tx, actor, origin);
           await retain(tx, fileKey(tx, actor, origin, reference));
           const stored = await attachment(tx, actor, origin, reference);
-          const bytes = await options.attachments.read(`${tx.workspaceId}/${stored.object_key}`, stored.size);
-          if (bytes.byteLength !== stored.size || sha(bytes) !== reference.contentDigest)
-            throw new TableImportError('digest-mismatch');
+          const bytes = await fileBytes(stored, reference);
           await save(fileKey(tx, actor, origin, reference), await fitFileImportSelection(bytes, selection, fields));
           return reference;
         });
@@ -1161,11 +1207,11 @@ export function createTableImports(options: TableImportOptions) {
         await owned(tx, actor, origin);
         await retain(
           tx,
-          reference.kind === 'file'
-            ? fileKey(tx, actor, origin, reference)
-            : resultKey(tx, actor, origin, reference.resultId),
+          reference.kind === 'integration'
+            ? resultKey(tx, actor, origin, reference.resultId)
+            : fileKey(tx, actor, origin, reference),
         );
-        if (reference.kind === 'file') {
+        if (reference.kind !== 'integration') {
           const stored = await attachment(tx, actor, origin, reference);
           const { selection, adjustments } = validated(
             preparedFileSchema,
@@ -1174,12 +1220,17 @@ export function createTableImports(options: TableImportOptions) {
             ),
             'invalid-selection',
           );
-          const bytes = await options.attachments.read(`${tx.workspaceId}/${stored.object_key}`, stored.size);
-          if (bytes.byteLength !== stored.size || sha(bytes) !== reference.contentDigest)
-            throw new TableImportError('digest-mismatch');
+          const sources: SourceDependency[] = [
+            { kind: 'private-conversation', conversationId: origin.conversationId },
+            ...(reference.kind === 'stored-file'
+              ? [storedImportSource(actor, reference, selection.format === 'csv' ? 'text' : 'extracted')]
+              : []),
+          ];
+          await requireNoMcpDerived(tx, sources);
+          const bytes = await fileBytes(stored, reference);
           return {
             contentDigest: reference.contentDigest,
-            sources: [{ kind: 'private-conversation', conversationId: origin.conversationId }],
+            sources,
             rows: await parseImportFile(bytes, selection),
             ...(adjustments.length ? { adjustments } : {}),
           };

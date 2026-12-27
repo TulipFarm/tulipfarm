@@ -232,6 +232,12 @@ an automatic retry still owns its plan. When the starter retries (Continue) a fa
 reactivates plans whose latest pause has that cause and records `cause: 'owner-retried'`. Pauses chosen by the starter
 or caused by the budget or lost access stay in place.
 
+When a main-agent step needs a file, choice or answer from the person, its report uses `waiting-input`. The attempt
+yields and does not count toward the task's three tries, the reply ends, and the plan stays active. The step can be
+claimed again only in a reply to a later message; earlier claims return `answer-required`. That later message does not
+pause the plan while no delegated work is unfinished. Otherwise the plan pauses with reason `progress`, and the main
+agent resumes it with `plans.start` before claiming the step.
+
 The Normal/Plan composer control persists typed intent on the send command and
 turn. Plan mode automatically loads Planning and rejects writes, business drafts,
 activation, and dispatch before their callbacks. `plans.start` or the starter's

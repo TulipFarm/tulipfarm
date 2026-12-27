@@ -45,6 +45,8 @@ const listedTable = (table: VisibleTable, teams: ReadonlyMap<string, string>) =>
 const quoted = (names: readonly string[]) => names.map(name => `"${name}"`).join(', ');
 const exactName = (name: string) => name.trim().replace(/\s+/gu, ' ').toLowerCase();
 
+const importInto = /\b(?:import|load|add|put|copy|paste|insert)\b[^.!?\r\n]*\b(?:into|to)\s+\S/iu;
+
 function importDestinations(texts: readonly string[], tables: readonly CatalogTable[]) {
   const known = new Set(tables.flatMap(table => [table.id, exactName(table.name)]));
   return texts.flatMap(text => {
@@ -235,23 +237,39 @@ export async function guessedChatTable(
     ),
   );
   if (found && !write) return null;
-  const { catalog, messages, approvedIds } = await withHuman(runtime, workspaceId, actor, 'read', async tx => ({
-    catalog: await catalogTables(tx),
-    messages: (
-      await tx.client.query<{ text: string; sequence: number }>(
-        `SELECT p.text,m.sequence FROM ${relation(tx, 'tf_conversation_parts')} p JOIN ${relation(tx, 'tf_conversation_messages')} m ON m.id=p.message_id AND m.conversation_id=p.conversation_id WHERE p.conversation_id=$1 AND m.author_kind='human' AND p.text IS NOT NULL ORDER BY m.sequence`,
-        [origin.conversationId],
-      )
-    ).rows,
-    approvedIds: requireNamed
-      ? ((
-          await tx.client.query<{ ids: string[] }>(
-            `SELECT ARRAY(SELECT DISTINCT plan->'input'->>'tableId' FROM jsonb_array_elements(p.manifest->'plans') plan WHERE plan->'input'->>'kind' IN ('schema','import')) AS ids FROM ${relation(tx, 'tf_table_proposals')} p JOIN ${relation(tx, 'tf_table_proposal_decisions')} d ON d.proposal_id=p.id AND d.digest=p.digest AND d.membership_id=p.membership_id WHERE p.conversation_id=$1 AND p.membership_id=$2 AND p.user_id=$3 AND p.redacted_at IS NULL AND d.decision='approve' ORDER BY d.created_at DESC,p.created_at DESC LIMIT 1`,
-            [origin.conversationId, actor.membershipId, actor.userId],
-          )
-        ).rows[0]?.ids ?? [])
-      : [],
-  }));
+  const { catalog, messages, approvedIds, createdHere } = await withHuman(
+    runtime,
+    workspaceId,
+    actor,
+    'read',
+    async tx => ({
+      catalog: await catalogTables(tx),
+      messages: (
+        await tx.client.query<{ text: string; sequence: number }>(
+          `SELECT p.text,m.sequence FROM ${relation(tx, 'tf_conversation_parts')} p JOIN ${relation(tx, 'tf_conversation_messages')} m ON m.id=p.message_id AND m.conversation_id=p.conversation_id WHERE p.conversation_id=$1 AND m.author_kind='human' AND p.text IS NOT NULL ORDER BY m.sequence`,
+          [origin.conversationId],
+        )
+      ).rows,
+      approvedIds: requireNamed
+        ? ((
+            await tx.client.query<{ ids: string[] }>(
+              `SELECT ARRAY(SELECT DISTINCT plan->'input'->>'tableId' FROM jsonb_array_elements(p.manifest->'plans') plan WHERE plan->'input'->>'kind' IN ('schema','import')) AS ids FROM ${relation(tx, 'tf_table_proposals')} p JOIN ${relation(tx, 'tf_table_proposal_decisions')} d ON d.proposal_id=p.id AND d.digest=p.digest AND d.membership_id=p.membership_id WHERE p.conversation_id=$1 AND p.membership_id=$2 AND p.user_id=$3 AND p.redacted_at IS NULL AND d.decision='approve' ORDER BY d.created_at DESC,p.created_at DESC LIMIT 1`,
+              [origin.conversationId, actor.membershipId, actor.userId],
+            )
+          ).rows[0]?.ids ?? [])
+        : [],
+      createdHere:
+        requireNamed &&
+        Boolean(
+          (
+            await tx.client.query(
+              `SELECT 1 FROM ${relation(tx, 'tf_table_proposal_receipts')} r JOIN ${relation(tx, 'tf_table_proposals')} p ON p.id=r.proposal_id WHERE r.table_id::text=$4 AND r.receipt->>'status'='completed' AND p.conversation_id=$1 AND p.membership_id=$2 AND p.user_id=$3 AND p.redacted_at IS NULL AND EXISTS(SELECT 1 FROM jsonb_array_elements(p.manifest->'plans') plan WHERE plan->'input'->>'tableId'=r.table_id::text AND plan->'input'->>'kind'='schema' AND plan->'input'->>'expectedRevision' IS NULL) LIMIT 1`,
+              [origin.conversationId, actor.membershipId, actor.userId, tableId],
+            )
+          ).rowCount,
+        ),
+    }),
+  );
   const lastSequence = messages.at(-1)?.sequence;
   const latest = messages.filter(message => message.sequence === lastSequence).map(message => message.text);
   const destinations = requireNamed ? importDestinations(latest, catalog) : [];
@@ -290,7 +308,15 @@ export async function guessedChatTable(
       )
     : named(latest);
   const hasDestination = destinations.length > 0 || catalog.some(table => namesTable(latest, table.name));
-  const usingApproved = requireNamed && !hasDestination && !latestNamed.length && approvedIds.length === 1;
+  const usingCreated =
+    createdHere &&
+    Boolean(target) &&
+    !latestNamed.length &&
+    (namesTable(latest, target!.name) ||
+      (!catalog.some(table => table.id !== target!.id && namesTable(latest, table.name)) &&
+        !latest.some(text => importInto.test(text))));
+  const usingApproved =
+    usingCreated || (requireNamed && !hasDestination && !latestNamed.length && approvedIds.length === 1);
   const followUp =
     !requireNamed &&
     origin.previousTableId &&
@@ -300,7 +326,7 @@ export async function guessedChatTable(
     ? visible.filter(table => table.id === origin.previousTableId)
     : requireNamed
       ? usingApproved
-        ? visible.filter(table => table.id === approvedIds[0])
+        ? visible.filter(table => table.id === (usingCreated ? tableId : approvedIds[0]))
         : latestNamed
       : latestNamed.length
         ? latestNamed

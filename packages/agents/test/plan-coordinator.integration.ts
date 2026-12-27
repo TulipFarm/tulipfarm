@@ -780,7 +780,7 @@ test('a live reply releases approved archive steps and keeps undecided or declin
   async function waitingPlan(keys, prerequisites = []) {
     const chatId = randomUUID();
     await conversations.create(w.id, w.userId, { chatId, commandId: randomUUID() });
-    const { turnId } = await conversations.send(w.id, w.userId, chatId, {
+    let { turnId } = await conversations.send(w.id, w.userId, chatId, {
       commandId: randomUUID(),
       messageId: randomUUID(),
       parts: [{ kind: 'text', text: 'Archive the agents after review.' }],
@@ -932,6 +932,28 @@ test('a live reply releases approved archive steps and keeps undecided or declin
           [turnId],
         )
       ).rows[0];
+    const reply = async text => {
+      const responseId = randomUUID();
+      await query(
+        `WITH next AS (UPDATE ${table('tf_conversations')} SET next_message_sequence=next_message_sequence+1 WHERE id=$2 RETURNING next_message_sequence-1 AS sequence)
+         INSERT INTO ${table('tf_conversation_messages')}(id,conversation_id,sequence,author_kind) SELECT $1,$2,sequence,'assistant' FROM next`,
+        [responseId, chatId],
+      );
+      await query(
+        `UPDATE ${table('tf_conversation_turns')} SET status='completed',lease_until=NULL,response_message_id=$2 WHERE id=$1`,
+        [turnId, responseId],
+      );
+      ({ turnId } = await conversations.send(w.id, w.userId, chatId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text }],
+      }));
+      fence.turnId = turnId;
+      await query(
+        `UPDATE ${table('tf_conversation_turns')} SET status='processing',attempt_epoch=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
+        [turnId],
+      );
+    };
     const wakeable = idle => activeChatPlans(runtime, w.id, { chatId }, { idle });
     const wait = () =>
       runtime.transaction(w.id, coordinator.compatibility, tx => wakePlanWait(tx, { id: plan.id, chatId }));
@@ -955,8 +977,50 @@ test('a live reply releases approved archive steps and keeps undecided or declin
       admit,
       lifecycle,
       step,
+      reply,
     };
   }
+
+  await t.test('a step can wait for the person through many replies, then finish once they answer', async () => {
+    const run = await waitingPlan(['one']);
+    for (const text of ['Here is something else.', 'Still looking.', 'One moment.', 'Not yet.', 'Here is the file.']) {
+      await run.report((await run.claim('one')).attemptId, 'waiting-input');
+      assert.deepEqual(await run.states(), { one: 'waiting-input', verify: 'pending' });
+      await assert.rejects(run.claim('one'), { code: 'answer-required' });
+      assert.deepEqual(await run.finish(), { kind: 'complete' });
+      await run.reply(text);
+      await run.step();
+      assert.equal((await run.read()).lifecycle, 'active');
+      assert.match(await run.context(), /Steps waiting for the person: one\./);
+    }
+    await run.report((await run.claim('one')).attemptId, 'passed');
+    await run.report((await run.claim('verify')).attemptId, 'passed', 'passed');
+    assert.equal((await run.read()).lifecycle, 'completed');
+  });
+
+  await t.test('an answer resumes a paused plan before its waiting step is claimed again', async () => {
+    const run = await waitingPlan(['one']);
+    await run.report((await run.claim('one')).attemptId, 'waiting-input');
+    await run.reply('Here is the file.');
+    await run.lifecycle('paused');
+    await query(`UPDATE ${table('tf_agent_plans')} SET version=version+1 WHERE id=$1`, [run.planId]);
+    await query(
+      `INSERT INTO ${table('tf_agent_plan_events')} (plan_id,version,actor,kind,changes) SELECT id,version,'runtime','advanced',$2 FROM ${table('tf_agent_plans')} WHERE id=$1`,
+      [run.planId, JSON.stringify([{ op: 'lifecycle', to: 'paused', reason: 'progress' }])],
+    );
+    assert.match(await run.context(), /resume with plans\.start, then claim that step again/);
+    await assert.rejects(run.claim('one'));
+    const { callId, turnId } = await run.record('plans.start');
+    await plans.control(
+      w.id,
+      w.userId,
+      run.planId,
+      { requestId: callId, expectedVersion: (await run.read()).version, action: 'start' },
+      turnId,
+    );
+    await run.report((await run.claim('one')).attemptId, 'passed');
+    assert.equal((await run.states()).one, 'completed');
+  });
 
   await t.test('a plan finishes without a step the person chose to skip', async () => {
     const run = await waitingPlan(['one', 'two']);

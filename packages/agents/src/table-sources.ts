@@ -233,6 +233,10 @@ export async function requireTableImportReference(
   reference: ImportReference,
 ) {
   if (reference.kind === 'file') return requireTableImportAttachment(tx, actor, conversationId, reference);
+  if (reference.kind === 'stored-file') {
+    if (!(await readableTableFiles(tx, actor, [reference.fileId])).has(reference.fileId)) throw new AccessDenied();
+    return;
+  }
   await lockAuthorization(tx);
   const row = (
     await tx.client.query(`SELECT ${relation(tx, 'tf_table_import_result_allowed')}($1,$2,$3,$4) AS allowed`, [

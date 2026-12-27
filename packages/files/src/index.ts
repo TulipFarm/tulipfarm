@@ -326,6 +326,19 @@ export async function requireReadableFile(
   return Object.freeze({ id: item.id, sha256: item.sha256, size: item.size });
 }
 
+export async function readableStoredFile(
+  tx: AuthorizationTransaction & { workspaceId: string },
+  actor: HumanActor,
+  id: string,
+) {
+  const readable = await requireReadableFile(tx, actor, id);
+  const item = itemSchema.parse(
+    (await tx.client.query(`SELECT * FROM ${table(tx, 'tf_files')} WHERE id = $1`, [readable.id])).rows[0],
+  );
+  if (item.sha256 !== readable.sha256 || item.size !== readable.size) throw new AccessDenied();
+  return Object.freeze({ ...readable, name: item.name, path: objectPath(tx.workspaceId, item) });
+}
+
 export async function fileReaders(
   tx: AuthorizationTransaction,
   readers: readonly HumanActor[],

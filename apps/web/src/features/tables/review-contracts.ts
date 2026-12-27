@@ -97,6 +97,7 @@ const planSchema = z.discriminatedUnion('kind', [
     expectedRevision: z.string(),
     reference: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('file'), attachmentId: z.uuid(), contentDigest: z.string() }),
+      z.object({ kind: z.literal('stored-file'), fileId: z.uuid(), contentDigest: z.string() }),
       z.object({ kind: z.literal('integration'), resultId: z.uuid(), contentDigest: z.string() }),
     ]),
     matchFieldIds: z.array(z.uuid()),
