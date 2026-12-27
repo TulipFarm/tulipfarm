@@ -9,6 +9,7 @@ import {
 export {
   DEFAULT_MACHINE_CPU_MILLIS,
   DEFAULT_MACHINE_MEMORY_MIB,
+  DEFAULT_SANDBOX_LIMIT,
   defaultMachineSizeSettings,
   MACHINE_SIZE_CPU_MILLIS_OPTIONS,
   MACHINE_SIZE_MEMORY_MIB_OPTIONS,
@@ -21,6 +22,8 @@ export {
 } from './machine-sizes-contracts.ts';
 
 export const MACHINE_SIZES_COMMON_VERSION = 143;
+
+export const SANDBOX_LIMIT_COMMON_VERSION = 201;
 
 export type MachineSizeTransaction = {
   readonly client: SqlClient;
@@ -40,6 +43,7 @@ export async function readMachineSizeSettings(tx: MachineSizeTransaction): Promi
   if (tx.commonVersion !== undefined && tx.commonVersion < MACHINE_SIZES_COMMON_VERSION) {
     return defaultMachineSizeSettings;
   }
+  const limited = tx.commonVersion === undefined || tx.commonVersion >= SANDBOX_LIMIT_COMMON_VERSION;
   const { rows } = await tx.client.query<{
     revision: number;
     coding_memory_mib: number;
@@ -48,8 +52,9 @@ export async function readMachineSizeSettings(tx: MachineSizeTransaction): Promi
     coding_cpu_millis: number;
     browser_cpu_millis: number;
     execution_cpu_millis: number;
+    sandbox_limit?: number;
   }>(
-    `SELECT revision, coding_memory_mib, browser_memory_mib, execution_memory_mib, coding_cpu_millis, browser_cpu_millis, execution_cpu_millis
+    `SELECT revision, coding_memory_mib, browser_memory_mib, execution_memory_mib, coding_cpu_millis, browser_cpu_millis, execution_cpu_millis${limited ? ', sandbox_limit' : ''}
      FROM ${qualified(tx.schema, 'tf_machine_sizes')}
      WHERE id = 1`,
   );
@@ -63,6 +68,7 @@ export async function readMachineSizeSettings(tx: MachineSizeTransaction): Promi
     codingCpuMillis: row.coding_cpu_millis,
     browserCpuMillis: row.browser_cpu_millis,
     executionCpuMillis: row.execution_cpu_millis,
+    sandboxLimit: row.sandbox_limit,
   });
 }
 

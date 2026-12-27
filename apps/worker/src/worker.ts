@@ -5,7 +5,7 @@ import { publicWebConfiguration } from '@tulipfarm/config/public-web';
 import { apiCallPrivateHosts } from '@tulipfarm/api-calls';
 import { appBuilders } from '@tulipfarm/apps';
 import { executionConfiguration } from '@tulipfarm/config/execution';
-import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
+import { withSandboxLimit, type ExecutionBackend, type ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
   captureException,
   createBackgroundJob,
@@ -104,6 +104,7 @@ import { createMemberProfileComposition } from './member-profile-composition.ts'
 import { createAgentLessonComposition } from './agent-lesson-composition.ts';
 import { createSocialPublisherComposition } from './social-publisher-composition.ts';
 import { createSecretsSweep } from './secrets-sweep.ts';
+import { createWorkspaceCacheSweep } from './workspace-cache-sweep.ts';
 import { createAppComposition, repeatFromStart } from './app-composition.ts';
 import { createAuditDeliverySweep } from './audit-delivery.ts';
 import { createResourceBilling } from './resource-billing.ts';
@@ -121,6 +122,7 @@ let coding: { backend: ExecutionBackend; configuration: Exclude<ExecutionConfigu
 let snippets: SnippetClient | undefined;
 let skillClient: SkillClient | undefined;
 let resolveExecutionMemoryMiB: ((workspaceId: string) => Promise<number | undefined>) | undefined;
+let resolveSandboxLimit: ((workspaceId: string) => Promise<number | undefined>) | undefined;
 let resolveExecutionCpuMillis: ((workspaceId: string) => Promise<number | undefined>) | undefined;
 const executionMemoryMiB = (workspaceId: string) =>
   resolveExecutionMemoryMiB?.(workspaceId) ?? Promise.resolve(undefined);
@@ -129,8 +131,12 @@ const executionCpuMillis = (workspaceId: string) =>
 if (role !== 'knowledge') {
   try {
     const configuration = executionConfiguration();
-    const backend = configuredExecutionBackend(configuration);
-    if (backend && configuration.mode !== 'off') {
+    const registered = configuredExecutionBackend(configuration);
+    if (registered && configuration.mode !== 'off') {
+      const backend = withSandboxLimit(
+        registered,
+        workspaceId => resolveSandboxLimit?.(workspaceId) ?? Promise.resolve(undefined),
+      );
       chatExecution = createChatExecution(backend, configuration, {
         resolveMemoryMiB: executionMemoryMiB,
         resolveCpuMillis: executionCpuMillis,
@@ -234,6 +240,8 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
       });
       resolveExecutionMemoryMiB = workspaceId =>
         loadWorkspaceMachineSizes(coreResources.runtime, workspaceId).then(settings => settings.executionMemoryMiB);
+      resolveSandboxLimit = workspaceId =>
+        loadWorkspaceMachineSizes(coreResources.runtime, workspaceId).then(settings => settings.sandboxLimit);
       resolveExecutionCpuMillis = workspaceId =>
         loadWorkspaceMachineSizes(coreResources.runtime, workspaceId).then(settings => settings.executionCpuMillis);
       memberProfiles = createMemberProfileComposition({
@@ -302,6 +310,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
         if (!workspaces.length) workflowSoulCursor = null;
         if (failures.length) throw new AggregateError(failures, 'Workflow Soul sync sweep failed');
       };
+      const cacheSweep = coding && createWorkspaceCacheSweep(coreResources.platformPool, coding.backend);
       const secretsJob = createBackgroundJob('secrets-expiry', 300);
       const secretsSweep = createSecretsSweep(coreResources.runtime, coreResources.readyTaskWorkspaces);
       const auditSweep = createAuditDeliverySweep(coreResources.runtime, coreResources.readyTaskWorkspaces);
@@ -344,6 +353,12 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
               ),
             )
             .catch(() => Runtime.instance().logger.error('Secrets sweep failed'));
+          await cacheSweep?.((workspaceId, error) =>
+            Runtime.instance().logger.warn('Workspace cache not deleted yet', {
+              workspaceId,
+              ...errorAttributes(error),
+            }),
+          ).catch(() => Runtime.instance().logger.error('Workspace cache sweep failed'));
         })().finally(() => {
           importSweep = undefined;
         });

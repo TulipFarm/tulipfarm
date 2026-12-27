@@ -22,6 +22,12 @@ export const machineCpuMillisSchema = z.union([z.literal(1000), z.literal(2000),
 
 export type MachineCpuMillis = z.infer<typeof machineCpuMillisSchema>;
 
+export const DEFAULT_SANDBOX_LIMIT = 10;
+
+export const MAX_SANDBOX_LIMIT = 2147483647;
+
+export const sandboxLimitSchema = z.number().int().min(1).max(MAX_SANDBOX_LIMIT);
+
 export const machineSizeSettingsSchema = z.object({
   revision: z.number().int().nonnegative(),
   codingMemoryMiB: machineMemoryMiBSchema,
@@ -30,6 +36,7 @@ export const machineSizeSettingsSchema = z.object({
   codingCpuMillis: machineCpuMillisSchema,
   browserCpuMillis: machineCpuMillisSchema,
   executionCpuMillis: machineCpuMillisSchema,
+  sandboxLimit: sandboxLimitSchema.default(DEFAULT_SANDBOX_LIMIT),
 });
 
 export type MachineSizeSettings = z.infer<typeof machineSizeSettingsSchema>;
@@ -42,4 +49,5 @@ export const defaultMachineSizeSettings: MachineSizeSettings = Object.freeze({
   codingCpuMillis: DEFAULT_MACHINE_CPU_MILLIS,
   browserCpuMillis: DEFAULT_MACHINE_CPU_MILLIS,
   executionCpuMillis: DEFAULT_MACHINE_CPU_MILLIS,
+  sandboxLimit: DEFAULT_SANDBOX_LIMIT,
 });

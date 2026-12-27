@@ -34,6 +34,7 @@ import {
 import {
   jobSchema,
   resultSchema,
+  SnippetBusy,
   SnippetRefused,
   type SnippetJob,
   type SnippetResult,
@@ -63,6 +64,7 @@ import {
 
 const snippetStepSeconds = 300;
 const snippetUnreachableSeconds = 240;
+const busySnippetSchema = z.object({ waitingForSandbox: z.literal(true) });
 const acceptedSnippetSchema = z.object({ accepted: z.literal(true) });
 type CodeWork = { kind: 'code'; job: SnippetJob };
 type AgentWork = {
@@ -188,7 +190,7 @@ export function createWorkflowExecution(deps: {
   };
   async function advanceTransaction(
     value: unknown,
-    completed?: { job: SnippetJob; result: SnippetResult | { kind: 'refused' | 'unreachable' } },
+    completed?: { job: SnippetJob; result: SnippetResult | { kind: 'busy' | 'refused' | 'unreachable' } },
     agent?: {
       work: AgentWork;
       handoff?: string;
@@ -453,6 +455,15 @@ export function createWorkflowExecution(deps: {
           if (remaining <= 0) return fail(accepted ? 'snippet-runner-deadline' : 'snippet-runner-unavailable');
           if (completed && canonical(completed.job) === canonical(job)) {
             if (completed.result.kind === 'refused') return fail('snippet-runner-unavailable');
+            const busy = busySnippetSchema.safeParse(receipt?.output).success;
+            if (completed.result.kind === 'busy') {
+              if (!busy && !accepted)
+                await tx.client.query(
+                  `UPDATE ${table(tx, 'tf_workflow_steps')} SET output='{"waitingForSandbox":true}'::jsonb,due_at=clock_timestamp()+interval '30 minutes' WHERE run_id=$1 AND step_id=$2 AND status='waiting'`,
+                  [work.runId, step.id],
+                );
+              return { kind: 'wait', seconds: 5 };
+            }
             if (completed.result.kind === 'unreachable') {
               if (!accepted && snippetStepSeconds - remaining >= snippetUnreachableSeconds)
                 return fail('snippet-runner-unavailable');
@@ -471,7 +482,7 @@ export function createWorkflowExecution(deps: {
             }
             if (!accepted)
               await tx.client.query(
-                `UPDATE ${table(tx, 'tf_workflow_steps')} SET output='{"accepted":true}'::jsonb WHERE run_id=$1 AND step_id=$2 AND status='waiting'`,
+                `UPDATE ${table(tx, 'tf_workflow_steps')} SET output='{"accepted":true}'::jsonb${busy ? `,due_at=clock_timestamp()+interval '5 minutes'` : ''} WHERE run_id=$1 AND step_id=$2 AND status='waiting'`,
                 [work.runId, step.id],
               );
             return { kind: 'wait', seconds: 2 };
@@ -1070,18 +1081,19 @@ export function createWorkflowExecution(deps: {
       }
     }
     if (progress.kind !== 'code') return progress;
-    let result: SnippetResult | { kind: 'refused' | 'unreachable' };
+    let result: SnippetResult | { kind: 'busy' | 'refused' | 'unreachable' };
     try {
       result = resultSchema.parse(await options.snippets?.submit(progress.job));
     } catch (error) {
       const refused = error instanceof SnippetRefused;
+      const kind = refused ? 'refused' : error instanceof SnippetBusy ? 'busy' : 'unreachable';
       log('warn', 'activity', 'call_failed', {
         operation: 'workflow.snippet.submit',
         outcome: 'error',
-        'error.code': refused ? 'snippet-refused' : 'snippet-unreachable',
+        'error.code': `snippet-${kind}`,
         ...(refused ? { 'error.type': error.message } : {}),
       });
-      result = { kind: refused ? 'refused' : 'unreachable' };
+      result = { kind };
     }
     const next = await advanceTransaction(value, { job: progress.job, result });
     return isProgress(next) ? next : { kind: 'continue' };

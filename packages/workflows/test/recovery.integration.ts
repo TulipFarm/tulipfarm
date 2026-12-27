@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { SnippetRefused } from '@tulipfarm/workflow-snippets/protocol';
+import { SnippetBusy, SnippetRefused } from '@tulipfarm/workflow-snippets/protocol';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
@@ -10,7 +10,7 @@ import { createWorkflows } from '../src/service.ts';
 import { activate } from './commands.fixture.ts';
 
 let db, w, runtime, service, sql;
-let sandbox: 'ok' | 'refuse' | 'unreachable' | 'pending' | 'broken' = 'ok';
+let sandbox: 'ok' | 'busy' | 'refuse' | 'unreachable' | 'pending' | 'broken' = 'ok';
 const ran: unknown[] = [];
 
 before(async () => {
@@ -30,6 +30,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     snippets: {
       submit: async job => {
         if (sandbox === 'refuse') throw new SnippetRefused('sandbox-400');
+        if (sandbox === 'busy') throw new SnippetBusy();
         if (sandbox === 'unreachable') throw new Error('offline');
         if (sandbox === 'pending') return { kind: 'pending' };
         if (sandbox === 'broken') return { kind: 'failed', error: 'execution-failed' };
@@ -182,6 +183,41 @@ test('held events stop at 1,000 and at 7 days with a recorded skip', async () =>
   );
   assert.equal((await run(sample)).error, 'workflow-disabled');
   assert.equal((await recovery(id)).outcome, 'stopped');
+});
+
+test('a code step waits up to 30 minutes for a free sandbox, then fails as unavailable', async () => {
+  const { id } = await create();
+  const step = async (runId: string) =>
+    (
+      await sql(
+        'SELECT status,output,EXTRACT(EPOCH FROM (due_at-clock_timestamp()))::float8 AS remaining FROM @tf_workflow_steps WHERE run_id=$1',
+        [runId],
+      )
+    )[0];
+  const left = (runId: string, seconds: number) =>
+    sql(`UPDATE @tf_workflow_steps SET due_at=clock_timestamp()+make_interval(secs=>$2) WHERE run_id=$1`, [
+      runId,
+      seconds,
+    ]);
+  sandbox = 'busy';
+  const queued = await signal(id);
+  assert.equal(await finish(queued), 'wait');
+  assert.deepEqual((await step(queued)).output, { waitingForSandbox: true });
+  assert.ok((await step(queued)).remaining > 1700);
+  await left(queued, 30);
+  assert.equal(await finish(queued), 'wait');
+  assert.ok((await step(queued)).remaining <= 30);
+  sandbox = 'ok';
+  assert.equal(await finish(queued), 'done');
+  assert.equal((await run(queued)).status, 'completed');
+  assert.deepEqual((await step(queued)).output, { ok: true });
+  sandbox = 'busy';
+  const starved = await signal(id);
+  assert.equal(await finish(starved), 'wait');
+  await left(starved, -1);
+  assert.equal(await finish(starved), 'done');
+  assert.equal((await run(starved)).error, 'snippet-runner-unavailable');
+  await off(id);
 });
 
 test('an unreachable sandbox is retried while a new machine can start; accepted code that never finishes is the step fault', async () => {
