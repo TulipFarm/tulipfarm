@@ -30,7 +30,7 @@ import {
 } from '@tulipfarm/agents/coding-runs';
 import {
   buildWarmSnapshot,
-  findReadyWarmSnapshot,
+  findUsableWarmSnapshot,
   sweepExpiredWarmSnapshots,
 } from '@tulipfarm/agents/coding-warm-snapshots';
 import { loadCodingPreferences } from '@tulipfarm/agents/coding-settings';
@@ -691,9 +691,14 @@ export function createCodingRunActivities(
             ...checkpoint,
             blocked: `Check the existing repair and permissions before retrying ${pullRequest.url}.`,
           };
-        const warmSnapshot = backend.descriptor.capabilities.snapshots
-          ? await findReadyWarmSnapshot(runtime, workspaceId, repository, branch).catch(() => null)
-          : null;
+        const warmSnapshot = await findUsableWarmSnapshot({
+          backend,
+          runtime,
+          workspaceId,
+          repository,
+          branch,
+          signal,
+        });
         const result = await runCodingJob(
           backend,
           configuration,
@@ -873,11 +878,14 @@ export function createCodingRunActivities(
           }
           const machineSizes = await loadWorkspaceMachineSizes(runtime, input.workspaceId);
           const warmBranch = input.call.branch ?? 'main';
-          const warmSnapshot = backend.descriptor.capabilities.snapshots
-            ? await findReadyWarmSnapshot(runtime, input.workspaceId, input.call.repository, warmBranch).catch(
-                () => null,
-              )
-            : null;
+          const warmSnapshot = await findUsableWarmSnapshot({
+            backend,
+            runtime,
+            workspaceId: input.workspaceId,
+            repository: input.call.repository,
+            branch: warmBranch,
+            signal,
+          });
           const outcome = await runCodingJob(
             backend,
             configuration,

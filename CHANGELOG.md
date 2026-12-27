@@ -221,6 +221,9 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- A coding run no longer fails when the saved copy of its repository is gone from
+  the execution backend. It starts from the normal template, and the copy is made
+  again.
 - Reading a large file no longer stops other chats. When memory runs out, Linux
   now stops the file reader instead of the worker, and the worker reads one file
   at a time.

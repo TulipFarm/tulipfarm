@@ -216,6 +216,8 @@ export const executionOutputBytes = (output: ExecutionOutput) =>
 
 type Operation = { readonly signal: AbortSignal };
 
+export type ExecutionSnapshot = { readonly name: string; readonly workspaceId?: string };
+
 export interface ExecutionBackend {
   readonly descriptor: ExecutionDescriptor;
   prepare(
@@ -257,13 +259,15 @@ export interface ExecutionBackend {
   ): Promise<void>;
   removeFile(input: ExecutionAllocation & { readonly path: string }, operation: Operation): Promise<void>;
   snapshot?(input: ExecutionAllocation & { readonly name: string }, operation: Operation): Promise<void>;
-  deleteSnapshot?(input: { readonly name: string }, operation: Operation): Promise<void>;
+  hasSnapshot?(input: ExecutionSnapshot, operation: Operation): Promise<boolean>;
+  deleteSnapshot?(input: ExecutionSnapshot, operation: Operation): Promise<void>;
   deleteCache?(input: { readonly key: string }, operation: Operation): Promise<void>;
   shutdown?(): Promise<void>;
 }
 
 const optionalMethods = [
   'snapshot',
+  'hasSnapshot',
   'deleteSnapshot',
   'deleteCache',
   'shutdown',
@@ -343,6 +347,7 @@ export function withSandboxLimit(
     writeFile: backend.writeFile.bind(backend),
     removeFile: backend.removeFile.bind(backend),
     ...(backend.snapshot ? { snapshot: backend.snapshot.bind(backend) } : {}),
+    ...(backend.hasSnapshot ? { hasSnapshot: backend.hasSnapshot.bind(backend) } : {}),
     ...(backend.deleteSnapshot ? { deleteSnapshot: backend.deleteSnapshot.bind(backend) } : {}),
     ...(backend.deleteCache ? { deleteCache: backend.deleteCache.bind(backend) } : {}),
     ...(backend.shutdown ? { shutdown: backend.shutdown.bind(backend) } : {}),

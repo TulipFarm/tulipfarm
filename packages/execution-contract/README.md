@@ -78,6 +78,15 @@ the limit never stops a running machine. A backend that cannot enforce it, such
 as the local and Docker adapters, ignores it. `withSandboxLimit` wraps a backend
 so that every `prepare` carries the workspace's saved limit.
 
+## Snapshots
+
+A backend that declares `capabilities.snapshots` saves a prepared machine with
+`snapshot`, and `prepare` starts from it when `snapshotTemplate` names it. A
+backend can lose a snapshot, for example when its host is replaced, so it should
+offer `hasSnapshot`. The worker then starts from the normal template and saves a
+new snapshot instead of failing the run. `hasSnapshot` and `deleteSnapshot` get
+the `workspaceId`, for backends that keep snapshots per workspace.
+
 ## Templates and held secrets
 
 A descriptor may list `templates`, the machine images the backend can start,
