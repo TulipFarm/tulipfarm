@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { observeFetch } from '@tulipfarm/observability';
-import { PreparedReplyError } from './replies-contracts.ts';
-import type { ThreadMessage } from './replies-rules.ts';
+import { MessageError } from '@tulipfarm/messages/contracts';
+import type { ThreadMessage } from './message-rules.ts';
 import type { createGoogleWorkspaceService, GoogleExecutionFence } from './service.ts';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,256}$/);
@@ -28,6 +28,7 @@ const sendAsSchema = z.object({ sendAs: z.array(z.object({ sendAsEmail: z.string
 const readHeaders = [
   'From',
   'To',
+  'Cc',
   'Reply-To',
   'Sender',
   'Subject',
@@ -78,7 +79,7 @@ function readableText(payload: unknown) {
   return { text: text.replaceAll('\0', '').slice(0, 32_000), calendar };
 }
 
-export function createReplyProvider(
+export function createMessageProvider(
   integrations: Pick<ReturnType<typeof createGoogleWorkspaceService>, 'withCredential'>,
   providerFetch: typeof fetch = fetch,
 ) {
@@ -93,7 +94,7 @@ export function createReplyProvider(
       if (!response.ok || !response.body) {
         await response.body?.cancel();
         if (response.status === 404) return null;
-        throw new PreparedReplyError('gmail-unavailable');
+        throw new MessageError('app-unavailable');
       }
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -103,14 +104,14 @@ export function createReplyProvider(
           const part = await reader.read();
           if (part.done) break;
           size += part.value.byteLength;
-          if (size > responseLimit) throw new PreparedReplyError('gmail-unavailable');
+          if (size > responseLimit) throw new MessageError('app-unavailable');
           chunks.push(part.value);
         }
       } finally {
         await reader.cancel();
       }
       const text = Buffer.concat(chunks).toString('utf8');
-      if (text.includes(accessToken)) throw new PreparedReplyError('gmail-unavailable');
+      if (text.includes(accessToken)) throw new MessageError('app-unavailable');
       return JSON.parse(text);
     });
   return {
@@ -140,7 +141,7 @@ export function createReplyProvider(
       const data = await get(fence, `threads/${id.parse(threadId)}`, query);
       if (data === null) return null;
       const thread = threadSchema.parse(data);
-      if (thread.id !== threadId) throw new PreparedReplyError('gmail-unavailable');
+      if (thread.id !== threadId) throw new MessageError('app-unavailable');
       return {
         historyId: thread.historyId,
         messages: thread.messages.map((message): ThreadMessage => ({
@@ -157,7 +158,7 @@ export function createReplyProvider(
       const data = await get(fence, `messages/${id.parse(messageId)}`, new URLSearchParams({ format: 'full' }));
       if (data === null) return null;
       const message = z.object({ id, payload: z.unknown() }).parse(data);
-      if (message.id !== messageId) throw new PreparedReplyError('gmail-unavailable');
+      if (message.id !== messageId) throw new MessageError('app-unavailable');
       return readableText(message.payload);
     },
   };

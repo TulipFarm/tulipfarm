@@ -1,14 +1,11 @@
+import type { Judgement } from '@tulipfarm/messages/app';
+
 export type ThreadMessage = {
   id: string;
   labels: string[];
   receivedAt: number;
   headers: Record<string, string>;
 };
-export type Judgement =
-  | { kind: 'waiting'; message: ThreadMessage; from: { name: string; address: string }; replyToDiffers: boolean }
-  | { kind: 'answered' }
-  | { kind: 'skip' }
-  | { kind: 'gone' };
 
 const addressPattern = /[^\s<>,;:"()[\]\\]+@[^\s<>,;:"()[\]\\]+/g;
 const normal = (address: string) => {
@@ -39,20 +36,16 @@ export function sender(value: string | undefined) {
 
 const automated =
   /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer-daemon|postmaster|bounces?|notifications?|calendar-notification|auto[-_.]?reply)(?:[-_.+].*)?@/i;
-const unwantedLabels = ['SPAM', 'TRASH', 'CATEGORY_PROMOTIONS'];
-
-function isAutomatic(message: ThreadMessage, address: string) {
-  const { headers } = message;
-  return (
-    automated.test(address) ||
-    Boolean(headers['list-id'] || headers['list-unsubscribe'] || headers['list-post']) ||
-    /^(?:bulk|list|junk|auto_reply)$/i.test((headers.precedence ?? '').trim()) ||
-    !/^(?:no)?$/i.test((headers['auto-submitted'] ?? '').split(';')[0]?.trim() ?? '') ||
-    Boolean(headers['x-autoreply'] || headers['x-autorespond']) ||
-    /text\/calendar/i.test(headers['content-type'] ?? '') ||
-    /calendar-notification@google\.com/i.test(headers.sender ?? '')
-  );
-}
+const answersItself = ({ headers }: ThreadMessage) =>
+  !/^(?:no)?$/i.test((headers['auto-submitted'] ?? '').split(';')[0]?.trim() ?? '') ||
+  /^auto_reply$/i.test((headers.precedence ?? '').trim()) ||
+  Boolean(headers['x-autoreply'] || headers['x-autorespond']);
+const isMailingList = ({ headers }: ThreadMessage) =>
+  Boolean(headers['list-id'] || headers['list-unsubscribe'] || headers['list-post']) ||
+  /^(?:bulk|list|junk)$/i.test((headers.precedence ?? '').trim());
+const isCalendarNotice = ({ headers }: ThreadMessage) =>
+  /text\/calendar/i.test(headers['content-type'] ?? '') ||
+  /calendar-notification@google\.com/i.test(`${headers.sender ?? ''} ${headers.from ?? ''}`);
 
 export function judgeThread(messages: ThreadMessage[], ownAddresses: string[]): Judgement {
   const own = new Set(ownAddresses.map(normal));
@@ -63,15 +56,29 @@ export function judgeThread(messages: ThreadMessage[], ownAddresses: string[]): 
   if (newest.labels.includes('SENT') || (from && own.has(normal(from.address)))) return { kind: 'answered' };
   if (ordered.some(message => message.labels.includes('DRAFT') && message.receivedAt >= newest.receivedAt))
     return { kind: 'answered' };
-  if (!from || unwantedLabels.some(label => newest.labels.includes(label)) || isAutomatic(newest, from.address))
+  if (newest.labels.includes('SPAM') || newest.labels.includes('TRASH') || isCalendarNotice(newest))
     return { kind: 'skip' };
-  if (!mailboxes(newest.headers.to).some(address => own.has(normal(address)))) return { kind: 'skip' };
+  const address = from?.address ?? '';
+  const automatic = automated.test(address) || answersItself(newest);
   const replyTo = mailboxes(newest.headers['reply-to']);
   return {
     kind: 'waiting',
-    message: newest,
-    from,
-    replyToDiffers: replyTo.some(address => address.toLowerCase() !== from.address.toLowerCase()),
+    message: {
+      id: newest.id,
+      receivedAt: newest.receivedAt,
+      from: from ?? {
+        name: (newest.headers.from ?? '')
+          .replace(/[\p{Cc}\s]+/gu, ' ')
+          .trim()
+          .slice(0, 200),
+        address,
+      },
+      replyToDiffers: replyTo.some(entry => entry.toLowerCase() !== address.toLowerCase()),
+      direct: mailboxes(newest.headers.to).some(entry => own.has(normal(entry))),
+      canReply: from !== null && !automatic,
+      automatic,
+      mailingList: isMailingList(newest),
+    },
   };
 }
 

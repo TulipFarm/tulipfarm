@@ -52,6 +52,7 @@
     "@tulipfarm/files": "workspace:*",
     "@tulipfarm/github": "workspace:*",
     "@tulipfarm/google-workspace": "workspace:*",
+    "@tulipfarm/messages": "workspace:*",
     "@tulipfarm/integrations": "workspace:*",
     "@tulipfarm/knowledge": "workspace:*",
     "@tulipfarm/observability": "workspace:*",

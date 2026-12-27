@@ -16,7 +16,7 @@ import {
 } from '@tulipfarm/conversations/personal-memory';
 import { readableWorkflow } from '@tulipfarm/workflows/authorization';
 import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
-import { hasPreparedReplies, saveProactivity } from '@tulipfarm/workspace-storage/proactivity';
+import { hasMessages, saveProactivity } from '@tulipfarm/workspace-storage/proactivity';
 import {
   proactivityAnswers,
   proactivityFromAnswer,
@@ -528,11 +528,11 @@ function preparedRepliesCard(): CoachCard {
   return makeCard({
     id: 'prepare-email-replies',
     kind: 'action',
-    title: 'Have replies ready for waiting customers',
-    description: `${assistant} can find customer emails you have not answered and write a reply for each. Nothing is sent until you approve it.`,
+    title: 'Have replies ready and miss nothing important',
+    description: `${assistant} can check your new email, write replies for people who are waiting, and flag bills, security warnings and other important messages. Nothing is sent until you approve it.`,
     visual: 'inbox',
     brands: ['gmail'],
-    ctaLabel: 'Set up replies',
+    ctaLabel: 'Set up messages',
     action: { kind: 'open', destination: 'integrations', tab: 'gmail' },
     facts: { offer: 1 },
   });
@@ -2911,16 +2911,17 @@ export async function readCoachState(
 
   const replyScopes = ['gmail.modify', 'gmail.send'].map(name => `${googleScopePrefix}${name}`);
   const canPrepareReplies =
-    hasPreparedReplies(tx) && googleRows.some(row => replyScopes.every(scope => row.scopes.includes(scope)));
+    hasMessages(tx) && googleRows.some(row => replyScopes.every(scope => row.scopes.includes(scope)));
   const replySettings = canPrepareReplies
     ? z
         .object({ enabled: z.boolean() })
         .optional()
         .parse(
           (
-            await tx.client.query(`SELECT enabled FROM ${table('tf_google_reply_settings')} WHERE membership_id=$1`, [
-              actor.membershipId,
-            ])
+            await tx.client.query(
+              `SELECT enabled FROM ${table('tf_message_sources')} WHERE membership_id=$1 AND app='gmail'`,
+              [actor.membershipId],
+            )
           ).rows[0],
         )
     : undefined;

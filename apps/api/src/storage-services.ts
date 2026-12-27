@@ -26,7 +26,8 @@ import { createGitHubSubscriptions } from '@tulipfarm/workflows/github-triggers'
 import { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { createGmailHeartbeat } from '@tulipfarm/google-workspace/heartbeat';
 import { proactivityMemory } from '@tulipfarm/recommendations/coach';
-import { createPreparedReplies } from '@tulipfarm/google-workspace/replies';
+import { gmailMessages } from '@tulipfarm/google-workspace/messages';
+import { createMessages } from '@tulipfarm/messages';
 import { skillRuntimeEnabled } from '@tulipfarm/workflow-snippets/skill-protocol';
 import type { createTemporalClient } from './temporal.ts';
 import { createAgentWork, registerAgentSweeps } from './agent-sweeps.ts';
@@ -43,7 +44,7 @@ import { createAgentEvals, registerAgentEvalDispatch } from './agent-evals.ts';
 import { createInstallationRunner } from './system-package-runner.ts';
 import { registerSystemPackageSweep } from './system-package-sweep.ts';
 import { registerGoogleHeartbeatDispatch } from './google-heartbeat-dispatch.ts';
-import { registerPreparedReplyDispatch } from './prepared-replies-dispatch.ts';
+import { registerMessageDispatch } from './messages-dispatch.ts';
 import { registerTableDispatch } from './table-dispatch.ts';
 import { createReplyDispatch, registerConversationDispatch } from './conversation-dispatch.ts';
 
@@ -169,7 +170,11 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
     conversations,
     followUps: createFollowUps(runtime),
     gmail: createGmailHeartbeat({ runtime, integrations: googleService }),
-    preparedReplies: createPreparedReplies({ runtime, integrations: googleService, memory: proactivityMemory }),
+    messages: createMessages({
+      runtime,
+      apps: [gmailMessages({ integrations: googleService })],
+      memory: proactivityMemory,
+    }),
   };
 }
 
@@ -190,7 +195,7 @@ export function registerStorageSweeps(
   registerSystemPackageSweep(app, pool, services.systemPackages, services.runInstallation);
   registerAgentSweeps(app, pool, services.agents);
   registerGoogleHeartbeatDispatch(app, { pool, service: services.gmail, temporal });
-  registerPreparedReplyDispatch(app, { pool, service: services.preparedReplies, temporal });
+  registerMessageDispatch(app, { pool, service: services.messages, temporal });
   registerTableDispatch(app, { pool, runtime, temporal, agentWorkflows: services.agentSetup });
   registerConversationDispatch(app, {
     pool,
