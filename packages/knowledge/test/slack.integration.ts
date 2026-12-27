@@ -9,6 +9,7 @@ import { workspaceTableMigrations } from '../../workspaces/dist/table-migrations
 import { createSlackKnowledge, createGoogleKnowledge, createLocalKnowledge, SlackCorpusError } from '../dist/index.js';
 import { keepBackedSearch } from './fake-keep.ts';
 import { createFiles } from '@tulipfarm/files';
+import { stopBetweenItems } from './stop-between-items.ts';
 
 const ROOT = '1767225600.000100';
 async function bounded(operation) {
@@ -247,7 +248,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             slack.configure(ws.id, ws.userId, {
               ...input,
               commandId: randomUUID(),
-              selection: { ...input.selection, after: '2020-01-01' },
+              selection: { ...input.selection, after: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) },
             }),
             error => error.code === 'invalid-selection',
           );
@@ -657,6 +658,48 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           [],
         );
         await combined.close();
+      });
+      await t.test('a stop between threads leaves the source queued and the next pass finishes', async () => {
+        await stopBetweenItems({
+          service: slack,
+          provider,
+          configure: () =>
+            slack.configure(ws.id, ws.userId, {
+              commandId: randomUUID(),
+              selection: { ...input.selection, conversationIds: ['CGENERAL'] },
+              memberIds: [],
+            }),
+          prepare: () => {
+            state.omit = false;
+            state.listError = null;
+            state.accessError = null;
+            state.accessGate = null;
+            state.threads.set(
+              'CGENERAL',
+              new Map([
+                [ROOT, { text: 'first thread', revision: 'stop-1' }],
+                [OTHER, { text: 'second thread', revision: 'stop-1' }],
+              ]),
+            );
+          },
+          due: () => slack.due(ws.id),
+          row: async sourceId =>
+            (
+              await db.platform.query(
+                `SELECT generation::int AS generation,lease_token,sync_state,failure,next_attempt_at<=clock_timestamp() AS due FROM ${table('slack_sources')} WHERE source_id=$1`,
+                [sourceId],
+              )
+            ).rows[0],
+          finish: sync,
+          live: async sourceId =>
+            (
+              await db.platform.query(
+                `SELECT count(*)::int n FROM ${table('documents')} WHERE source_id=$1 AND lexical_publication_id IS NOT NULL AND tombstoned_at IS NULL`,
+                [sourceId],
+              )
+            ).rows[0].n,
+          expected: 2,
+        });
       });
       await search.close();
     } finally {

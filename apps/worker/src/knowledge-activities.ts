@@ -7,6 +7,7 @@ import {
   type LocalKnowledgeOptions,
   type KnowledgeWork,
 } from '@tulipfarm/knowledge';
+import { stopSignal } from './knowledge-stop-signal.ts';
 
 export function createKnowledgeActivities(
   runtime: LocalKnowledgeOptions['runtime'],
@@ -26,7 +27,7 @@ export function createKnowledgeActivities(
       const parsed = knowledgeWorkSchema.safeParse(value);
       if (!parsed.success) throw ApplicationFailure.nonRetryable('Invalid knowledge work', 'InvalidKnowledgeWork');
       try {
-        await service.process(parsed.data);
+        await service.process(parsed.data, stopSignal());
       } catch {
         throw ApplicationFailure.nonRetryable('Knowledge processing unavailable', 'KnowledgeUnavailable');
       }

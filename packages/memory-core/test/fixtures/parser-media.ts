@@ -204,3 +204,14 @@ export async function mediaPdf(kinds) {
   }
   return Buffer.from(await document.save());
 }
+
+export async function scannedPages(colors) {
+  const document = await PDFDocument.create();
+  document.setCreationDate(new Date('2026-01-01T00:00:00Z'));
+  document.setModificationDate(new Date('2026-01-01T00:00:00Z'));
+  for (const color of colors) {
+    const image = await document.embedPng(await png(200, 150, color));
+    document.addPage([612, 792]).drawImage(image, { x: 0, y: 0, width: 612, height: 792 });
+  }
+  return Buffer.from(await document.save());
+}

@@ -9,7 +9,7 @@ import { createFiles } from '@tulipfarm/files';
 import { createLocalKnowledge, KnowledgeAdminRequired } from '../dist/index.js';
 import { keepBackedSearch } from './fake-keep.ts';
 import { pdf } from './fixtures/parser-documents.ts';
-import { png } from '../../memory-core/test/fixtures/parser-media.ts';
+import { png, scannedPages } from '../../memory-core/test/fixtures/parser-media.ts';
 import { MediaRecognitionUnavailable } from '../../memory-core/dist/parser.js';
 
 test('local knowledge reads images through the injected recognizer, caches them and honors the switch', async t => {
@@ -243,6 +243,87 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await api.acknowledge(requeued);
       assert.equal((await api.process(requeued)).disposition, 'ready');
       assert.equal((await api.get(one.id, member.userId, unpaid.documentId)).parsing, 'ready');
+    });
+
+    await t.test('a stop during recognition queues the file again and keeps what was already read', async () => {
+      await db.platform.query(`DELETE FROM ${table('recognitions')}`);
+      const ledger = await upload('Orchard ledger', await scannedPages(['#36c', '#c63']));
+      const stored = async () =>
+        (
+          await db.platform.query(
+            `SELECT j.generation::int AS generation,j.lease_token,w.parsing,w.failure,w.attempts FROM ${table('jobs')} j
+              JOIN ${table('work')} w ON w.revision_id=j.revision_id WHERE j.revision_id=$1`,
+            [ledger.commandId],
+          )
+        ).rows[0];
+      let readBeforeStop;
+      const stop = async () => {
+        const controller = new AbortController();
+        const reason = new Error('worker stopping');
+        let first = true;
+        answer = async request => {
+          if (first) {
+            first = false;
+            readBeforeStop = request.sha256;
+            return { kind: 'recognized', text: 'Ledger of apple crates.', description: '' };
+          }
+          while ((await count('recognitions')) === 0) await new Promise(resolve => setTimeout(resolve, 20));
+          controller.abort(reason);
+          request.signal.throwIfAborted();
+          assert.fail('the stop signal reaches the recognizer');
+        };
+        const work = (await api.due(one.id)).find(item => item.revisionId === ledger.commandId);
+        assert.ok(work);
+        await api.acknowledge(work);
+        return (await api.process(work, { signal: controller.signal })).disposition;
+      };
+
+      const before = await stored();
+      assert.equal(await stop(), 'retry');
+      assert.deepEqual(await stored(), {
+        generation: before.generation + 1,
+        lease_token: null,
+        parsing: 'queued',
+        failure: null,
+        attempts: before.attempts,
+      });
+      assert.equal(await count('recognitions'), 1);
+
+      const resumed = [];
+      answer = request => {
+        resumed.push(request.sha256);
+        return { kind: 'recognized', text: 'Shelf of pears.', description: '' };
+      };
+      assert.equal(await process(ledger.commandId), 'ready');
+      assert.ok(resumed.length > 0);
+      assert.ok(!resumed.includes(readBeforeStop), 'the image read before the stop is not read again');
+    });
+
+    await t.test('a stopped worker that lost its lease changes nothing', async () => {
+      await db.platform.query(`DELETE FROM ${table('recognitions')}`);
+      const lost = await upload('Lost lease', await pdf(['scan']));
+      const row = async () =>
+        (
+          await db.platform.query(
+            `SELECT j.generation::int AS generation,j.lease_token,w.parsing,w.attempts FROM ${table('jobs')} j
+              JOIN ${table('work')} w ON w.revision_id=j.revision_id WHERE j.revision_id=$1`,
+            [lost.commandId],
+          )
+        ).rows[0];
+      const controller = new AbortController();
+      let taken;
+      answer = async request => {
+        await db.platform.query(
+          `UPDATE ${table('jobs')} SET generation=generation+1,lease_token=$2 WHERE revision_id=$1`,
+          [lost.commandId, randomUUID()],
+        );
+        taken = await row();
+        controller.abort(new Error('worker stopping'));
+        request.signal.throwIfAborted();
+      };
+      const work = (await api.due(one.id)).find(item => item.revisionId === lost.commandId);
+      assert.equal((await api.process(work, { signal: controller.signal })).disposition, 'stale');
+      assert.deepEqual(await row(), taken);
     });
   } finally {
     await runtime?.close();

@@ -26,6 +26,7 @@ import {
   type GoogleKnowledgeWork,
 } from '../google-contracts.ts';
 import { KnowledgeParseError } from '../parser.ts';
+import { requeueStoppedSource, stoppedBy, type KnowledgeProcessOptions } from './stopped.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
 import { knowledgeLimits, KnowledgeAccountChanged, KnowledgeError, lexicalInput, revisionInput } from './contracts.ts';
 import { tracksKnowledgeUsage } from '../storage-ports.ts';
@@ -580,7 +581,14 @@ export function createGoogleKnowledge({
       return operation(tx, s, actor);
     });
   }
-  async function ingest(work: GoogleKnowledgeWork, token: string, s: Source, item: GoogleCorpusObservation) {
+  async function ingest(
+    work: GoogleKnowledgeWork,
+    token: string,
+    s: Source,
+    item: GoogleCorpusObservation,
+    signal: AbortSignal | undefined,
+  ) {
+    signal?.throwIfAborted();
     const documentId = identity(`${s.source_id}:${s.binding.accountId}:${item.nativeId}`);
     await fenced(work, token, async tx => {
       const prior = z
@@ -750,8 +758,9 @@ export function createGoogleKnowledge({
       });
       if (!(await proof(work.workspaceId, actor, s.source_id, documentId, item.nativeId)))
         throw new GoogleCorpusError('source-changed');
-      await publishStored(work, token, s, documentId, revisionId, item.nativeId);
+      await publishStored(work, token, s, documentId, revisionId, item.nativeId, signal);
     } catch (error) {
+      if (stoppedBy(signal, error)) throw error;
       await recordFailure(work, token, s, documentId, item.nativeId, error);
     }
   }
@@ -762,6 +771,7 @@ export function createGoogleKnowledge({
     documentId: string,
     revisionId: string,
     nativeId: string,
+    signal: AbortSignal | undefined,
   ) {
     const content = await fenced(work, token, async tx =>
       z
@@ -796,6 +806,7 @@ export function createGoogleKnowledge({
         documentId,
         revisionId,
         membershipId: s.owner_membership_id,
+        ...(signal ? { signal } : {}),
       }),
     );
     await fenced(work, token, async (tx, _s, human) => {
@@ -886,7 +897,13 @@ export function createGoogleKnowledge({
     )
       throw error;
   }
-  async function recognizeWaiting(work: GoogleKnowledgeWork, token: string, s: Source) {
+  async function recognizeWaiting(
+    work: GoogleKnowledgeWork,
+    token: string,
+    s: Source,
+    signal: AbortSignal | undefined,
+  ) {
+    signal?.throwIfAborted();
     if (!recognition || (recognitionAvailable && !(await recognitionAvailable(work.workspaceId)))) return;
     const waiting = await fenced(work, token, tx => googleRecognitionDue(tx, s.source_id));
     if (!waiting) return;
@@ -901,12 +918,16 @@ export function createGoogleKnowledge({
     try {
       if (!(await proof(work.workspaceId, actor, s.source_id, waiting.documentId, waiting.nativeId)))
         throw new GoogleCorpusError('source-changed');
-      await publishStored(work, token, s, waiting.documentId, waiting.revisionId, waiting.nativeId);
+      await publishStored(work, token, s, waiting.documentId, waiting.revisionId, waiting.nativeId, signal);
     } catch (error) {
+      if (stoppedBy(signal, error)) throw error;
       await recordFailure(work, token, s, waiting.documentId, waiting.nativeId, error);
     }
   }
-  async function process(value: GoogleKnowledgeWork): Promise<{ disposition: 'ready' | 'retry' | 'stale' | 'busy' }> {
+  async function process(
+    value: GoogleKnowledgeWork,
+    { signal }: KnowledgeProcessOptions = {},
+  ): Promise<{ disposition: 'ready' | 'retry' | 'stale' | 'busy' }> {
     denyMcpEgress();
     const work = googleKnowledgeWorkSchema.parse(value);
     const token = randomUUID();
@@ -926,7 +947,7 @@ export function createGoogleKnowledge({
       await fenced(work, token, async () => undefined);
       const { limited } = await renew(work.workspaceId, claim.owner_user_id, claim.source_id, true);
       if (limited) throw limited;
-      await recognizeWaiting(work, token, claim);
+      await recognizeWaiting(work, token, claim, signal);
       const cursor = claim.cursor;
       const saveCursor = () =>
         fenced(work, token, tx =>
@@ -966,7 +987,7 @@ export function createGoogleKnowledge({
             page = { observations: [], nextCursor: null };
           }
           for (const item of page.observations) {
-            await ingest(work, token, claim, item);
+            await ingest(work, token, claim, item, signal);
             if (
               claim.selection.kind === 'drive-folder' &&
               item.kind === 'folder' &&
@@ -1008,7 +1029,7 @@ export function createGoogleKnowledge({
               claim.selection,
               row.native_id,
             );
-            await ingest(work, token, claim, observed);
+            await ingest(work, token, claim, observed, signal);
           } catch (error) {
             if (
               !(error instanceof GoogleCorpusError) ||
@@ -1040,6 +1061,8 @@ export function createGoogleKnowledge({
       });
       return { disposition: 'retry' };
     } catch (error) {
+      if (stoppedBy(signal, error))
+        return transaction(work.workspaceId, 'read', tx => requeueStoppedSource(tx, 'google', work, token));
       return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token) return { disposition: 'stale' };

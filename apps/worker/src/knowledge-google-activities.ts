@@ -1,6 +1,7 @@
 import { ApplicationFailure } from '@temporalio/common';
 import type { GoogleKnowledge } from '@tulipfarm/knowledge';
 import { googleKnowledgeWorkSchema, type GoogleKnowledgeWork } from '@tulipfarm/knowledge/google-contracts';
+import { stopSignal } from './knowledge-stop-signal.ts';
 
 export function createGoogleKnowledgeActivities(service: Pick<GoogleKnowledge, 'process'>) {
   return {
@@ -9,7 +10,7 @@ export function createGoogleKnowledgeActivities(service: Pick<GoogleKnowledge, '
       if (!parsed.success)
         throw ApplicationFailure.nonRetryable('Invalid Google Knowledge work', 'InvalidGoogleKnowledgeWork');
       try {
-        await service.process(parsed.data);
+        await service.process(parsed.data, stopSignal());
       } catch {
         throw ApplicationFailure.nonRetryable('Google Knowledge processing unavailable', 'GoogleKnowledgeUnavailable');
       }

@@ -41,6 +41,6 @@ export async function createKnowledgeWorker(dependencies: {
     taskQueue: knowledgeTaskQueue(env),
     activities,
     maxConcurrentActivityTaskExecutions: slotsPerPart * Object.keys(dependencies.parts).length,
-    shutdownGraceTime: '40 seconds',
+    shutdownGraceTime: '5 seconds',
   });
 }

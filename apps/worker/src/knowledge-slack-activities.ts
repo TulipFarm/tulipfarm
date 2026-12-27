@@ -1,6 +1,7 @@
 import { ApplicationFailure } from '@temporalio/common';
 import type { SlackKnowledge } from '@tulipfarm/knowledge';
 import { slackKnowledgeWorkSchema, type SlackKnowledgeWork } from '@tulipfarm/knowledge/slack-contracts';
+import { stopSignal } from './knowledge-stop-signal.ts';
 
 export function createSlackKnowledgeActivities(service: Pick<SlackKnowledge, 'process'>) {
   return {
@@ -9,7 +10,7 @@ export function createSlackKnowledgeActivities(service: Pick<SlackKnowledge, 'pr
       if (!parsed.success)
         throw ApplicationFailure.nonRetryable('Invalid Slack Knowledge work', 'InvalidSlackKnowledgeWork');
       try {
-        await service.process(parsed.data);
+        await service.process(parsed.data, stopSignal());
       } catch {
         throw ApplicationFailure.nonRetryable('Slack Knowledge processing unavailable', 'SlackKnowledgeUnavailable');
       }

@@ -7,6 +7,8 @@ import { Client, Connection } from '@temporalio/client';
 import { knowledgeFixture } from '../../api/test/knowledge-fixture.ts';
 import { startKnowledgeWorkflow } from '../../api/dist/knowledge-dispatch.js';
 import { createKnowledgeActivities } from '../dist/knowledge-activities.js';
+import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
+import { png } from '../../../packages/memory-core/test/fixtures/parser-media.ts';
 
 test(
   'real Temporal starts converge across restart and actual knowledge activities keep document content out of history',
@@ -90,6 +92,93 @@ test(
           assert.equal(serialized.includes(Buffer.from(privateValue).toString('base64')), false);
         }
       }
+    } finally {
+      if (worker) {
+        worker.shutdown();
+        await running;
+      }
+      if (previousQueue === undefined) delete process.env.TEMPORAL_TASK_QUEUE;
+      else process.env.TEMPORAL_TASK_QUEUE = previousQueue;
+      await connection?.close();
+      await clientConnection?.close();
+      await f.close();
+    }
+  },
+);
+
+test(
+  'a worker told to stop while an image is being read exits promptly and the next worker finishes the file',
+  { timeout: 120000 },
+  async t => {
+    const f = await knowledgeFixture();
+    const address = process.env.TEST_TEMPORAL_ADDRESS ?? '127.0.0.1:7233';
+    const previousQueue = process.env.TEMPORAL_TASK_QUEUE;
+    process.env.TEMPORAL_TASK_QUEUE = `knowledge-stop-${randomUUID()}`;
+    let connection, clientConnection, worker, running;
+    try {
+      connection = await NativeConnection.connect({ address });
+      clientConnection = await Connection.connect({ address });
+      const client = new Client({ connection: clientConnection });
+      const temporal = { client, connection: clientConnection };
+      const reading = Promise.withResolvers();
+      let hang = true;
+      const recognizer = {
+        modelId: 'vision-test',
+        promptVersion: 'media-v1',
+        async recognize({ signal }) {
+          if (hang) {
+            reading.resolve();
+            await new Promise((_, reject) =>
+              signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+            );
+          }
+          return { kind: 'recognized', text: 'Greenhouse vents open at 28 degrees.', description: '' };
+        },
+      };
+      const startWorker = async () => {
+        worker = await createKnowledgeWorker({
+          connection,
+          parts: {
+            ingest: createKnowledgeActivities(f.runtime, f.object.adapter, {
+              recognition: async () => ({ recognizer }),
+              recognitionAvailable: async () => true,
+            }),
+          },
+        });
+        running = worker.run();
+      };
+      const fileId = randomUUID(),
+        documentId = randomUUID();
+      const uploaded = await f.upload(fileId, await png(120, 80, '#4a6'), 'sign.png', 'image/png');
+      assert.ok(uploaded.status < 300);
+      const command = f.command({ kind: 'file', fileId });
+      assert.equal((await f.save(documentId, command)).status, 200);
+      const dispatch = async () => {
+        const work = (await f.service.due(f.workspace.id)).find(item => item.revisionId === command.commandId);
+        assert.ok(work);
+        await startKnowledgeWorkflow(temporal, work);
+        await f.service.acknowledge(work);
+        return client.workflow.getHandle(`knowledge-${f.workspace.id}-${work.revisionId}-${work.generation}`);
+      };
+      await startWorker();
+      await dispatch();
+      await reading.promise;
+      const stoppedAt = Date.now();
+      worker.shutdown();
+      await running;
+      worker = undefined;
+      const stopMs = Date.now() - stoppedAt;
+      t.diagnostic(`worker stopped in ${stopMs} ms`);
+      assert.ok(stopMs < 10_000, `the worker took ${stopMs} ms to stop`);
+      const waiting = await f.service.get(f.workspace.id, f.signed.owner.id, documentId);
+      assert.equal(waiting.parsing, 'queued');
+      assert.equal(waiting.failure ?? null, null);
+
+      hang = false;
+      const resumed = await dispatch();
+      await startWorker();
+      await resumed.result();
+      assert.equal((await f.service.get(f.workspace.id, f.signed.owner.id, documentId)).parsing, 'ready');
     } finally {
       if (worker) {
         worker.shutdown();

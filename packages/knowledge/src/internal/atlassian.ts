@@ -31,6 +31,7 @@ import {
   type AtlassianSelectedTarget,
 } from '../atlassian-contracts.ts';
 import { KnowledgeParseError } from '../parser.ts';
+import { requeueStoppedSource, stoppedBy, type KnowledgeProcessOptions } from './stopped.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
 import { KnowledgeAccountChanged, KnowledgeError, lexicalInput, revisionInput } from './contracts.ts';
 import { importStatus } from './import-status.ts';
@@ -938,6 +939,7 @@ export function createAtlassianKnowledge({
   }
   async function process(
     value: AtlassianKnowledgeWork,
+    { signal }: KnowledgeProcessOptions = {},
   ): Promise<{ disposition: 'ready' | 'retry' | 'stale' | 'busy' }> {
     denyMcpEgress();
     const work = atlassianKnowledgeWorkSchema.parse(value);
@@ -1007,7 +1009,10 @@ export function createAtlassianKnowledge({
               claim.source_id,
               page.observations.map(item => item.nativeId),
             );
-            for (const item of page.observations) await ingest(work, token, claim, active, item);
+            for (const item of page.observations) {
+              signal?.throwIfAborted();
+              await ingest(work, token, claim, active, item);
+            }
             cursor.page = page.nextCursor;
           } catch (error) {
             if (
@@ -1038,6 +1043,7 @@ export function createAtlassianKnowledge({
         );
         const confirmed: { target: TargetRow; read: AtlassianItemRead; observation: AtlassianItemObservation }[] = [];
         for (const row of rows) {
+          signal?.throwIfAborted();
           const target = all.find(t => t.target_id === row.target_id);
           if (target)
             try {
@@ -1071,7 +1077,10 @@ export function createAtlassianKnowledge({
           claim.source_id,
           confirmed.map(item => item.observation.nativeId),
         );
-        for (const item of confirmed) await ingest(work, token, claim, item.target, item.observation, item.read);
+        for (const item of confirmed) {
+          signal?.throwIfAborted();
+          await ingest(work, token, claim, item.target, item.observation, item.read);
+        }
         if (rows.length < limits.sweepBatch) {
           await fenced(work, token, async tx => {
             await tx.client.query(
@@ -1091,6 +1100,8 @@ export function createAtlassianKnowledge({
       });
       return { disposition: 'retry' };
     } catch (error) {
+      if (stoppedBy(signal, error))
+        return transaction(work.workspaceId, 'read', tx => requeueStoppedSource(tx, 'atlassian', work, token));
       return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token)
