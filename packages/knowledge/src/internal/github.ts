@@ -908,15 +908,15 @@ export function createGitHubKnowledge({
           [sourceId, repositoryId, human.membershipId],
         );
         const fence = z
-          .object({ generation: z.string() })
+          .object({ generation: z.string(), checked_at: z.date() })
           .parse(
             (
               await tx.client.query(
-                `SELECT generation FROM ${table(tx, 'github_access')} WHERE source_id=$1 AND repository_id=$2 AND membership_id=$3`,
+                `SELECT generation,clock_timestamp() AS checked_at FROM ${table(tx, 'github_access')} WHERE source_id=$1 AND repository_id=$2 AND membership_id=$3`,
                 [sourceId, repositoryId, human.membershipId],
               )
             ).rows[0],
-          ).generation;
+          );
         const bindings = readers.map(reader =>
           githubCorpusBindingSchema.parse({
             accountId: reader.account_id,
@@ -925,7 +925,13 @@ export function createGitHubKnowledge({
             login: reader.login,
           }),
         );
-        return { s, r, bindings: owner ? bindings.slice(0, 1) : bindings, fence };
+        return {
+          s,
+          r,
+          bindings: owner ? bindings.slice(0, 1) : bindings,
+          fence: fence.generation,
+          checkedAt: fence.checked_at,
+        };
       },
       false,
     );
@@ -974,12 +980,11 @@ export function createGitHubKnowledge({
           [sourceId, human.membershipId, binding.accountId, binding.accountGeneration, binding.githubUserId],
         );
         if (!current.rowCount) throw new AccessDenied();
-        const checked = new Date(observed.accessedAt);
+        const checked = captured.checkedAt;
         const now = z
           .object({ now: z.date() })
           .parse((await tx.client.query('SELECT clock_timestamp() AS now')).rows[0]).now;
-        if (!Number.isFinite(checked.getTime()) || checked > now || checked.getTime() + 300000 <= now.getTime())
-          throw new KnowledgeError('permission-expired');
+        if (checked.getTime() + 300000 <= now.getTime()) throw new KnowledgeError('permission-expired');
         const advanced = await tx.client.query(
           `UPDATE ${table(tx, 'github_access')} SET binding=$5,observed_at=$4,expires_at=$4::timestamptz+interval '5 minutes' WHERE source_id=$1 AND repository_id=$2 AND membership_id=$3 AND generation=$6 AND (observed_at IS NULL OR observed_at<=$4)`,
           [sourceId, repositoryId, human.membershipId, checked, binding, captured.fence],

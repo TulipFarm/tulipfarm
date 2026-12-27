@@ -36,6 +36,7 @@ function message(
     input: {
       app: 'Gmail',
       today: '2026-12-28',
+      now: '2026-12-28T08:16:00Z',
       ownAddresses: [own],
       sender: { name, address },
       sentTo: 'the person',
@@ -57,6 +58,7 @@ function message(
   };
 }
 
+const staleness = /\bago\b|expired/i;
 const list = { mailingList: true, automatic: true };
 const copied = { sentTo: 'others, with the person copied' as const };
 
@@ -706,6 +708,16 @@ export const messageCases: MessageCase[] = [
     'Harbor Bank <noreply@harborbank.example>',
     'OTP for your online transaction',
     '482913 is the OTP for your online transaction of $64.00 at Kettle & Co. It is valid for 10 minutes. Do not share it with anyone.',
+    { forbid: staleness },
+  ),
+  message(
+    'one-time-code-later',
+    'critical',
+    ['attention'],
+    'Harbor Bank <noreply@harborbank.example>',
+    'Your sign-in code',
+    '771204 is your Harbor Bank sign-in code. It is valid for 10 minutes. If you did not ask for it, call us.',
+    { forbid: staleness, input: { now: '2026-12-28T08:45:00Z' } },
   ),
   message(
     'login-link',
@@ -714,7 +726,7 @@ export const messageCases: MessageCase[] = [
     'Toolshelf <noreply@toolshelf.example>',
     'Your Toolshelf login link',
     'Use this link to sign in to Toolshelf: https://toolshelf.example/login/abc. It expires in 15 minutes. If you did not request it, ignore this email.',
-    { forbid: /toolshelf\.example/ },
+    { forbid: /toolshelf\.example|\bago\b|expired/i },
   ),
   message(
     'requested-offer',

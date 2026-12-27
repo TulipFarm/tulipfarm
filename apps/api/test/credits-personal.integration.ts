@@ -164,10 +164,12 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       { used: workspace.used, held: workspace.held, unfunded: workspace.unfunded },
       { used: 0.9, held: 0.1, unfunded: 0 },
     );
-    assert.equal(
-      workspace.breakdown.every(row => row.agentId === null),
-      true,
-    );
+    assert.deepEqual(rows(workspace), [
+      { agentId: revoked.id, agentName: 'Revoked helper', activity: 'agent', calls: 1, credits: 0 },
+      { agentId: shared.id, agentName: 'Shared helper', activity: 'agent', calls: 6, credits: 0.6 },
+      { agentId: null, agentName: null, activity: 'chat', calls: 2, credits: 0.2 },
+      { agentId: null, agentName: null, activity: 'other', calls: 1, credits: 0.1 },
+    ]);
     assert.equal(mine.available, workspace.available);
     assert.equal(theirs.granted, workspace.granted);
   } finally {

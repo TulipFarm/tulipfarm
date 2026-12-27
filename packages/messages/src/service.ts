@@ -428,7 +428,8 @@ export function createMessages(options: {
         return 'done';
       }
       const { timeZone } = await authorized(tx => readProactivity(tx, row.membership_id));
-      const today = dayIn(timeZone, new Date());
+      const at = new Date();
+      const today = dayIn(timeZone, at);
       const base = { today, ownAddresses: session.ownAddresses, sender: message.from, subject: text.subject };
 
       if (item.step === 'decide') {
@@ -436,6 +437,7 @@ export function createMessages(options: {
         const answer = await model
           .decide(modelCall, {
             ...base,
+            now: at.toISOString(),
             app: row.app,
             sentTo: message.direct ? 'the person' : 'others, with the person copied',
             automatic: message.automatic,

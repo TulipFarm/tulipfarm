@@ -64,6 +64,7 @@ export function resultOf(decision: MessageDecision, facts: MessageFacts): Messag
 export type DecisionInput = {
   app: string;
   today: string;
+  now: string;
   ownAddresses: string[];
   sender: { name: string; address: string };
   sentTo: 'the person' | 'others, with the person copied';
@@ -87,6 +88,7 @@ export const decisionSystem = [
   '"urgent" is true only when money, access, security or a working service is at risk now, or the sender says they cannot continue.',
   '"confidence" is how sure you are of the outcome, from 0 to 1. Use below 0.6 when a reasonable person could choose differently.',
   '"due" is the date by which something must happen, as YYYY-MM-DD, or null when the message gives none. For a day such as "Friday" or "tomorrow", count from the day the message was sent and copy the date from "calendar". Never calculate a date yourself. "summary" is one short sentence saying what happened, with the names and amounts that matter. "action" is one short sentence saying what to do, or null. Write both in the language of the newest message. Never include links, email addresses or phone numbers.',
+  'The person reads "summary" and "action" later, at a time you do not know. Never write in them how long ago the message was sent, or that a code, link or offer has expired because of its age. Give the limit the message states instead, such as "valid for 10 minutes". To judge whether something is old, compare "now" with the newest "sentAt", and never guess.',
   `Return one JSON object and nothing else, with no working before it: {"outcome":${messageOutcomes.map(value => `"${value}"`).join('|')},"category":${messageCategories.map(value => `"${value}"`).join('|')},"confidence":0.0,"urgent":true|false,"due":"YYYY-MM-DD"|null,"summary":"...","action":"..."|null}`,
 ].join('\n');
 

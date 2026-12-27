@@ -472,16 +472,23 @@ export function createSlackKnowledge({
           [sourceId, conversationId, human.membershipId],
         );
         const fence = z
-          .object({ generation: z.string() })
+          .object({ generation: z.string(), checked_at: z.date() })
           .parse(
             (
               await tx.client.query(
-                `SELECT generation FROM ${table(tx, 'slack_access')} WHERE source_id=$1 AND conversation_id=$2 AND membership_id=$3`,
+                `SELECT generation,clock_timestamp() AS checked_at FROM ${table(tx, 'slack_access')} WHERE source_id=$1 AND conversation_id=$2 AND membership_id=$3`,
                 [sourceId, conversationId, human.membershipId],
               )
             ).rows[0],
-          ).generation;
-        return { s, c, binding, fence, authorizationVersion: reader.authorization_version };
+          );
+        return {
+          s,
+          c,
+          binding,
+          fence: fence.generation,
+          checkedAt: fence.checked_at,
+          authorizationVersion: reader.authorization_version,
+        };
       },
       false,
     );
@@ -525,12 +532,11 @@ export function createSlackKnowledge({
           ],
         );
         if (!current.rowCount) throw new AccessDenied();
-        const checked = new Date(result.accessedAt);
+        const checked = captured.checkedAt;
         const now = z
           .object({ now: z.date() })
           .parse((await tx.client.query('SELECT clock_timestamp() AS now')).rows[0]).now;
-        if (!Number.isFinite(checked.getTime()) || checked > now || checked.getTime() + 300000 <= now.getTime())
-          throw new KnowledgeError('permission-expired');
+        if (checked.getTime() + 300000 <= now.getTime()) throw new KnowledgeError('permission-expired');
         const advanced = await tx.client.query(
           `UPDATE ${table(tx, 'slack_access')} SET binding=$5,observed_at=$4,expires_at=$4::timestamptz+interval '5 minutes' WHERE source_id=$1 AND conversation_id=$2 AND membership_id=$3 AND generation=$6 AND (observed_at IS NULL OR observed_at<=$4)`,
           [

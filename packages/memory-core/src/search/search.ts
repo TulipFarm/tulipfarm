@@ -193,7 +193,6 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
           session.mode,
           session.reason,
           session.coverage,
-          session.expires_at,
         ]);
         const existing = sessionSchema.parse(
           (await sessions(tx).readOwned([session.id, actor.membershipId, actor.userId])).rows[0],
