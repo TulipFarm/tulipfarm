@@ -69,6 +69,15 @@ that a job stopped: inspect the terminal state. Unknown outcomes cannot authoriz
 replaying a command. The adapter's optional `shutdown` hook releases its client
 resources and must not indiscriminately destroy ongoing allocations.
 
+## Sandbox limit
+
+`prepare` may carry `sandboxLimit`, how many machines the allocation's workspace
+may run at the same time. A backend that enforces it waits for a free machine
+until the operation's signal aborts, then rejects with `ExecutionBusy`. Lowering
+the limit never stops a running machine. A backend that cannot enforce it, such
+as the local and Docker adapters, ignores it. `withSandboxLimit` wraps a backend
+so that every `prepare` carries the workspace's saved limit.
+
 ## Templates and held secrets
 
 A descriptor may list `templates`, the machine images the backend can start,

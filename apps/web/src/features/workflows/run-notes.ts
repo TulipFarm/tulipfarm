@@ -200,11 +200,14 @@ function conditionNote({ matched, ran, skipped }: z.infer<typeof conditionOutput
   return `Condition ${matched ? 'met' : 'not met'}${joined ? `, so it ${joined}` : ''}.`;
 }
 
+const sandboxWaitSchema = z.strictObject({ waitingForSandbox: z.literal(true) });
+
 export function stepNote(output: unknown) {
   if (withheldOutputSchema.safeParse(output).success)
     return 'This step’s output is hidden because it uses information you cannot access.';
   const condition = conditionOutputSchema.safeParse(output);
   if (condition.success) return conditionNote(condition.data);
+  if (sandboxWaitSchema.safeParse(output).success) return 'No sandbox was free when this step was ready.';
   const change = rowChangeSchema.safeParse(output);
   if (change.success)
     return `${change.data.operation === 'created' ? 'Created' : 'Updated'} row ${shortId(change.data.recordId)}, writing ${count(change.data.fieldIds.length, 'field')}.`;

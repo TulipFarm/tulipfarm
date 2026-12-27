@@ -230,6 +230,7 @@ export interface ExecutionBackend {
       readonly env?: Readonly<Record<string, string>>;
       readonly cache?: ExecutionCacheMount;
       readonly snapshotTemplate?: string;
+      readonly sandboxLimit?: number;
     },
     operation: Operation,
   ): Promise<ExecutionAllocationState>;
@@ -308,6 +309,44 @@ export function executionProfileSupported(profile: ExecutionProfile, descriptor:
         requested.diskBytes === available.diskBytes)
     );
   });
+}
+
+export class ExecutionBusy extends Error {
+  constructor(options?: ErrorOptions) {
+    super('execution-busy', options);
+    this.name = 'ExecutionBusy';
+  }
+}
+
+export const executionBusy = (error: unknown) => error instanceof Error && error.message === 'execution-busy';
+
+export function withSandboxLimit(
+  backend: ExecutionBackend,
+  sandboxLimit: (workspaceId: string) => Promise<number | undefined>,
+): ExecutionBackend {
+  return {
+    get descriptor() {
+      return backend.descriptor;
+    },
+    async prepare(input, operation) {
+      const limit = input.workspaceId ? await sandboxLimit(input.workspaceId) : undefined;
+      return backend.prepare(limit === undefined ? input : { ...input, sandboxLimit: limit }, operation);
+    },
+    inspect: backend.inspect.bind(backend),
+    destroy: backend.destroy.bind(backend),
+    startJob: backend.startJob.bind(backend),
+    inspectJob: backend.inspectJob.bind(backend),
+    stopJob: backend.stopJob.bind(backend),
+    readOutput: backend.readOutput.bind(backend),
+    listFiles: backend.listFiles.bind(backend),
+    readFile: backend.readFile.bind(backend),
+    writeFile: backend.writeFile.bind(backend),
+    removeFile: backend.removeFile.bind(backend),
+    ...(backend.snapshot ? { snapshot: backend.snapshot.bind(backend) } : {}),
+    ...(backend.deleteSnapshot ? { deleteSnapshot: backend.deleteSnapshot.bind(backend) } : {}),
+    ...(backend.deleteCache ? { deleteCache: backend.deleteCache.bind(backend) } : {}),
+    ...(backend.shutdown ? { shutdown: backend.shutdown.bind(backend) } : {}),
+  };
 }
 
 export * from './runner.ts';

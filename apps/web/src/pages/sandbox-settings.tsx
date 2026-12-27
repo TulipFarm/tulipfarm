@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   DEFAULT_MACHINE_CPU_MILLIS,
   DEFAULT_MACHINE_MEMORY_MIB,
+  DEFAULT_SANDBOX_LIMIT,
   MACHINE_SIZE_CPU_MILLIS_OPTIONS,
   MACHINE_SIZE_MEMORY_MIB_OPTIONS,
+  sandboxLimitSchema,
   type MachineCpuMillis,
   type MachineMemoryMiB,
   type WorkspaceMachineSizes,
@@ -12,6 +14,7 @@ import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import { Input } from '@tulipfarm/sprout/input';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
@@ -29,6 +32,7 @@ type MachineSizeDraft = {
   browserCpuMillis: MachineCpuMillis;
   executionMemoryMiB: MachineMemoryMiB;
   executionCpuMillis: MachineCpuMillis;
+  sandboxLimit: string;
 };
 
 type SaveState =
@@ -92,6 +96,11 @@ function parseCpuMillis(value: string | null): MachineCpuMillis | null {
   return MACHINE_SIZE_CPU_MILLIS_OPTIONS.find(option => option === numeric) ?? null;
 }
 
+function parseSandboxLimit(value: string) {
+  const parsed = sandboxLimitSchema.safeParse(value.trim() ? Number(value) : null);
+  return parsed.success ? parsed.data : null;
+}
+
 function draftFromSettings(settings: WorkspaceMachineSizes): MachineSizeDraft {
   return {
     codingMemoryMiB: settings.codingMemoryMiB,
@@ -100,6 +109,7 @@ function draftFromSettings(settings: WorkspaceMachineSizes): MachineSizeDraft {
     browserCpuMillis: settings.browserCpuMillis,
     executionMemoryMiB: settings.executionMemoryMiB,
     executionCpuMillis: settings.executionCpuMillis,
+    sandboxLimit: String(settings.sandboxLimit),
   };
 }
 
@@ -129,6 +139,7 @@ function WorkspaceSandboxSettings({ workspaceId }: { workspaceId: string }) {
   const admin = !!current?.canManage && !denied;
   const stale = read.state.kind !== 'ready' || read.state.refreshing || !!read.state.error;
   const conflict = save.kind === 'conflict' || (baseRevision !== null && !!current && current.revision > baseRevision);
+  const sandboxLimit = draft && parseSandboxLimit(draft.sandboxLimit);
   const dirty =
     !!draft &&
     !!current &&
@@ -137,11 +148,12 @@ function WorkspaceSandboxSettings({ workspaceId }: { workspaceId: string }) {
       draft.browserMemoryMiB !== current.browserMemoryMiB ||
       draft.browserCpuMillis !== current.browserCpuMillis ||
       draft.executionMemoryMiB !== current.executionMemoryMiB ||
-      draft.executionCpuMillis !== current.executionCpuMillis);
+      draft.executionCpuMillis !== current.executionCpuMillis ||
+      sandboxLimit !== current.sandboxLimit);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!admin || !draft || baseRevision === null || !dirty || save.kind === 'saving') return;
+    if (!admin || !draft || !sandboxLimit || baseRevision === null || !dirty || save.kind === 'saving') return;
     setSave({ kind: 'saving' });
     try {
       const updated = await api.save({
@@ -152,6 +164,7 @@ function WorkspaceSandboxSettings({ workspaceId }: { workspaceId: string }) {
         browserCpuMillis: draft.browserCpuMillis,
         executionMemoryMiB: draft.executionMemoryMiB,
         executionCpuMillis: draft.executionCpuMillis,
+        sandboxLimit,
       });
       setDraft(draftFromSettings(updated));
       setBaseRevision(updated.revision);
@@ -164,7 +177,7 @@ function WorkspaceSandboxSettings({ workspaceId }: { workspaceId: string }) {
       }
       if (error instanceof TableRequestError && error.status === 403) {
         setDenied(true);
-        setSave({ kind: 'error', message: 'Only workspace admins can change sandbox machine sizes.' });
+        setSave({ kind: 'error', message: 'Only workspace admins can change sandbox settings.' });
         void read.refresh();
         return;
       }
@@ -188,20 +201,53 @@ function WorkspaceSandboxSettings({ workspaceId }: { workspaceId: string }) {
         titleId="sandbox-settings-heading"
         focusable
         title="Sandbox"
-        description="Configure default machine sizes for coding, browser, and execution sandboxes in this workspace."
+        description="Set how many sandboxes this workspace can run at once, and their default machine sizes."
       />
       <ModelRead state={read.state} refresh={read.refresh} label="sandbox settings">
         {settings => {
           const active = draft ?? draftFromSettings(settings);
           const disabled = !admin || stale || save.kind === 'saving' || conflict;
           return (
-            <form onSubmit={onSubmit} className="space-y-6">
-              <SettingsGroup title="Machine sizes" titleId="sandbox-machine-sizes-heading">
+            <form onSubmit={onSubmit} noValidate className="space-y-6">
+              <SettingsGroup title="Limit" titleId="sandbox-limit-heading">
                 {!admin && (
                   <p className="px-4 py-3 text-sm text-muted-foreground">
-                    Only workspace admins can change sandbox machine sizes.
+                    Only workspace admins can change sandbox settings.
                   </p>
                 )}
+                <SettingsRow
+                  label="Sandboxes running at once"
+                  htmlFor="sandbox-limit"
+                  description={`Coding, chat code, skills and workflow code share this limit. More work waits until a sandbox is free. Browsers and hosted MCP servers don't count. The default is ${DEFAULT_SANDBOX_LIMIT}.`}
+                >
+                  <div className="w-full space-y-1 sm:w-40">
+                    <Input
+                      id="sandbox-limit"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      step={1}
+                      value={active.sandboxLimit}
+                      disabled={disabled}
+                      aria-invalid={parseSandboxLimit(active.sandboxLimit) === null}
+                      aria-describedby={
+                        parseSandboxLimit(active.sandboxLimit) === null ? 'sandbox-limit-error' : undefined
+                      }
+                      onChange={event => {
+                        const next = event.target.value;
+                        setDraft(prev => ({ ...(prev ?? draftFromSettings(settings)), sandboxLimit: next }));
+                        if (save.kind === 'saved' || save.kind === 'error') setSave({ kind: 'idle' });
+                      }}
+                    />
+                    {parseSandboxLimit(active.sandboxLimit) === null && (
+                      <p id="sandbox-limit-error" className="text-xs text-destructive">
+                        Enter a whole number, 1 or more.
+                      </p>
+                    )}
+                  </div>
+                </SettingsRow>
+              </SettingsGroup>
+              <SettingsGroup title="Machine sizes" titleId="sandbox-machine-sizes-heading">
                 {WORKLOAD_ROWS.map(row => {
                   const cpuValue = active[row.cpuKey];
                   const memoryValue = active[row.memoryKey];
@@ -279,7 +325,7 @@ function WorkspaceSandboxSettings({ workspaceId }: { workspaceId: string }) {
 
               {admin && (
                 <div className="flex items-center gap-3">
-                  <Button type="submit" disabled={!dirty || disabled}>
+                  <Button type="submit" disabled={!dirty || !sandboxLimit || disabled}>
                     {save.kind === 'saving' ? 'Saving…' : 'Save changes'}
                   </Button>
                   {dirty && !conflict && (

@@ -37,6 +37,11 @@ One version identifies all apps and images of a release.
   sharpens it. The chat shows what was learned with **Undo**, and changing or
   removing the rating takes the rule back. Workspace migration 0200 adds the
   lessons table.
+- Workspace admins can set how many sandboxes the workspace runs at once in
+  Settings → Sandbox. The default is 10. When all are in use, more work waits,
+  and a workflow code step waits up to 30 minutes. The limit applies when the
+  deployment's execution backend supports it; local Docker doesn't. Workspace
+  migration 0201 adds the setting.
 
 ### Changed
 
@@ -44,6 +49,8 @@ One version identifies all apps and images of a release.
   command is still running, about a tenth of a second after it is printed, and
   keeps its colors. Finished commands from every coding agent keep their last
   200 lines instead of 12, up to 320 KiB for a step.
+- The worker deletes a removed workspace's sandbox cache, and retries while a
+  sandbox still uses it.
 - Bud opens a reply that needs work with a short message of its own, such as
   "Checking your agents now.", and that message stays above the answer. Agents in
   a reply show their picture and link to the agent. Rows and columns use the

@@ -27,6 +27,7 @@ test('machine size settings default to 4 GiB and 2 vCPU and validate allowed tie
     codingCpuMillis: 2000,
     browserCpuMillis: 2000,
     executionCpuMillis: 2000,
+    sandboxLimit: 10,
     revision: 0,
   });
 
@@ -145,6 +146,7 @@ test('readMachineSizeSettings and loadWorkspaceMachineSizes return stored worksp
     codingCpuMillis: 4000,
     browserCpuMillis: 1000,
     executionCpuMillis: 8000,
+    sandboxLimit: 10,
     revision: 3,
   });
 
