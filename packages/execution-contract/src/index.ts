@@ -242,7 +242,7 @@ export interface ExecutionBackend {
   inspectJob(input: ExecutionJob, operation: Operation): Promise<ExecutionJobState>;
   stopJob(input: ExecutionJob, operation: Operation): Promise<ExecutionJobState>;
   readOutput(
-    input: ExecutionJob & { readonly after: number; readonly maximumBytes: number },
+    input: ExecutionJob & { readonly after: number; readonly maximumBytes: number; readonly waitMs?: number },
     operation: Operation,
   ): AsyncIterable<ExecutionOutput>;
   listFiles(input: ExecutionAllocation, operation: Operation): AsyncIterable<ExecutionFile>;

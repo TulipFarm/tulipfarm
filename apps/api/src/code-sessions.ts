@@ -13,6 +13,7 @@ import { isFeatureEnabled, errorAttributes } from '@tulipfarm/observability';
 import { codingAgentLabels, codingAgents } from '@tulipfarm/agents/coding-run-contracts';
 import {
   codeModeAvailabilitySchema,
+  codeSessionTerminalStages,
   codingModelSchema,
   codeSessionRequestAnswerSchema,
   codeSessionRequestViewSchema,
@@ -362,6 +363,10 @@ export function createCodeSessionService(options: {
     },
   };
 }
+
+const terminalBusyMs = 5_000;
+const terminalBusyPollMs = 150;
+const terminalQuietPollMs = 500;
 
 export function registerCodeSessions(
   app: FastifyInstance,
@@ -724,7 +729,22 @@ export function registerCodeSessions(
           }
         };
 
+        const writeChunks = async (chunks: Awaited<ReturnType<typeof service.terminal>>['chunks']) => {
+          for (const chunk of chunks) {
+            if (closed) return;
+            lastChunkId = Math.max(lastChunkId, chunk.id);
+            await writeEvent('chunk', chunk);
+          }
+        };
+
         let pollTimer: ReturnType<typeof setTimeout> | null = null;
+        let quietSince = Date.now();
+        const pollLater = () => {
+          if (closed) return;
+          const wait = Date.now() - quietSince < terminalBusyMs ? terminalBusyPollMs : terminalQuietPollMs;
+          pollTimer = setTimeout(() => void runPoll(), wait);
+        };
+
         const close = () => {
           if (closed) return;
           closed = true;
@@ -738,11 +758,8 @@ export function registerCodeSessions(
           if (closed) return;
           try {
             const next = await service.terminal(workspaceId, userId, sessionId, lastChunkId);
-            for (const chunk of next.chunks) {
-              if (closed) return;
-              lastChunkId = Math.max(lastChunkId, chunk.id);
-              await writeEvent('chunk', chunk);
-            }
+            await writeChunks(next.chunks);
+            if (next.chunks.length) quietSince = Date.now();
             const nextSessionKey = JSON.stringify({
               stage: next.session.stage,
               runState: next.session.runState,
@@ -750,14 +767,13 @@ export function registerCodeSessions(
               openRequestId: next.session.openRequest?.id ?? null,
               pullRequestUrl: next.session.pullRequestUrl,
             });
-            if (!closed && nextSessionKey !== lastSessionKey) {
+            const finished = codeSessionTerminalStages.has(next.session.stage);
+            const outputLeft = finished && next.chunks.length > 0;
+            if (!closed && !outputLeft && nextSessionKey !== lastSessionKey) {
               lastSessionKey = nextSessionKey;
               await writeEvent('session', next.session);
             }
-            if (
-              !closed &&
-              (next.session.stage === 'merged' || next.session.stage === 'stopped' || next.session.stage === 'failed')
-            ) {
+            if (!closed && finished && !outputLeft) {
               close();
               return;
             }
@@ -765,18 +781,13 @@ export function registerCodeSessions(
             close();
             return;
           }
-          if (!closed) {
-            pollTimer = setTimeout(() => void runPoll(), 500);
-          }
+          pollLater();
         };
 
         void (async () => {
           for (let page = initial.chunks; page.length > 0;) {
-            for (const chunk of page) {
-              if (closed) return;
-              lastChunkId = chunk.id;
-              await writeEvent('chunk', chunk);
-            }
+            await writeChunks(page);
+            if (closed) return;
             page = (await service.terminal(workspaceId, userId, sessionId, lastChunkId)).chunks;
           }
           await writeEvent('session', initial.session);
@@ -789,9 +800,7 @@ export function registerCodeSessions(
             close();
             return;
           }
-          if (!closed) {
-            pollTimer = setTimeout(() => void runPoll(), 500);
-          }
+          pollLater();
         })().catch(close);
 
         const keepAliveTimer = setInterval(() => {

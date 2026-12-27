@@ -2897,7 +2897,6 @@ body:not(:has(.workspace-viewport)) {
     line-height: 1.6;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
   }
   .code-live-terminal-line {
     margin: 0;
@@ -2908,11 +2907,24 @@ body:not(:has(.workspace-viewport)) {
   .code-live-terminal-line[data-stream='system'] {
     color: #8f9bc8;
   }
+  .code-live-terminal-line[data-command='true'] {
+    margin-top: 0.75rem;
+    color: #f8f8f2;
+    font-weight: 600;
+  }
+  .code-live-terminal-line[data-command='true']::first-letter {
+    color: #50fa7b;
+  }
   .code-live-terminal-line[data-stream='stdout'] {
+    margin-block: 0.75rem;
     color: #f8f8f2;
   }
   .code-live-terminal-line[data-stream='stderr'] {
     color: #ff6e6e;
+  }
+  .code-live-terminal-line[data-stream='prompt'],
+  .code-live-terminal-line[data-stream='answer'] {
+    margin-block: 0.5rem;
   }
   .code-live-terminal-line[data-stream='prompt'] {
     color: #8be9fd;
