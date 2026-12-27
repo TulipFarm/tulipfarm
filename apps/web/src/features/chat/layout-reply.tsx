@@ -20,6 +20,7 @@ import {
   type EmbedReference,
   type Layout,
 } from '@tulipfarm/conversations/layout-contracts';
+import type { RowView } from '@tulipfarm/conversations/row-view';
 import { workspaceRoute } from '@/router';
 import { useOptionalCanvas, type CanvasContent, type CanvasItem } from './canvas-state';
 import { ConversationFileReference } from './file-mentions';
@@ -29,6 +30,7 @@ import { schemaCanvasItem } from './schema-canvas';
 import { proposalTitle } from './table-proposal-card';
 import { useTableProposal } from '@/features/tables/hooks';
 import { proposalApi } from '@/features/tables/proposal-api';
+import { LayoutTable, LinkedCardAdapter, LinkedTextAdapter, noRowViews, type LayoutTableProps } from './layout-records';
 import { settleRendererCall, useRendererCalls } from './layout-calls';
 import { chosenLabels, optionLabels } from './layout-labels';
 import { QuestionDockHeader, useQuestionDockEntry } from './pending-question';
@@ -152,17 +154,24 @@ function focusComponent(root: HTMLElement | null, layout: Layout, componentId: s
   target.focus({ preventScroll: true });
 }
 
-function useLayoutAdapters(chatId: string) {
+function useLayoutAdapters(chatId: string, rowViews: RowView[]) {
   return useMemo(
     () => ({
-      [sproutCatalog.id]: sproutAdapters,
+      [sproutCatalog.id]: {
+        ...sproutAdapters,
+        Text: LinkedTextAdapter,
+        Card: LinkedCardAdapter,
+        Table: (props: A2uiAdapterProps<LayoutTableProps>) => (
+          <LayoutTable props={props.props} context={props.context} rowViews={rowViews} />
+        ),
+      },
       [tulipfarmCatalogId]: {
         Embed: (props: A2uiAdapterProps<{ ref: EmbedReference }>) => (
           <EmbedAdapter props={props.props} context={props.context} chatId={chatId} />
         ),
       },
     }),
-    [chatId],
+    [chatId, rowViews],
   );
 }
 
@@ -177,7 +186,9 @@ function LayoutSurface({
   size,
   messageId,
   streaming = false,
+  rowViews = noRowViews,
 }: {
+  rowViews?: RowView[] | undefined;
   layout: Layout;
   chatId: string;
   size: 'compact' | 'full';
@@ -191,7 +202,7 @@ function LayoutSurface({
   const answered = responses.messageId === messageId ? responses.list : [];
   const live = useRendererCalls(messageId);
   const messages = useMemo(() => [...layout.messages, ...live, ...answered], [layout.messages, live, answered]);
-  const adapters = useLayoutAdapters(chatId);
+  const adapters = useLayoutAdapters(chatId, rowViews);
   const functions = useMemo(
     () => ({
       [tulipfarmCatalogId]: {
@@ -253,7 +264,7 @@ function LayoutSurface({
     if ('error' in message) console.warn('Layout error', message.error.code);
   };
   return (
-    <div ref={root} className="min-w-0 outline-none">
+    <div ref={root} data-chat-color={host?.color} className="min-w-0 outline-none">
       <A2uiSurface
         messages={messages}
         catalogs={catalogs}
@@ -395,7 +406,9 @@ export function LayoutReply({
   latest,
   text,
   value,
+  rowViews,
 }: {
+  rowViews: RowView[];
   chatId: string;
   messageId: string;
   latest: boolean;
@@ -452,7 +465,7 @@ export function LayoutReply({
           data-layout="chat"
           className="w-full max-w-full min-w-0 has-[.sprout-table-root,.sprout-chart]:w-160 space-y-2"
         >
-          <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
+          <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} rowViews={rowViews} />
           {notice}
         </div>
       </MessageBubble>
@@ -477,7 +490,7 @@ export function LayoutReply({
             <span className="truncate">{layout.title}</span>
           </Button>
         ) : (
-          <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
+          <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} rowViews={rowViews} />
         )}
         {notice}
       </div>
@@ -497,15 +510,17 @@ export function LayoutPreview({
   chatId,
   turnId,
   json,
+  rowViews,
   activity,
 }: {
   chatId: string;
   turnId: string;
   json: string;
+  rowViews: RowView[];
   activity: ReactNode;
 }) {
   const preview = useMemo(() => layoutPreview(json, `preview_${turnId}`), [json, turnId]);
-  const adapters = useLayoutAdapters(chatId);
+  const adapters = useLayoutAdapters(chatId, rowViews);
   if (!preview?.placement) return activity;
   if (preview.placement === 'canvas')
     return (

@@ -207,8 +207,17 @@ export const layoutSchema = z.strictObject({
 });
 export type Layout = z.infer<typeof layoutSchema>;
 
+const recordLinkPattern = /^\/tables\/([0-9a-f-]{36})(?:\?row=([0-9a-f-]{36}))?$/iu;
+
+export function recordLink(url: string) {
+  const [, tableId, recordId] = recordLinkPattern.exec(url) ?? [];
+  if (!id.safeParse(tableId).success || (recordId && !id.safeParse(recordId).success)) return null;
+  return { tableId: tableId!, recordId };
+}
+
 export function layoutAllowUrl(url: string, kind: 'link' | 'image') {
   if (kind === 'image') return false;
+  if (recordLink(url)) return true;
   try {
     return ['http:', 'https:', 'mailto:'].includes(new URL(url).protocol);
   } catch {

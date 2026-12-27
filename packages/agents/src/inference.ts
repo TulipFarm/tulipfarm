@@ -1656,9 +1656,9 @@ export async function inferWithTools(
     ];
   };
   const roundBlocks = () => [
-    ...chatSystemBlocks(tools?.projectInstructions, tools?.agentDefinition, toolCallLimit),
+    ...chatSystemBlocks(tools?.projectInstructions, tools?.agentDefinition, toolCallLimit, tools?.assistantName),
     ...(tools?.assistantName ? [assistantNamePrompt(tools.assistantName)] : []),
-    ...(tools?.outputStyle ? [outputStylePrompt(tools.outputStyle)] : []),
+    outputStylePrompt(tools?.outputStyle),
     ...(tools?.apps ? [appChatPrompt[tools.apps]] : []),
     ...(catalog?.discovery ? [catalog.discovery] : []),
     ...(webWithheld ? [webWithheldPrompt] : []),
@@ -2141,6 +2141,7 @@ export async function inferWithTools(
                 personalMemory,
                 inventory,
                 request: matchRequest,
+                facts: tools?.facts,
                 preloadedSkills,
                 ...(renderer?.extras && { layoutExtras }),
               },
@@ -3257,7 +3258,7 @@ export async function inferWithTools(
           kind: 'turn',
           turn: {
             role: 'user',
-            text: `That reply can't be sent yet, and the person never saw it, so do not mention or correct it. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}${rowReviewMissing && rowReviewCandidate && !fieldChangeOnly() ? `${heldRowGuidance} ${rowTools.length ? `Next, call in this order: ${rowTools.join(', ')}. ` : ''}` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
+            text: `That reply can't be sent yet, and the person never saw it. Fix it silently without mentioning the rejected reply or announcing a correction. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}${rowReviewMissing && rowReviewCandidate && !fieldChangeOnly() ? `${heldRowGuidance} ${rowTools.length ? `Next, call in this order: ${rowTools.join(', ')}. ` : ''}` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Never mention tools, tool names, receipts, internal checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}\n\nTreat that reply as a draft, not a previous answer. When ready, write a complete, standalone reply within the same length limits. The draft appears here as plain text even if it was sent as visuals, so do not copy its format: if there is an Answer format block, follow it again and show data as visuals. Fix the draft silently: start with the answer itself, never with a correction, and do not refer to the draft, describe your revisions or say that other parts still stand.`,
           },
         },
       );

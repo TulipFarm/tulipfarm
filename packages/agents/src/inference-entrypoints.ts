@@ -76,10 +76,18 @@ function request(
   preloadedSkills?: readonly PreloadedSkillContext[],
 ) {
   const catalog = observeChatDetailSync('tool-schemas', () => modelNativeTools(input));
-  const context = observeChatDetailSync('render', () => runtimeReminder({ kind: 'agent', input, preloadedSkills }));
+  const context = observeChatDetailSync('render', () =>
+    runtimeReminder({ kind: 'agent', input, preloadedSkills }, input.facts?.timeZone ?? null),
+  );
   const wire = nativeRequest(
     route,
-    [getSystemPrompt('agent'), agentInstructionsPrompt(input.definition)],
+    [
+      getSystemPrompt('agent', undefined, {
+        kind: input.defaultAssistant ? 'assistant' : 'agent',
+        name: input.definition.name,
+      }),
+      agentInstructionsPrompt(input.definition),
+    ],
     [
       { kind: 'turn', turn: { role: 'user', text: context } },
       { kind: 'turn', turn: { role: 'user', text: input.prompt } },

@@ -1,3 +1,4 @@
+import { readPersonFacts, logMissingFacts } from '@tulipfarm/agents/run-facts';
 import { randomUUID } from 'node:crypto';
 import { activeChatPlans } from '@tulipfarm/agents/plans';
 import { slackReplyProgress } from '@tulipfarm/agents/slack-default';
@@ -157,6 +158,7 @@ export type MeteredReplyOptions = {
   compactor?: ConversationCompactor | undefined;
   chatFiles?: Omit<ChatFiles, 'imageInput'> | undefined;
   workspaceSlug?: ((workspaceId: string) => Promise<string | undefined>) | undefined;
+  workspaceName?: ((workspaceId: string) => Promise<string | undefined>) | undefined;
   planCredentials?: Partial<Record<PlanProvider, PlanCredentials | null>> | undefined;
   subscriptions?: Subscriptions | undefined;
   githubSubscriptions?: GitHubSubscriptions | undefined;
@@ -200,6 +202,7 @@ export function meteredReply(
     compactor,
     chatFiles,
     workspaceSlug,
+    workspaceName,
     planCredentials,
     subscriptions = subscriptionsFromEnvironment(runtime),
     githubSubscriptions,
@@ -373,6 +376,15 @@ export function meteredReply(
             () => 'normal' as const,
           )
         : ('normal' as const);
+    const [person, name] = await Promise.all([
+      requester && !externalContext
+        ? runtime
+            .transaction(fence.workspaceId, commonCompatibility, tx => readPersonFacts(tx, requester.membershipId))
+            .catch(logMissingFacts('agent.person_facts'))
+        : undefined,
+      workspaceName?.(fence.workspaceId).catch(logMissingFacts('agent.workspace_details')),
+    ]);
+    const facts = { ...person, ...(name ? { workspaceName: name } : {}) };
     const turnReplyContext =
       turnMode === 'diagnose'
         ? { ...replyContext, builtinSkills: [...new Set([...(builtinSkills ?? []), 'diagnose'])] }
@@ -740,7 +752,7 @@ export function meteredReply(
         session.meter,
         session.authorizeSources,
         false,
-        timeZone,
+        timeZone ?? person?.timeZone ?? null,
         mcp && requester && !externalContext
           ? {
               layout,
@@ -786,6 +798,7 @@ export function meteredReply(
               agentDefinition: agent,
               outputStyle,
               assistantName,
+              facts,
               sources: session.sources,
               checkpoint: session.checkpoint,
               mcpDerived,
@@ -837,6 +850,7 @@ export function meteredReply(
               agentDefinition: agent,
               outputStyle,
               assistantName,
+              facts,
               sources: session.sources,
               checkpoint: session.checkpoint,
               mcpDerived,
@@ -907,6 +921,7 @@ export function createConversationActivities(
   fileBytes?: FileBytes,
   workflowWake?: (work: WorkflowWork) => Promise<void>,
   startNextReply?: (workspaceId: string, conversationId: string) => Promise<void>,
+  workspaceName?: (workspaceId: string) => Promise<string | undefined>,
 ) {
   const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
   const slack = slackActionsFromEnvironment()?.(runtime);
@@ -957,6 +972,7 @@ export function createConversationActivities(
             compactor: effectiveCompactor,
             chatFiles: turnFiles ? { files, google: googleFiles, turnFiles } : undefined,
             workspaceSlug,
+            workspaceName,
             githubSubscriptions,
             fileBytes,
           }),

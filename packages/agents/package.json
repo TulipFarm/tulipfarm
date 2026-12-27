@@ -247,6 +247,10 @@
       "types": "./dist/assistant-address.d.ts",
       "default": "./dist/assistant-address.js"
     },
+    "./run-facts": {
+      "types": "./dist/run-facts.d.ts",
+      "default": "./dist/run-facts.js"
+    },
     "./members": {
       "types": "./dist/members.d.ts",
       "default": "./dist/members.js"

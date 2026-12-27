@@ -1,3 +1,4 @@
+import { logMissingFacts } from '@tulipfarm/agents/run-facts';
 import { Pool } from 'pg';
 import { databasePools } from '@tulipfarm/config/database-connections';
 import { Client, Connection } from '@temporalio/client';
@@ -109,16 +110,21 @@ export async function createSlackPromptComposition(
     statement_timeout: 10000,
   });
   pool.on('error', () => log('error', 'dependency', 'database_connection_failed'));
-  const workspaceSlug = async (workspaceId: string) =>
+  const workspaceField = async (workspaceId: string, field: 'slug' | 'name') =>
     z
       .string()
       .min(1)
       .optional()
       .catch(undefined)
       .parse(
-        (await pool.query('SELECT slug FROM app.workspace_flag_context($1)', [workspaceId]).catch(() => null))?.rows[0]
-          ?.slug,
+        (
+          await pool
+            .query('SELECT slug,name FROM app.workspace_flag_context($1)', [workspaceId])
+            .catch(logMissingFacts('agent.workspace_details'))
+        )?.rows[0]?.[field],
       );
+  const workspaceSlug = (workspaceId: string) => workspaceField(workspaceId, 'slug');
+  const workspaceName = (workspaceId: string) => workspaceField(workspaceId, 'name');
   const rowLink = async (workspaceId: string, tableId: string, recordId: string) => {
     const slug = await workspaceSlug(workspaceId);
     if (!slug) return undefined;
@@ -133,7 +139,8 @@ export async function createSlackPromptComposition(
         compactor,
         rowLink,
         ...(attachments ? { fileBytes: attachments } : {}),
-        reply: (guard, slack) => meteredReply(runtime, { externalContext: guard, slack, compactor, workspaceSlug }),
+        reply: (guard, slack) =>
+          meteredReply(runtime, { externalContext: guard, slack, compactor, workspaceSlug, workspaceName }),
       })
     : undefined;
   const taskLink = async (workspaceId: string, key: string) => {
