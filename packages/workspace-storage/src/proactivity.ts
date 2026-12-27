@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { qualified, type createWorkspaceRuntime } from './runtime.ts';
 import {
+  defaultMeetingHours,
   defaultProactivity,
+  meetingHoursSchema,
   proactivitySchema,
+  type MeetingHours,
   type Proactivity,
   type ProactivityMode,
 } from './proactivity-contracts.ts';
@@ -14,6 +17,8 @@ export const preparedRepliesVersion = 196;
 export const hasPreparedReplies = (tx: ProactivityTransaction) => (tx.commonVersion ?? 0) >= preparedRepliesVersion;
 export const messagesVersion = 197;
 export const hasMessages = (tx: ProactivityTransaction) => (tx.commonVersion ?? 0) >= messagesVersion;
+export const meetingTimesVersion = 202;
+export const hasMeetingTimes = (tx: ProactivityTransaction) => (tx.commonVersion ?? 0) >= meetingTimesVersion;
 
 export async function readProactivity(tx: ProactivityTransaction, membershipId: string): Promise<Proactivity> {
   if (!hasPreparedReplies(tx)) return defaultProactivity;
@@ -53,4 +58,29 @@ export async function saveProactivity(
        updated_at=clock_timestamp()`,
     [membershipId, value.mode, value.timeZone ?? null],
   );
+}
+
+export async function readMeetingHours(tx: ProactivityTransaction, membershipId: string): Promise<MeetingHours | null> {
+  if (!hasMeetingTimes(tx)) return null;
+  const { rows } = await tx.client.query(
+    `SELECT meeting_days AS days,meeting_start AS start,meeting_end AS "end"
+     FROM ${qualified(tx.schema, 'tf_member_proactivity')} WHERE membership_id=$1`,
+    [membershipId],
+  );
+  return rows[0] ? meetingHoursSchema.parse({ ...rows[0] }) : defaultMeetingHours;
+}
+
+export async function saveMeetingHours(
+  tx: ProactivityTransaction,
+  membershipId: string,
+  hours: MeetingHours,
+  timeZone: string,
+) {
+  const { rowCount } = await tx.client.query(
+    `UPDATE ${qualified(tx.schema, 'tf_member_proactivity')}
+     SET meeting_days=$2::smallint[],meeting_start=$3,meeting_end=$4,time_zone=$5,updated_at=clock_timestamp()
+     WHERE membership_id=$1`,
+    [membershipId, [...hours.days].sort((left, right) => left - right), hours.start, hours.end, timeZone],
+  );
+  return rowCount === 1;
 }

@@ -9,6 +9,7 @@ import {
   approveMessageSchema,
   closeMessageSchema,
   draftMessageSchema,
+  meetingHoursCommandSchema,
   messageAppSchema,
   MessageError,
   messageOutcomeSchema,
@@ -93,6 +94,19 @@ export function registerMessages(
       request => {
         const { workspaceId, app: appId } = source.parse(request.params);
         return service.setProactivity(workspaceId, user(request), appId, proactivitySchema.parse(request.body));
+      },
+    );
+    routes.post(
+      `${settings}/meeting-hours`,
+      route('setMeetingHours', source, messageSettingsViewSchema, meetingHoursCommandSchema),
+      request => {
+        const { workspaceId, app: appId } = source.parse(request.params);
+        return service.setMeetingHours(
+          workspaceId,
+          user(request),
+          appId,
+          meetingHoursCommandSchema.parse(request.body),
+        );
       },
     );
     routes.post(

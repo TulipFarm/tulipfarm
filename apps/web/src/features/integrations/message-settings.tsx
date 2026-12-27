@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { Switch } from '@tulipfarm/sprout/switch';
 import { useAssistantName } from '@/features/chat/bud-context';
+import { MeetingHoursRow } from '@/features/integrations/meeting-hours';
 import { useIntegrationChanges, useMessageSettings } from '@/features/integrations/queries';
 import { GoogleReadFeedback } from '@/features/google/read';
 import { googleError, GoogleRequestError } from '@/lib/google-workspace';
@@ -155,6 +156,18 @@ function MessageControls({
               </SelectContent>
             </Select>
           </SettingsRow>
+        )}
+        {settings.enabled && settings.meetingHours && (
+          <MeetingHoursRow
+            hours={settings.meetingHours}
+            disabled={busy}
+            assistantName={assistantName}
+            save={hours =>
+              void save(() =>
+                messageApi.setMeetingHours(workspaceId, 'gmail', { ...hours, timeZone: browserTimeZone() }),
+              )
+            }
+          />
         )}
       </SettingsGroup>
       {settings.state === 'confirm' && (

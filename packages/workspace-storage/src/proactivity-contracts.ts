@@ -21,10 +21,24 @@ export const proactivitySchema = z.strictObject({
 export type Proactivity = z.infer<typeof proactivitySchema>;
 export const defaultProactivity: Proactivity = { mode: 'draft', timeZone: 'UTC' };
 
+const dayMinute = z.number().int().min(0).max(1440).multipleOf(30);
+export const meetingHoursShape = {
+  days: z
+    .array(z.number().int().min(1).max(7))
+    .min(1)
+    .max(7)
+    .refine(days => new Set(days).size === days.length),
+  start: dayMinute,
+  end: dayMinute,
+};
+export const meetingHoursSchema = z.strictObject(meetingHoursShape).refine(({ start, end }) => start < end);
+export type MeetingHours = z.infer<typeof meetingHoursSchema>;
+export const defaultMeetingHours: MeetingHours = { days: [1, 2, 3, 4, 5], start: 540, end: 1080 };
+
 const dailyHour = 9;
 const blockedAfterMs = 2 * 86_400_000;
 
-function zonedParts(at: Date, timeZone: string) {
+export function zonedParts(at: Date, timeZone: string) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-US', {
       timeZone,
@@ -49,8 +63,8 @@ function zonedParts(at: Date, timeZone: string) {
   };
 }
 
-function instantAt(year: number, month: number, day: number, hour: number, timeZone: string) {
-  const wanted = Date.UTC(year, month - 1, day, hour);
+export function instantAt(year: number, month: number, day: number, hour: number, timeZone: string, minute = 0) {
+  const wanted = Date.UTC(year, month - 1, day, hour, minute);
   let guess = wanted;
   for (let count = 0; count < 3; count++) {
     const seen = zonedParts(new Date(guess), timeZone);

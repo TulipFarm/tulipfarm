@@ -1,6 +1,7 @@
 import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
 import type { MessageAppId } from './contracts.ts';
 import type { DecisionInput } from './decisions.ts';
+import type { CalendarBusy } from './meetings.ts';
 
 export type AppAccount = { integrationId: string; accountId: string; generation: number };
 export type WaitingMessage = {
@@ -30,6 +31,7 @@ export type AppSession = {
   changes: () => Promise<{ id: string; version: string }[]>;
   conversation: (conversationId: string) => Promise<Conversation>;
   read: (conversationId: string) => Promise<Conversation & { text: ConversationText | null }>;
+  busy: (from: Date, to: Date) => Promise<CalendarBusy>;
 };
 export type MessageApp = {
   id: MessageAppId;

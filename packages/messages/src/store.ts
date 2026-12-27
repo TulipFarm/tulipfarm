@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { currentMember, type AuthorizationTransaction, type HumanActor } from '@tulipfarm/access';
 import { uuidSchema } from '@tulipfarm/access/contracts';
+import { hasMeetingTimes } from '@tulipfarm/workspace-storage/proactivity';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { AppAccount, MessageApp } from './app.ts';
 import { messageAppSchema, messageContentSchema, messageNoticeSchema } from './contracts.ts';
 import { messageCategories, messageOutcomes } from './decisions.ts';
+import { storedMeetingSchema, type StoredMeeting } from './meetings.ts';
 
 export const table = (tx: AuthorizationTransaction, name: 'sources' | 'conversations' | 'items') =>
   qualified(tx.schema, `tf_message_${name}`);
@@ -68,6 +70,7 @@ const itemRowSchema = z.object({
   shown_at: z.date().nullable(),
   send_id: z.uuid().nullable(),
   reason: z.string().nullable(),
+  meeting: storedMeetingSchema.nullable().catch(null).default(null),
 });
 export type ItemRow = z.infer<typeof itemRowSchema>;
 export type CloseStatus = 'sent' | 'dismissed' | 'superseded' | 'answered' | 'ignored' | 'skipped';
@@ -167,6 +170,11 @@ export async function visibleItems(tx: AuthorizationTransaction, actor: HumanAct
   );
 }
 
+export async function saveMeeting(tx: AuthorizationTransaction, itemId: string, meeting: StoredMeeting | null) {
+  if (!hasMeetingTimes(tx)) return;
+  await tx.client.query(`UPDATE ${table(tx, 'items')} SET meeting=$2 WHERE id=$1`, [itemId, meeting]);
+}
+
 export async function closeItem(
   tx: AuthorizationTransaction,
   id: string,
@@ -175,7 +183,7 @@ export async function closeItem(
   notUseful = false,
 ) {
   await tx.client.query(
-    `UPDATE ${table(tx, 'items')} SET status=$2,reason=$3,not_useful=$4,content=NULL,sending_body=NULL,lease_until=NULL,
+    `UPDATE ${table(tx, 'items')} SET status=$2,reason=$3,not_useful=$4,content=NULL${hasMeetingTimes(tx) ? ',meeting=NULL' : ''},sending_body=NULL,lease_until=NULL,
        epoch=epoch+1,closed_at=clock_timestamp() WHERE id=$1`,
     [id, status, reason, notUseful],
   );

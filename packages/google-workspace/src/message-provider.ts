@@ -42,6 +42,15 @@ const readHeaders = [
   'X-Autorespond',
   'Content-Type',
 ];
+const moment = z.iso.datetime({ offset: true });
+const busySchema = z.object({
+  calendars: z.object({
+    primary: z.object({
+      errors: z.array(z.unknown()).optional(),
+      busy: z.array(z.object({ start: moment, end: moment })).max(5000),
+    }),
+  }),
+});
 const responseLimit = 4_194_304;
 const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -84,10 +93,14 @@ export function createMessageProvider(
   providerFetch: typeof fetch = fetch,
 ) {
   const send = observeFetch('google', 'request', providerFetch);
-  const get = (fence: GoogleExecutionFence, path: string, query: URLSearchParams): Promise<unknown> =>
+  const request = (fence: GoogleExecutionFence, url: string, body?: object): Promise<unknown> =>
     integrations.withCredential(fence, async ({ accessToken, signal }) => {
-      const response = await send(`https://gmail.googleapis.com/gmail/v1/users/me/${path}?${query}`, {
-        headers: { authorization: `Bearer ${accessToken}` },
+      const response = await send(url, {
+        ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          ...(body ? { 'content-type': 'application/json' } : {}),
+        },
         signal,
         redirect: 'error',
       });
@@ -114,7 +127,19 @@ export function createMessageProvider(
       if (text.includes(accessToken)) throw new MessageError('app-unavailable');
       return JSON.parse(text);
     });
+  const get = (fence: GoogleExecutionFence, path: string, query: URLSearchParams) =>
+    request(fence, `https://gmail.googleapis.com/gmail/v1/users/me/${path}?${query}`);
   return {
+    async busy(fence: GoogleExecutionFence, from: Date, to: Date) {
+      const answer = await request(fence, 'https://www.googleapis.com/calendar/v3/freeBusy', {
+        timeMin: from.toISOString(),
+        timeMax: to.toISOString(),
+        items: [{ id: 'primary' }],
+      });
+      const { primary } = busySchema.parse(answer).calendars;
+      if (primary.errors?.length) throw new MessageError('app-unavailable');
+      return primary.busy.map(({ start, end }) => ({ start: Date.parse(start), end: Date.parse(end) }));
+    },
     async ownAddresses(fence: GoogleExecutionFence) {
       const [profile, aliases] = [
         z.object({ emailAddress: z.email().max(320) }).parse(await get(fence, 'profile', new URLSearchParams())),
