@@ -394,39 +394,44 @@ for (const { name, external, call, reruns } of [
     );
   });
 
-test('a reply that keeps losing its worker after tools stops on the third attempt', async t => {
-  const f = await conversationFixture();
-  t.after(() => f.close());
-  const work = await send(f, 'Read the page.');
-  const call = { tool: 'web.fetch', url: 'https://example.com' };
-  let attempts = 0;
-  const crashed = [];
-  const gate = Promise.withResolvers();
-  const executor = planningExecutor(f.runtime, { readOnlyCall }, async input => {
-    attempts++;
-    await input.executeTool(call.tool, true, async () => ({ result: { attempts }, sources: [] }), [], call);
-    crashed.at(-1).resolve();
-    await gate.promise;
-    return 'Late answer';
+for (const production of [false, true])
+  test(`a reply that keeps losing its worker after tools stops on the third attempt${production ? ' with production settings' : ''}`, async t => {
+    const f = await conversationFixture();
+    t.after(() => f.close());
+    const work = await send(f, 'Read the page.');
+    const call = { tool: 'web.fetch', url: 'https://example.com' };
+    let attempts = 0;
+    const crashed = [];
+    const gate = Promise.withResolvers();
+    const reply = async input => {
+      attempts++;
+      if (attempts > crashed.length) return 'Extra answer';
+      await input.executeTool(call.tool, true, async () => ({ result: { attempts }, sources: [] }), [], call);
+      crashed.at(-1).resolve();
+      await gate.promise;
+      return 'Late answer';
+    };
+    const executor = production
+      ? createConversationExecutor(f.runtime, reply, undefined, undefined, async () => assert.fail('no MCP action'))
+      : planningExecutor(f.runtime, { readOnlyCall }, reply);
+    const running = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      crashed.push(Promise.withResolvers());
+      running.push(executor.process(work));
+      await crashed.at(-1).promise;
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_conversation_turns')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
+        [work.turnId],
+      );
+    }
+    assert.equal(await executor.process(work), 'stale');
+    assert.equal(attempts, 2);
+    const history = await f.store.history(work.workspaceId, f.workspace.userId, work.conversationId);
+    assert.equal(history.messages[0].turn.status, 'failed');
+    assert.equal(history.messages[0].turn.errorCode, 'reply-interrupted');
+    gate.resolve();
+    assert.deepEqual(await Promise.all(running), ['stale', 'stale']);
   });
-  const running = [];
-  for (let attempt = 0; attempt < 2; attempt++) {
-    crashed.push(Promise.withResolvers());
-    running.push(executor.process(work));
-    await crashed.at(-1).promise;
-    await f.db.platform.query(
-      `UPDATE ${f.table('tf_conversation_turns')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
-      [work.turnId],
-    );
-  }
-  assert.equal(await executor.process(work), 'stale');
-  assert.equal(attempts, 2);
-  const history = await f.store.history(work.workspaceId, f.workspace.userId, work.conversationId);
-  assert.equal(history.messages[0].turn.status, 'failed');
-  assert.equal(history.messages[0].turn.errorCode, 'reply-interrupted');
-  gate.resolve();
-  assert.deepEqual(await Promise.all(running), ['stale', 'stale']);
-});
 
 test('a Slack reply that loses its worker after tools fails instead of running again', async t => {
   const f = await conversationFixture();
