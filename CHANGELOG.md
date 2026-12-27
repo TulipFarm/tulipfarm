@@ -29,7 +29,7 @@ One version identifies all apps and images of a release.
   balance. Without a meter, nothing changes. While a workspace's credits are
   used up, workflow steps wait and new hosted MCP servers don't start.
 - People can rate a reply good or bad in chat. A rating is private to the person
-  who gave it, and is deleted with the chat's content. Workspace migration 0197
+  who gave it, and is deleted with the chat's content. Workspace migration 0199
   adds the table.
 - Rating a reply now teaches the assistant. In a private chat, a bad response,
   or a good one worth keeping, becomes one short rule in that person's memory,
