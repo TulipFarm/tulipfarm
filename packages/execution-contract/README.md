@@ -99,6 +99,10 @@ EOF. No chunks follow truncation, and no events follow the end marker. A
 completed command must not reset its hard deadline while inherited pipes are
 still open. Forced stops may leave only a partial output prefix.
 
+A reader that shows output live passes `waitMs`: the backend may hold the read
+for up to that time until there is new output. A backend can ignore it and
+answer at once; the runner then asks less often while the job is quiet.
+
 Normal job completion requires both a durable output end marker and a new file
 save. A confirmed forced stop instead retains the previous file save and marks
 it partial; it does not fabricate a newer snapshot.
