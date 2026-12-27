@@ -1136,7 +1136,7 @@ export function createTaskRuntime(
           [runId, step.step, JSON.stringify(await taskMcpSources(tx, owner, taskId, runId))],
         );
       const personalMemory = (await taskPersonalMemoryAllowed(tx, taskId, task.agentId))
-        ? await readPersonalMemoryContext(tx, owner)
+        ? await readPersonalMemoryContext(tx, owner, undefined, task.agentId)
         : undefined;
       const lessons = await readAgentLessonsContext(workspaceId, task.agentId);
       const permissionMode = (
@@ -1584,7 +1584,9 @@ export function createTaskRuntime(
           if (canonicalJson(current.model) !== canonicalJson(claim.input.mcp)) throw new AccessDenied();
         }
         const personalMemory =
-          claim.input.personalMemory !== undefined ? await readPersonalMemoryContext(tx, c.owner) : undefined;
+          claim.input.personalMemory !== undefined
+            ? await readPersonalMemoryContext(tx, c.owner, undefined, c.task.agentId)
+            : undefined;
         const input = personalMemory !== undefined ? { ...claim.input, personalMemory } : { ...claim.input };
         if (Buffer.byteLength(JSON.stringify(input)) > Buffer.byteLength(JSON.stringify(claim.input)))
           return { request: Promise.resolve({ ...failed('unavailable'), dispatch: 'not-started' as const }) };

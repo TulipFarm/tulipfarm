@@ -11,6 +11,10 @@
       "types": "./dist/tool-narration.d.ts",
       "default": "./dist/tool-narration.js"
     },
+    "./reply-lessons": {
+      "types": "./dist/reply-lessons.d.ts",
+      "default": "./dist/reply-lessons.js"
+    },
     "./reply-text": {
       "types": "./dist/reply-text.d.ts",
       "default": "./dist/reply-text.js"

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { KeepListedFile } from '@tulipfarm/memory-keep';
 import {
+  agentMemoryPath,
   defaultMemoryName,
   memoryFileDescriptionSchema,
   memoryFileMaximumBytes,
@@ -240,6 +241,19 @@ const labels = new Set([
   footer,
 ]);
 
+function withoutAgentFiles(body: string) {
+  try {
+    const directory = JSON.parse(body) as { files?: unknown };
+    if (!Array.isArray(directory.files)) return body;
+    const files = directory.files.filter(
+      (file: { path?: unknown }) => typeof file?.path !== 'string' || memoryGroup(file.path) !== 'agents',
+    );
+    return files.length === directory.files.length ? body : JSON.stringify({ ...directory, files });
+  } catch {
+    return body;
+  }
+}
+
 function keepBlocks(text: string) {
   const lines = text.split('\n');
   const blocks: string[] = [];
@@ -247,7 +261,7 @@ function keepBlocks(text: string) {
     const name = lines[at]!;
     if (name === footer || !labels.has(name)) break;
     const body = lines[at + 1] ?? '';
-    if (name === 'MEMORY FILE DIRECTORY') blocks.push(`${name}\n${body}`);
+    if (name === 'MEMORY FILE DIRECTORY') blocks.push(`${name}\n${withoutAgentFiles(body)}`);
     if (name !== 'UNTRUSTED MEMORY FILE') continue;
     let path: unknown;
     try {
@@ -255,23 +269,29 @@ function keepBlocks(text: string) {
     } catch {
       continue;
     }
-    if (typeof path === 'string' && !fixed(path) && memoryGroup(path)) blocks.push(`${name}\n${body}`);
+    const group = typeof path === 'string' ? memoryGroup(path) : undefined;
+    if (group && group !== 'you' && group !== 'agents') blocks.push(`${name}\n${body}`);
   }
   return blocks;
 }
 
 const codePoints = (value: string) => Array.from(value).length;
 
-export async function memoryFilesContext(keep: Keep, query?: string): Promise<PersonalMemory | undefined> {
+export async function memoryFilesContext(
+  keep: Keep,
+  query?: string,
+  agentId?: string | null,
+): Promise<PersonalMemory | undefined> {
   const files = (await listMemoryFiles(keep)).filter(file => file.revisionId !== null);
   if (files.length === 0) return undefined;
   const you: string[] = [];
-  for (const file of files.filter(entry => entry.group === 'you')) {
+  const agentPath = agentId ? agentMemoryPath(agentId) : undefined;
+  for (const file of files.filter(entry => entry.group === 'you' || entry.path === agentPath)) {
     const text = (await readHead(keep, file.path))?.text ?? '';
     if (text.trim()) you.push(JSON.stringify({ path: file.path, name: file.name, text }));
   }
   let others: string[] = [];
-  if (files.some(file => file.group !== 'you')) {
+  if (files.some(file => file.group !== 'you' && file.group !== 'agents')) {
     const context = await keep.client.memoryContext({
       scope: keep.scope,
       budgetTokens: contextBudgetTokens,
@@ -445,6 +465,7 @@ export async function applyFileEdits(
     const forPath = edits.filter(edit => edit.path === path);
     const file = files.find(entry => entry.path === path);
     const name = () => file?.name ?? defaultMemoryName(path);
+    if (!file?.revisionId && memoryGroup(path) === 'agents') continue;
     try {
       if (forPath.some(edit => edit.kind === 'delete')) {
         if (!file?.revisionId || seen?.get(path) !== file.revisionId) continue;

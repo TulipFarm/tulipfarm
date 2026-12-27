@@ -35,6 +35,7 @@ import { useAutoReview } from '@/features/settings/use-auto-review';
 
 const groups: Record<MemoryGroup, { title: string; hint: string; empty?: string }> = {
   you: { title: 'You', hint: 'About you and how you like your assistant to work with you' },
+  agents: { title: 'Agents', hint: 'What you taught each agent by rating its replies' },
   topics: {
     title: 'Topics',
     hint: 'Subjects that come up often in your work',
@@ -180,32 +181,34 @@ export function PersonalMemoryEditor({ workspaceId, workspaceName }: { workspace
                 {notice}
               </p>
             )}
-            {memoryGroups.map(group => (
-              <MemoryGroupList key={group} group={group} empty={files.every(file => file.group !== group)}>
-                {files
-                  .filter(file => file.group === group)
-                  .map(file => (
-                    <MemoryFileItem
-                      key={file.path}
-                      path={path}
-                      file={file}
-                      auto={auto}
-                      editing={editing === file.path}
-                      locked={editing !== null && editing !== file.path}
-                      onEditing={next => {
-                        setNotice('');
-                        setEditing(next ? file.path : null);
-                      }}
-                      onSaved={saved => setFiles(current => current && replace(current, saved))}
-                      onFiles={(next, message) => {
-                        setEditing(null);
-                        setFiles(next);
-                        setNotice(message);
-                      }}
-                    />
-                  ))}
-              </MemoryGroupList>
-            ))}
+            {memoryGroups
+              .filter(group => group !== 'agents' || files.some(file => file.group === group))
+              .map(group => (
+                <MemoryGroupList key={group} group={group} empty={files.every(file => file.group !== group)}>
+                  {files
+                    .filter(file => file.group === group)
+                    .map(file => (
+                      <MemoryFileItem
+                        key={file.path}
+                        path={path}
+                        file={file}
+                        auto={auto}
+                        editing={editing === file.path}
+                        locked={editing !== null && editing !== file.path}
+                        onEditing={next => {
+                          setNotice('');
+                          setEditing(next ? file.path : null);
+                        }}
+                        onSaved={saved => setFiles(current => current && replace(current, saved))}
+                        onFiles={(next, message) => {
+                          setEditing(null);
+                          setFiles(next);
+                          setNotice(message);
+                        }}
+                      />
+                    ))}
+                </MemoryGroupList>
+              ))}
             <MemoryInstruction
               path={path}
               onChanged={() => {
@@ -422,7 +425,7 @@ function MemoryFileItem({
         label={name}
         description={
           <>
-            {file.description && <span className="line-clamp-1">{file.description}</span>}
+            {file.group !== 'agents' && file.description && <span className="line-clamp-1">{file.description}</span>}
             {file.revisionId && file.updatedAt && (
               <span className="block text-xs">Updated {updatedAgo(file.updatedAt)}</span>
             )}

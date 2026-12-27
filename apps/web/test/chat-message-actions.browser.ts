@@ -95,6 +95,8 @@ test(
     ];
     let ratings = [];
     let ratingFails = false;
+    let lesson = null;
+    let undoStatus = 503;
     try {
       await page.route('**/v1/**', async route => {
         const request = route.request();
@@ -180,8 +182,17 @@ test(
           if (method === 'PUT' && rest === `/messages/${history[1].id}/rating`) {
             if (ratingFails) return route.fulfill({ status: 503, json: { error: 'workspace-unavailable' } });
             const { rating } = request.postDataJSON();
-            ratings = rating ? [{ messageId: history[1].id, rating }] : [];
+            ratings = rating ? [{ messageId: history[1].id, rating, lesson }] : [];
             return route.fulfill({ json: { rating } });
+          }
+          if (method === 'DELETE' && rest === `/messages/${history[1].id}/lesson`) {
+            if (undoStatus !== 200)
+              return route.fulfill({
+                status: undoStatus,
+                json: { error: undoStatus === 409 ? 'lesson-changed' : 'memory-unavailable' },
+              });
+            ratings = [{ ...ratings[0], lesson: { status: 'undone', summary: null } }];
+            return route.fulfill({ json: { undone: true } });
           }
           if (method === 'GET' && !rest) return route.fulfill({ json: chat });
           if (method === 'GET') return route.fulfill({ json: [] });
@@ -286,6 +297,30 @@ test(
       assert.deepEqual(await checked(), ['Bad response']);
       await choose('Bad response');
       assert.deepEqual(await checked(), [], 'choosing the same rating again removes it');
+
+      lesson = { status: 'pending', summary: null };
+      await choose('Bad response');
+      await messages.getByText('Learning…').waitFor();
+      ratings = [{ ...ratings[0], lesson: { status: 'failed', summary: null } }];
+      await messages.getByText("Couldn't learn from this rating.").waitFor();
+      lesson = { status: 'learned', summary: 'no political poems' };
+      await messages.getByRole('button', { name: 'Try again' }).click();
+      const learned = messages.getByText('Learned: no political poems');
+      await learned.waitFor();
+      if (shots) await page.screenshot({ path: `${shots}/message-actions-learned.png` });
+      const undo = messages.getByRole('button', { name: 'Undo' });
+      await undo.click();
+      await page.getByRole('alert').filter({ hasText: "Couldn't undo that." }).waitFor();
+      await learned.waitFor();
+      undoStatus = 409;
+      await undo.click();
+      await page.getByRole('alert').filter({ hasText: 'That memory has changed since.' }).waitFor();
+      undoStatus = 200;
+      await undo.click();
+      await learned.waitFor({ state: 'detached' });
+      assert.deepEqual(await checked(), ['Bad response'], 'undo keeps the rating');
+      await choose('Bad response');
+
       ratingFails = true;
       await choose('Good response');
       await page.getByRole('alert').filter({ hasText: "Couldn't save your rating." }).waitFor();

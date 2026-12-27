@@ -57,8 +57,8 @@ test('each member keeps one rating per reply, and can change or remove it', { ti
   assert.deepEqual(await ratings(w.userId), []);
   await store.rate(w.id, w.userId, chatId, reply, { rating: 'up' });
   await store.rate(w.id, colleague.user, chatId, reply, { rating: 'down' });
-  assert.deepEqual(await ratings(w.userId), [{ messageId: reply, rating: 'up' }]);
-  assert.deepEqual(await ratings(colleague.user), [{ messageId: reply, rating: 'down' }]);
+  assert.deepEqual(await ratings(w.userId), [{ messageId: reply, rating: 'up', lesson: null }]);
+  assert.deepEqual(await ratings(colleague.user), [{ messageId: reply, rating: 'down', lesson: null }]);
 
   await Promise.all(
     Array.from({ length: 6 }, (_, index) =>
@@ -69,7 +69,7 @@ test('each member keeps one rating per reply, and can change or remove it', { ti
   await store.rate(w.id, w.userId, chatId, reply, { rating: null });
   await store.rate(w.id, w.userId, chatId, reply, { rating: null });
   assert.deepEqual(await ratings(w.userId), []);
-  assert.deepEqual(await ratings(colleague.user), [{ messageId: reply, rating: 'down' }]);
+  assert.deepEqual(await ratings(colleague.user), [{ messageId: reply, rating: 'down', lesson: null }]);
 
   await assert.rejects(store.ratings(w.id, outsider.user, chatId), /Resource not found/);
   for (const [user, message] of [

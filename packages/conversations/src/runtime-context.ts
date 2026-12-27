@@ -565,7 +565,7 @@ export async function loadTurnContext(
           chat.project_id || chat.slack || chat.context || compaction?.command
             ? undefined
             : await requireGitHubSources(tx, chat.requester, inherited).then(() =>
-                readPersonalMemoryContext(tx, chat.requester, currentMessage.text),
+                readPersonalMemoryContext(tx, chat.requester, currentMessage.text, chat.agent_id),
               );
         const outputStyle =
           chat.project_id || chat.slack || chat.context || compaction?.command

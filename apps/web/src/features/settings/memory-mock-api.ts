@@ -16,7 +16,7 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
     path: string;
     name: string;
     description: string;
-    group: 'you' | 'topics' | 'areas' | 'people';
+    group: 'you' | 'agents' | 'topics' | 'areas' | 'people';
     revisionId: string | null;
     updatedAt: string | null;
     size: number;
@@ -28,13 +28,15 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
     path,
     name,
     description,
-    group: path.startsWith('/topics/')
-      ? 'topics'
-      : path.startsWith('/areas/')
-        ? 'areas'
-        : path.startsWith('/people/')
-          ? 'people'
-          : 'you',
+    group: path.startsWith('/agents/')
+      ? 'agents'
+      : path.startsWith('/topics/')
+        ? 'topics'
+        : path.startsWith('/areas/')
+          ? 'areas'
+          : path.startsWith('/people/')
+            ? 'people'
+            : 'you',
     revisionId: content ? `r${revision++}` : null,
     updatedAt: content ? at(days) : null,
     size: new TextEncoder().encode(content).length,

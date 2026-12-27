@@ -91,9 +91,10 @@ export async function readPersonalMemoryContext(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
   query?: string,
+  agentId?: string | null,
 ): Promise<PersonalMemory | undefined> {
   try {
-    return await memoryFilesContext(await keepMode(tx, actor), query);
+    return await memoryFilesContext(await keepMode(tx, actor), query, agentId);
   } catch (error) {
     if (error instanceof PersonalMemoryUnavailable) return undefined;
     throw error;
