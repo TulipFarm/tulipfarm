@@ -59,12 +59,11 @@ export function createPostgresSearchSessions(
         mode: string,
         reason: string | null,
         coverage: string,
-        expiresAt: Date,
       ],
     ) {
       return client.query(
-        `INSERT INTO ${table('search_sessions')} (id,owner_membership_id,owner_user_id,fingerprint,filters,candidates,mode,reason,coverage,expires_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
+        `INSERT INTO ${table('search_sessions')} (id,owner_membership_id,owner_user_id,fingerprint,filters,candidates,mode,reason,coverage,created_at,expires_at)
+          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,t.at,t.at+interval '5 minutes' FROM (SELECT clock_timestamp() AS at) t ON CONFLICT DO NOTHING`,
         values,
       );
     },

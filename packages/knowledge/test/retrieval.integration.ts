@@ -109,6 +109,24 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.ok(JSON.stringify(output).length <= 64_000);
     });
 
+    for (const ahead of [1_000, 60_000])
+      await t.test(`search works with the app clock ${ahead} ms ahead of the database`, async () => {
+        const skewed = keepBackedSearch({ runtime, clock: { now: () => Date.now() + ahead } }).search;
+        const commandId = randomUUID();
+        const found = await skewed.search(workspace.id, workspace.userId, {
+          kind: 'submitted',
+          commandId,
+          query: 'pitch',
+        });
+        assert.equal(found.hits.length, 4);
+        const { rows } = await db.platform.query(
+          `SELECT expires_at-created_at=interval '5 minutes' AS bounded,expires_at FROM ${table('tf_knowledge_search_sessions')} WHERE id=$1`,
+          [commandId],
+        );
+        assert.equal(rows[0].bounded, true);
+        assert.equal(found.validUntil, rows[0].expires_at.toISOString());
+      });
+
     await t.test('anchor expansion performs no search and obeys document scope', async () => {
       const found = await tools.search(workspace.id, actor, { query: 'pitch' }, { commandId: randomUUID() });
       const anchor = found.result.hits[0];

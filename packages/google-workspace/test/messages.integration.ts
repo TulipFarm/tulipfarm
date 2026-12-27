@@ -53,6 +53,15 @@ scenario('only mail that cannot matter is dropped before the model, and nothing 
   assert.doesNotMatch(f.sent[0].mime, /attacker|Cc:|Bcc:/);
 });
 
+scenario('the model gets the current time, so it can tell how old a message is', async f => {
+  f.mail('code', { hoursAgo: 0.05 });
+  await f.enable();
+  await f.cycle();
+  const [{ input }] = f.decided;
+  const age = Date.parse(input.now) - Date.parse(input.thread.at(-1).sentAt);
+  assert.ok(age >= 180_000 && age < 240_000, `the message looks ${age} ms old`);
+});
+
 scenario('confidence decides between a draft, attention and nothing, and a draft can be asked for', async f => {
   f.mail('unsure');
   f.mail('bill');

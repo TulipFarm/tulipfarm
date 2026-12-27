@@ -73,7 +73,7 @@ function fixture({ index = true, held = true } = {}) {
           return result();
         },
         countOwned: async () => result({ count: 0 }),
-        insert: async ([id, , , fingerprint, filters, candidates, mode, reason, coverage, expires_at]) => {
+        insert: async ([id, , , fingerprint, filters, candidates, mode, reason, coverage]) => {
           sessions.set(id, {
             id,
             fingerprint,
@@ -82,7 +82,7 @@ function fixture({ index = true, held = true } = {}) {
             mode,
             reason,
             coverage,
-            expires_at,
+            expires_at: new Date(301000),
           });
           trace.push('persist');
           return result();

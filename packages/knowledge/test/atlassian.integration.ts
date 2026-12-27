@@ -157,6 +157,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         accessError: null,
         accessGate: null,
         readError: null,
+        ahead: 0,
       };
       const accessCalls = [];
       const account = userId => accounts.get(people.get(userId));
@@ -218,7 +219,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         access: async (_w, userId, b, product, ids) => {
           assert.deepEqual(b, bindingFor(userId), 'access always uses the reader own account');
           accessCalls.push({ userId, ids });
-          const accessedAt = new Date().toISOString();
+          const accessedAt = new Date(Date.now() + state.ahead).toISOString();
           if (state.accessGate) await state.accessGate(userId);
           if (state.accessError) {
             const error = state.accessError(userId);
@@ -479,6 +480,19 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           assert.equal((await query(reader)).hits.length, 4);
         },
       );
+
+      await t.test('Atlassian access is confirmed with the app clock ahead of the database', async () => {
+        state.ahead = 60_000;
+        try {
+          assert.deepEqual(await atlassian.refresh(ws.id, reader.userId, sourceId), {
+            refreshed: 4,
+            unavailable: 0,
+            bounded: true,
+          });
+        } finally {
+          state.ahead = 0;
+        }
+      });
 
       await t.test('an in-flight check that started before a later denial cannot renew access', async () => {
         let release, entered;

@@ -20,7 +20,6 @@ export interface SearchSessions {
       mode: string,
       reason: string | null,
       coverage: string,
-      expiresAt: Date,
     ],
   ): Promise<RepositoryResult>;
   readOwned(values: [id: string, membershipId: string, userId: string]): Promise<RepositoryResult>;

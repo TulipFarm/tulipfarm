@@ -30,7 +30,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   );
   const binding = { accountId, accountGeneration: 1, githubUserId: '101', login: 'owner' };
   const repository = { repositoryId: '1', fullName: 'acme/repo-1', visibility: 'private', title: 'acme/repo-1' };
-  const state = { hold: null, calls: 0, reached: null, reach: null, readable: true };
+  const state = { hold: null, calls: 0, reached: null, reach: null, readable: true, ahead: 0 };
   const stall = async () => {
     if (!state.hold) return;
     state.calls++;
@@ -43,7 +43,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       return { binding, items: [repository], nextCursor: null };
     },
     inspectSelection: async () => ({ binding, title: 'Chosen', repositories: [repository] }),
-    access: async () => ({ ...repository, accessedAt: new Date().toISOString(), readable: state.readable }),
+    access: async () => ({
+      ...repository,
+      accessedAt: new Date(Date.now() + state.ahead).toISOString(),
+      readable: state.readable,
+    }),
     list: async () => {
       await stall();
       return { observations: [], nextCursor: null };
@@ -239,3 +243,22 @@ test(
     }
   },
 );
+
+test('GitHub access is confirmed with the app clock ahead of the database', { timeout: 120000 }, async () => {
+  const s = await setup();
+  try {
+    await s.github.process(await s.next());
+    s.state.ahead = 60_000;
+    assert.deepEqual(await s.github.refresh(s.ws.id, s.ws.userId, s.sourceId), {
+      refreshed: 1,
+      unavailable: 0,
+      bounded: true,
+    });
+    const { rows } = await s.db.platform.query(
+      `SELECT observed_at<=clock_timestamp() AS observed,expires_at<=clock_timestamp()+interval '5 minutes' AS bounded FROM ${s.table('github_access')}`,
+    );
+    assert.deepEqual(rows, [{ observed: true, bounded: true }]);
+  } finally {
+    await s.close();
+  }
+});
