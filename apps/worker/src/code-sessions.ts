@@ -4,6 +4,7 @@ import { Client, Connection } from '@temporalio/client';
 import type { HumanActor } from '@tulipfarm/access';
 import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
@@ -12,12 +13,15 @@ import {
   CODE_SESSION_COMMIT_TRAILER,
   gitBranchNameSchema,
   parseCodeStageMarker,
+  stripStageMarkerLines,
   type CodeSessionRequestAnswer,
   type CodeSessionReviewVerdict,
+  type CodeSessionStage,
   type CodeSessionStageOutcome,
 } from '@tulipfarm/agents/code-session-contracts';
 import {
   advanceCodeSessionStage,
+  appendCodeSessionActivity,
   appendCodeSessionTerminalChunk,
   codeSessionCompatibility,
   openCodeSessionRequest,
@@ -25,6 +29,7 @@ import {
   readCodeSessionSystem,
   recordCodeSessionStep,
 } from '@tulipfarm/agents/code-session-store';
+import type { CodingActivity } from '@tulipfarm/agents/coding-activity';
 import { planRequiredMessage, resolveCodingChoice, runCodingJob } from '@tulipfarm/agents/coding-runs';
 import { codingAgentLabels, codingAgents, type CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
 import { codingRunServices } from './coding-runs.ts';
@@ -219,14 +224,6 @@ export async function mergeSessionPull(
   };
 }
 
-function stripStageMarkerLines(output: string): string {
-  return output
-    .split(/\r?\n/)
-    .filter(line => !line.trim().startsWith('TULIPFARM_CODE_STAGE '))
-    .join('\n')
-    .trim();
-}
-
 export function createCodeSessionActivities(
   runtime: ConversationRuntime,
   coding?: {
@@ -313,6 +310,20 @@ export function createCodeSessionActivities(
     const res = await githubApiRequest<unknown>(token, 'GET', `/repos/${repository}/branches/${encoded}`);
     return res.ok;
   };
+
+  const showActivity =
+    (workspaceId: string, sessionId: string, stage: CodeSessionStage) =>
+    async (activity: readonly CodingActivity[]) => {
+      try {
+        await appendCodeSessionActivity(runtime, workspaceId, { sessionId, stage, activity });
+      } catch (error) {
+        log('warn', 'activity', 'call_failed', {
+          ...errorAttributes(error),
+          operation: 'coding.live-output',
+          outcome: 'not-shown',
+        });
+      }
+    };
 
   return {
     async loadCodeSession(workspaceId, sessionId) {
@@ -474,6 +485,7 @@ export function createCodeSessionActivities(
                   },
                 }
               : {}),
+            onActivity: showActivity(workspaceId, sessionId, stage),
           },
           Context.current().cancellationSignal,
         );
@@ -762,6 +774,7 @@ export function createCodeSessionActivities(
               planToken: plan.token,
               piRoute: plan.piRoute,
               githubToken: github.token,
+              onActivity: showActivity(workspaceId, sessionId, 'review'),
             },
             Context.current().cancellationSignal,
           );

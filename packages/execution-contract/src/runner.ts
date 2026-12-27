@@ -114,7 +114,33 @@ export async function runExecutionJob(
   timeoutMs: number,
   outputLimit: number,
   signal: AbortSignal,
+  onStdout?: (data: Buffer) => Promise<void>,
 ): Promise<ExecutionJobOutput> {
+  const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
+  let after = 0;
+  let bytes = 0;
+  let truncated = false;
+  let ended = false;
+  async function readOnce() {
+    let seen = false;
+    for await (const event of backend.readOutput({ ...job, after, maximumBytes: outputLimit }, { signal })) {
+      seen = true;
+      after = event.sequence;
+      if (event.kind === 'end') ended = true;
+      else if (event.kind === 'truncated') truncated = true;
+      else if (bytes < outputLimit) {
+        const data = Buffer.from(event.data, 'base64');
+        const kept = data.subarray(0, outputLimit - bytes);
+        bytes += kept.length;
+        truncated ||= kept.length < data.length;
+        streams[event.stream].push(kept);
+        if (event.stream === 'stdout') await onStdout?.(kept).catch(() => undefined);
+      } else {
+        truncated = true;
+      }
+    }
+    return seen;
+  }
   let state = await backend.startJob(
     { ...job, command, deadline: new Date(Date.now() + timeoutMs).toISOString() },
     { signal },
@@ -129,30 +155,12 @@ export async function runExecutionJob(
       pollErrors = 0;
     } catch (error) {
       if (signal.aborted || ++pollErrors >= maxConsecutivePollErrors) throw error;
+      continue;
     }
+    if (onStdout && state.state === 'running') await readOnce().catch(() => false);
   }
-  const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
-  let after = 0;
-  let bytes = 0;
-  let truncated = false;
-  let ended = false;
   while (!ended) {
-    let seen = false;
-    for await (const event of backend.readOutput({ ...job, after, maximumBytes: outputLimit }, { signal })) {
-      seen = true;
-      after = event.sequence;
-      if (event.kind === 'end') ended = true;
-      else if (event.kind === 'truncated') truncated = true;
-      else if (bytes < outputLimit) {
-        const data = Buffer.from(event.data, 'base64');
-        const kept = data.subarray(0, outputLimit - bytes);
-        bytes += kept.length;
-        truncated ||= kept.length < data.length;
-        streams[event.stream].push(kept);
-      } else {
-        truncated = true;
-      }
-    }
+    const seen = await readOnce();
     if (!seen && !ended) await delay(defaultPollMs, undefined, { signal });
   }
   return {
