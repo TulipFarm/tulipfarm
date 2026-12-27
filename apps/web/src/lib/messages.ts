@@ -3,6 +3,7 @@ import {
   approveMessageSchema,
   closeMessageSchema,
   draftMessageSchema,
+  meetingHoursCommandSchema,
   messageOutcomeSchema,
   messageSettingsCommandSchema,
   messageSettingsViewSchema,
@@ -26,6 +27,13 @@ export const messageApi = {
       messageSettingsViewSchema,
       'POST',
       proactivitySchema.parse(value),
+    ),
+  setMeetingHours: (id: string, app: MessageAppId, value: z.infer<typeof meetingHoursCommandSchema>) =>
+    googleRequest(
+      `${settings(id, app)}/meeting-hours`,
+      messageSettingsViewSchema,
+      'POST',
+      meetingHoursCommandSchema.parse(value),
     ),
   draft: (id: string, itemId: string, command: z.infer<typeof draftMessageSchema>) =>
     googleRequest(`${item(id, itemId)}/draft`, messageOutcomeSchema, 'POST', draftMessageSchema.parse(command)),

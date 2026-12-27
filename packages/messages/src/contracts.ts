@@ -1,6 +1,12 @@
 import { z } from 'zod';
-import { proactivitySchema, timeZoneSchema } from '@tulipfarm/workspace-storage/proactivity-contracts';
+import {
+  meetingHoursSchema,
+  meetingHoursShape,
+  proactivitySchema,
+  timeZoneSchema,
+} from '@tulipfarm/workspace-storage/proactivity-contracts';
 import { messageCategories } from './decisions.ts';
+import { meetingStateSchema, meetingTimeSchema } from './meetings.ts';
 
 export const replyBodyLimit = 20_000;
 export const messageAppSchema = z.enum(['gmail']);
@@ -27,6 +33,7 @@ export const messageSettingsViewSchema = z.strictObject({
   notice: messageNoticeSchema.nullable(),
   account: z.string().nullable(),
   proactivity: proactivitySchema,
+  meetingHours: meetingHoursSchema.optional(),
 });
 export type MessageSettingsView = z.infer<typeof messageSettingsViewSchema>;
 export const messageSettingsCommandSchema = z.strictObject({
@@ -34,6 +41,9 @@ export const messageSettingsCommandSchema = z.strictObject({
   revision: z.number().int().nonnegative(),
   timeZone: timeZoneSchema.optional(),
 });
+export const meetingHoursCommandSchema = z
+  .strictObject({ ...meetingHoursShape, timeZone: timeZoneSchema })
+  .refine(({ start, end }) => start < end);
 
 export const messageContentSchema = z.strictObject({
   from: z.strictObject({ name: z.string().max(200), address: z.string().max(320) }),
@@ -69,6 +79,15 @@ export const messageItemSchema = z.strictObject({
   urgent: z.boolean(),
   reply: z.string().nullable(),
   check: z.string().nullable(),
+  meeting: z
+    .strictObject({
+      state: meetingStateSchema,
+      checkedAt: z.iso.datetime(),
+      timeZone: timeZoneSchema,
+      times: z.array(meetingTimeSchema),
+      unconfirmed: z.boolean(),
+    })
+    .optional(),
   needsReconnect: z.boolean(),
   problem: z.enum(['not-sent', 'draft-failed']).nullable(),
   url: z.url(),
@@ -98,6 +117,8 @@ export const messageOutcomeSchema = z.strictObject({
     'answered',
     'newer-message',
     'message-gone',
+    'time-taken',
+    'calendar-unavailable',
     'drafting',
     'closed',
   ]),

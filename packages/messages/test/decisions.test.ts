@@ -10,6 +10,7 @@ const base: MessageDecision = {
   due: null,
   summary: 'Rohan asks how to add five people.',
   action: null,
+  meeting: null,
 };
 const answer = (change: Record<string, unknown> = {}) => JSON.stringify({ ...base, ...change });
 const facts = { direct: true, canReply: true };

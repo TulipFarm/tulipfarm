@@ -339,7 +339,7 @@ jobs:
             pnpm --filter @tulipfarm/agents exec node --test --test-name-pattern='table enrollment' test/setup.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/activation-replacement.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/sidebar-preferences.integration.ts
-            pnpm --filter @tulipfarm/google-workspace exec node --test --test-concurrency=1 test/messages.integration.ts
+            pnpm --filter @tulipfarm/google-workspace exec node --test --test-concurrency=1 test/messages.integration.ts test/meeting-times.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/tasks.integration.ts
           ) & pids+=($!)
           (

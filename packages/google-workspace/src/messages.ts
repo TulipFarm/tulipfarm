@@ -6,10 +6,12 @@ import { judgeThread, replySubject, withoutQuotedHistory } from './message-rules
 import type { createGoogleApproval } from './operation-approval.ts';
 import type { createGoogleOperations } from './operations.ts';
 import { loadIntegration, table } from './operation-store.ts';
+import { GoogleWorkspaceError } from './contracts.ts';
 import type { createGoogleWorkspaceService, GoogleExecutionFence } from './service.ts';
 
 const readScopes = ['https://www.googleapis.com/auth/gmail.modify'];
 const sendScopes = [...readScopes, 'https://www.googleapis.com/auth/gmail.send'];
+const calendarScopes = ['https://www.googleapis.com/auth/calendar'];
 const available =
   <A extends unknown[], T>(run: (...input: A) => Promise<T>) =>
   async (...input: A) => {
@@ -63,6 +65,16 @@ export function gmailMessages(options: {
         changes: available(async () =>
           (await provider.recentThreads(fence)).map(thread => ({ id: thread.id, version: thread.historyId })),
         ),
+        busy: available(async (from, to) => {
+          try {
+            const periods = await provider.busy({ ...fence, requiredScopes: calendarScopes }, from, to);
+            return { kind: 'busy' as const, periods };
+          } catch (error) {
+            if (error instanceof GoogleWorkspaceError && error.code === 'insufficient-scope')
+              return { kind: 'not-connected' as const };
+            throw error;
+          }
+        }),
         conversation: available(async conversationId => {
           const { judged, version } = await load(conversationId);
           return { version, judgement: judged };
