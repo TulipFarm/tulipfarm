@@ -16,8 +16,6 @@ import { authConfig, type registerAuth } from './auth.ts';
 import { createTurnstileVerifier, turnstileConfig } from './turnstile.ts';
 import type { createTemporalClient } from './temporal.ts';
 import { registerOnboarding } from './onboarding.ts';
-import { registerOperationDrafts } from './operation-drafts.ts';
-import { registerOperationControls } from './operation-controls.ts';
 import { requestSession } from './request-session.ts';
 
 const defaultMaxWorkspacesPerUser = 3;
@@ -256,7 +254,5 @@ export function registerWorkspaces(
     );
   });
   registerOnboarding(app, dependencies, store, dispatch);
-  if (store) registerOperationControls(app, dependencies, store);
-  if (store) registerOperationDrafts(app, dependencies, store);
   return runtime;
 }

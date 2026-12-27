@@ -91,7 +91,7 @@ function RatingItems({
       disabled={state.kind !== 'ready' || save === 'saving'}
       onCheckedChange={checked => void rate(checked ? value : null)}
     >
-      <Icon aria-hidden="true" />
+      <Icon size="sm" aria-hidden="true" />
       {label}
     </DropdownMenuCheckboxItem>
   ));
@@ -149,7 +149,7 @@ export function MessageRow({ menu, children }: { menu: MessageMenuProps | null; 
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={copyMessage}>
-                <CopyIcon aria-hidden="true" />
+                <CopyIcon size="sm" aria-hidden="true" />
                 Copy
               </DropdownMenuItem>
               {rating && <RatingItems target={rating} save={ratingSave} onSave={setRatingSave} />}

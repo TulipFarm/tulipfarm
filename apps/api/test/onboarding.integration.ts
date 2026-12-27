@@ -11,15 +11,7 @@ import { createAbuseLimiter, registerAbuseHooks } from '../src/abuse.ts';
 import { registerWorkspaces } from '../src/workspaces.ts';
 import { rustFront } from './rust-front.ts';
 import { expireOnboarding, takeOnboardingProfile } from '@tulipfarm/workspaces/onboarding';
-import {
-  operationDefinitionSchema,
-  operationExamples,
-  quoteRule,
-  suggestedRule,
-} from '@tulipfarm/workspaces/operation-contracts';
-import { legacyBillKind } from '@tulipfarm/config/legacy-terms';
 import { emptyOnboardingProfile } from '@tulipfarm/workspaces/onboarding-contracts';
-import { saveOperation } from '../src/operation-drafts.ts';
 import { onboardingSeed } from '../src/onboarding-continuation.ts';
 
 test(
@@ -104,7 +96,6 @@ test(
       accountType: 'business',
       name: 'Sample business',
       slug: 'sample-business',
-      operation: { kind: 'leads', ...operationExamples.leads },
       messages: [
         { role: 'user', content: 'Hello' },
         { role: 'assistant', content: 'What is your workspace name?' },
@@ -212,19 +203,6 @@ test(
     assert.equal(retry.json().id, concurrent[0].json().id);
     assert.equal((await pool.query('SELECT * FROM app.workspaces')).rowCount, 1);
     const workspaceId = retry.json().id;
-    const draftId = saved.json().id;
-    const initial = await pool.query(
-      `SELECT owner_id, sample_result, free_runs FROM app.operation_drafts d
-       JOIN app.operation_preview_usage u ON u.user_id=d.owner_id WHERE d.id=$1 AND d.workspace_id=$2`,
-      [draftId, workspaceId],
-    );
-    assert.equal(initial.rowCount, 1);
-    const { owner_id: owner, sample_result: firstResult, free_runs: runs } = initial.rows[0];
-    assert.equal(runs, 1, 'Concurrent completion and replay consume one run together');
-    assert.deepEqual(
-      firstResult.cases.map(item => item.outcome),
-      ['Route to sales', 'Needs review'],
-    );
     const taken = await availability(second, details.slug);
     assert.equal(taken.statusCode, 200);
     assert.deepEqual(taken.json(), { available: false });
@@ -256,143 +234,13 @@ test(
     await expireOnboarding(pool);
     assert.equal((await pool.query('SELECT * FROM app.onboarding_drafts')).rowCount, 0);
     assert.equal((await pool.query('SELECT * FROM app.workspaces')).rowCount, 2, 'Expiry never deletes the workspaces');
-    const secondWorkspace = recovered.json().id;
-    const otherUser = (await pool.query('SELECT id FROM app.users WHERE id<>$1 LIMIT 1', [owner])).rows[0].id;
-    const edit = { id: draftId, revision: 1, definition: { ...details.operation, threshold: 50 }, preview: true };
-    assert.equal(await saveOperation(pool, otherUser, workspaceId, edit), 'conflict');
-    assert.equal(await saveOperation(pool, owner, secondWorkspace, edit), 'conflict');
-    assert.equal(await saveOperation(pool, owner, workspaceId, edit), 'saved');
-    assert.equal(await saveOperation(pool, owner, workspaceId, edit), 'conflict');
-    const changed = (
-      await pool.query('SELECT sample_result, previous_preview FROM app.operation_drafts WHERE id=$1', [draftId])
-    ).rows[0];
-    assert.deepEqual(changed.previous_preview, firstResult);
-    assert.deepEqual(
-      changed.sample_result.cases.map(item => item.record),
-      firstResult.cases.map(item => item.record),
-    );
-    assert.deepEqual(
-      changed.sample_result.cases.map(item => item.outcome),
-      ['Needs review', 'Needs review'],
-    );
-    const last = await Promise.all(
-      [workspaceId, secondWorkspace].map(workspace =>
-        saveOperation(pool, owner, workspace, { ...edit, id: randomUUID(), revision: 0 }),
-      ),
-    );
-    assert.deepEqual(last.sort(), ['approval', 'saved']);
-    const final = await pool.query('SELECT free_runs FROM app.operation_preview_usage WHERE user_id=$1', [owner]);
-    assert.equal(final.rows[0].free_runs, 3);
-    const held = await pool.query('SELECT id FROM app.operation_drafts WHERE owner_id=$1 AND sample_result IS NULL', [
-      owner,
-    ]);
-    assert.equal(held.rowCount, 1, 'The fourth request saves the draft without running either case');
-    const fourth = held.rows[0].id;
-    const sample = async id =>
-      (await pool.query('SELECT sample_job FROM app.operation_drafts WHERE id=$1', [id])).rows[0].sample_job;
-    const pricing = await sample(fourth);
-    assert.equal(pricing.status, 'pricing');
-    const confirm = { ...edit, id: fourth, decision: 'confirm', quoteId: pricing.id };
-    assert.equal(await saveOperation(pool, owner, workspaceId, confirm), 'conflict');
-    const workspace = (await pool.query('SELECT workspace_id FROM app.operation_drafts WHERE id=$1', [fourth])).rows[0]
-      .workspace_id;
-    await pool.query(`UPDATE app.operation_drafts SET sample_job=$2 WHERE id=$1`, [
-      fourth,
-      { ...pricing, status: 'quoted', quote: { estimate: '100', maximum: '200', expires: Date.now() + 60_000 } },
-    ]);
-    const approve = confirm;
-    assert.equal(
-      await saveOperation(pool, owner, workspace, { ...confirm, definition: details.operation }),
-      'conflict',
-    );
-    assert.equal(await saveOperation(pool, otherUser, workspace, approve), 'conflict');
-    assert.equal(await saveOperation(pool, owner, workspace, { ...approve, quoteId: randomUUID() }), 'conflict');
-    assert.equal(await saveOperation(pool, owner, workspace, approve), 'saved');
-    assert.equal(await saveOperation(pool, owner, workspace, approve), 'conflict');
-    assert.equal((await sample(fourth)).status, 'queued');
-    const custom = {
-      id: randomUUID(),
-      revision: 0,
-      preview: true,
-      definition: {
-        kind: 'custom',
-        title: 'Escalate delayed shipments',
-        metric: 'Days late',
-        threshold: 5,
-        action: 'Escalate',
-      },
-    };
-    assert.equal(await saveOperation(pool, otherUser, workspaceId, custom), 'saved');
-    const queued = await sample(custom.id);
-    assert.equal(queued.status, 'queued');
-    assert.equal(await saveOperation(pool, otherUser, workspaceId, custom), 'saved');
-    assert.deepEqual(await sample(custom.id), queued);
-    assert.equal(await saveOperation(pool, otherUser, workspaceId, { ...custom, revision: 1 }), 'conflict');
-
-    const legacyToken = randomBytes(32).toString('hex');
-    const legacy = await post(second, 'drafts', { token: legacyToken, details: { ...details, slug: 'purchasing' } });
-    assert.equal(legacy.statusCode, 200, legacy.body);
-    const id = legacy.json().id;
-    const definition = { kind: 'custom', title: 'Review supplier quotes', ...suggestedRule };
-    await pool.query(
-      `UPDATE app.onboarding_drafts SET details=jsonb_set(details, '{operation}', $2::jsonb) WHERE id=$1`,
-      [id, definition],
-    );
-    const completion = await post(second, 'complete', { token: legacyToken, challengeToken: 'valid' }, headers);
-    assert.equal(completion.statusCode, 202, completion.body);
-    const purchasing = completion.json().id;
-    const savedQuote = await pool.query(
-      'SELECT definition, sample_job, sample_result FROM app.operation_drafts WHERE id=$1 AND workspace_id=$2 AND owner_id=$3',
-      [id, purchasing, owner],
-    );
-    assert.deepEqual(savedQuote.rows, [{ definition, sample_job: null, sample_result: null }]);
-    const corrected = { id, preview: false, revision: 1, definition: { ...definition, ...quoteRule, threshold: 0 } };
-    for (const change of [{ title: 'Review vendor quotes' }, { action: 'Send order' }, { metric: 'Price' }])
-      assert.equal(
-        await saveOperation(pool, owner, purchasing, {
-          ...corrected,
-          definition: { ...corrected.definition, ...change },
-        }),
-        'conflict',
-      );
-    assert.equal(await saveOperation(pool, otherUser, purchasing, corrected), 'conflict');
-    assert.equal(await saveOperation(pool, owner, purchasing, corrected), 'saved');
-    assert.equal(await saveOperation(pool, owner, purchasing, corrected), 'conflict');
-    assert.equal(await sample(id), null);
-    assert.equal(
-      await saveOperation(pool, owner, purchasing, { ...corrected, revision: 2, preview: true }),
-      'approval',
-    );
-    await pool.query('DELETE FROM app.onboarding_drafts WHERE id=$1', [id]);
-
-    const renamed = {
-      id: randomUUID(),
-      revision: 1,
-      definition: operationDefinitionSchema.parse({ kind: legacyBillKind, ...operationExamples.bills }),
-    };
-    const stored = { ...renamed.definition, kind: legacyBillKind };
-    await pool.query('INSERT INTO app.operation_drafts(id,workspace_id,owner_id,definition) VALUES($1,$2,$3,$4)', [
-      renamed.id,
-      workspaceId,
-      otherUser,
-      stored,
-    ]);
-    const raised = { ...renamed.definition, threshold: renamed.definition.threshold + 1 };
-    assert.equal(
-      await saveOperation(pool, otherUser, workspaceId, { ...renamed, definition: { ...raised, title: 'Other' } }),
-      'conflict',
-    );
-    assert.equal(await saveOperation(pool, otherUser, workspaceId, { ...renamed, definition: raised }), 'saved');
-    const quoteId = randomUUID();
-    await pool.query('UPDATE app.operation_drafts SET definition=$2, sample_job=$3 WHERE id=$1', [
-      renamed.id,
-      stored,
-      { id: quoteId, status: 'quoted', quote: { estimate: '100', maximum: '200', expires: Date.now() + 60_000 } },
-    ]);
-    const confirmRenamed = { ...renamed, revision: 2, preview: true, decision: 'confirm', quoteId };
-    assert.equal(await saveOperation(pool, otherUser, workspaceId, confirmRenamed), 'saved');
-
     await pool.query('DELETE FROM app.api_rate_limits');
+    const otherUser = (
+      await pool.query(
+        'SELECT id FROM app.users WHERE id <> (SELECT created_by FROM app.workspaces WHERE id = $1) LIMIT 1',
+        [workspaceId],
+      )
+    ).rows[0].id;
     const guidedToken = randomBytes(32).toString('hex');
     const guided = { accountType: 'business', name: 'Guided business', messages: [] };
     assert.equal((await post(second, 'drafts', { token: guidedToken, details: guided })).statusCode, 200);

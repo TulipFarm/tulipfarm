@@ -2383,7 +2383,6 @@
   }
 }
 
-/* A person's own messages take the color of the agent they talk to. Each shade keeps white text above 4.5:1. */
 @layer components {
   [data-chat-color='yellow'] {
     --chat-agent-color: #8f6400;

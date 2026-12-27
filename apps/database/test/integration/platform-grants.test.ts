@@ -398,7 +398,6 @@ async function assertOnboardingAccess(owner, api) {
       [randomUUID(), userId, `onboarding-${randomBytes(4).toString('hex')}`],
     )
   ).rows[0].id;
-  await assertOperationAccess(api, workspaceId, userId);
   await keepOnboardingProfile(api, workspaceId, userId, {
     ...onboardingDetails,
     messages: [{ role: 'user', text: 'Hello' }],
@@ -415,40 +414,6 @@ async function assertOnboardingAccess(owner, api) {
     'DELETE FROM app.onboarding_profiles WHERE workspace_id = $1',
   ]) {
     await assert.rejects(api.query(sql, [workspaceId]), { code: '42501' });
-  }
-}
-
-async function assertOperationAccess(api, workspaceId, userId) {
-  const draftId = randomUUID();
-  await api.query(
-    `INSERT INTO app.operation_drafts (id, workspace_id, owner_id, definition)
-     VALUES ($1, $2, $3, '{"kind":"leads"}')`,
-    [draftId, workspaceId, userId],
-  );
-  await api.query('INSERT INTO app.operation_preview_usage (user_id, free_runs) VALUES ($1, 1)', [userId]);
-  await api.query(
-    `UPDATE app.operation_drafts SET definition = '{"kind":"leads","threshold":50}', revision = revision + 1,
-       previous_preview = sample_result, sample_result = '{}', sample_job = NULL, updated_at = now()
-     WHERE id = $1`,
-    [draftId],
-  );
-  await api.query('UPDATE app.operation_preview_usage SET free_runs = free_runs + 1 WHERE user_id = $1', [userId]);
-  const preview = await api.query(
-    `SELECT revision, previous_preview, free_runs FROM app.operation_drafts d
-     JOIN app.operation_preview_usage u ON u.user_id = d.owner_id
-     WHERE d.id = $1 AND d.workspace_id = $2 AND d.owner_id = $3`,
-    [draftId, workspaceId, userId],
-  );
-  assert.deepEqual(preview.rows, [{ revision: 2, previous_preview: null, free_runs: 2 }]);
-  for (const sql of [
-    'UPDATE app.operation_drafts SET id = id',
-    'UPDATE app.operation_drafts SET owner_id = owner_id',
-    'UPDATE app.operation_drafts SET workspace_id = workspace_id',
-    'UPDATE app.operation_preview_usage SET user_id = user_id',
-    'DELETE FROM app.operation_drafts',
-    'DELETE FROM app.operation_preview_usage',
-  ]) {
-    await assert.rejects(api.query(sql), { code: '42501' });
   }
 }
 
@@ -511,7 +476,7 @@ async function assertWorkerAccess(owner, worker) {
 }
 
 test(
-  "migrations keep the API role's onboarding and operation draft grants across upgrade, reruns, and a fresh install",
+  "migrations keep the API role's onboarding grants across upgrade, reruns, and a fresh install",
   { timeout: 180000 },
   async () => {
     const container = `onboarding-grants-${randomUUID()}`;
@@ -555,7 +520,6 @@ test(
       const worker = await connect(`postgresql://${registry.role}:${registry.password}@${server}/tulipfarm`);
       clients.push(worker);
       await assertWorkerAccess(owner, worker);
-      await owner.query('REVOKE ALL ON app.operation_drafts, app.operation_preview_usage FROM tulipfarm');
       await owner.query(`REVOKE ALL ON app.official_skills_bundles FROM grants_worker;
         REVOKE ALL ON FUNCTION app.watch_event_wait(uuid,text,uuid,text,text), app.claim_event_wait(uuid,uuid,text,text),
           app.remove_event_wait(uuid,text,uuid) FROM grants_worker`);

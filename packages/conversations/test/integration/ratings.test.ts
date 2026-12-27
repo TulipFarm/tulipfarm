@@ -95,7 +95,7 @@ test('a workspace without the ratings migration shows none and refuses to save o
             target.transaction(
               id,
               compatibility,
-              tx => operation(new Proxy(tx, { get: (t, k) => (k === 'commonVersion' ? 197 : Reflect.get(t, k)) })),
+              tx => operation(new Proxy(tx, { get: (t, k) => (k === 'commonVersion' ? 198 : Reflect.get(t, k)) })),
               ...rest,
             )
         : Reflect.get(target, key),

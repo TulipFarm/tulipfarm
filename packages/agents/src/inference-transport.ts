@@ -676,7 +676,6 @@ export async function inferWithSystem(
     inputBytes: number;
     maxOutputTokens: number;
   }) => Promise<(usage: InferenceUsage, outcome?: { rejected: boolean }) => Promise<void>>,
-  usagePolicy: 'reported' | 'estimated-fallback' = 'estimated-fallback',
 ): Promise<string> {
   return withChatModelRequest('compaction', async () => {
     const parsed = inferenceRouteSchema.safeParse(route);
@@ -726,7 +725,7 @@ export async function inferWithSystem(
         body: json,
         events: 0,
       });
-      await observeChatDetail('settle', async () => onUsage?.(usagePolicy === 'reported' ? value : billed));
+      await observeChatDetail('settle', async () => onUsage?.(billed));
       if (!response.ok) throw modelHttpError(response, json, config.provider, false, serialized);
       return observeChatDetailSync('decision-parse', () => {
         const parsed = nativeStep(config, json);
