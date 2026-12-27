@@ -46,6 +46,7 @@ export const conversationKeys = {
     ] as const,
   draft: (chatId: string, id: string) => ['conversations', 'detail', chatId, 'draft', id] as const,
   attachment: (chatId: string, id: string) => ['conversations', 'detail', chatId, 'attachment', id] as const,
+  ratings: (chatId: string) => ['conversations', 'detail', chatId, 'ratings'] as const,
   maintenance: (chatId: string) => ['conversations', 'detail', chatId, 'maintenance'] as const,
   compaction: (chatId: string, id: string) => ['conversations', 'detail', chatId, 'compaction', id] as const,
   plans: (chatId: string) => ['conversations', 'detail', chatId, 'plans'] as const,

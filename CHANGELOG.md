@@ -28,6 +28,9 @@ One version identifies all apps and images of a release.
   Usage page shows them as Storage and Compute, and shows an overdrawn
   balance. Without a meter, nothing changes. While a workspace's credits are
   used up, workflow steps wait and new hosted MCP servers don't start.
+- People can rate a reply good or bad in chat. A rating is private to the person
+  who gave it, and is deleted with the chat's content. Workspace migration 0197
+  adds the table.
 
 ### Changed
 
@@ -36,6 +39,11 @@ One version identifies all apps and images of a release.
   a reply show their picture and link to the agent. Rows and columns use the
   table component. A failed read that Bud recovers from no longer shows as a
   problem.
+- Chat messages sit closer together, and your own messages use the agent's color.
+  Copy, the message's date and the ratings are in a **…** menu beside each
+  message. The model name, timings and request ID are no longer shown.
+- The card for naming Bud has one list: the suggested names, then a row to type
+  your own.
 - Short chats start at the bottom, just above the message box, instead of at the
   top of the page.
 - Chat no longer shows tool calls. While Bud works, one line says what it is
