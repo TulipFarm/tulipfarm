@@ -766,9 +766,11 @@ export function ConversationDetail({
       projects.state.data.find(item => item.id === data.chat.projectId)?.archived
     );
   const { setLayoutHost } = canvas;
+  const color = chatColor(agent?.id ?? data?.chat.agentId);
   useEffect(() => {
     const answered = new Set(answeredLayouts.split(','));
     setLayoutHost({
+      color,
       send: (replyId, action) => layoutActions.current.send(replyId, action),
       lookup: (replyId, call) =>
         layoutActions.current.api.layoutFunction(
@@ -779,7 +781,7 @@ export function ConversationDetail({
         ),
       readOnly: replyId => layoutsLocked || answered.has(replyId),
     });
-  }, [answeredLayouts, layoutsLocked, setLayoutHost]);
+  }, [color, answeredLayouts, layoutsLocked, setLayoutHost]);
   useEffect(() => () => setLayoutHost(null), [setLayoutHost]);
   function sendCommand(parts: ConversationPart[]): SendCommand {
     const code = mode === 'code' ? buildCodeSessionStartInput(codeDraft) : null;
@@ -1019,6 +1021,7 @@ export function ConversationDetail({
           chatId={chatId}
           turnId={turn.id}
           json={layoutJson}
+          rowViews={entryDetails(messages).rowViews[at] ?? []}
           activity={
             working && (
               <ReplyProgress
@@ -1529,7 +1532,7 @@ export function ConversationDetail({
                           foreground: visible && !compact,
                         }}
                       >
-                        <ol aria-label="Messages" data-chat-color={chatColor(agent?.id ?? data?.chat.agentId)}>
+                        <ol aria-label="Messages" data-chat-color={color}>
                           {[
                             ...history.messages.flatMap((message, index) => {
                               const live = index === replyAfter ? liveReply(history.messages, index) : null;

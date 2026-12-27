@@ -13,6 +13,7 @@ import { useLocation, useRouter } from '@tanstack/react-router';
 import { KeepsEditsContext, type KeepsEdits } from '@/features/tables/feedback';
 import { canvasSelection, emptyCanvas } from './canvas-selection';
 import type { ChatPlanStep } from '@tulipfarm/sprout/chat-plan';
+import type { MonsterColor } from '@tulipfarm/sprout/monster-avatar';
 import type { UsageSeries } from '@tulipfarm/sprout/chart';
 import type { ViewableFile } from '@/lib/file-viewer';
 import type { RowView } from '@tulipfarm/conversations/row-view';
@@ -82,6 +83,7 @@ export type LayoutHost = {
   ) => void;
   lookup: (replyId: string, call: unknown) => Promise<unknown>;
   readOnly: (replyId: string) => boolean;
+  color: MonsterColor | undefined;
 };
 
 type Canvas = {

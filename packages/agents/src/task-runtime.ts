@@ -32,6 +32,8 @@ import {
 import { agentDefinitionSchema, scopeSchema, taskMutationSchema, toolResultSchema } from './contracts.ts';
 import { frameworkCallSchema } from './tools-catalog.ts';
 import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
+import { readAssistantName } from '@tulipfarm/conversations/assistant-name';
+import { readPersonFacts, logMissingFacts } from './run-facts.ts';
 import { agentModelInputSchema, DecisionParseError, modelDecisionSchema, parseModelDecision } from './model.ts';
 import { effectiveCompactionPolicy } from './compaction-policy.ts';
 import {
@@ -413,6 +415,7 @@ export function createTaskRuntime(
   codingRuns?: TaskCodingRuns,
   chatTools?: AgentChatToolsOptions,
   compactor?: TaskCompactor,
+  workspaceName?: (workspaceId: string) => Promise<string | undefined>,
 ) {
   runtime = withTaskTelemetry(runtime);
   const taskRemoteSourceCheckMilliseconds = 30_000;
@@ -667,6 +670,7 @@ export function createTaskRuntime(
     materializing?: Materialized,
     compaction?: { work: TaskWork },
   ) {
+    const name = await workspaceName?.(workspaceId).catch(logMissingFacts('agent.workspace_details'));
     return locked(workspaceId, taskId, async tx => {
       if (compaction) {
         if (!(await compaction.work.complete(tx))) return null;
@@ -1142,14 +1146,26 @@ export function createTaskRuntime(
       const permissionMode = (
         await tx.client.query<{ mode: PermissionMode }>(`SELECT ${permissionModeSql(tx)} AS mode`)
       ).rows[0]?.mode;
+      await tx.client.query('SAVEPOINT run_facts');
+      const person = await readPersonFacts(tx, owner.membershipId).catch(async error => {
+        await tx.client.query('ROLLBACK TO SAVEPOINT run_facts');
+        return logMissingFacts('agent.person_facts')(error);
+      });
+      await tx.client.query('RELEASE SAVEPOINT run_facts');
+      const facts = { ...person, ...(name ? { workspaceName: name } : {}) };
+      const definition = isBudAgent(task.agentId)
+        ? { ...c.definition, name: await readAssistantName(tx, owner) }
+        : c.definition;
       const buildInput = (nextPrompt: string) =>
         agentModelInputSchema.parse({
           prompt: nextPrompt,
-          definition: c.definition,
+          definition,
           scope: task.scope,
           procedures: c.procedures,
           task: true,
+          ...(isBudAgent(task.agentId) && { defaultAssistant: true as const }),
           permissionMode,
+          facts,
           ...(personalMemory !== undefined ? { personalMemory } : {}),
           ...(lessons ? { lessons } : {}),
           ...(catalog ? { mcp: catalog.model } : {}),

@@ -51,6 +51,7 @@ export function createTaskComposition(
   objects: ReturnType<typeof chatObjectStore> = chatObjectStore(),
   codingRuns?: TaskCodingRuns,
   skillClient?: SkillClient,
+  workspaceName?: (workspaceId: string) => Promise<string | undefined>,
 ) {
   const runtime = withKnowledgeSourceAuthorization(storage);
   const environment = modelEnvironment();
@@ -171,6 +172,7 @@ export function createTaskComposition(
       ...(skillExecution ? { skillExecution } : {}),
     }),
     taskCompactor(runtime, family => conversationModel(family)),
+    workspaceName,
   );
   async function endTaskBrowser(workspaceId: string, taskId: string) {
     if (!browser) return;

@@ -1,3 +1,5 @@
+import type { RunFacts } from './run-facts-contracts.ts';
+import { defaultAssistantName } from '@tulipfarm/conversations/bud-contracts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { modelImageLimits, reasoningRequestFields } from '@tulipfarm/config';
@@ -279,6 +281,7 @@ export type ToolInferenceContext = {
   agentDefinition?: { name: string; instructions: string } | undefined;
   outputStyle?: OutputStyle | undefined;
   assistantName?: string | undefined;
+  facts?: RunFacts | undefined;
   beforeRound?: (() => Promise<void>) | undefined;
   fallback?: { route: InferenceRoute; label: string } | undefined;
   nextPlanCredential?:
@@ -858,8 +861,13 @@ export const chatSystemBlocks = (
   projectInstructions?: string,
   agentDefinition?: { name: string; instructions: string },
   toolCallLimit?: number,
+  assistantName: string = defaultAssistantName,
 ) => [
-  getSystemPrompt('tools', toolCallLimit),
+  getSystemPrompt(
+    'tools',
+    toolCallLimit,
+    agentDefinition ? { kind: 'agent', name: agentDefinition.name } : { kind: 'assistant', name: assistantName },
+  ),
   ...(agentDefinition ? [agentInstructionsPrompt(agentDefinition)] : []),
   ...(projectInstructions?.trim() ? [projectInstructionsPrompt(projectInstructions)] : []),
 ];

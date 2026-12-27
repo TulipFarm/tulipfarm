@@ -555,3 +555,52 @@
     animation: reply-progress-think 1.6s ease-in-out infinite;
   }
 }
+
+.sprout-a2ui,
+ol[aria-label='Messages'] {
+  --chat-accent: var(--chat-agent-color, var(--sprout-primary));
+  --chat-accent-text: color-mix(in oklab, var(--chat-accent) 72%, var(--sprout-text));
+  --chat-accent-tint: color-mix(in oklab, var(--chat-accent) 9%, var(--sprout-surface));
+}
+
+.sprout-a2ui .sprout-a2ui-metric {
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--sprout-radius-panel);
+  background: var(--chat-accent-tint);
+}
+
+.sprout-a2ui .sprout-a2ui-metric .sprout-metric-value {
+  color: var(--chat-accent-text);
+}
+
+.sprout-a2ui .sprout-a2ui-row > .sprout-a2ui-badge {
+  align-self: center;
+}
+
+.sprout-a2ui .sprout-table-head,
+ol[aria-label='Messages'] .sprout-message-response th {
+  background: var(--chat-accent-tint);
+  color: var(--chat-accent-text);
+  font-size: var(--sprout-text-xs);
+  font-weight: 600;
+}
+
+.sprout-a2ui .sprout-table-head {
+  height: 2.125rem;
+}
+
+.chat-record-link a {
+  color: var(--chat-accent-text, inherit);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentcolor 35%, transparent);
+  text-underline-offset: 3px;
+}
+
+.chat-record-link a:hover {
+  text-decoration-color: currentcolor;
+}
+
+.sprout-a2ui .sprout-a2ui-table .sprout-table-head {
+  overflow-wrap: normal;
+}

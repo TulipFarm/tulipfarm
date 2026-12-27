@@ -1,3 +1,4 @@
+import { filteredTableSearch } from './record-links';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import type { RowView } from '@tulipfarm/conversations/row-view';
@@ -15,7 +16,7 @@ import { TableRead } from '@/features/tables/feedback';
 import { useLinkedRows, useTableDetail, useTableRowsById } from '@/features/tables/hooks';
 import { fileIdsOf, ReferenceRetry, TableValueView, useFileNames } from '@/features/tables/references';
 import { Records } from '@/features/tables/tables';
-import { viewSearch, type TableRowsSearch } from '@/features/tables/table-view';
+import { type TableRowsSearch } from '@/features/tables/table-view';
 import { workspaceRoute } from '@/router';
 import { useCanvas } from './canvas-state';
 import { recordChangesSummary, type RecordChanges } from './record-changes';
@@ -125,17 +126,9 @@ function CanvasRecords({
 }) {
   const { workspace, sessionId } = workspaceRoute.useRouteContext();
   const applied = state.applied!;
-  const [search, setSearch] = useState<TableRowsSearch>(() => ({
-    ...viewSearch({
-      where: reference.query.rsql,
-      search: reference.query.options.search,
-      sort: reference.query.options.sort,
-      select: reference.query.options.select,
-      groupBy: [],
-      metrics: [],
-    }),
-    view: 'table',
-  }));
+  const [search, setSearch] = useState<TableRowsSearch>(() =>
+    filteredTableSearch(reference, reference.query.options.select),
+  );
   return (
     <CanvasSection
       title={applied.definition.label}
