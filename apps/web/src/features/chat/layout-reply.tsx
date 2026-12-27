@@ -30,7 +30,15 @@ import { schemaCanvasItem } from './schema-canvas';
 import { proposalTitle } from './table-proposal-card';
 import { useTableProposal } from '@/features/tables/hooks';
 import { proposalApi } from '@/features/tables/proposal-api';
-import { LayoutTable, LinkedCardAdapter, LinkedTextAdapter, noRowViews, type LayoutTableProps } from './layout-records';
+import {
+  LayoutTable,
+  LinkedCalloutAdapter,
+  LinkedCardAdapter,
+  LinkedMetricAdapter,
+  LinkedTextAdapter,
+  noRowViews,
+  type LayoutTableProps,
+} from './layout-records';
 import { settleRendererCall, useRendererCalls } from './layout-calls';
 import { chosenLabels, optionLabels } from './layout-labels';
 import { QuestionDockHeader, useQuestionDockEntry } from './pending-question';
@@ -161,6 +169,8 @@ function useLayoutAdapters(chatId: string, rowViews: RowView[]) {
         ...sproutAdapters,
         Text: LinkedTextAdapter,
         Card: LinkedCardAdapter,
+        Callout: LinkedCalloutAdapter,
+        Metric: LinkedMetricAdapter,
         Table: (props: A2uiAdapterProps<LayoutTableProps>) => (
           <LayoutTable props={props.props} context={props.context} rowViews={rowViews} />
         ),

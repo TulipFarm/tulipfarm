@@ -215,9 +215,18 @@ export function recordLink(url: string) {
   return { tableId: tableId!, recordId };
 }
 
+const citationPrefix = '#knowledge-citation=';
+const citationIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(0|[1-9][0-9]{0,3})$/;
+
+export function knowledgeCitationId(url: string) {
+  if (!url.startsWith(citationPrefix)) return null;
+  const id = url.slice(citationPrefix.length);
+  return citationIdPattern.test(id) ? id : null;
+}
+
 export function layoutAllowUrl(url: string, kind: 'link' | 'image') {
   if (kind === 'image') return false;
-  if (recordLink(url)) return true;
+  if (recordLink(url) || knowledgeCitationId(url)) return true;
   try {
     return ['http:', 'https:', 'mailto:'].includes(new URL(url).protocol);
   } catch {

@@ -4,6 +4,7 @@ import {
   checkLayout,
   followUpAction,
   layoutActionRequestSchema,
+  layoutAllowUrl,
   layoutAwaitsInput,
   layoutFromReply,
   layoutText,
@@ -117,6 +118,24 @@ test('layouts outside the TulipFarm catalog or its link rules are refused', () =
   assert.equal(replyRenderInputSchema.safeParse({ ...reply(valid), placement: 'sidebar' }).success, false);
   assert.equal(replyRenderInputSchema.safeParse({ ...reply(valid), summary: '   ' }).success, false);
   assert.equal(checkLayout({ ...layoutFromReply(reply(valid), surfaceId).layout, protocol: 'a2ui/0.9' }).ok, false);
+});
+
+test('layout text may link a Knowledge passage, but only by a well-formed citation', () => {
+  const id = '44444444-4444-4444-8444-444444444444:0';
+  const linked = (component, url) =>
+    layoutFromReply(reply([{ id: 'root', ...component, text: `48 hours [Contract](${url}).` }]), surfaceId);
+  for (const component of [{ component: 'Text' }, { component: 'Callout', tone: 'info' }])
+    assert.deepEqual(errors(linked(component, `#knowledge-citation=${id}`)), []);
+  for (const url of [
+    '#knowledge-citation=',
+    '#knowledge-citation=made-up',
+    '#knowledge-citation=44444444-4444-4444-8444-444444444444',
+    `#knowledge-citation=${id}&next=1`,
+    `#other=${id}`,
+    `javascript:alert(1)#knowledge-citation=${id}`,
+  ])
+    assert.equal(linked({ component: 'Text' }, url).ok, false, url);
+  assert.equal(layoutAllowUrl(`#knowledge-citation=${id}`, 'image'), false);
 });
 
 test('layout text is the summary followed by the surface, without repeating a summary-only body', () => {

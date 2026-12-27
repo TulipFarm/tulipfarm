@@ -5,9 +5,9 @@ import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { MessageResponse, MessageTableViewport } from '@tulipfarm/sprout/message-response';
 import { apiOrigin } from '@/lib/auth';
 import { DraftBox, replyParts } from './draft-box';
-import { recordLink } from '@tulipfarm/conversations/layout-contracts';
+import { knowledgeCitationId, recordLink } from '@tulipfarm/conversations/layout-contracts';
 import { RecordLink } from './record-links';
-import { KnowledgeCitation, knowledgeCitationId } from './knowledge-citation';
+import { KnowledgeCitation } from './knowledge-citation';
 import { withoutOpenLink } from './streaming-markdown';
 
 export const githubReconnectHref = '#github-reconnect';

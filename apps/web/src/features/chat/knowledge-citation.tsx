@@ -5,8 +5,6 @@ import { CheckedCitation, type CitationState } from '@tulipfarm/sprout/chat-sour
 import { apiOrigin } from '@/lib/auth';
 import { knowledgePlaceLabel } from '@/features/files/knowledge-labels';
 
-export const knowledgeCitationPrefix = '#knowledge-citation=';
-const citationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(0|[1-9][0-9]{0,3})$/;
 const evidenceSchema = z.object({
   title: z.string(),
   heading: z.string(),
@@ -25,12 +23,6 @@ const sourceNames = {
   jira: 'Jira',
   conversation: 'Chat recap',
 } as const;
-
-export function knowledgeCitationId(href: string) {
-  if (!href.startsWith(knowledgeCitationPrefix)) return null;
-  const id = href.slice(knowledgeCitationPrefix.length);
-  return citationPattern.test(id) ? id : null;
-}
 
 function labelText(children: ReactNode): string {
   if (typeof children === 'string' || typeof children === 'number') return String(children);

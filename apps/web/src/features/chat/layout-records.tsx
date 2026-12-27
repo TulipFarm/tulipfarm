@@ -1,12 +1,14 @@
 import { Link, useParams } from '@tanstack/react-router';
 import type { RowView } from '@tulipfarm/conversations/row-view';
-import type { A2uiAdapterProps } from '@tulipfarm/sprout/a2ui';
+import type { A2uiAdapterProps, A2uiRenderContext } from '@tulipfarm/sprout/a2ui';
+import { AlertDescription, AlertTitle, alertVariants } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@tulipfarm/sprout/card';
+import { Metric, type MetricChange } from '@tulipfarm/sprout/metric';
+import { Sparkline } from '@tulipfarm/sprout/chart';
 import { MessageResponse } from '@tulipfarm/sprout/message-response';
 import { Table, type TableColumn } from '@tulipfarm/sprout/table';
-import { recordLink } from '@tulipfarm/conversations/layout-contracts';
-import { filteredTableSearch, LinkedText, RecordLink } from './record-links';
+import { filteredTableSearch, layoutLink, LinkedText } from './record-links';
 import { tableViewFor } from './record-link-text';
 
 export const noRowViews: RowView[] = [];
@@ -29,24 +31,62 @@ const asText = (value: unknown) =>
         ? value.toLocaleString()
         : String(value);
 
+function LinkedMarkdown({ text, context }: { text: string; context: A2uiRenderContext }) {
+  return (
+    <MessageResponse renderLink={(href, children) => layoutLink(href, children, context.allowUrl(href, 'link'))}>
+      {text}
+    </MessageResponse>
+  );
+}
+
 export function LinkedTextAdapter({ props, context }: A2uiAdapterProps<{ text: string; variant?: string }>) {
   return (
     <div {...context.aria} className={`sprout-a2ui-text${props.variant === 'caption' ? ' sprout-a2ui-caption' : ''}`}>
-      <MessageResponse
-        renderLink={(href, children) =>
-          recordLink(href) ? (
-            <RecordLink href={href}>{children}</RecordLink>
-          ) : context.allowUrl(href, 'link') ? (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ) : (
-            <span>{children}</span>
-          )
-        }
-      >
-        {asText(context.resolve(props.text))}
-      </MessageResponse>
+      <LinkedMarkdown text={asText(context.resolve(props.text))} context={context} />
+    </div>
+  );
+}
+
+export function LinkedCalloutAdapter({
+  props,
+  context,
+}: A2uiAdapterProps<{ title?: string; text: string; tone?: string }>) {
+  const title = asText(context.resolve(props.title));
+  return (
+    <div
+      {...context.aria}
+      role="note"
+      data-tone={props.tone}
+      className={alertVariants({
+        variant: props.tone === 'error' ? 'destructive' : 'default',
+        className: 'sprout-a2ui-callout',
+      })}
+    >
+      {title && <AlertTitle>{title}</AlertTitle>}
+      <AlertDescription>
+        <LinkedMarkdown text={asText(context.resolve(props.text))} context={context} />
+      </AlertDescription>
+    </div>
+  );
+}
+
+export function LinkedMetricAdapter({
+  props,
+  context,
+}: A2uiAdapterProps<{ label: string; value: unknown; change?: MetricChange; caption?: string; trend?: unknown }>) {
+  const label = asText(context.resolve(props.label));
+  const caption = asText(context.resolve(props.caption));
+  const trend = context.resolve<unknown>(props.trend);
+  const points = Array.isArray(trend) ? trend.filter((point): point is number => typeof point === 'number') : [];
+  return (
+    <div {...context.aria} className="sprout-a2ui-metric">
+      <Metric
+        label={label}
+        value={asText(context.resolve(props.value))}
+        change={props.change!}
+        caption={caption && <LinkedText>{caption}</LinkedText>}
+        trend={points.length > 1 && <Sparkline values={points} title={`${label} trend`} area />}
+      />
     </div>
   );
 }
