@@ -425,8 +425,28 @@ export function enrollmentRepairId(steps: readonly z.infer<typeof executionStepS
   );
   return steps[index]?.call_id;
 }
-export function canRetryRolledBackWrite(continued: boolean, step: z.infer<typeof executionStepSchema>) {
-  return continued && step.status === 'failed' && step.call !== null && rolledBackWrite.safeParse(step.output).success;
+export const atomicWriteTools: ReadonlySet<string> = new Set([
+  'tables.propose',
+  'agents.draft',
+  'workflows.draft',
+  'rows.create',
+  'rows.create.batch',
+  'rows.update',
+  'rows.update.batch',
+  'rows.delete',
+  'tasks.create',
+  'tasks.update',
+  'tasks.assign',
+  'plan.save',
+]);
+const helperDelegation = z.object({
+  tool: z.literal('agents.delegate'),
+  agents: z.array(z.object({ kind: z.literal('helper') })).min(1),
+});
+export function canRunAgain(step: z.infer<typeof executionStepSchema>) {
+  if (step.status !== 'failed' || step.call === null) return false;
+  if (step.output !== null) return rolledBackWrite.safeParse(step.output).success;
+  return atomicWriteTools.has(step.tool) || helperDelegation.safeParse(step.call).success;
 }
 export class ExternalActionWaiting extends Error {}
 export const privateReply =
@@ -537,6 +557,7 @@ export const modelFailureEndsTurn = (failure: string) => {
   return parsed.success && terminalModelFailures.has(parsed.data);
 };
 export const busyModelFailures = new Set(['model-rate-limit', 'model-overload']);
+export const crashedAttemptLimit = 2;
 export const attemptLimit = (code: string | null | undefined) => (code && busyModelFailures.has(code) ? 10 : 5);
 
 export const filesLeaseRenewMs = 20_000;

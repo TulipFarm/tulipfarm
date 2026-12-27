@@ -40,6 +40,7 @@ import { linkReadsInstalled, messageLinkReads, messageLinks } from './links.ts';
 import {
   changed,
   executionStepSchema,
+  crashedAttemptLimit,
   failTurn,
   head,
   historySchema,
@@ -357,8 +358,9 @@ export async function loadTurnContext(
               )
             ).rowCount,
           );
+        const resumable = priorTools.length > 0 && !chat.slack && !chat.context;
         const executionSteps =
-          durable || continued
+          durable || resumable
             ? z.array(executionStepSchema).parse(
                 (
                   await tx.client.query(
@@ -371,16 +373,19 @@ export async function loadTurnContext(
                 ).rows,
               )
             : [];
-        if (
-          priorTools.length &&
-          !continued &&
-          (!durable || executionSteps.length !== priorTools.length || executionSteps.some(step => step.output === null))
-        ) {
+        const settled =
+          continued ||
+          (durable &&
+            executionSteps.length === priorTools.length &&
+            executionSteps.every(step => step.output !== null));
+        const crashing = !previousFailure && turn.attempts > crashedAttemptLimit;
+        if (priorTools.length && !settled && (!resumable || crashing)) {
           await failTurn(tx, fence, previousFailure ?? 'reply-interrupted');
           return null;
         }
         for (const step of executionSteps) {
           if (step.tool !== 'present.choice' && step.tool !== 'secrets.request') continue;
+          if (step.output === null || (step.tool === 'present.choice' && step.status !== 'completed')) continue;
           if (
             step.tool === 'secrets.request' &&
             !z

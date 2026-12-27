@@ -125,14 +125,17 @@ function recoveryGuidance(reason: Stop) {
   };
 }
 
+export function readsOnly(readOnlyCall: ConversationPlanning['readOnlyCall'], tool: string, call: unknown) {
+  return (
+    readOnlyCall?.({
+      tool,
+      method: call && typeof call === 'object' && 'method' in call ? call.method : undefined,
+    }) ?? readOnlyTool(tool)
+  );
+}
+
 export function turnToolRecovery(readOnlyCall?: ConversationPlanning['readOnlyCall']) {
-  const effect = (tool: string, call: unknown) =>
-    !(
-      readOnlyCall?.({
-        tool,
-        method: call && typeof call === 'object' && 'method' in call ? call.method : undefined,
-      }) ?? readOnlyTool(tool)
-    );
+  const effect = (tool: string, call: unknown) => !readsOnly(readOnlyCall, tool, call);
   const stops = new Map<string, Stop>();
   const unclaimed = new Set<string>();
   const receiptOnly = new Map<string, Stop>();
