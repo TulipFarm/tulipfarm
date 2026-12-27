@@ -102,6 +102,7 @@ export function registerRowWork(
           async tx => dependencies.messages?.inbox(tx, await lockAndResolveHuman(tx, currentUser)) ?? [],
         )
       : [];
+  const urgency = (item: object) => Number('urgent' in item && item.urgent === true);
   async function visibleInbox(workspaceId: string, currentUser: string, withMessages: boolean) {
     const [rowInbox, workflowItems, messages, snoozes] = await Promise.all([
       service.inbox(workspaceId, currentUser),
@@ -112,7 +113,7 @@ export function registerRowWork(
     const hidden = new Set(snoozes.map(row => row.item_id));
     const items = [...rowInbox.items, ...workflowItems, ...messages]
       .filter(item => !hidden.has(item.id))
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      .sort((a, b) => urgency(b) - urgency(a) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const nextWake = [snoozes[0]?.wake_at.toISOString(), rowInbox.nextReminder].sort()[0];
     return { items: items.slice(0, 100), open: items.length, nextWake };
   }

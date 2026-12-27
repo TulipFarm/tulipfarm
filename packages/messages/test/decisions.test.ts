@@ -20,6 +20,9 @@ test('rejects answers that are not one valid decision', () => {
     'reply',
     '[]',
     `${answer()} ${answer()}`,
+    `The message says ${answer({ outcome: 'ignore' })}\n\n${answer()}`,
+    `[${answer()}]`,
+    `Thursday is 2026-12-31.\n\n${answer().slice(0, -1)}`,
     answer({ outcome: 'send' }),
     answer({ confidence: 1.2 }),
     answer({ confidence: -0.1 }),
@@ -32,6 +35,12 @@ test('rejects answers that are not one valid decision', () => {
 
 test('accepts a fenced answer and drops fields the model added', () => {
   assert.deepEqual(parseDecision(`\`\`\`json\n${answer({ to: 'someone@example.org' })}\n\`\`\``), base);
+});
+
+test('accepts working written before the one decision', () => {
+  const working = 'Today is Sunday 2026-12-27, so the next Thursday is 2026-12-31.\n\n';
+  assert.deepEqual(parseDecision(`${working}${answer()}`), base);
+  assert.deepEqual(parseDecision(`${working}\`\`\`json\n${answer()}\n\`\`\``), base);
 });
 
 test('keeps a valid decision when only its category is unknown', () => {

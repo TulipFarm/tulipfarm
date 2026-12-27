@@ -35,10 +35,13 @@ export type MessageDecision = z.output<typeof messageDecisionSchema>;
 export type MessageFacts = { direct: boolean; canReply: boolean };
 export type MessageResult = 'draft' | 'attention' | 'ignore';
 
-export function parseDecision(answer: string): MessageDecision {
-  const text = answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
-  return messageDecisionSchema.parse(JSON.parse(text));
+export function answerObject(answer: string): unknown {
+  const start = answer.indexOf('{');
+  if (start < 0) throw new Error('message-answer-invalid');
+  return JSON.parse(answer.slice(start).replace(/\s*```\s*$/, ''));
 }
+
+export const parseDecision = (answer: string): MessageDecision => messageDecisionSchema.parse(answerObject(answer));
 
 export function resultOf(decision: MessageDecision, facts: MessageFacts): MessageResult {
   if (decision.outcome === 'ignore') return decision.confidence >= decisionThresholds.ignore ? 'ignore' : 'attention';
@@ -70,8 +73,19 @@ export const decisionSystem = [
   'An automatic or mailing-list message can still need attention. Judge what it says, not how it was sent.',
   '"category" describes the subject. "urgent" is true only when money, access, security or a working service is at risk now, or the sender says they cannot continue.',
   '"confidence" is how sure you are of the outcome, from 0 to 1. Use below 0.6 when a reasonable person could choose differently.',
-  '"due" is a date the message states, as YYYY-MM-DD, or null. "summary" is one short sentence saying what happened, with the names and amounts that matter. "action" is one short sentence saying what to do, or null. Write both in the language of the newest message. Never include links, email addresses or phone numbers.',
-  `Return one JSON object and nothing else: {"outcome":${messageOutcomes.map(value => `"${value}"`).join('|')},"category":${messageCategories.map(value => `"${value}"`).join('|')},"confidence":0.0,"urgent":true|false,"due":"YYYY-MM-DD"|null,"summary":"...","action":"..."|null}`,
+  '"due" is the date by which something must happen, as YYYY-MM-DD, or null when the message gives none. For a day such as "Friday" or "tomorrow", count from the day the message was sent and copy the date from "calendar". Never calculate a date yourself. "summary" is one short sentence saying what happened, with the names and amounts that matter. "action" is one short sentence saying what to do, or null. Write both in the language of the newest message. Never include links, email addresses or phone numbers.',
+  `Return one JSON object and nothing else, with no working before it: {"outcome":${messageOutcomes.map(value => `"${value}"`).join('|')},"category":${messageCategories.map(value => `"${value}"`).join('|')},"confidence":0.0,"urgent":true|false,"due":"YYYY-MM-DD"|null,"summary":"...","action":"..."|null}`,
 ].join('\n');
 
-export const decisionPrompt = (input: DecisionInput) => JSON.stringify(input);
+export const dayIn = (timeZone: string, at: Date) => at.toLocaleDateString('en-CA', { timeZone });
+
+export function calendarAround(today: string) {
+  const start = Date.parse(`${today}T00:00:00Z`);
+  return Array.from({ length: 53 }, (_, index) => {
+    const day = new Date(start + (index - 7) * 86_400_000);
+    return `${day.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })} ${day.toISOString().slice(0, 10)}`;
+  });
+}
+
+export const decisionPrompt = (input: DecisionInput) =>
+  JSON.stringify({ ...input, calendar: calendarAround(input.today) });

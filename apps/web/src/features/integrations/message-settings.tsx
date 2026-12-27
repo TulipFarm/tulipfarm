@@ -99,7 +99,7 @@ function MessageControls({
       ? 'Reconnect Gmail to keep checking messages.'
       : settings.state === 'account-changed'
         ? 'Your connected Gmail account changed. Turn this off and on again to use the new account.'
-        : settings.notice && notices[settings.notice];
+        : settings.state !== 'confirm' && settings.notice && notices[settings.notice];
   return (
     <>
       <SettingsGroup title="Messages">

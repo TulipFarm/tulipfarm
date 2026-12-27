@@ -228,7 +228,7 @@ export function MessageRow({
           {item.status === 'sending' ? 'Sending your reply…' : 'Writing a reply…'}
         </p>
       )}
-      {item.needsReconnect && showActions && (attention || ready) && (
+      {item.needsReconnect && showActions && ready && (
         <Alert>
           <AlertDescription>Gmail is disconnected. Reconnect it to reply from here.</AlertDescription>
         </Alert>
@@ -240,9 +240,10 @@ export function MessageRow({
       )}
       {showActions && (
         <div className="flex flex-wrap gap-1.5">
-          {item.needsReconnect && (attention || ready) && (
+          {item.needsReconnect && (ready || (attention && item.canDraft)) && (
             <Button
               size="sm"
+              variant={ready ? 'default' : 'outline'}
               nativeButton={false}
               render={
                 <Link
@@ -263,7 +264,12 @@ export function MessageRow({
             </Button>
           )}
           {!item.needsReconnect && attention && item.canDraft && (
-            <Button size="sm" disabled={busy !== null} onClick={() => void run('draft')}>
+            <Button
+              size="sm"
+              variant={item.category === 'question' || item.category === 'request' ? 'default' : 'outline'}
+              disabled={busy !== null}
+              onClick={() => void run('draft')}
+            >
               <ReplyIcon size="sm" />
               {busy === 'draft' ? 'Starting…' : 'Draft a reply'}
             </Button>

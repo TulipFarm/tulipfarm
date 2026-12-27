@@ -36,7 +36,7 @@ import {
   type MessageSettingsView,
   type MessageWork,
 } from './contracts.ts';
-import { resultOf, type DecisionInput, type MessageDecision } from './decisions.ts';
+import { dayIn, resultOf, type DecisionInput, type MessageDecision } from './decisions.ts';
 import {
   closeItem,
   currentAccount,
@@ -427,7 +427,8 @@ export function createMessages(options: {
         await authorized(tx => closeItem(tx, item.id, 'skipped', 'skipped'));
         return 'done';
       }
-      const today = new Date().toISOString().slice(0, 10);
+      const { timeZone } = await authorized(tx => readProactivity(tx, row.membership_id));
+      const today = dayIn(timeZone, new Date());
       const base = { today, ownAddresses: session.ownAddresses, sender: message.from, subject: text.subject };
 
       if (item.step === 'decide') {
@@ -755,7 +756,7 @@ export function createMessages(options: {
             status: working ? 'drafting' : item.status,
             from: content.from,
             replyToDiffers: content.replyToDiffers,
-            canDraft: item.status === 'attention' && content.canReply && isUp,
+            canDraft: item.status === 'attention' && content.canReply,
             subject: content.subject,
             message: content.message,
             summary: content.summary,
@@ -769,7 +770,7 @@ export function createMessages(options: {
             problem: item.reason === 'not-sent' || item.reason === 'draft-failed' ? item.reason : null,
             url: appOf(item.app).link(item.conversation_id),
             receivedAt: item.received_at.toISOString(),
-            createdAt: shownAt.toISOString(),
+            createdAt: item.received_at.toISOString(),
           }),
         );
         if (items.length === 100) break;

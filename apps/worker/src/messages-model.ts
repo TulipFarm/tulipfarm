@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { DraftInput, MessageModel, ModelCall } from '@tulipfarm/messages';
 import { replyBodyLimit, type MessageBlockedReason } from '@tulipfarm/messages/contracts';
-import { decisionPrompt, decisionSystem, parseDecision } from '@tulipfarm/messages/decisions';
+import { answerObject, decisionPrompt, decisionSystem, parseDecision } from '@tulipfarm/messages/decisions';
 import {
   inferWithContent,
   isPlanRoute,
@@ -48,12 +48,11 @@ const draftSystem = [
   'Use the knowledge excerpts and the thread as the only sources of facts. Never invent a price, discount, date, deadline, refund, feature or promise. When a needed fact is missing, say in the reply that you will check and come back, without promising a time. Never accept, decline or agree to anything for the person unless they already did so in the thread.',
   "Never put passwords, keys, internal notes, other people's details or anything marked private in the reply.",
   'In "check", tell the person in one or two short sentences what to verify before sending, such as a missing fact or something you could not confirm. Use null when nothing needs checking.',
-  'Return one JSON object and nothing else: {"reply":"...","check":"..."|null}.',
+  'Return one JSON object and nothing else, with no working before it: {"reply":"...","check":"..."|null}.',
 ].join('\n');
 
 export function parseDraft(answer: string) {
-  const text = answer.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
-  const parsed = draftSchema.parse(JSON.parse(text));
+  const parsed = draftSchema.parse(answerObject(answer));
   return { reply: z.string().min(1).parse(parsed.reply.trim()), check: parsed.check?.trim() || null };
 }
 

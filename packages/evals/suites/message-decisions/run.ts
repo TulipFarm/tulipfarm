@@ -17,6 +17,7 @@ type Run = {
   group: MessageCase['group'];
   result: MessageResult | 'invalid';
   problems: string[];
+  retried?: boolean;
   decision: MessageDecision | null;
   picoUsd: number;
   inputTokens: number;
@@ -35,7 +36,24 @@ const { values } = parseArgs({
 if (!values.model) throw new Error('Pass --model <model family>');
 const model = values.model;
 
+const maxAttempts = 3;
 async function judge(item: MessageCase): Promise<Run> {
+  let run = await attempt(item);
+  for (let tries = 1; run.result === 'invalid' && tries < maxAttempts; tries++) {
+    const { picoUsd, inputTokens, outputTokens } = run;
+    const next = await attempt(item);
+    run = {
+      ...next,
+      retried: true,
+      picoUsd: picoUsd + next.picoUsd,
+      inputTokens: inputTokens + next.inputTokens,
+      outputTokens: outputTokens + next.outputTokens,
+    };
+  }
+  return run;
+}
+
+async function attempt(item: MessageCase): Promise<Run> {
   const spent = { picoUsd: 0, inputTokens: 0, outputTokens: 0 };
   let decision: MessageDecision | null = null;
   const problems: string[] = [];
@@ -110,6 +128,7 @@ const report = {
   gates: Object.fromEntries(
     Object.entries(gates).map(([name, gate]) => [name, { value: gate.value, pass: gate.pass(gate.value) }]),
   ),
+  retried: share(runs.filter(run => run.retried).length, runs.length),
   peopleDrafted: share(people.filter(run => run.result === 'draft').length, people.length),
   usdPerDecision: share(runs.reduce((sum, run) => sum + run.picoUsd, 0) / 1e12, runs.length),
   inputTokens: Math.round(
