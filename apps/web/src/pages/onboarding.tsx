@@ -45,13 +45,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
   const [workspace, setWorkspace] = useState<Workspace | null>(created?.workspace ?? null);
   const [answers, setAnswers] = useState<OnboardingAnswers | null>(null);
   const answersFailed = useRef(false);
-  const guided =
-    !chat &&
-    !task &&
-    !!draft &&
-    !draft.details.operation &&
-    !draft.details.profile &&
-    draft.details.messages.length === 0;
+  const guided = !chat && !task && !!draft && !draft.details.profile && draft.details.messages.length === 0;
   const [phase, setPhase] = useState<'loading' | 'ready' | 'creating' | 'error' | 'unavailable' | 'opening'>('loading');
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
@@ -107,28 +101,11 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
       if (!mounted.current || activeToken.current !== token) return;
       setPhase('opening');
       const firstAgent = draft?.details.profile?.firstAgent ?? null;
-      if (
-        !task &&
-        !draft?.details.operation &&
-        !firstAgent &&
-        (draft?.details.profile || (draft?.details.messages.length ?? 0) > 0)
-      )
+      if (!task && !firstAgent && (draft?.details.profile || (draft?.details.messages.length ?? 0) > 0))
         markOnboardingToContinue(created.id);
       try {
         await changes.changed();
         if (!mounted.current || activeToken.current !== token) return;
-        if (draft?.details.operation) {
-          const redirect = `/${created.slug}/operations/${draft.id}`;
-          if (created.status === 'ready') await navigate({ href: redirect, replace: true });
-          else
-            await navigate({
-              to: '/workspace-setups/$setupId',
-              params: { setupId: created.id },
-              search: { redirect },
-              replace: true,
-            });
-          return;
-        }
         const firstChat = !chat && !firstAgent && !task && !draft?.details.profile && !draft?.details.messages.length;
         const state = firstChat ? firstChatState(draft?.details.firstChatPrompt) : {};
         const ready =

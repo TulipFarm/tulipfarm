@@ -4,8 +4,6 @@ const renamed: Record<string, string> = {
   'invoice-collections': 'bill-collections',
 };
 
-export const legacyBillKind = 'invoices';
-export const legacyBillPackage = 'invoice-collections';
 export const billWords = 'bill|invoice';
 
 export function currentTerm(value: unknown): unknown {

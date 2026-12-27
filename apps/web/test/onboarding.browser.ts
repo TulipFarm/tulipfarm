@@ -328,8 +328,7 @@ test(
         }
         if (path === `/v1/workspaces/${createdWorkspace.slug}`) return route.fulfill({ json: createdWorkspace });
         if (path.endsWith('/governance/me')) return route.fulfill({ json: ownMembership });
-        if (method !== 'GET' && /agents\/|bud\/onboarding|messages\/|operation-drafts/.test(path))
-          unexpectedWrites.push(path);
+        if (method !== 'GET' && /agents\/|bud\/onboarding|messages\//.test(path)) unexpectedWrites.push(path);
         return route.fulfill({ json: {} });
       });
 

@@ -99,7 +99,7 @@ import { RichMessage } from './rich-message';
 import { SentSkill } from './skill-picker';
 import { useSlashCommandPicker } from './slash-commands';
 import { OperationsHome } from '@/features/operations/operations-home';
-import { OperationExamples } from '@/features/operations/operation-prompt';
+import { ExamplePrompts } from '@/features/chat/example-prompts';
 import { useOperationsOverview } from '@/features/workflows/queries';
 import { StartingTasks } from './starting-tasks';
 import { isHiddenTool } from './tool-progress';
@@ -1832,7 +1832,7 @@ export function ConversationDetail({
                     return (
                       <section aria-label="Try an example" className="space-y-2">
                         <p className="text-sm text-muted-foreground">Try an example</p>
-                        <OperationExamples
+                        <ExamplePrompts
                           disabled={locked || staged || (!!text && text !== example)}
                           value={text === example ? example : ''}
                           onChoose={title => {
