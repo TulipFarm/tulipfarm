@@ -11,7 +11,7 @@ import { createGeneration, activateGeneration } from '@tulipfarm/tables/store';
 import { createTableService } from '@tulipfarm/tables/service';
 import { createTableExecution, createTablePublication, executionCompatibility } from '@tulipfarm/tables/execution';
 import { tableExecutionAccess } from '../../../apps/worker/src/table-access.ts';
-import { createTableProposalDecisions } from '@tulipfarm/tables/proposals';
+import { createTableProposalDecisions, createTableProposals } from '@tulipfarm/tables/proposals';
 import { importWorkbook, importObjectFixture } from '../../tables/test/import-object-fixture.ts';
 import { createChatTools } from '../src/tools.ts';
 import { AccessDenied } from '@tulipfarm/access';
@@ -331,6 +331,12 @@ test('a CSV saved to Files by the agent imports into the table created in the sa
     }
     return 'unfinished';
   };
+  const reviewOptions = tableProposalOptions(f.runtime, { attachments: store, snapshots: store });
+  const reviews = createTableProposals(reviewOptions);
+  const decisions = createTableProposalDecisions({
+    ...reviewOptions,
+    resolveConfirmationCredential: async () => f.db.login(w, 'confirmation'),
+  });
   const conversationId = randomUUID();
   await f.store.create(w.id, w.userId, { chatId: conversationId, commandId: randomUUID() });
   let turnId;
@@ -436,17 +442,43 @@ test('a CSV saved to Files by the agent imports into the table created in the sa
     const proposal = await propose([await load(seeds, { kind: 'stored-file', fileId: id, contentDigest })]);
     assert.ok(['saving', 'pending'].includes(proposal.status), JSON.stringify(proposal));
     if (proposal.status === 'pending')
-      await createTableProposalDecisions({
-        runtime,
-        ...tableProposalOptions,
-        resolveConfirmationCredential: async () => f.db.login(w, 'confirmation'),
-      }).decide(w.id, w.userId, conversationId, proposal.id, {
+      await decisions.decide(w.id, w.userId, conversationId, proposal.id, {
         digest: proposal.digest,
         commandId: randomUUID(),
         decision: 'approve',
       });
     assert.equal(await apply(proposal.id), 'completed');
     assert.equal(await rowCount(seeds), 2);
+  });
+
+  await t.test('the person can open and approve an import that waits for review', async () => {
+    const before = await rowCount(seeds);
+    const waiting = async name => {
+      const fileId = await save(actor, name, [`${name},Green Acre`]);
+      const { contentDigest } = await prepare(fileId);
+      const plan = await load(seeds, { kind: 'stored-file', fileId, contentDigest });
+      const origin = { conversationId, turnId, sources: [{ kind: 'private-conversation', conversationId }] };
+      return { fileId, ...(await reviews.propose(w.id, actor, randomUUID(), origin, { plans: [plan] })) };
+    };
+    const approve = proposal =>
+      decisions.decide(w.id, w.userId, conversationId, proposal.id, {
+        digest: proposal.digest,
+        commandId: randomUUID(),
+        decision: 'approve',
+      });
+    const proposal = await waiting('review.csv');
+    assert.equal(proposal.status, 'pending');
+    assert.equal((await reviews.read(w.id, w.userId, conversationId, proposal.id)).manifest.plans[0].effectCount, 1);
+    assert.deepEqual(await reviews.outcome(w.id, w.userId, conversationId, proposal.id), { kind: 'proposal' });
+    await approve(proposal);
+    assert.equal(await apply(proposal.id), 'completed');
+    assert.equal(await rowCount(seeds), before + 1);
+
+    const lost = await waiting('lost.csv');
+    await f.db.platform.query(`UPDATE ${f.table('tf_files')} SET trashed_at=now() WHERE id=$1`, [lost.fileId]);
+    await assert.rejects(approve(lost));
+    assert.equal(await rowCount(seeds), before + 1);
+    sources = [];
   });
 
   await t.test('a file ID the agent put in attachmentId still prepares that file', async () => {
@@ -489,11 +521,7 @@ test('a CSV saved to Files by the agent imports into the table created in the sa
     const proposal = await propose([await load(seeds, { kind: 'stored-file', fileId, contentDigest })]);
     assert.ok(['saving', 'pending'].includes(proposal.status), JSON.stringify(proposal));
     if (proposal.status === 'pending')
-      await createTableProposalDecisions({
-        runtime,
-        ...tableProposalOptions,
-        resolveConfirmationCredential: async () => f.db.login(w, 'confirmation'),
-      }).decide(w.id, w.userId, conversationId, proposal.id, {
+      await decisions.decide(w.id, w.userId, conversationId, proposal.id, {
         digest: proposal.digest,
         commandId: randomUUID(),
         decision: 'approve',
