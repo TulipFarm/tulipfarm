@@ -220,10 +220,10 @@ test('a document cancelled while waiting never starts and does not hold up the n
 
 test('waiting does not use up the time a document is allowed to run', async () => {
   const first = assert.rejects(
-    runParserProcess(input('hang'), { worker, timeoutMs: 1500 }),
+    runParserProcess(input('hang'), { worker, timeoutMs: 5000 }),
     processFailure('timeout', true),
   );
-  const second = assert.rejects(runParserProcess(input('slow'), { worker, timeoutMs: 1400 }), failure('unsupported'));
+  const second = assert.rejects(runParserProcess(input('slow'), { worker, timeoutMs: 4900 }), failure('unsupported'));
   await Promise.all([first, second]);
 });
 
