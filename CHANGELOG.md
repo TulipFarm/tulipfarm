@@ -40,6 +40,10 @@ One version identifies all apps and images of a release.
 
 ### Changed
 
+- The live view of a code session shows a Copilot CLI command's output while the
+  command is still running, about a tenth of a second after it is printed, and
+  keeps its colors. Finished commands from every coding agent keep their last
+  200 lines instead of 12, up to 320 KiB for a step.
 - Bud opens a reply that needs work with a short message of its own, such as
   "Checking your agents now.", and that message stays above the answer. Agents in
   a reply show their picture and link to the agent. Rows and columns use the
