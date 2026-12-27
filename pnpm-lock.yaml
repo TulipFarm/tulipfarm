@@ -118,6 +118,9 @@ importers:
       '@tulipfarm/knowledge':
         specifier: workspace:*
         version: link:../../packages/knowledge
+      '@tulipfarm/messages':
+        specifier: workspace:*
+        version: link:../../packages/messages
       '@tulipfarm/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -462,6 +465,9 @@ importers:
       '@tulipfarm/mcp-catalog':
         specifier: workspace:*
         version: link:../../packages/mcp-catalog
+      '@tulipfarm/messages':
+        specifier: workspace:*
+        version: link:../../packages/messages
       '@tulipfarm/plan-documents':
         specifier: workspace:*
         version: link:../../packages/plan-documents
@@ -673,6 +679,9 @@ importers:
       '@tulipfarm/memory-core':
         specifier: workspace:*
         version: link:../../packages/memory-core
+      '@tulipfarm/messages':
+        specifier: workspace:*
+        version: link:../../packages/messages
       '@tulipfarm/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -1203,6 +1212,9 @@ importers:
       '@tulipfarm/extensions':
         specifier: workspace:*
         version: link:../extensions
+      '@tulipfarm/messages':
+        specifier: workspace:*
+        version: link:../messages
       '@tulipfarm/workspace-storage':
         specifier: workspace:*
         version: link:../workspace-storage
@@ -1335,6 +1347,9 @@ importers:
       '@tulipfarm/integrations':
         specifier: workspace:*
         version: link:../integrations
+      '@tulipfarm/messages':
+        specifier: workspace:*
+        version: link:../messages
       '@tulipfarm/observability':
         specifier: workspace:*
         version: link:../observability
@@ -1576,6 +1591,28 @@ importers:
       '@types/pg':
         specifier: 8.20.0
         version: 8.20.0
+
+  packages/messages:
+    dependencies:
+      '@tulipfarm/access':
+        specifier: workspace:*
+        version: link:../access
+      '@tulipfarm/observability':
+        specifier: workspace:*
+        version: link:../observability
+      '@tulipfarm/workspace-storage':
+        specifier: workspace:*
+        version: link:../workspace-storage
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@tulipfarm/typescript-config':
+        specifier: workspace:*
+        version: link:../typescript-config
+      '@types/node':
+        specifier: 26.6.3
+        version: 26.6.3
 
   packages/observability:
     dependencies:

@@ -19,6 +19,7 @@ import {
   GoogleRequestError,
   type GoogleProposal,
 } from '@/lib/google-workspace';
+import { messageApi } from '@/lib/messages';
 import { atlassianApi } from '@/lib/atlassian';
 import { loadOwnMembership } from '@/lib/governance';
 import { listWorkspaces } from '@/lib/workspaces';
@@ -88,7 +89,7 @@ export const integrationKeys = {
   proposals: (cursor: string | null) => ['integrations', 'google', 'content', 'proposals', { cursor }] as const,
   proposal: (id: string) => ['integrations', 'google', 'content', 'proposal', id] as const,
   heartbeat: () => ['integrations', 'google', 'content', 'heartbeat'] as const,
-  preparedReplies: () => ['integrations', 'google', 'content', 'prepared-replies'] as const,
+  messageSettings: () => ['integrations', 'google', 'content', 'messages'] as const,
   results: (cursor: string | null) => ['integrations', 'google', 'content', 'results', { cursor }] as const,
   sources: () => ['integrations', 'atlassian', 'sources'] as const,
   accountGrants: (id: string) => ['integrations', 'atlassian', 'grants', id] as const,
@@ -156,8 +157,8 @@ export function useIntegrationChanges() {
           change({ keys: [recommendationKeys.all()] }),
         ]).then(() => undefined);
       },
-      preparedReplies: (workspaceId: string) =>
-        change({ keys: [integrationKeys.preparedReplies(), ['inbox', workspaceId], ['coach']] }),
+      messages: (workspaceId: string) =>
+        change({ keys: [integrationKeys.messageSettings(), ['inbox', workspaceId], ['coach']] }),
       content: (provider: IntegrationProvider) =>
         change({ keys: [integrationKeys.content(provider), ['conversations'], ['tasks']] }),
       selection: (chatId: string, task = false) => {
@@ -541,11 +542,11 @@ export function useGoogleHeartbeat(workspaceId: string) {
     key,
   );
 }
-export function useReplySettings(workspaceId: string) {
+export function useMessageSettings(workspaceId: string) {
   useIntegrationAuthority('google');
-  const key = integrationKeys.preparedReplies();
+  const key = integrationKeys.messageSettings();
   return useReadResult(
-    useFeatureRead({ key, load: signal => googleRead(() => googleApi.replySettings(workspaceId, signal)) }),
+    useFeatureRead({ key, load: signal => googleRead(() => messageApi.settings(workspaceId, 'gmail', signal)) }),
     key,
   );
 }

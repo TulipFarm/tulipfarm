@@ -27,18 +27,6 @@
       "types": "./dist/heartbeat-contracts.d.ts",
       "default": "./dist/heartbeat-contracts.js"
     },
-    "./replies": {
-      "types": "./dist/replies.d.ts",
-      "default": "./dist/replies.js"
-    },
-    "./replies-store": {
-      "types": "./dist/replies-store.d.ts",
-      "default": "./dist/replies-store.js"
-    },
-    "./replies-contracts": {
-      "types": "./dist/replies-contracts.d.ts",
-      "default": "./dist/replies-contracts.js"
-    },
     ".": {
       "types": "./dist/service.d.ts",
       "default": "./dist/service.js"
@@ -70,6 +58,10 @@
     "./operation-approval": {
       "types": "./dist/operation-approval.d.ts",
       "default": "./dist/operation-approval.js"
+    },
+    "./messages": {
+      "types": "./dist/messages.d.ts",
+      "default": "./dist/messages.js"
     }
   },
   "scripts": {
@@ -81,6 +73,7 @@
   "dependencies": {
     "@tulipfarm/access": "workspace:*",
     "@tulipfarm/integrations": "workspace:*",
+    "@tulipfarm/messages": "workspace:*",
     "@tulipfarm/observability": "workspace:*",
     "@tulipfarm/workspace-storage": "workspace:*",
     "zod": "4.6.6"

@@ -14,7 +14,7 @@ import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { AtlassianIntegrations } from '@/features/atlassian/integrations';
 import { GoogleAccount, GoogleApprovals } from '@/features/google/integrations';
-import { PreparedRepliesSettings } from '@/features/google/prepared-replies';
+import { MessageSettings } from '@/features/integrations/message-settings';
 import { AtlassianKnowledgeSources } from '@/features/integrations/atlassian-knowledge';
 import {
   integrationById,
@@ -676,7 +676,7 @@ function Accounts({
           )}
           <GoogleAccount workspaceId={workspaceId} appId={app.id} slug={slug} />
         </section>
-        {app.id === 'gmail' && <PreparedRepliesSettings workspaceId={workspaceId} connected={!disconnected} />}
+        {app.id === 'gmail' && <MessageSettings workspaceId={workspaceId} connected={!disconnected} />}
         <GoogleApprovals workspaceId={workspaceId} />
       </div>
     );
