@@ -474,7 +474,7 @@ export function createCodingRunActivities(
           await runApprovedCodingRun(runtime, workspaceId, runId, codingRunLimitMs, execute, resume);
           return { waiting: Boolean(await readCodingObjective(runtime, workspaceId, runId)) };
         } catch (error) {
-          log(resume.lost() ? 'warn' : 'error', 'activity', 'call_failed', {
+          log((await resume.lost()) ? 'warn' : 'error', 'activity', 'call_failed', {
             operation: 'coding.run',
             workspace_id: workspaceId,
             run_id: runId,
@@ -1001,7 +1001,7 @@ export function createCodingRunActivities(
           }
           await settleTask(input, taskCodingRunResult(outcome));
         } catch (error) {
-          log(resume.lost() ? 'warn' : 'error', 'activity', 'call_failed', {
+          log((await resume.lost()) ? 'warn' : 'error', 'activity', 'call_failed', {
             operation: 'coding.task-run',
             workspace_id: input.workspaceId,
             task_id: input.taskId,

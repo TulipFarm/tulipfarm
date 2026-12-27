@@ -1,11 +1,10 @@
-import { memo, useCallback, useMemo, useRef, type RefObject } from 'react';
+import { memo, useCallback, useMemo, useRef } from 'react';
 import { Link } from '@tanstack/react-router';
 import { chatDocumentReferences } from '@tulipfarm/conversations/rich-content';
 import type { RowView } from '@tulipfarm/conversations/row-view';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Message, MessageBubble, MessageContent } from '@tulipfarm/sprout/message';
-import { MessageActions, type MessageActionsStats } from '@tulipfarm/sprout/message-actions';
 import { workspaceRoute } from '@/router';
 import { lazyCard } from '@/components/lazy-card';
 import { agentApi } from '@/features/agents/api';
@@ -20,10 +19,10 @@ import { ConversationAttachment } from './conversation-attachments';
 import { FallbackChip } from './fallback-chip';
 import { ConversationFileReference, ConversationGoogleFileReference } from './file-mentions';
 import { proposedTable, succeeded } from './live-tools';
+import { MessageRow, OwnBubble } from './message-menu';
 import { recordChangesForTools } from './record-changes';
 import { fallbackStarts } from './reply-failure-copy';
 import { ReplyFooter, turnLabels } from './reply-footer';
-import { replyStats } from './reply-stats';
 import { RichMessage } from './rich-message';
 import { SentSkill, SkillUse } from './skill-picker';
 import { useSmoothText } from './smooth-text';
@@ -97,7 +96,6 @@ export function answerOnly(message: ConversationMessage) {
   );
 }
 
-export type ModelFamilies = Parameters<typeof replyStats>[2];
 export const noModelFamilies: never[] = [];
 export type ControlTurn = (message: ConversationMessage, kind: 'retry' | 'cancel') => void;
 export type FallbackControls = Pick<Parameters<typeof FallbackChip>[0], 'currentModel' | 'canSwitchTo' | 'switchModel'>;
@@ -105,20 +103,16 @@ export type FallbackControls = Pick<Parameters<typeof FallbackChip>[0], 'current
 const entryDetailsCache = new WeakMap<
   ConversationMessage[],
   {
-    families: ModelFamilies;
     rowViews: RowView[][];
-    stats: (MessageActionsStats | undefined)[];
     fallbacks: ReturnType<typeof fallbackStarts>;
   }
 >();
 
-export function entryDetails(messages: ConversationMessage[], families: ModelFamilies) {
+export function entryDetails(messages: ConversationMessage[]) {
   const cached = entryDetailsCache.get(messages);
-  if (cached?.families === families) return cached;
+  if (cached) return cached;
   const details = {
-    families,
     rowViews: messages.map(message => rowViewsForMessage(messages, message)),
-    stats: messages.map((_, index) => replyStats(messages, index, families)),
     fallbacks: fallbackStarts(messages),
   };
   entryDetailsCache.set(messages, details);
@@ -163,34 +157,6 @@ export function AssistantText({
     </MessageBubble>
   );
 }
-
-const EntryActions = memo(function EntryActions({
-  text,
-  author,
-  createdAt,
-  stats,
-  entry,
-}: {
-  text: string;
-  author: ConversationMessage['author'];
-  createdAt: string;
-  stats: MessageActionsStats | undefined;
-  entry: RefObject<HTMLDivElement | null>;
-}) {
-  return (
-    <MessageActions
-      text={text}
-      author={author}
-      createdAt={createdAt}
-      stats={stats}
-      hover
-      html={() => {
-        const parts = entry.current?.querySelectorAll('[data-slot=message-bubble]:not(:has([data-layout]))');
-        return parts?.length ? [...parts].map(part => part.innerHTML).join('') : undefined;
-      }}
-    />
-  );
-});
 
 export function QueuedNote({ label, disabled, cancel }: { label: string; disabled?: boolean; cancel?: () => void }) {
   return (
@@ -245,7 +211,6 @@ export const ConversationEntry = memo(function ConversationEntry({
   disabled,
   retryHandoff,
   control,
-  stats,
   modelName,
   fallbackTurn,
   fallbackControls,
@@ -265,7 +230,6 @@ export const ConversationEntry = memo(function ConversationEntry({
   disabled: boolean;
   retryHandoff: (compactionId: string) => void;
   control: ControlTurn;
-  stats?: MessageActionsStats | undefined;
   modelName: (id: string) => string;
 }) {
   const { workspace } = workspaceRoute.useRouteContext();
@@ -283,6 +247,19 @@ export const ConversationEntry = memo(function ConversationEntry({
   );
   const skill = message.parts.find(part => part.kind === 'skill');
   const entry = useRef<HTMLDivElement>(null);
+  const menuPart = Math.max(
+    ...message.parts.map((part, index) => (part.kind === 'text' || part.kind === 'layout' ? index : -1)),
+  );
+  const menuFor = (index: number) =>
+    text && !queueLabel && index === menuPart
+      ? {
+          text,
+          author: message.author,
+          createdAt: message.createdAt,
+          entry,
+          rating: message.author === 'assistant' ? { api, chatId, messageId: message.id } : null,
+        }
+      : null;
   const controlTurn = useCallback((kind: 'retry' | 'cancel') => control(message, kind), [control, message]);
   if (message.parts.every(part => part.kind === 'request' || part.kind === 'response')) return null;
   return (
@@ -352,60 +329,67 @@ export const ConversationEntry = memo(function ConversationEntry({
                 );
               case 'layout':
                 return (
-                  <LayoutReply
-                    key={index}
-                    chatId={chatId}
-                    messageId={message.id}
-                    latest={latest}
-                    text={part.text}
-                    value={part.layout}
-                  />
+                  <MessageRow key={index} menu={menuFor(index)}>
+                    <div className="min-w-0 flex-1">
+                      <LayoutReply
+                        chatId={chatId}
+                        messageId={message.id}
+                        latest={latest}
+                        text={part.text}
+                        value={part.layout}
+                      />
+                    </div>
+                  </MessageRow>
                 );
               case 'layout-action':
                 return <SentLayoutValues key={index} context={part.action.context} labels={part.action.labels} />;
               case 'text':
-                return message.followUp ? (
-                  <MessageBubble key={index} variant="secondary">
-                    <p className="whitespace-pre-wrap break-words">
-                      <span aria-hidden>⏰ </span>
-                      <span className="font-medium">Follow-up:</span> {message.followUp.instruction}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Scheduled {new Date(message.followUp.requestedAt).toLocaleString()}
-                    </p>
-                  </MessageBubble>
-                ) : message.author === 'assistant' ? (
-                  <AssistantText
-                    key={index}
-                    workspaceId={workspace.id}
-                    chatId={chatId}
-                    text={part.text}
-                    rowViews={rowViews}
-                  />
-                ) : (
-                  <MessageBubble key={index} variant="secondary">
-                    <RichMessage
-                      content={part.content}
-                      text={part.text}
-                      file={reference =>
-                        reference.source === 'tulipfarm' ? (
-                          <ConversationFileReference workspaceId={workspace.id} slug={slug} fileId={reference.id} />
-                        ) : (
-                          (() => {
-                            const google = googleParts.get(reference.id);
-                            return google ? (
-                              <ConversationGoogleFileReference
-                                slug={slug}
-                                fileId={google.fileId}
-                                name={google.name}
-                                mimeType={google.mimeType}
-                              />
-                            ) : null;
-                          })()
-                        )
-                      }
-                    />
-                  </MessageBubble>
+                return (
+                  <MessageRow key={index} menu={menuFor(index)}>
+                    {message.followUp ? (
+                      <MessageBubble variant="secondary">
+                        <p className="whitespace-pre-wrap break-words">
+                          <span aria-hidden>⏰ </span>
+                          <span className="font-medium">Follow-up:</span> {message.followUp.instruction}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Scheduled {new Date(message.followUp.requestedAt).toLocaleString()}
+                        </p>
+                      </MessageBubble>
+                    ) : message.author === 'assistant' ? (
+                      <AssistantText workspaceId={workspace.id} chatId={chatId} text={part.text} rowViews={rowViews} />
+                    ) : (
+                      <OwnBubble>
+                        <MessageBubble>
+                          <RichMessage
+                            content={part.content}
+                            text={part.text}
+                            file={reference =>
+                              reference.source === 'tulipfarm' ? (
+                                <ConversationFileReference
+                                  workspaceId={workspace.id}
+                                  slug={slug}
+                                  fileId={reference.id}
+                                />
+                              ) : (
+                                (() => {
+                                  const google = googleParts.get(reference.id);
+                                  return google ? (
+                                    <ConversationGoogleFileReference
+                                      slug={slug}
+                                      fileId={google.fileId}
+                                      name={google.name}
+                                      mimeType={google.mimeType}
+                                    />
+                                  ) : null;
+                                })()
+                              )
+                            }
+                          />
+                        </MessageBubble>
+                      </OwnBubble>
+                    )}
+                  </MessageRow>
                 );
               case 'code-session':
                 return (
@@ -428,15 +412,6 @@ export const ConversationEntry = memo(function ConversationEntry({
           {message.stoppedTurnId && <p className="text-xs text-muted-foreground">{turnLabels.cancelled}</p>}
           {queueLabel && <QueuedNote label={queueLabel} disabled={disabled} cancel={() => controlTurn('cancel')} />}
           {canceled && <QueuedNote label="Canceled" />}
-          {text && !queueLabel && (
-            <EntryActions
-              text={text}
-              author={message.author}
-              createdAt={message.createdAt}
-              stats={stats}
-              entry={entry}
-            />
-          )}
           {message.turn && (
             <ReplyFooter
               turn={message.turn}
@@ -478,7 +453,7 @@ export function ConversationTools({
   const slack = useMemo(() => agentApi(workspace.id), [workspace.id]);
   const recordChanges = useMemo(() => recordChangesForTools(message.id, message.tools), [message.id, message.tools]);
   return (
-    <section aria-label={`Activity for message ${message.sequence}`} className="space-y-3">
+    <section aria-label={`Activity for message ${message.sequence}`} className="space-y-3 empty:hidden">
       {message.tools
         .flatMap(tool => (tool.status === 'completed' && tool.rowView ? [tool.rowView] : []))
         .map(reference => (

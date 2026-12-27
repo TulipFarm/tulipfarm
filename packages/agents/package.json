@@ -443,6 +443,10 @@
       "types": "./dist/app-tools.d.ts",
       "default": "./dist/app-tools.js"
     },
+    "./coding-activity": {
+      "types": "./dist/coding-activity.d.ts",
+      "default": "./dist/coding-activity.js"
+    },
     "./coding-runs": {
       "types": "./dist/coding-runs.d.ts",
       "default": "./dist/coding-runs.js"

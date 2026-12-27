@@ -10,6 +10,20 @@ export const reverseReply = async ({ messages }) =>
     .reverse()
     .join('');
 
+export const olderRuntime = (runtime, version) =>
+  new Proxy(runtime, {
+    get: (target, key) =>
+      key === 'transaction'
+        ? (id, compatibility, operation, ...rest) =>
+            target.transaction(
+              id,
+              compatibility,
+              tx => operation(new Proxy(tx, { get: (t, k) => (k === 'commonVersion' ? version : Reflect.get(t, k)) })),
+              ...rest,
+            )
+        : Reflect.get(target, key),
+  });
+
 export async function conversationFixture(extend = async stream => stream, prepareInitialAdmin) {
   const db = await fixture();
   let prepared;

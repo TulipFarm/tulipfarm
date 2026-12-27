@@ -4,6 +4,7 @@ import type { HumanActor } from '@tulipfarm/access';
 import { planModelOfFamily } from '@tulipfarm/config';
 import type { ExecutionBackend, ExecutionConfiguration, ExecutionSecret } from '@tulipfarm/execution-contract';
 import { runIsolated, type IsolatedResume } from './chat-execution.ts';
+import { codingActivityProgram, codingActivityReader, type CodingActivity } from './coding-activity.ts';
 import { CODE_SESSION_COMMIT_TRAILER } from './code-session-contracts.ts';
 import {
   codingAgentLabels,
@@ -182,9 +183,9 @@ const summarySchema = z.object({
 
 const commands: Record<CodingAgent, string> = {
   'claude-code':
-    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | IS_SANDBOX=1 claude -p "${m[@]}" --output-format json --dangerously-skip-permissions >"$out/agent.json" 2>"$out/agent.log"',
+    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | IS_SANDBOX=1 claude -p "${m[@]}" --output-format stream-json --verbose --dangerously-skip-permissions >"$out/agent.jsonl" 2>"$out/agent.log"',
   codex:
-    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
+    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.jsonl" 2>"$out/agent.log" </dev/null',
   copilot:
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --output-format json --silent --allow-all >"$out/agent.jsonl" 2>"$out/agent.log" </dev/null',
   pi: 'set -o pipefail; m=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | PI_OFFLINE=1 pi --mode json -p "${m[@]}" 2>"$out/agent.log" | node -e "$piMeter" "$out/agent.jsonl" 2>>"$out/agent.log" && node -e "$piCheck" "$out/agent.jsonl" 2>>"$out/agent.log"',
@@ -233,7 +234,8 @@ const readText = (name, bytes) => {
 };
 const tail = (name, bytes) => { try { const b = fs.readFileSync(out + '/' + name); return b.subarray(Math.max(0, b.length - bytes)).toString('utf8'); } catch { return ''; } };
 let message = '';
-if (agent === 'claude-code') { try { const r = JSON.parse(read('agent.json', ${outputBytes})[0]); message = typeof r.result === 'string' ? r.result : ''; } catch {} }
+const events = () => readText('agent.jsonl', ${outputBytes}).split('\\n').flatMap(line => { try { const event = JSON.parse(line); return event && typeof event === 'object' ? [event] : []; } catch { return []; } });
+if (agent === 'claude-code') message = events().filter(event => event.type === 'result' && typeof event.result === 'string').at(-1)?.result ?? '';
 else if (agent === 'copilot') {
   const raw = readText('agent.jsonl', ${outputBytes});
   let last = '';
@@ -276,6 +278,12 @@ else if (agent === 'pi') {
 }
 else message = readText('message.txt', ${outputBytes});
 const exit = read('agent.exit', 16)[0].trim();
+const agentLog = () => {
+  const log = tail('agent.log', 2048).replace('Reading additional input from stdin...\\n', '');
+  if (agent !== 'codex' || exit === '0') return log;
+  const failure = events().map(event => event.type === 'turn.failed' ? event.error?.message : event.type === 'error' ? event.message : null).filter(text => typeof text === 'string').at(-1);
+  return failure ? (log.slice(-1024).trimEnd() + '\\n' + failure.slice(0, 1024)).trim() : log;
+};
 const evidence = tail('verification.log', 2048).trim().split('\\n').join('; ');
 if (read('verification.blocked', 1)[0]) message = 'Verification blocked: run the original test with the verification helper and resolve any setup or test failures before pushing. ' + evidence;
 else if (evidence && !process.argv[4]) message += '\\n\\nVerification: ' + evidence;
@@ -285,7 +293,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
   startSha: read('start.txt', 41)[0].trim() || undefined,
   stage, base: read('base.txt', 256)[0].trim(), pushed: read('pushed', 4)[0].trim() === '1', exitCode: exit === '' ? null : Number(exit), message: truncate(message, ${messageBytes}),
   files: read('files.txt', 65536)[0].split('\\n').filter(Boolean).slice(0, 500), diff, diffTruncated,
-  log: stage === 'clone' ? tail('clone.log', 2048) : stage === 'push' ? tail('push.log', 2048) : tail('agent.log', 2048),
+  log: stage === 'clone' ? tail('clone.log', 2048) : stage === 'push' ? tail('push.log', 2048) : agentLog(),
 }) + '\\n');
 `;
 
@@ -418,8 +426,12 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '', piRoute?: 
     ...prefixToken,
     `  run=${shellQuote(commands[agent])}`,
     '  export task out model',
+    `  node -e ${shellQuote(codingActivityProgram)} "$agent" "$out/agent.jsonl" "$out/agent.done" 2>/dev/null & activity=$!; disown "$activity"`,
     '  timeout --kill-after=10 "$limit" bash -c "$run"',
     '  code=$?',
+    '  echo 1 >"$out/agent.done"',
+    '  for _ in {1..50}; do kill -0 "$activity" 2>/dev/null || break; sleep 0.1; done',
+    '  kill -9 "$activity" 2>/dev/null',
     '  if [ "$code" = 0 ] && { [ -n "$pin" ] || [ -s "$out/verification.log" ]; } && [ ! -s "$out/verified" ]; then',
     '    echo 1 >"$out/verification.blocked"; code=1',
     '  fi',
@@ -895,6 +907,7 @@ export type CodingJob = {
   repair?: { branch: string; headSha: string };
   review?: { number: number; headSha: string };
   resume?: IsolatedResume | undefined;
+  onActivity?: (activity: readonly CodingActivity[]) => Promise<void>;
 };
 export type CodingJobOutcome = {
   status: 'completed' | 'failed' | 'timed-out' | 'cancelled' | 'clone-failed' | 'push-failed';
@@ -1081,6 +1094,7 @@ export async function runCodingJob(
       secrets: codingRunSecrets(job.agent, job.planToken, job.githubToken, job.piRoute),
       outputBytes,
       resume: job.resume,
+      ...(job.onActivity ? { onStdout: codingActivityReader(job.onActivity) } : {}),
     },
     signal,
   );

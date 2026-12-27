@@ -2383,6 +2383,88 @@
   }
 }
 
+@layer components {
+  [data-chat-color='yellow'] {
+    --chat-agent-color: #8f6400;
+  }
+  [data-chat-color='blue'] {
+    --chat-agent-color: #2468c8;
+  }
+  [data-chat-color='pink'] {
+    --chat-agent-color: #c43a74;
+  }
+  [data-chat-color='green'] {
+    --chat-agent-color: #2b7d36;
+  }
+  [data-chat-color='purple'] {
+    --chat-agent-color: #6f42cc;
+  }
+  [data-chat-color='teal'] {
+    --chat-agent-color: #0f766e;
+  }
+  [data-chat-color='red'] {
+    --chat-agent-color: #c8343c;
+  }
+  [data-chat-color='orange'] {
+    --chat-agent-color: #b4530f;
+  }
+  [data-chat-color='lime'] {
+    --chat-agent-color: #58750f;
+  }
+  .chat-own-message {
+    --chat-own-fill: var(--chat-agent-color, var(--sprout-primary));
+    --chat-own-inset: color-mix(in oklab, #000 18%, var(--chat-own-fill));
+    display: flex;
+    min-width: 0;
+    max-width: 80%;
+    align-self: flex-end;
+  }
+  .chat-own-message > [data-slot='message-bubble'] {
+    --sprout-message-bubble-fill: var(--chat-own-fill);
+    --sprout-message-bubble-ink: #fff;
+    --muted-foreground: #fff;
+    max-width: 100%;
+    border-radius: 1.25rem;
+  }
+  .chat-own-message .sprout-message-rich-text :is(a, blockquote) {
+    color: #fff;
+  }
+  .chat-own-message .sprout-message-rich-text :is(blockquote, hr) {
+    border-color: color-mix(in oklab, #fff 40%, transparent);
+  }
+  .chat-own-message .sprout-message-rich-text :is(pre, :not(pre) > code) {
+    background-color: var(--chat-own-inset);
+  }
+  .chat-own-message .sprout-message-rich-text .sprout-rich-text-keyword {
+    background-color: var(--chat-own-inset);
+    color: #fff;
+  }
+  .chat-own-message .sprout-rich-text-keyword-status .sprout-rich-text-keyword-glyph > * {
+    color: #fff;
+  }
+
+  .chat-message-menu {
+    opacity: 0;
+    transition: opacity var(--sprout-motion-fast) var(--sprout-motion-ease);
+  }
+  .sprout-message:hover .chat-message-menu,
+  .chat-message-menu:focus-within,
+  .chat-message-menu:has([aria-expanded='true']),
+  .chat-message-menu[data-copied] {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .chat-message-menu {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chat-message-menu {
+      transition: none;
+    }
+  }
+}
+
 /* An active mode tints the composer and its chip, as Sprout's ChatInput does. */
 @layer components {
   .sprout-input-group[data-mode='plan'] {

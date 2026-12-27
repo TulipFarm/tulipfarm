@@ -114,12 +114,13 @@ export async function runExecutionJob(
   timeoutMs: number,
   outputLimit: number,
   signal: AbortSignal,
+  onStdout?: (data: Buffer) => Promise<void>,
 ): Promise<ExecutionJobOutput> {
   const started = await backend.startJob(
     { ...job, command, deadline: new Date(Date.now() + timeoutMs).toISOString() },
     { signal },
   );
-  return followExecutionJob(backend, job, started, outputLimit, signal);
+  return followExecutionJob(backend, job, started, outputLimit, signal, onStdout);
 }
 
 export async function followExecutionJob(
@@ -128,26 +129,14 @@ export async function followExecutionJob(
   initial: ExecutionJobState,
   outputLimit: number,
   signal: AbortSignal,
+  onStdout?: (data: Buffer) => Promise<void>,
 ): Promise<ExecutionJobOutput> {
-  let state = initial;
-  let wait = defaultPollMs;
-  let pollErrors = 0;
-  while (state.state === 'running') {
-    await delay(wait, undefined, { signal });
-    wait = Math.min(wait * 2, defaultLongestPollMs);
-    try {
-      state = await backend.inspectJob(job, { signal });
-      pollErrors = 0;
-    } catch (error) {
-      if (signal.aborted || ++pollErrors >= maxConsecutivePollErrors) throw error;
-    }
-  }
   const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
   let after = 0;
   let bytes = 0;
   let truncated = false;
   let ended = false;
-  while (!ended) {
+  async function readOnce() {
     let seen = false;
     for await (const event of backend.readOutput({ ...job, after, maximumBytes: outputLimit }, { signal })) {
       seen = true;
@@ -160,10 +149,30 @@ export async function followExecutionJob(
         bytes += kept.length;
         truncated ||= kept.length < data.length;
         streams[event.stream].push(kept);
+        if (event.stream === 'stdout') await onStdout?.(kept).catch(() => undefined);
       } else {
         truncated = true;
       }
     }
+    return seen;
+  }
+  let state = initial;
+  let wait = defaultPollMs;
+  let pollErrors = 0;
+  while (state.state === 'running') {
+    await delay(wait, undefined, { signal });
+    wait = Math.min(wait * 2, defaultLongestPollMs);
+    try {
+      state = await backend.inspectJob(job, { signal });
+      pollErrors = 0;
+    } catch (error) {
+      if (signal.aborted || ++pollErrors >= maxConsecutivePollErrors) throw error;
+      continue;
+    }
+    if (onStdout && state.state === 'running') await readOnce().catch(() => false);
+  }
+  while (!ended) {
+    const seen = await readOnce();
     if (!seen && !ended) await delay(defaultPollMs, undefined, { signal });
   }
   return {

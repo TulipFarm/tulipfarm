@@ -6,9 +6,12 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { AccessDenied } from '@tulipfarm/access';
 import { ConversationConflict, moveChatSchema, type createConversations } from '@tulipfarm/conversations';
+import { PersonalMemoryConflict, PersonalMemoryUnavailable } from '@tulipfarm/conversations/personal-memory';
 import {
   archiveChatSchema,
   pinChatSchema,
+  rateReplySchema,
+  replyRatingsSchema,
   chatDestinationSchema,
   chatSchema,
   controlResultSchema,
@@ -272,6 +275,8 @@ export function registerConversations(
           .code(error.code === 'attachment-busy' ? 503 : error.code === 'attachment-size' ? 413 : 409)
           .send({ error: error.code });
       if (error instanceof StorageUnavailableError) return reply.code(503).send({ error: 'conversations-unavailable' });
+      if (error instanceof PersonalMemoryUnavailable || error instanceof PersonalMemoryConflict)
+        return reply.code(503).send({ error: 'memory-unavailable' });
       if (
         error instanceof z.ZodError ||
         (error instanceof Error && error.message === 'invalid-cursor') ||
@@ -912,6 +917,56 @@ export function registerConversations(
         if ('title' in input) return service.rename(workspaceId, user(request), chatId, input);
         if ('pinned' in input) return service.pin(workspaceId, user(request), chatId, input);
         return service.archive(workspaceId, user(request), chatId, input);
+      },
+    );
+    routes.get(
+      `${base}/:chatId/ratings`,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'listConversationRatingsV1',
+          'List the replies the requester rated in a chat',
+          chatParams,
+          replyRatingsSchema,
+        ),
+      },
+      async (request, reply) => {
+        const { workspaceId, chatId } = chatParams.parse(request.params);
+        reply.header('Cache-Control', 'no-store');
+        return service.ratings(workspaceId, user(request), chatId);
+      },
+    );
+    routes.put(
+      `${base}/:chatId/messages/:messageId/rating`,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'rateConversationReplyV1',
+          'Rate a reply up or down, or remove the rating',
+          messageParams,
+          rateReplySchema,
+          rateReplySchema,
+        ),
+      },
+      request => {
+        const { workspaceId, chatId, messageId } = messageParams.parse(request.params);
+        return service.rate(workspaceId, user(request), chatId, messageId, request.body);
+      },
+    );
+    routes.delete(
+      `${base}/:chatId/messages/:messageId/lesson`,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'undoConversationLessonV1',
+          'Forget what a rating taught and put back the memory it replaced',
+          messageParams,
+          z.object({ undone: z.literal(true) }),
+        ),
+      },
+      request => {
+        const { workspaceId, chatId, messageId } = messageParams.parse(request.params);
+        return service.forgetLesson(workspaceId, user(request), chatId, messageId);
       },
     );
     routes.delete(

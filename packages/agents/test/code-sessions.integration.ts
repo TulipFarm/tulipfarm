@@ -9,12 +9,14 @@ import {
   appendCodeSessionTerminalChunk,
   CodeSessionError,
   createCodeSession,
+  createCodeSessionActivityWriter,
   getMemberCodeSettings,
   listCodeSessions,
   listCodeSessionTerminalChunks,
   listOpenCodeSessionRequestsForMember,
   openCodeSessionRequest,
   readCodeSession,
+  stageStartPrefix,
   stopCodeSession,
   updateMemberCodeSettings,
 } from '../src/code-session-store.ts';
@@ -221,4 +223,44 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
   const stoppedTwice = await stopCodeSession(runtime, workspace.id, owner, created.id);
   assert.equal(stoppedOnce.stage, 'stopped');
   assert.equal(stoppedTwice.stage, 'stopped');
+});
+
+test('live activity read again after a restart is saved once', async t => {
+  const { runtime, workspace, owner } = await harness(t);
+  const { id: sessionId } = await createCodeSession(runtime, workspace.id, owner, {
+    request: 'Add readiness check endpoint',
+    start: { agent: 'copilot', repository: 'TulipFarm/tulipfarm', baseBranch: 'main' },
+  });
+  const stage = 'code' as const;
+  const begin = () =>
+    appendCodeSessionTerminalChunk(runtime, workspace.id, {
+      sessionId,
+      stage,
+      stream: 'system',
+      chunk: `${stageStartPrefix(stage)}Copilot`,
+    });
+  const writer = (resumed: boolean) =>
+    createCodeSessionActivityWriter(runtime, workspace.id, { sessionId, stage, resumed });
+  const said = (...texts: string[]) => texts.map(text => ({ kind: 'text' as const, text }));
+  const saved = async () =>
+    (await listCodeSessionTerminalChunks(runtime, workspace.id, owner, sessionId))
+      .filter(item => item.stage === stage)
+      .map(item => item.chunk)
+      .filter(chunk => !chunk.startsWith(stageStartPrefix(stage)));
+
+  await begin();
+  await writer(false)(said('read', 'test', 'test'));
+  const second = writer(true);
+  await second(said('read', 'test'));
+  await second(said('test', 'test', 'edit'));
+  await writer(true)(said('read', 'test', 'test', 'test', 'edit', 'push'));
+  assert.deepEqual(await saved(), ['read', 'test', 'test', 'test', 'edit', 'push']);
+
+  await writer(true)(said('read', 'other', 'test'));
+  assert.deepEqual((await saved()).slice(6), ['other', 'test']);
+
+  await begin();
+  await writer(false)(said('read'));
+  await writer(true)(said('read', 'done'));
+  assert.deepEqual((await saved()).slice(8), ['read', 'done']);
 });

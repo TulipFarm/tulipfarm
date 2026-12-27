@@ -71,6 +71,10 @@ const backend = {
 globalThis.fetch = async (input, init) => {
   const { pathname } = new URL(input instanceof Request ? input.url : input);
   if (pathname.endsWith('/pulls') && init?.method === 'POST') {
+    if (existsSync(join(root, 'hold-pull-request'))) {
+      note('pull-request-held', pathname);
+      await new Promise(() => undefined);
+    }
     note('pull-request', pathname);
     const { head, base } = JSON.parse(String(init.body)) as { head: string; base: string };
     return Response.json(

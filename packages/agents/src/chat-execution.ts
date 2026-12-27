@@ -56,7 +56,7 @@ const lookupAttempts = 5;
 export type IsolatedResume = {
   key: string;
   attempt: number;
-  lost(): boolean;
+  onEnd(cleanup: () => Promise<void>): void;
 };
 
 export async function runIsolated(
@@ -78,6 +78,7 @@ export async function runIsolated(
     snapshotTemplate?: string;
     outputBytes?: number;
     resume?: IsolatedResume | undefined;
+    onStdout?: (data: Buffer) => Promise<void>;
   },
   outer?: AbortSignal,
 ): Promise<ChatExecutionResult> {
@@ -99,11 +100,16 @@ export async function runIsolated(
     generation: 1,
     jobId: resume ? stableId(`isolated-job-v1:${resume.key}:${attempt}`) : randomUUID(),
   });
-  let job = jobOf(resume?.attempt ?? 1);
+  const job = jobOf(resume?.attempt ?? 1);
+  const earlierJobs = Array.from({ length: (resume?.attempt ?? 1) - 1 }, (_, index) => jobOf(index + 1)).reverse();
+  const machines = new Set([job, ...earlierJobs]);
+  const cleanup = async () => {
+    for (const machine of machines)
+      await backend.destroy(allocationOf(machine), { signal: AbortSignal.timeout(60000) }).catch(() => undefined);
+  };
+  resume?.onEnd(cleanup);
   try {
-    for (let attempt = (resume?.attempt ?? 1) - 1; attempt >= 1; attempt--) {
-      const earlier = jobOf(attempt);
-      job = earlier;
+    for (const earlier of earlierJobs) {
       const found = await lookup(async () => {
         const machine = await backend.inspect(allocationOf(earlier), { signal });
         if (machine.state === 'absent') return null;
@@ -111,14 +117,11 @@ export async function runIsolated(
           ? backend.inspectJob(earlier, { signal })
           : { state: 'outcome-unknown' as const };
       }, signal);
-      if (!found) continue;
-      if (found.state === 'outcome-unknown') {
-        await backend.destroy(allocationOf(earlier), { signal });
-        continue;
-      }
-      return await followJob(backend, job, found, outputLimit, signal);
+      if (found && found.state !== 'outcome-unknown')
+        return await followJob(backend, earlier, found, outputLimit, signal, input.onStdout);
+      if (found) await backend.destroy(allocationOf(earlier), { signal });
+      machines.delete(earlier);
     }
-    job = jobOf(resume?.attempt ?? 1);
     const state = await prepareAllocation(
       backend,
       configuration,
@@ -135,16 +138,15 @@ export async function runIsolated(
       signal,
     );
     if (state !== 'ready') throw new Error(`execution-allocation-${state}`);
-    if (!resume) return await runJob(backend, job, input.command, timeout, outputLimit, signal);
+    if (!resume) return await runJob(backend, job, input.command, timeout, outputLimit, signal, input.onStdout);
     signal.throwIfAborted();
     const started = await backend.startJob(
       { ...job, command: input.command, deadline: new Date(Date.now() + timeout).toISOString() },
       { signal: AbortSignal.timeout(startMs) },
     );
-    return await followJob(backend, job, started, outputLimit, signal);
+    return await followJob(backend, job, started, outputLimit, signal, input.onStdout);
   } finally {
-    if (!resume?.lost())
-      await backend.destroy(allocationOf(job), { signal: AbortSignal.timeout(60000) }).catch(() => undefined);
+    if (!resume) await cleanup();
   }
 }
 

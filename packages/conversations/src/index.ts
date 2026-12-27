@@ -99,11 +99,14 @@ import { readCompaction } from './compaction.ts';
 import { recordConversationActivity } from './activity.ts';
 import { readMaintenance, resumeMaintenance } from './maintenance.ts';
 import { insertSkillPart, type ChatSkills, type InvokedSkill } from './skill-invocations.ts';
+import { noteFollowUp, noteRating, readLessons, undoLesson, type ReplyLessonWork } from './reply-lessons.ts';
 import { turnImageModelsVersion, type TurnImageModels } from './turn-image-models.ts';
 
 import {
   archiveChatSchema,
   pinChatSchema,
+  rateReplySchema,
+  replyRatingsSchema,
   chatDestinationSchema,
   chatSchema,
   deleteChatSchema,
@@ -146,6 +149,8 @@ export {
   renameChatSchema,
   archiveChatSchema,
   pinChatSchema,
+  rateReplySchema,
+  replyRatingsSchema,
   deleteChatSchema,
 } from './contracts.ts';
 type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
@@ -272,6 +277,8 @@ const lastMessagePreviewColumn = (tx: AuthorizationTransaction & { commonVersion
       WHERE q.conversation_id=c.id AND q.membership_id=$2 AND q.expires_at>now()
         AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_approval_resolutions')} r WHERE r.request_id=q.id))) AS "needsReview"`;
 
+const ratingsVersion = 199;
+const hasRatings = (tx: { commonVersion: number }) => tx.commonVersion >= ratingsVersion;
 const pinnedColumn = (tx: AuthorizationTransaction, membership: string) =>
   hasPins(tx)
     ? `EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_pins')} pin WHERE pin.conversation_id = c.id AND pin.membership_id = ${membership}) AS pinned`
@@ -418,6 +425,7 @@ export type ConversationAdmission = {
       code: NonNullable<z.infer<typeof sendMessageSchema>['code']>;
     },
   ) => Promise<{ sessionId: string }>;
+  learnFromRating?: (work: ReplyLessonWork) => void;
 };
 
 type HistoryPhase =
@@ -683,6 +691,10 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     );
   }
 
+  function startLesson(tx: AuthorizationTransaction, work: ReplyLessonWork) {
+    afterCommit(tx.client, () => admission.learnFromRating?.(work));
+  }
+
   async function sendInTransaction(
     tx: AuthorizationTransaction & { commonVersion: number },
     actor: HumanActor,
@@ -812,6 +824,9 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id, message_id, ordinal, kind, layout_action) VALUES ($1,$2,$3,'layout-action',$4)`,
             [chatId, input.messageId, input.parts.length, JSON.stringify(action)],
           );
+        if (admission.learnFromRating && input.parts.some(part => part.kind === 'text'))
+          for (const lesson of await noteFollowUp(tx, actor, chatId, input.messageId))
+            startLesson(tx, { workspaceId, conversationId: chatId, membershipId: actor.membershipId, ...lesson });
         const codeStart = input.mode === 'code' && input.code && admission.startCodeSession ? input.code : null;
         const responder = packageInstall
           ? 'package-install-v1'
@@ -1722,6 +1737,79 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     });
   }
 
+  async function ratings(workspaceId: string, userId: string, chatIdInput: string) {
+    const chatId = uuidSchema.parse(chatIdInput);
+    return human(workspaceId, userId, async (tx, actor) => {
+      await owned(tx, actor, chatId);
+      if (!hasRatings(tx)) return { ratings: [] };
+      const { rows } = await tx.client.query(
+        `SELECT message_id AS "messageId", rating FROM ${table(tx, 'tf_conversation_ratings')}
+         WHERE conversation_id = $1 AND membership_id = $2 ORDER BY message_id`,
+        [chatId, actor.membershipId],
+      );
+      const lessons = await readLessons(tx, actor, chatId);
+      return replyRatingsSchema.parse({
+        ratings: rows.map(row => ({ ...row, lesson: lessons.get(row.messageId) ?? null })),
+      });
+    });
+  }
+
+  async function rate(
+    workspaceId: string,
+    userId: string,
+    chatIdInput: string,
+    messageIdInput: string,
+    value: unknown,
+  ) {
+    const chatId = uuidSchema.parse(chatIdInput);
+    const messageId = uuidSchema.parse(messageIdInput);
+    const { rating } = rateReplySchema.parse(value);
+    return human(workspaceId, userId, async (tx, actor) => {
+      if (!hasRatings(tx)) throw new StorageUnavailableError('incompatible_version');
+      await owned(tx, actor, chatId);
+      const reply = await tx.client.query(
+        `SELECT 1 FROM ${table(tx, 'tf_conversation_messages')}
+         WHERE conversation_id = $1 AND id = $2 AND author_kind = 'assistant'`,
+        [chatId, messageId],
+      );
+      if (!reply.rowCount) throw new AccessDenied();
+      if (rating)
+        await tx.client.query(
+          `INSERT INTO ${table(tx, 'tf_conversation_ratings')} (conversation_id, membership_id, message_id, rating)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (conversation_id, membership_id, message_id)
+             DO UPDATE SET rating = EXCLUDED.rating, rated_at = clock_timestamp()`,
+          [chatId, actor.membershipId, messageId, rating],
+        );
+      else
+        await tx.client.query(
+          `DELETE FROM ${table(tx, 'tf_conversation_ratings')}
+           WHERE conversation_id = $1 AND membership_id = $2 AND message_id = $3`,
+          [chatId, actor.membershipId, messageId],
+        );
+      const revision = await noteRating(tx, actor, chatId, messageId, rating, !!admission.learnFromRating);
+      if (revision)
+        startLesson(tx, {
+          workspaceId,
+          conversationId: chatId,
+          messageId,
+          membershipId: actor.membershipId,
+          revision,
+        });
+      return { rating };
+    });
+  }
+
+  async function forgetLesson(workspaceId: string, userId: string, chatIdInput: string, messageIdInput: string) {
+    const chatId = uuidSchema.parse(chatIdInput);
+    const messageId = uuidSchema.parse(messageIdInput);
+    return human(workspaceId, userId, async (tx, actor) => {
+      await owned(tx, actor, chatId);
+      await undoLesson(tx, actor, chatId, messageId);
+      return { undone: true as const };
+    });
+  }
+
   async function remove(workspaceId: string, userId: string, chatIdInput: string, value: unknown) {
     const chatId = uuidSchema.parse(chatIdInput);
     const input = deleteChatSchema.parse(value);
@@ -1933,6 +2021,9 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     rename,
     archive,
     pin,
+    ratings,
+    rate,
+    forgetLesson,
     remove,
     move,
     retry: (workspaceId: string, userId: string, chatId: string, turnId: string, value: unknown) =>

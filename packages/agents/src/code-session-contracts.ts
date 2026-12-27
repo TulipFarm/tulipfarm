@@ -434,6 +434,14 @@ export function parseCodeStageMarker(output: string): CodeSessionStageOutcome | 
   return null;
 }
 
+export function stripStageMarkerLines(output: string): string {
+  return output
+    .split(/\r?\n/)
+    .filter(line => !line.trim().startsWith(STAGE_MARKER_PREFIX))
+    .join('\n')
+    .trim();
+}
+
 export function buildSessionBranchName(prefix: string, title: string, sessionId: string): string {
   const cleanPrefix = prefix.replace(/^\/+|\/+$/g, '') || DEFAULT_BRANCH_PREFIX;
   const slug =

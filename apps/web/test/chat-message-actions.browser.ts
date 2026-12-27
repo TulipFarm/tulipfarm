@@ -8,7 +8,7 @@ import { chatCatalog } from './chat-catalog.fixture.ts';
 import { membership, credits, governance } from './chat-query.fixture.ts';
 
 test(
-  'message actions stay hidden until hover, show time, and copy keeps formatting with each link once',
+  'messages sit close together in the agent color, and a hover menu beside each one copies or rates it',
   { timeout: 120000 },
   async () => {
     const { workspace, session } = createWorkspaceFixture();
@@ -39,8 +39,13 @@ test(
       activityAt: '2026-10-06T10:00:00.000000Z',
       createdAt: '2026-10-06T10:00:00.000000Z',
       projectId: null,
+      agentId: null,
     };
-    const turn = status => ({ id: '88888888-8888-4888-8888-888888888888', status, generation: 0 });
+    const turn = (status, digit = '8') => ({
+      id: `${digit.repeat(8)}-8888-4888-8888-888888888888`,
+      status,
+      generation: 0,
+    });
     const history = [
       {
         id: '22222222-2222-4222-8222-222222222222',
@@ -67,7 +72,31 @@ test(
         tools: [],
         calendarResults: [],
       },
+      {
+        id: '44444444-4444-4444-8444-444444444444',
+        sequence: 3,
+        author: 'human',
+        createdAt: '2026-10-07T10:00:00.000Z',
+        parts: [{ kind: 'text', text: 'First follow-up' }],
+        turn: turn('completed', '7'),
+        tools: [],
+        calendarResults: [],
+      },
+      {
+        id: '55555555-5555-4555-8555-555555555555',
+        sequence: 4,
+        author: 'human',
+        createdAt: '2026-10-07T10:01:00.000Z',
+        parts: [{ kind: 'text', text: 'Second follow-up' }],
+        turn: turn('completed', '6'),
+        tools: [],
+        calendarResults: [],
+      },
     ];
+    let ratings = [];
+    let ratingFails = false;
+    let lesson = null;
+    let undoStatus = 503;
     try {
       await page.route('**/v1/**', async route => {
         const request = route.request();
@@ -149,6 +178,22 @@ test(
           const [, , rest = ''] = conversation;
           if (method === 'GET' && rest === '/messages')
             return route.fulfill({ json: { messages: history, nextBefore: null, hasGitHubProposals: false } });
+          if (method === 'GET' && rest === '/ratings') return route.fulfill({ json: { ratings } });
+          if (method === 'PUT' && rest === `/messages/${history[1].id}/rating`) {
+            if (ratingFails) return route.fulfill({ status: 503, json: { error: 'workspace-unavailable' } });
+            const { rating } = request.postDataJSON();
+            ratings = rating ? [{ messageId: history[1].id, rating, lesson }] : [];
+            return route.fulfill({ json: { rating } });
+          }
+          if (method === 'DELETE' && rest === `/messages/${history[1].id}/lesson`) {
+            if (undoStatus !== 200)
+              return route.fulfill({
+                status: undoStatus,
+                json: { error: undoStatus === 409 ? 'lesson-changed' : 'memory-unavailable' },
+              });
+            ratings = [{ ...ratings[0], lesson: { status: 'undone', summary: null } }];
+            return route.fulfill({ json: { undone: true } });
+          }
           if (method === 'GET' && !rest) return route.fulfill({ json: chat });
           if (method === 'GET') return route.fulfill({ json: [] });
         }
@@ -160,41 +205,58 @@ test(
       await page.goto(`${server.resolvedUrls.local[0]}${workspace.slug}/chat/${chatId}`);
       const messages = page.getByRole('list', { name: 'Messages' });
       await messages.getByText('Where is the guide?').waitFor({ timeout: 60000 });
-      const copyUser = page.getByRole('button', { name: 'Copy message' });
-      const copyReply = page.getByRole('button', { name: 'Copy response' });
-      const hidden = async locator =>
-        Number(await locator.evaluate(element => getComputedStyle(element.parentElement).opacity)) === 0;
-      assert.ok(await hidden(copyUser), 'user actions are hidden before hover');
-      assert.ok(await hidden(copyReply), 'assistant actions are hidden before hover');
+      const bubble = text => messages.locator('[data-slot=message-bubble]').filter({ hasText: text });
+      await bubble('Read').locator('strong').waitFor();
+      const userMenu = page.getByRole('button', { name: 'Message options' }).first();
+      const replyMenu = page.getByRole('button', { name: 'Response options' });
+      const opacity = locator =>
+        locator.evaluate(element => Number(getComputedStyle(element.closest('.chat-message-menu')).opacity));
+      const gap = async (above, below) => {
+        const [top, bottom] = [await bubble(above).boundingBox(), await bubble(below).boundingBox()];
+        return Math.round(bottom.y - top.y - top.height);
+      };
+      const fill = () =>
+        bubble('Where is the guide?').evaluate(element => {
+          const style = getComputedStyle(element);
+          return { background: style.backgroundColor, color: style.color };
+        });
+      assert.equal(await opacity(userMenu), 0, 'the user menu is hidden before hover');
+      assert.equal(await opacity(replyMenu), 0, 'the reply menu is hidden before hover');
+      assert.equal(await gap('Where is the guide?', 'Read'), 12, 'a reply sits close under its question');
+      assert.equal(await gap('First follow-up', 'Second follow-up'), 4, 'messages from one sender sit together');
+      assert.deepEqual(await fill(), { background: 'rgb(196, 58, 116)', color: 'rgb(255, 255, 255)' });
+      const times = messages.locator('time');
+      assert.equal(await times.count(), 2, 'a time appears once for each run of messages');
+      assert.equal(await times.first().getAttribute('datetime'), history[0].createdAt);
       if (shots) await page.screenshot({ path: `${shots}/message-actions-idle.png` });
 
-      await messages.getByText('Where is the guide?').hover();
-      await page.waitForFunction(() =>
-        [...document.querySelectorAll('[data-slot=message-actions] [role=group]')].some(
-          group => getComputedStyle(group).opacity === '1',
-        ),
-      );
-      const timestamp = copyUser.locator('xpath=..').locator('time');
-      await timestamp.waitFor();
-      assert.equal(await timestamp.getAttribute('datetime'), history[0].createdAt);
+      await bubble('Where is the guide?').hover();
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.chat-message-menu')).opacity === '1');
+      const [trigger, own] = [await userMenu.boundingBox(), await bubble('Where is the guide?').boundingBox()];
+      assert.ok(trigger.x + trigger.width <= own.x && own.x - trigger.x < 40, 'the menu sits beside the message');
+      assert.ok(trigger.y >= own.y && trigger.y + trigger.height <= own.y + own.height, 'the menu adds no height');
+      await userMenu.click();
       const fullDate = await page.evaluate(
-        createdAt => new Date(createdAt).toLocaleString([], { dateStyle: 'full', timeStyle: 'medium' }),
+        createdAt => new Date(createdAt).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }),
         history[0].createdAt,
       );
-      await timestamp.hover();
-      await page.getByText(fullDate, { exact: true }).waitFor();
-      if (shots) await page.screenshot({ path: `${shots}/message-actions-user-hover.png` });
-      await copyUser.click();
-      await page.getByRole('button', { name: 'Message copied' }).waitFor();
+      await page.getByRole('menu').getByText(fullDate, { exact: true }).waitFor();
+      assert.deepEqual(
+        await page
+          .getByRole('menu')
+          .innerText()
+          .then(text => text.split('\n').filter(Boolean)),
+        [fullDate, 'Copy'],
+      );
+      if (shots) await page.screenshot({ path: `${shots}/message-actions-user-menu.png` });
+      await page.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+      await page.getByRole('status').filter({ hasText: 'Message copied.' }).waitFor({ state: 'attached' });
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Where is the guide?');
 
-      await messages.getByText('Read').hover();
-      await copyReply.click();
-      await page.getByRole('button', { name: 'Response copied' }).waitFor();
-      await page
-        .getByRole('status')
-        .filter({ hasText: 'Response copied to clipboard.' })
-        .waitFor({ state: 'attached' });
+      await bubble('Read').hover();
+      await replyMenu.click();
+      await page.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+      await page.getByRole('status').filter({ hasText: 'Response copied.' }).waitFor({ state: 'attached' });
       if (shots) await page.screenshot({ path: `${shots}/message-actions-assistant-hover.png` });
       assert.equal(
         await page.evaluate(() => navigator.clipboard.readText()),
@@ -207,10 +269,72 @@ test(
       assert.match(html, /<strong>the guide<\/strong>/);
       assert.match(html, /href="https:\/\/example\.com\/api"/);
 
+      const choice = name => page.getByRole('menuitemcheckbox', { name, exact: true });
+      const choose = async name => {
+        await bubble('Read').hover();
+        await replyMenu.click();
+        await choice(name).and(page.locator(':not([data-disabled])')).click();
+        await page.getByRole('menu').waitFor({ state: 'hidden' });
+      };
+      const checked = async () => {
+        await bubble('Read').hover();
+        await replyMenu.click();
+        await choice('Good response').and(page.locator(':not([data-disabled])')).waitFor();
+        const found = [];
+        for (const name of ['Good response', 'Bad response'])
+          if ((await choice(name).getAttribute('aria-checked')) === 'true') found.push(name);
+        if (shots) await page.screenshot({ path: `${shots}/message-actions-rating-${found.length}.png` });
+        await page.keyboard.press('Escape');
+        await page.getByRole('menu').waitFor({ state: 'hidden' });
+        return found;
+      };
+      await choose('Good response');
+      assert.deepEqual(await checked(), ['Good response']);
+      await page.reload();
+      await bubble('Read').waitFor({ timeout: 60000 });
+      assert.deepEqual(await checked(), ['Good response'], 'a rating stays after a reload');
+      await choose('Bad response');
+      assert.deepEqual(await checked(), ['Bad response']);
+      await choose('Bad response');
+      assert.deepEqual(await checked(), [], 'choosing the same rating again removes it');
+
+      lesson = { status: 'pending', summary: null };
+      await choose('Bad response');
+      await messages.getByText('Learning…').waitFor();
+      ratings = [{ ...ratings[0], lesson: { status: 'failed', summary: null } }];
+      await messages.getByText("Couldn't learn from this rating.").waitFor();
+      lesson = { status: 'learned', summary: 'no political poems' };
+      await messages.getByRole('button', { name: 'Try again' }).click();
+      const learned = messages.getByText('Learned: no political poems');
+      await learned.waitFor();
+      if (shots) await page.screenshot({ path: `${shots}/message-actions-learned.png` });
+      const undo = messages.getByRole('button', { name: 'Undo' });
+      await undo.click();
+      await page.getByRole('alert').filter({ hasText: "Couldn't undo that." }).waitFor();
+      await learned.waitFor();
+      undoStatus = 409;
+      await undo.click();
+      await page.getByRole('alert').filter({ hasText: 'That memory has changed since.' }).waitFor();
+      undoStatus = 200;
+      await undo.click();
+      await learned.waitFor({ state: 'detached' });
+      assert.deepEqual(await checked(), ['Bad response'], 'undo keeps the rating');
+      await choose('Bad response');
+
+      ratingFails = true;
+      await choose('Good response');
+      await page.getByRole('alert').filter({ hasText: "Couldn't save your rating." }).waitFor();
+      assert.deepEqual(await checked(), [], 'a failed save is not shown as saved');
+
       await page.mouse.move(0, 0);
-      const copiedReply = page.getByRole('button', { name: 'Response copied' });
-      await copiedReply.focus();
-      assert.ok(!(await hidden(copiedReply)), 'keyboard focus reveals the actions');
+      await replyMenu.focus();
+      assert.equal(await opacity(replyMenu), 1, 'keyboard focus reveals the menu');
+      await page.evaluate(() => {
+        navigator.clipboard.write = () => Promise.reject(new Error('blocked'));
+      });
+      await replyMenu.press('Enter');
+      await page.getByRole('menuitem', { name: 'Copy', exact: true }).press('Enter');
+      await page.getByRole('alert').filter({ hasText: "Couldn't copy." }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await context.close();

@@ -318,7 +318,7 @@ export async function runApprovedCodingRun(
   runId: string,
   limitMs: number,
   execute: (run: CodingRunRecord) => Promise<Record<string, unknown>>,
-  resume?: { attempt: number; lost(): boolean },
+  resume?: { attempt: number; lost(): Promise<boolean> },
 ) {
   const claimed = await storage.transaction(workspaceId, commonCompatibility, async tx => {
     const updated = await tx.client.query(
@@ -333,7 +333,7 @@ export async function runApprovedCodingRun(
   try {
     result = await execute(recordOf(claimed));
   } finally {
-    const continues = !result && resume?.lost();
+    const continues = !result && (await resume?.lost());
     if (!continues)
       await storage.transaction(workspaceId, commonCompatibility, async tx => {
         if (claimed.completion !== 'open' && result?.status === 'waiting-for-pull-request') {

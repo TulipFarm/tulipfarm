@@ -1,7 +1,7 @@
 import { z } from 'zod';
 export * from '@tulipfarm/memory-core/personal-memory-contracts';
 
-export const memoryGroups = ['you', 'topics', 'areas', 'people'] as const;
+export const memoryGroups = ['you', 'agents', 'topics', 'areas', 'people'] as const;
 export type MemoryGroup = (typeof memoryGroups)[number];
 
 export const preferencesPath = '/profile.md';
@@ -14,19 +14,25 @@ export const youFiles = [
 export const memoryFileMaximumBytes = 8192;
 export const memoryDescriptionMaximumBytes = 160;
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const agentFile = /^\/agents\/([^/]+)\.md$/;
 const grouped = /^\/(topics|areas|people)\/([^/]+)\.md$/;
 const bytes = (value: string) => new TextEncoder().encode(value).length;
 
 export function memoryGroup(path: string): MemoryGroup | undefined {
   if (youFiles.some(file => file.path === path)) return 'you';
+  const agent = agentFile.exec(path);
+  if (agent) return z.uuid().safeParse(agent[1]).success && agent[1] === agent[1]!.toLowerCase() ? 'agents' : undefined;
   const match = grouped.exec(path);
   if (!match || match[2]!.length > 80 || !slug.test(match[2]!)) return undefined;
   return match[1] as MemoryGroup;
 }
 
+export const agentMemoryPath = (agentId: string) => `/agents/${agentId}.md`;
+
 export function defaultMemoryName(path: string) {
   const fixed = youFiles.find(file => file.path === path);
   if (fixed) return fixed.name;
+  if (memoryGroup(path) === 'agents') return 'Agent';
   const name = (path.split('/').at(-1) ?? path).replace(/\.md$/, '').replace(/-/g, ' ');
   return name.charAt(0).toUpperCase() + name.slice(1);
 }

@@ -559,7 +559,7 @@ function scriptFixture(t, branch = '') {
   };
   tool(
     'claude',
-    `task=$(cat); echo two >> a.txt; echo new > b.txt; printf '{"result":%s}' "$(node -e 'console.log(JSON.stringify(process.argv[1]))' "done: $task")"`,
+    `task=$(cat); echo two >> a.txt; echo new > b.txt; printf '{"type":"result","result":%s}' "$(node -e 'console.log(JSON.stringify(process.argv[1]))' "done: $task")"`,
   );
   tool('timeout', 'shift 2; exec "$@"');
   const work = join(root, 'work');
@@ -807,7 +807,7 @@ test('The run script passes --model to the agent CLI only when a model is set', 
     const argsFile = join(root, 'claude-args.txt');
     writeFileSync(
       join(root, 'bin', 'claude'),
-      `#!/bin/bash\nprintf '%s\\n' "$@" > "${argsFile}"\nprintf '{"result":"ok"}'\n`,
+      `#!/bin/bash\nprintf '%s\\n' "$@" > "${argsFile}"\nprintf '{"type":"result","result":"ok"}'\n`,
     );
     chmodSync(join(root, 'bin', 'claude'), 0o755);
     const result = run('check', model);
@@ -850,7 +850,7 @@ test('The run script head+tail truncates long agent messages for both claude-cod
   const footer = '\nRESULT_JSON: {"done":true,"count":7}';
   const head = 'SUMMARY_START: completed analysis.\n';
   const claudeMessage = `${head}${'a'.repeat(20000)}${footer}`;
-  writeFileSync(join(root, 'claude-result.json'), JSON.stringify({ result: claudeMessage }));
+  writeFileSync(join(root, 'claude-result.json'), JSON.stringify({ type: 'result', result: claudeMessage }));
   writeFileSync(join(root, 'bin', 'claude'), `#!/bin/bash\ncat "${join(root, 'claude-result.json')}"\n`);
   chmodSync(join(root, 'bin', 'claude'), 0o755);
   const claudeResult = run('long-claude');

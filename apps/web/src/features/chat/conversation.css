@@ -321,6 +321,66 @@
   padding-top: 4px;
 }
 
+.naming-own {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 11px;
+  margin: 0 2px 8px;
+  padding: 1px 9px;
+  border-radius: var(--sprout-radius-control);
+  outline: 0 solid transparent;
+}
+
+.naming-own::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: 9px;
+  left: 9px;
+  height: 1px;
+  background: color-mix(in oklab, var(--sprout-text) 8%, transparent);
+}
+
+.naming-own:hover {
+  background: color-mix(in oklab, var(--sprout-hover) 60%, transparent);
+}
+
+.naming-own[data-checked] {
+  background: var(--sprout-hover);
+}
+
+.naming-own:focus-within {
+  outline: var(--sprout-focus-width) solid var(--sprout-focus-ring);
+}
+
+.naming-own:has([aria-invalid='true']) {
+  padding-bottom: 8px;
+}
+
+.naming-own-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: calc((var(--sprout-control-height) - 24px) / 2);
+  border-radius: var(--sprout-radius-control);
+  background: var(--sprout-secondary);
+  color: var(--sprout-muted);
+}
+
+.naming-own[data-checked] .naming-own-mark {
+  background: var(--sprout-primary);
+  color: var(--sprout-primary-foreground, #fff);
+}
+
+.naming-own [data-slot='input'] {
+  --sprout-focus-width: 0px;
+  border-color: transparent;
+  background-color: transparent;
+  padding-inline: 0;
+}
+
 .question-panel h4 .sprout-message-response {
   font-family: inherit;
   font-weight: inherit;

@@ -234,6 +234,23 @@ const fileAudienceSchema = z.discriminatedUnion('status', [
     missing: z.array(z.object({ membershipId: z.uuid(), name: z.string() })).nullable(),
   }),
 ]);
+const replyRatingsSchema = z.object({
+  ratings: z.array(
+    z.object({
+      messageId: z.uuid(),
+      rating: z.enum(['up', 'down']),
+      lesson: z
+        .object({
+          status: z.enum(['pending', 'learned', 'nothing', 'failed', 'undone']),
+          summary: z.string().nullable(),
+        })
+        .nullable()
+        .default(null),
+    }),
+  ),
+});
+export type ReplyRatings = z.infer<typeof replyRatingsSchema>['ratings'];
+export type ReplyRating = ReplyRatings[number]['rating'];
 export type ChatDestination = z.infer<typeof destinationSchema>;
 export type FileAudience = z.infer<typeof fileAudienceSchema>;
 export type ConversationMessage = z.infer<typeof messageSchema>;
@@ -403,6 +420,15 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
       return followUpViewSchema.parse(
         await request(`/${chatId}/follow-ups/${id}/cancel`, 'POST', signal, undefined, true),
       );
+    },
+    async ratings(chatId: string, signal: AbortSignal): Promise<ReplyRatings> {
+      return replyRatingsSchema.parse(await request(`/${chatId}/ratings`, 'GET', signal, undefined, true)).ratings;
+    },
+    async rate(chatId: string, messageId: string, rating: ReplyRating | null, signal: AbortSignal) {
+      await request(`/${chatId}/messages/${messageId}/rating`, 'PUT', signal, { rating }, true);
+    },
+    async forgetLesson(chatId: string, messageId: string, signal: AbortSignal) {
+      await request(`/${chatId}/messages/${messageId}/lesson`, 'DELETE', signal, undefined, true);
     },
     async maintenance(chatId: string, signal: AbortSignal): Promise<MaintenanceView> {
       return maintenanceViewSchema.parse(await request(`/${chatId}/maintenance`, 'GET', signal, undefined, true));

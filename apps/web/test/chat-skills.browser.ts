@@ -233,6 +233,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
           if (stored && method === 'GET' && rest === '/plans')
             return route.fulfill({ json: { plans: [], nextCursor: null } });
           if (stored && method === 'GET' && rest === '/events') return route.fulfill({ status: 204 });
+          if (stored && method === 'GET' && rest === '/ratings') return route.fulfill({ json: { ratings: [] } });
         }
         if (method === 'GET' && path === `${base}/agents`)
           return route.fulfill({ json: { agents: [], nextCursor: null } });

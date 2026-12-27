@@ -273,11 +273,7 @@ test(
                   ),
                 };
               });
-              assert.deepEqual(
-                gaps,
-                { turnToReply: 12, betweenExchanges: 32 },
-                'a turn and its reply read as one block',
-              );
+              assert.deepEqual(gaps, { turnToReply: 12, betweenExchanges: 12 }, 'messages are evenly spaced');
             }
             assert.equal(await page.getByRole('button', { name: /undo/i }).count(), 0);
             assert.deepEqual(state.reads, [], 'evidence is not read until the citation opens');

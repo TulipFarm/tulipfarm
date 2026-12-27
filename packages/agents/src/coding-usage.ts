@@ -204,6 +204,10 @@ export function meteredBackend(backend: ExecutionBackend, meter: CodingMeter | n
   let current: ReturnType<typeof jobMeter> | null = null;
   let currentJob = '';
   let flushedAt = 0;
+  const attach = ({ areaId, allocationId, generation, jobId }: ExecutionJob) => {
+    current = jobMeter(backend, { areaId, allocationId, generation, jobId }, meter);
+    currentJob = jobId;
+  };
   const report = (error: unknown, final: boolean) =>
     log(final ? 'error' : 'warn', 'activity', 'call_failed', {
       ...errorAttributes(error),
@@ -214,19 +218,13 @@ export function meteredBackend(backend: ExecutionBackend, meter: CodingMeter | n
   return {
     ...backend,
     async startJob(input, options) {
-      const { areaId, allocationId, generation, jobId } = input;
-      current = jobMeter(backend, { areaId, allocationId, generation, jobId }, meter);
-      currentJob = jobId;
+      attach(input);
       flushedAt = Date.now();
       return backend.startJob(input, options);
     },
     async inspectJob(input, options) {
       const state = await backend.inspectJob(input, options);
-      if (state.state !== 'outcome-unknown' && currentJob !== input.jobId) {
-        const { areaId, allocationId, generation, jobId } = input;
-        current = jobMeter(backend, { areaId, allocationId, generation, jobId }, meter);
-        currentJob = jobId;
-      }
+      if (state.state !== 'outcome-unknown' && currentJob !== input.jobId) attach(input);
       if (current && Date.now() - flushedAt >= flushEveryMs) {
         await current.flush().catch(error => report(error, false));
         flushedAt = Date.now();

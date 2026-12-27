@@ -253,6 +253,22 @@ export const renameChatSchema = z.strictObject({
 });
 export const archiveChatSchema = z.strictObject({ commandId: uuidSchema, archived: z.boolean() });
 export const pinChatSchema = z.strictObject({ commandId: uuidSchema, pinned: z.boolean() });
+export const rateReplySchema = z.strictObject({ rating: z.enum(['up', 'down']).nullable() });
+export const replyLessonSchema = z.strictObject({
+  status: z.enum(['pending', 'learned', 'nothing', 'failed', 'undone']),
+  summary: z.string().nullable(),
+});
+export type ReplyLesson = z.infer<typeof replyLessonSchema>;
+export const replyRatingsSchema = z.strictObject({
+  ratings: z.array(
+    z.strictObject({
+      messageId: uuidSchema,
+      rating: z.enum(['up', 'down']),
+      lesson: replyLessonSchema.nullable(),
+    }),
+  ),
+});
+export type ReplyRating = z.infer<typeof rateReplySchema>['rating'];
 export const deleteChatSchema = z.strictObject({ commandId: uuidSchema });
 export const historyQuerySchema = z.strictObject({ before: z.number().int().positive().max(2147483647).optional() });
 export const cursorSchema = z.strictObject({ activityAt: z.iso.datetime({ precision: 6 }), id: uuidSchema });
@@ -496,7 +512,8 @@ export class ConversationConflict extends Error {
     | 'compaction-not-found'
     | 'maintenance-not-resumable'
     | 'layout-action-unavailable'
-    | 'layout-action-sent';
+    | 'layout-action-sent'
+    | 'lesson-changed';
   constructor(code: ConversationConflict['code']) {
     super(code);
     this.code = code;

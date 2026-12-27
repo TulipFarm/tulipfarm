@@ -20,10 +20,10 @@ import { fileURLToPath } from 'node:url';
 import { Client, Connection } from '@temporalio/client';
 import { proposeCodingRun } from '@tulipfarm/agents/coding-run-store';
 import { codingRunDigest } from '@tulipfarm/agents/coding-runs';
-import { createConversations } from '../../../packages/conversations/dist/index.js';
+import { createConversations } from '@tulipfarm/conversations';
 import { githubFixture } from '../../../packages/github/test/fixture.ts';
 
-const started = 2;
+const activityStarted = 2;
 const configuration = {
   mode: 'extension',
   policyRevision: 'a'.repeat(64),
@@ -100,6 +100,7 @@ printf '%s\\n' '${reply}'`,
     agents: () => read('agents').split('\n').filter(Boolean).length,
     live: () => readdirSync(join(root, 'machines')),
     set: (name: string) => writeFileSync(join(root, name), ''),
+    unset: (name: string) => rmSync(join(root, name)),
     finished: () => {
       const [id] = readdirSync(join(root, 'machines'));
       return Boolean(id) && read(join('machines', String(id), 'job.json')).includes('completed');
@@ -234,7 +235,7 @@ test('a coding run survives the worker that started it', { timeout: 900000 }, as
       },
       async attempt() {
         const activity = (await handle.describe()).raw.pendingActivities?.[0];
-        return activity?.state === started ? activity.attempt : 0;
+        return activity?.state === activityStarted ? activity.attempt : 0;
       },
       record: async () =>
         (await f.db.platform.query(`SELECT status, result FROM ${f.table('tf_coding_runs')} WHERE id=$1`, [id]))
@@ -314,6 +315,33 @@ test('a coding run survives the worker that started it', { timeout: 900000 }, as
     await run.stop(first, 'SIGKILL');
     await run.deploy();
     await until(async () => (await run.attempt()) === 2, 'the heartbeat timeout', 200000);
+    run.box.set('finish');
+    await delivered(run, { starts: 1, charges: 2 });
+  });
+
+  await scene('when the worker is killed before it saved the result', async run => {
+    run.box.set('hold-pull-request');
+    run.box.set('finish');
+    const first = await run.deploy();
+    await until(() => count(run, 'pull-request-held') === 1, 'the pull request to be opened');
+    await run.stop(first, 'SIGKILL');
+    run.box.unset('hold-pull-request');
+    await run.deploy();
+    await until(async () => (await run.attempt()) !== 1, 'the heartbeat timeout', 200000);
+    await delivered(run, { starts: 1, charges: 2 });
+  });
+
+  await scene('when a frozen worker wakes up after it was replaced', async run => {
+    const first = await run.deploy();
+    await until(() => run.box.agents() === 1, 'the agent to start');
+    first.kill('SIGSTOP');
+    await run.deploy();
+    await until(async () => (await run.attempt()) === 2, 'the heartbeat timeout', 200000);
+    first.kill('SIGCONT');
+    await until(() => run.errors.join('').includes('call_failed'), 'the first worker to stand down', 120000);
+    await delay(3000);
+    assert.equal(run.box.live().length, 1);
+    assert.equal(count(run, 'destroy'), 0);
     run.box.set('finish');
     await delivered(run, { starts: 1, charges: 2 });
   });

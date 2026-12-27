@@ -4,6 +4,7 @@ import { Client, Connection } from '@temporalio/client';
 import type { HumanActor } from '@tulipfarm/access';
 import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
@@ -12,19 +13,24 @@ import {
   CODE_SESSION_COMMIT_TRAILER,
   gitBranchNameSchema,
   parseCodeStageMarker,
+  stripStageMarkerLines,
   type CodeSessionRequestAnswer,
   type CodeSessionReviewVerdict,
+  type CodeSessionStage,
   type CodeSessionStageOutcome,
 } from '@tulipfarm/agents/code-session-contracts';
 import {
   advanceCodeSessionStage,
   appendCodeSessionTerminalChunk,
   codeSessionCompatibility,
+  createCodeSessionActivityWriter,
   openCodeSessionRequest,
   readCodeSessionRequestForWorker,
   readCodeSessionSystem,
   recordCodeSessionStep,
+  stageStartPrefix,
 } from '@tulipfarm/agents/code-session-store';
+import type { CodingActivity } from '@tulipfarm/agents/coding-activity';
 import { planRequiredMessage, resolveCodingChoice, runCodingJob } from '@tulipfarm/agents/coding-runs';
 import { codingAgentLabels, codingAgents, type CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
 import { codingRunServices } from './coding-runs.ts';
@@ -220,14 +226,6 @@ export async function mergeSessionPull(
   };
 }
 
-function stripStageMarkerLines(output: string): string {
-  return output
-    .split(/\r?\n/)
-    .filter(line => !line.trim().startsWith('TULIPFARM_CODE_STAGE '))
-    .join('\n')
-    .trim();
-}
-
 export function createCodeSessionActivities(
   runtime: ConversationRuntime,
   coding?: {
@@ -315,6 +313,21 @@ export function createCodeSessionActivities(
     return res.ok;
   };
 
+  const showActivity = (workspaceId: string, sessionId: string, stage: CodeSessionStage, resumed: boolean) => {
+    const write = createCodeSessionActivityWriter(runtime, workspaceId, { sessionId, stage, resumed });
+    return async (activity: readonly CodingActivity[]) => {
+      try {
+        await write(activity);
+      } catch (error) {
+        log('warn', 'activity', 'call_failed', {
+          ...errorAttributes(error),
+          operation: 'coding.live-output',
+          outcome: 'not-shown',
+        });
+      }
+    };
+  };
+
   return {
     async loadCodeSession(workspaceId, sessionId) {
       return readCodeSessionSystem(runtime, workspaceId, sessionId);
@@ -331,7 +344,7 @@ export function createCodeSessionActivities(
               sessionId,
               stage,
               stream: 'system',
-              chunk: `[${stage}] Starting ${codingAgentLabels[session.agent]} on ${session.repository} (${session.sessionBranch})…`,
+              chunk: `${stageStartPrefix(stage)}${codingAgentLabels[session.agent]} on ${session.repository} (${session.sessionBranch})…`,
             });
 
           if (!coding) {
@@ -359,7 +372,7 @@ export function createCodeSessionActivities(
 
           const choice = await resolveSessionChoice(workspaceId, session.ownerMembershipId, session.agent);
           const effectiveAgent = choice.agent;
-          if (effectiveAgent !== session.agent) {
+          if (effectiveAgent !== session.agent && resume.attempt === 1) {
             await appendCodeSessionTerminalChunk(runtime, workspaceId, {
               sessionId,
               stage,
@@ -464,6 +477,7 @@ export function createCodeSessionActivities(
               piRoute: plan.piRoute,
               githubToken: github.token,
               resume,
+              onActivity: showActivity(workspaceId, sessionId, stage, resume.attempt > 1),
               ...(stage === 'code'
                 ? {
                     push: {
@@ -762,6 +776,7 @@ export function createCodeSessionActivities(
               planToken: plan.token,
               piRoute: plan.piRoute,
               githubToken: github.token,
+              onActivity: showActivity(workspaceId, sessionId, 'review', false),
             },
             Context.current().cancellationSignal,
           );
