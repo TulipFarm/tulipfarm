@@ -37,11 +37,15 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
   const [attempt, setAttempt] = useState(0);
   const [stopping, setStopping] = useState(false);
   const lastChunkIdRef = useRef(0);
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const outputRef = useRef<HTMLDivElement | null>(null);
+  const followRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
 
   useEffect(() => {
     setChunks([]);
     lastChunkIdRef.current = 0;
+    followRef.current = true;
+    lastScrollTopRef.current = 0;
   }, [sessionId]);
 
   const terminalFinished = session ? codeSessionTerminalStages.has(session.stage) : false;
@@ -82,7 +86,8 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
   }, [api, sessionId, attempt, terminalFinished]);
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const output = outputRef.current;
+    if (output && followRef.current) output.scrollTop = output.scrollHeight;
   }, [chunks.length, session?.openRequest?.id]);
 
   const refreshNow = useCallback(async () => {
@@ -179,7 +184,14 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
       </div>
 
       <div
+        ref={outputRef}
         className="code-live-terminal-output"
+        onScroll={event => {
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+          if (scrollHeight - scrollTop - clientHeight < 48) followRef.current = true;
+          else if (scrollTop < lastScrollTopRef.current) followRef.current = false;
+          lastScrollTopRef.current = scrollTop;
+        }}
         role="log"
         aria-live="polite"
         aria-label="Coding agent terminal output"
@@ -209,7 +221,6 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
             </span>
           </div>
         )}
-        <div ref={scrollEndRef} />
       </div>
 
       {session?.openRequest && (

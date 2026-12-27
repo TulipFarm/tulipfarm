@@ -144,7 +144,11 @@ export function CodeSessionTaskSection({
                 : undefined
             }
           />
-          {isLatestActive && <LiveTerminalCanvas workspaceId={workspaceId} sessionId={latestSession.id} />}
+          {isLatestActive && (
+            <div className="[&_.code-live-terminal-output]:max-h-96">
+              <LiveTerminalCanvas workspaceId={workspaceId} sessionId={latestSession.id} />
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-2.5 text-sm">

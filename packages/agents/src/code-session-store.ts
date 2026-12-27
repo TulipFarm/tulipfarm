@@ -8,6 +8,7 @@ export const codeSessionCompatibility = {
   minimum: 144,
   maximum: commonCompatibility.maximum,
 } as const;
+import type { CodingActivity } from './coding-activity.ts';
 import { codingAgents, type CodingAgent } from './coding-run-contracts.ts';
 import {
   agentModelsSchema,
@@ -26,6 +27,7 @@ import {
   deriveSessionTitle,
   memberCodeSettingsSchema,
   sessionReviewerSchema,
+  stripStageMarkerLines,
   turnModeSchema,
   type AgentModels,
   type CodeSessionCheck,
@@ -1051,6 +1053,25 @@ export async function appendCodeSessionTerminalChunk(
   return storage.transaction(workspaceId, codeSessionCompatibility, tx =>
     appendCodeSessionTerminalChunkInTx(tx, input),
   );
+}
+
+export async function appendCodeSessionActivity(
+  storage: CodeSessionStorage,
+  workspaceId: string,
+  input: { sessionId: string; stage: CodeSessionStage; activity: readonly CodingActivity[] },
+): Promise<void> {
+  await storage.transaction(workspaceId, codeSessionCompatibility, async tx => {
+    for (const { kind, text } of input.activity) {
+      const chunk = kind === 'text' ? stripStageMarkerLines(text) : text;
+      if (!chunk) continue;
+      await appendCodeSessionTerminalChunkInTx(tx, {
+        sessionId: input.sessionId,
+        stage: input.stage,
+        stream: kind === 'text' ? 'stdout' : 'system',
+        chunk,
+      });
+    }
+  });
 }
 
 export async function listCodeSessionTerminalChunks(

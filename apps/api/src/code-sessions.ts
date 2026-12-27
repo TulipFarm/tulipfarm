@@ -700,7 +700,7 @@ export function registerCodeSessions(
         const initial = await service.terminal(workspaceId, userId, sessionId, afterId ?? 0);
         const stream = new PassThrough();
         let closed = false;
-        let lastChunkId = initial.chunks.at(-1)?.id ?? afterId ?? 0;
+        let lastChunkId = afterId ?? 0;
         let lastSessionKey = JSON.stringify({
           stage: initial.session.stage,
           runState: initial.session.runState,
@@ -771,9 +771,13 @@ export function registerCodeSessions(
         };
 
         void (async () => {
-          for (const chunk of initial.chunks) {
-            if (closed) return;
-            await writeEvent('chunk', chunk);
+          for (let page = initial.chunks; page.length > 0;) {
+            for (const chunk of page) {
+              if (closed) return;
+              lastChunkId = chunk.id;
+              await writeEvent('chunk', chunk);
+            }
+            page = (await service.terminal(workspaceId, userId, sessionId, lastChunkId)).chunks;
           }
           await writeEvent('session', initial.session);
           if (
@@ -788,7 +792,7 @@ export function registerCodeSessions(
           if (!closed) {
             pollTimer = setTimeout(() => void runPoll(), 500);
           }
-        })();
+        })().catch(close);
 
         const keepAliveTimer = setInterval(() => {
           if (!closed) stream.write(': keepalive\n\n');

@@ -66,6 +66,7 @@ export async function runIsolated(
     cache?: ExecutionCacheMount;
     snapshotTemplate?: string;
     outputBytes?: number;
+    onStdout?: (data: Buffer) => Promise<void>;
   },
   outer?: AbortSignal,
 ): Promise<ChatExecutionResult> {
@@ -104,6 +105,7 @@ export async function runIsolated(
       timeout,
       input.outputBytes ?? chatOutputLimit,
       signal,
+      input.onStdout,
     );
   } finally {
     await backend.destroy(allocation, { signal: AbortSignal.timeout(60000) }).catch(() => undefined);
