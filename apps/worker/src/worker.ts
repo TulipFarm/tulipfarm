@@ -445,6 +445,8 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
     const guarded = coreResources ? withKnowledgeSourceAuthorization(coreResources.runtime) : undefined;
     modelBundles = coreResources ? createModelBundleRegistry() : undefined;
     codingDispatch = coreResources && coding ? createCodingRunDispatcher() : undefined;
+    const workspaceName = async (workspaceId: string) =>
+      (await coreResources?.flagContext({ workspaceId }))?.workspace?.name;
     tasks = coreResources
       ? createTaskComposition(
           coreResources.runtime,
@@ -456,6 +458,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
             ? taskCodingRunsFor(coreResources.runtime, coding.backend, codingDispatch.startTask)
             : undefined,
           skillClient,
+          workspaceName,
         )
       : undefined;
     await tasks?.registerModelBundle();
@@ -575,6 +578,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
           chatObjects ?? undefined,
           workflowDispatch?.wake,
           replyDispatch?.next,
+          workspaceName,
         )
       : undefined;
     const gmail = coreResources ? createGoogleHeartbeatActivities(coreResources.runtime) : undefined;

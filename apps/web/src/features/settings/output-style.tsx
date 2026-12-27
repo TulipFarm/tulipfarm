@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react';
-import { CheckIcon } from '@tulipfarm/icons';
 import type { OutputStyle } from '@tulipfarm/conversations/bud-contracts';
 import { Button } from '@tulipfarm/sprout/button';
-import { Label } from '@tulipfarm/sprout/label';
-import { RadioGroup, RadioGroupItem } from '@tulipfarm/sprout/radio-group';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { useAssistantName } from '@/features/chat/bud-context';
 import { request } from '@/features/chat/bud-api';
@@ -11,9 +9,9 @@ import { request } from '@/features/chat/bud-api';
 const styles: { value: OutputStyle; label: string; description: string; example: string }[] = [
   {
     value: 'plain',
-    label: 'Plain',
-    description: 'Clear and direct.',
-    example: '“Three tasks are overdue. Want me to draft follow-ups?”',
+    label: 'Default',
+    description: 'Calm, warm and direct, like a trusted colleague.',
+    example: '“Three tasks are overdue. I’d start with the client one, because it was due Monday.”',
   },
   {
     value: 'warm',
@@ -42,7 +40,7 @@ const styles: { value: OutputStyle; label: string; description: string; example:
   {
     value: 'custom',
     label: 'Custom',
-    description: 'Describe the style in your own words.',
+    description: 'Write your own.',
     example: '“Short bullets, British spelling, no filler.”',
   },
 ];
@@ -84,6 +82,7 @@ export function OutputStyleSetting({ workspaceId }: { workspaceId: string }) {
     setLoad({ kind: 'ready', style: state.outputStyle, custom: state.outputStyleCustom ?? '' });
     setSave({ kind: 'saved' });
   }
+  const selected = styles.find(item => item.value === style) ?? styles[0]!;
   const saved = load.kind === 'ready' ? load : null;
   const trimmed = custom.trim();
   const customDirty = style === 'custom' && (saved?.style !== 'custom' || trimmed !== saved.custom);
@@ -112,44 +111,39 @@ export function OutputStyleSetting({ workspaceId }: { workspaceId: string }) {
         </div>
       )}
       {saved && (
-        <RadioGroup
-          aria-label="Output style"
-          value={style}
-          disabled={saving}
-          onValueChange={value => {
-            const next = styles.find(item => item.value === value)?.value;
-            if (!next || saving) return;
-            setStyle(next);
-            setSave({ kind: 'idle' });
-            if (next !== 'custom') void store(next);
-            else if (saved.custom) void store(next);
-          }}
-        >
-          <div className="tone-card-grid">
-            {styles.map(item => {
-              const selected = style === item.value;
-              return (
-                <Label key={item.value}>
-                  <span
-                    className="tone-card-option"
-                    data-selected={selected ? 'true' : 'false'}
-                    data-disabled={saving ? 'true' : 'false'}
-                  >
-                    <span className="sr-only">
-                      <RadioGroupItem value={item.value} />
-                    </span>
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-foreground">{item.label}</span>
-                      {selected && <CheckIcon size="xs" aria-hidden="true" />}
-                    </span>
+        <div className="space-y-2">
+          <Select
+            value={style}
+            disabled={saving}
+            onValueChange={value => {
+              const next = styles.find(item => item.value === value)?.value;
+              if (!next || saving) return;
+              setStyle(next);
+              setSave({ kind: 'idle' });
+              if (next !== 'custom') void store(next);
+              else if (saved.custom) void store(next);
+            }}
+          >
+            <SelectTrigger aria-label="Output style">
+              <SelectValue>{selected.label}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {styles.map(item => (
+                <SelectItem key={item.value} value={item.value}>
+                  <span className="flex flex-col">
+                    <span>{item.label}</span>
                     <span className="text-xs text-muted-foreground">{item.description}</span>
-                    <span className="mt-1 text-xs italic text-muted-foreground">{item.example}</span>
                   </span>
-                </Label>
-              );
-            })}
-          </div>
-        </RadioGroup>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {style !== 'custom' && (
+            <p className="text-sm text-muted-foreground">
+              Sounds like: <span className="italic">{selected.example}</span>
+            </p>
+          )}
+        </div>
       )}
       {saved && style === 'custom' && (
         <form

@@ -1,4 +1,3 @@
-import { Context } from '@temporalio/activity';
 import { Client, Connection } from '@temporalio/client';
 import { z } from 'zod';
 import type { HumanActor } from '@tulipfarm/access';
@@ -25,6 +24,7 @@ import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-
 import { createWorkflows, type CodingStepRunner } from '@tulipfarm/workflows';
 import type { CodingStepJob, CodingStepResult } from '@tulipfarm/workflows/contracts';
 import { codingRunServices, humanShippingDecision } from './coding-runs.ts';
+import { resumable, type ResumableRun } from './resumable-activity.ts';
 import { secretsServices } from './secrets-composition.ts';
 
 const github = 'https://api.github.com';
@@ -403,7 +403,13 @@ export function createWorkflowCodingActivities(
       : repositoryAccount(accounts, workspaceId, found, job);
   }
 
-  async function run(workspaceId: string, runId: string, stepId: string, jobId: string, signal: AbortSignal) {
+  async function run(
+    workspaceId: string,
+    runId: string,
+    stepId: string,
+    jobId: string,
+    { signal, resume }: ResumableRun,
+  ) {
     const found = await workflows.codingJob(workspaceId, runId, stepId, jobId);
     if (!found || found.checkpoint) return null;
     const { job } = found;
@@ -461,6 +467,7 @@ export function createWorkflowCodingActivities(
         planToken: plan.token,
         piRoute: plan.piRoute,
         githubToken: account.token,
+        resume,
         ...(branch
           ? {
               push: {
@@ -505,15 +512,11 @@ export function createWorkflowCodingActivities(
 
   return {
     async runWorkflowCodingStep(workspaceId: string, runId: string, stepId: string, jobId: string) {
-      const context = Context.current();
-      const heartbeat = setInterval(() => context.heartbeat(), 20_000);
-      try {
-        const result = await run(workspaceId, runId, stepId, jobId, context.cancellationSignal);
+      return resumable(async attempt => {
+        const result = await run(workspaceId, runId, stepId, jobId, attempt);
         if (result) await workflows.recordCodingResult(workspaceId, runId, stepId, jobId, result);
         return Boolean((await workflows.codingJob(workspaceId, runId, stepId, jobId))?.checkpoint);
-      } finally {
-        clearInterval(heartbeat);
-      }
+      });
     },
     async reconcileWorkflowCodingStep(workspaceId: string, runId: string, stepId: string, jobId: string) {
       const args = [workspaceId, runId, stepId, jobId] as const;

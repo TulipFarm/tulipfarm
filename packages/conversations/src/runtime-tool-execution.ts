@@ -65,7 +65,8 @@ import {
   ownerTeamChoices,
   requireProjectAudience,
   protectedOutputSchema,
-  canRetryRolledBackWrite,
+  atomicWriteTools,
+  canRunAgain,
   enrollmentRepairId,
   rolledBackWriteResult,
   readableDrafts,
@@ -220,7 +221,7 @@ export function createTurnToolExecutor(deps: {
     if (repairId && receipt.id === repairId && receipt.status === 'blocked' && receipt.tool === 'agents.draft')
       continue;
     const step = source.executionSteps.find(step => step.call_id === receipt.id);
-    if (step && canRetryRolledBackWrite(source.continued, step)) continue;
+    if (step && canRunAgain(step)) continue;
     recovery.restore(receipt.tool, receipt.status, step?.call, step?.output);
   }
   const runTool = async (stop: unknown, ...args: Parameters<Parameters<ConversationReply>[0]['executeTool']>) => {
@@ -730,22 +731,7 @@ export function createTurnToolExecutor(deps: {
       }
       await guarded(tx => receipt(tx, 'running'));
       await beforeRun?.();
-      const toolLockMode: 'read' | 'write' =
-        name === 'tables.propose' ||
-        name === 'agents.draft' ||
-        name === 'skills.draft' ||
-        name === 'workflows.draft' ||
-        name === 'rows.create' ||
-        name === 'rows.create.batch' ||
-        name === 'rows.update' ||
-        name === 'rows.update.batch' ||
-        name === 'rows.delete' ||
-        name === 'tasks.create' ||
-        name === 'tasks.update' ||
-        name === 'tasks.assign' ||
-        name === 'plan.save'
-          ? 'write'
-          : 'read';
+      const toolLockMode: 'read' | 'write' = atomicWriteTools.has(name) || name === 'skills.draft' ? 'write' : 'read';
       if (readOnlyTool(name)) {
         const result = await retryToolRead(
           name,

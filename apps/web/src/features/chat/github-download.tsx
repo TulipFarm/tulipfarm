@@ -4,6 +4,9 @@ import { Button } from '@tulipfarm/sprout/button';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { MessageResponse, MessageTableViewport } from '@tulipfarm/sprout/message-response';
 import { apiOrigin } from '@/lib/auth';
+import { DraftBox, replyParts } from './draft-box';
+import { recordLink } from '@tulipfarm/conversations/layout-contracts';
+import { RecordLink } from './record-links';
 import { KnowledgeCitation, knowledgeCitationId } from './knowledge-citation';
 import { withoutOpenLink } from './streaming-markdown';
 
@@ -99,9 +102,11 @@ export function GitHubChatResponse({
 }) {
   const prefix = `/v1/workspaces/${workspaceId}/github/${task ? 'tasks' : 'chats'}/${chatId}/downloads/`;
   const workspaceSlug = useParams({ strict: false }).workspaceSlug;
-  const response = (
+  const parts = replyParts(children);
+  const markdown = (text: string, last: boolean, key: number) => (
     <MessageResponse
-      streaming={streaming}
+      key={key}
+      streaming={streaming && last}
       renderLink={(href, label) => {
         if (href === githubReconnectHref && workspaceSlug)
           return (
@@ -116,6 +121,7 @@ export function GitHubChatResponse({
               {label}
             </Link>
           );
+        if (recordLink(href)) return <RecordLink href={href}>{label}</RecordLink>;
         const agentId = workspaceSlug && agentPath(href, workspaceSlug);
         if (agentId)
           return (
@@ -142,8 +148,15 @@ export function GitHubChatResponse({
         );
       }}
     >
-      {streaming ? withoutOpenLink(children) : children}
+      {streaming && last ? withoutOpenLink(text) : text}
     </MessageResponse>
+  );
+  const response = parts.map((part, index) =>
+    part.kind === 'draft' ? (
+      <DraftBox key={index} title={part.title} text={part.text} />
+    ) : (
+      markdown(part.text, index === parts.length - 1, index)
+    ),
   );
   return boundedTables === undefined ? (
     response

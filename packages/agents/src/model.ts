@@ -11,6 +11,7 @@ import { agentRuntimeToolNames, taskDirectToolNames, withBrowserGrant } from './
 import { skillDefinitionRevision } from './skill-packages.ts';
 import { nativeAgentTools, type NativeCall, type ResolvedCall } from './native-tools.ts';
 import { frameworkCallSchema, readOnlyCall, type ToolName } from './tools.ts';
+import { runFactsSchema } from './run-facts-contracts.ts';
 import { withKnowledgeRetrieveGrant } from './knowledge-tool-contracts.ts';
 
 export const chatToolSchema = frameworkCallSchema;
@@ -51,6 +52,7 @@ export const agentModelInputSchema = z
     scope: scopeSchema,
     procedures: resolvedProceduresSchema.optional(),
     task: z.literal(true).optional(),
+    defaultAssistant: z.literal(true).optional(),
     runtime: z.literal('slackChannel').optional(),
     images: z.literal(true).optional(),
     permissionMode: z.enum(['auto', 'risk', 'ask']).optional(),
@@ -70,6 +72,7 @@ export const agentModelInputSchema = z
     taskSecrets: z.literal(true).optional(),
     browser: z.literal(true).optional(),
     codingRuns: z.literal(true).optional(),
+    facts: runFactsSchema.optional(),
   })
   .superRefine((input, ctx) => {
     if ((input.files || input.taskFiles || input.taskSecrets || input.browser || input.codingRuns) && !input.task)

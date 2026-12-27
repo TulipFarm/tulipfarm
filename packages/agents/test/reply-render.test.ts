@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { inferWithTools } from '../src/inference.ts';
 import {
   canvasDesignErrors,
+  exampleReply,
   generativeUiPrompt,
   layoutExtras,
   parseReplyRender,
@@ -503,11 +504,12 @@ for (const [label, layout, checks] of [
     assert.equal(completions, checks);
   });
 
-test('the layout reference for charts and reports comes only with a visual request or a failed layout', async t => {
+test('the layout reference for canvas reports comes only with a visual request or a failed layout', async t => {
   assert.match(generativeUiPrompt, /- ChoicePicker /);
-  assert.match(generativeUiPrompt, /- Table \{/);
-  assert.doesNotMatch(generativeUiPrompt, /- Chart \{|# Canvas reports/);
-  assert.match(layoutExtras, /# Canvas reports[\s\S]*- Chart \{/);
+  assert.match(generativeUiPrompt, /- Chart \{/);
+  assert.doesNotMatch(generativeUiPrompt, /- Tabs \{|# Canvas reports/);
+  assert.ok(parseReplyRender(exampleReply).ok);
+  assert.match(layoutExtras, /# Canvas reports[\s\S]*- Tabs \{/);
   const reminders = [];
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const body = JSON.parse(options.body);
@@ -533,4 +535,20 @@ test('the layout reference for charts and reports comes only with a visual reque
   const broken = parseReplyRender(reply([{ id: 'root', component: 'Chart' }]), { extras: true });
   assert.ok(!broken.ok && broken.error.endsWith(layoutExtras));
   assert.equal(parseReplyRender(reply([{ id: 'root', component: 'Chart' }])).error.includes(layoutExtras), false);
+});
+
+test('a layout sent as JSON text is read like the array, even with one wrong closing bracket', () => {
+  const sent = JSON.stringify(exampleReply.messages);
+  const accepted = parseReplyRender({ ...exampleReply, messages: sent });
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(accepted, parseReplyRender(exampleReply));
+  for (const broken of [
+    sent.replace(/\]\}\}\]$/u, ']}}}]'),
+    sent.replace(/\]\}\}\]$/u, '}]}}]'),
+    sent.replace(/\]\}\}\]$/u, '}]}]'),
+    sent.replace(/\]\}\}\]$/u, '}}}]'),
+  ])
+    assert.deepEqual(parseReplyRender({ ...exampleReply, messages: broken }), accepted, broken.slice(-8));
+  assert.equal(parseReplyRender({ ...exampleReply, messages: sent.slice(0, 200) }).ok, false);
+  assert.equal(parseReplyRender({ ...exampleReply, messages: '"text"' }).ok, false);
 });

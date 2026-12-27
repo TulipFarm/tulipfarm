@@ -119,6 +119,10 @@ export function entryDetails(messages: ConversationMessage[]) {
   return details;
 }
 
+function completedRowViews(tools: ConversationMessage['tools']): RowView[] {
+  return tools.flatMap(tool => (tool.status === 'completed' && tool.rowView ? [tool.rowView] : []));
+}
+
 function rowViewsForMessage(messages: ConversationMessage[], message: ConversationMessage): RowView[] {
   const source =
     message.author === 'human'
@@ -127,7 +131,11 @@ function rowViewsForMessage(messages: ConversationMessage[], message: Conversati
           .slice(0, messages.indexOf(message) + 1)
           .filter(item => item.author === 'human' || item.tools.some(tool => tool.rowView))
           .at(-1);
-  return source?.tools.flatMap(tool => (tool.status === 'completed' && tool.rowView ? [tool.rowView] : [])) ?? [];
+  return source ? completedRowViews(source.tools) : [];
+}
+
+function latestRowViews(tools: ConversationMessage['tools']): RowView[] {
+  return [...new Map(completedRowViews(tools).map(view => [view.tableId, view])).values()];
 }
 
 export function AssistantText({
@@ -337,6 +345,7 @@ export const ConversationEntry = memo(function ConversationEntry({
                         latest={latest}
                         text={part.text}
                         value={part.layout}
+                        rowViews={rowViews}
                       />
                     </div>
                   </MessageRow>
@@ -454,11 +463,9 @@ export function ConversationTools({
   const recordChanges = useMemo(() => recordChangesForTools(message.id, message.tools), [message.id, message.tools]);
   return (
     <section aria-label={`Activity for message ${message.sequence}`} className="space-y-3 empty:hidden">
-      {message.tools
-        .flatMap(tool => (tool.status === 'completed' && tool.rowView ? [tool.rowView] : []))
-        .map(reference => (
-          <RowViewCard key={reference.callId} reference={reference} />
-        ))}
+      {latestRowViews(message.tools).map(reference => (
+        <RowViewCard key={reference.callId} reference={reference} />
+      ))}
       {recordChanges.map(change => (
         <RecordChangesCard key={change.id} change={change} />
       ))}

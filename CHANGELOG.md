@@ -216,6 +216,10 @@ One version identifies all apps and images of a release.
 - Files read at the same time now wait their turn. Before, a third file could
   fail in chat, or be marked unreadable in Knowledge, only because two others
   were being read.
+- A chat reply that is interrupted while it works now picks up where it stopped
+  and finishes by itself. Work it already saved is kept and not repeated. Before,
+  it ended with an error and waited for you to press **Continue**. Replies in
+  Slack still end with an error.
 - A chat reply that is only a table or chart no longer shrinks to a thin strip.
 - When Bud lists or counts every table, it now includes Tasks.
 - Table and chart answers no longer fail over a small slip in how the model wrote
