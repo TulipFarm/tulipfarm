@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { HumanActor } from '@tulipfarm/access';
 import { planModelOfFamily } from '@tulipfarm/config';
 import type { ExecutionBackend, ExecutionConfiguration, ExecutionSecret } from '@tulipfarm/execution-contract';
-import { runIsolated } from './chat-execution.ts';
+import { runIsolated, type IsolatedResume } from './chat-execution.ts';
 import { CODE_SESSION_COMMIT_TRAILER } from './code-session-contracts.ts';
 import {
   codingAgentLabels,
@@ -712,7 +712,12 @@ export function createCodingRuns(
       );
       return { provider: 'coding-run', kind: 'waiting', runId: context.callId };
     },
-    async execute(workspaceId: string, run: CodingRunRecord, signal?: AbortSignal): Promise<CodingRunResult> {
+    async execute(
+      workspaceId: string,
+      run: CodingRunRecord,
+      signal?: AbortSignal,
+      resume?: IsolatedResume,
+    ): Promise<CodingRunResult> {
       const request = codingRunCallSchema.parse({
         tool: 'coding.run',
         repository: run.repository,
@@ -791,6 +796,7 @@ export function createCodingRuns(
           planToken: plan.token,
           piRoute: plan.piRoute,
           githubToken: github.token,
+          resume,
           ...(memoryMiB !== undefined ? { memoryMiB } : {}),
           ...(cpuMillis !== undefined ? { cpuMillis } : {}),
           ...(branch
@@ -888,6 +894,7 @@ export type CodingJob = {
   push?: { branch: string; name: string; email: string; message: string; repository?: string };
   repair?: { branch: string; headSha: string };
   review?: { number: number; headSha: string };
+  resume?: IsolatedResume | undefined;
 };
 export type CodingJobOutcome = {
   status: 'completed' | 'failed' | 'timed-out' | 'cancelled' | 'clone-failed' | 'push-failed';
@@ -1008,7 +1015,8 @@ export async function runCodingJob(
       message: 'Address pull request feedback',
       repository: job.repository,
     });
-  if (job.meter && !(await job.meter.admit()))
+  const admitted = (job.resume?.attempt ?? 1) > 1;
+  if (job.meter && !admitted && !(await job.meter.admit()))
     return {
       status: 'failed',
       message: codingCreditsExhaustedMessage,
@@ -1072,6 +1080,7 @@ export async function runCodingJob(
       template: job.agent,
       secrets: codingRunSecrets(job.agent, job.planToken, job.githubToken, job.piRoute),
       outputBytes,
+      resume: job.resume,
     },
     signal,
   );

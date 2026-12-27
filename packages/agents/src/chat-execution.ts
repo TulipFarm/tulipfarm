@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
+  followExecutionJob as followJob,
   prepareExecutionAllocation as prepareAllocation,
   resolveExecutionProfileForMemory as profileForMemory,
   runExecutionJob as runJob,
@@ -47,6 +49,15 @@ export const chatIdleSeconds = 30 * 60;
 export const chatFileBytes = 10 * 1024 * 1024;
 export const chatRunBytes = 200 * 1024 * 1024;
 const stopMs = 15000;
+const startMs = 60000;
+const reattachMs = 10 * 60 * 1000;
+const lookupAttempts = 5;
+
+export type IsolatedResume = {
+  key: string;
+  attempt: number;
+  lost(): boolean;
+};
 
 export async function runIsolated(
   backend: ExecutionBackend,
@@ -66,6 +77,7 @@ export async function runIsolated(
     cache?: ExecutionCacheMount;
     snapshotTemplate?: string;
     outputBytes?: number;
+    resume?: IsolatedResume | undefined;
   },
   outer?: AbortSignal,
 ): Promise<ChatExecutionResult> {
@@ -79,16 +91,42 @@ export async function runIsolated(
   const timeout = Math.min(input.limitMs ?? policy.limits.jobTimeoutSeconds * 1000, input.timeoutMs ?? Infinity);
   const margin = input.timeoutMs === undefined && input.limitMs === undefined ? slack : Math.min(slack, 5000);
   const signal = AbortSignal.any([AbortSignal.timeout(timeout + margin), ...(outer ? [outer] : [])]);
-  const allocation = { areaId: input.areaId, allocationId: randomUUID(), generation: 1 };
+  const resume = backend.descriptor?.capabilities.reconnect ? input.resume : undefined;
+  const outputLimit = input.outputBytes ?? chatOutputLimit;
+  const jobOf = (attempt: number) => ({
+    areaId: input.areaId,
+    allocationId: resume ? stableId(`isolated-machine-v1:${resume.key}:${attempt}`) : randomUUID(),
+    generation: 1,
+    jobId: resume ? stableId(`isolated-job-v1:${resume.key}:${attempt}`) : randomUUID(),
+  });
+  let job = jobOf(resume?.attempt ?? 1);
   try {
+    for (let attempt = (resume?.attempt ?? 1) - 1; attempt >= 1; attempt--) {
+      const earlier = jobOf(attempt);
+      job = earlier;
+      const found = await lookup(async () => {
+        const machine = await backend.inspect(allocationOf(earlier), { signal });
+        if (machine.state === 'absent') return null;
+        return machine.state === 'ready'
+          ? backend.inspectJob(earlier, { signal })
+          : { state: 'outcome-unknown' as const };
+      }, signal);
+      if (!found) continue;
+      if (found.state === 'outcome-unknown') {
+        await backend.destroy(allocationOf(earlier), { signal });
+        continue;
+      }
+      return await followJob(backend, job, found, outputLimit, signal);
+    }
+    job = jobOf(resume?.attempt ?? 1);
     const state = await prepareAllocation(
       backend,
       configuration,
-      allocation,
+      allocationOf(job),
       {
         workspaceId: input.workspaceId,
         profile,
-        deadline: new Date(Date.now() + timeout + margin).toISOString(),
+        deadline: new Date(Date.now() + timeout + (resume ? reattachMs : margin)).toISOString(),
         secrets: input.secrets,
         env: input.env,
         cache: input.cache,
@@ -97,21 +135,42 @@ export async function runIsolated(
       signal,
     );
     if (state !== 'ready') throw new Error(`execution-allocation-${state}`);
-    return await runJob(
-      backend,
-      { ...allocation, jobId: randomUUID() },
-      input.command,
-      timeout,
-      input.outputBytes ?? chatOutputLimit,
-      signal,
+    if (!resume) return await runJob(backend, job, input.command, timeout, outputLimit, signal);
+    signal.throwIfAborted();
+    const started = await backend.startJob(
+      { ...job, command: input.command, deadline: new Date(Date.now() + timeout).toISOString() },
+      { signal: AbortSignal.timeout(startMs) },
     );
+    return await followJob(backend, job, started, outputLimit, signal);
   } finally {
-    await backend.destroy(allocation, { signal: AbortSignal.timeout(60000) }).catch(() => undefined);
+    if (!resume?.lost())
+      await backend.destroy(allocationOf(job), { signal: AbortSignal.timeout(60000) }).catch(() => undefined);
+  }
+}
+
+const allocationOf = ({ areaId, allocationId, generation }: Allocation): Allocation => ({
+  areaId,
+  allocationId,
+  generation,
+});
+
+async function lookup<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      if (signal.aborted || attempt >= lookupAttempts) throw error;
+      await delay(1000 * attempt, undefined, { signal });
+    }
   }
 }
 
 export function chatAllocationId(workspaceId: string, conversationId: string) {
-  const hash = createHash('sha256').update(`chat-machine-v2:${workspaceId}:${conversationId}`).digest();
+  return stableId(`chat-machine-v2:${workspaceId}:${conversationId}`);
+}
+
+function stableId(value: string) {
+  const hash = createHash('sha256').update(value).digest();
   hash.writeUInt8((hash.readUInt8(6) & 0x0f) | 0x40, 6);
   hash.writeUInt8((hash.readUInt8(8) & 0x3f) | 0x80, 8);
   const hex = hash.subarray(0, 16).toString('hex');

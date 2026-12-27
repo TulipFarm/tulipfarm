@@ -30,6 +30,7 @@ import { codingAgentLabels, codingAgents, type CodingAgent } from '@tulipfarm/ag
 import { codingRunServices } from './coding-runs.ts';
 import { agentDefinitionSchema } from '@tulipfarm/agents/contracts';
 import { githubChatReads } from './github-composition.ts';
+import { resumable } from './resumable-activity.ts';
 import { codeSessionSignal, type CodeSessionActivities, type SessionMergeApproval } from './code-session-workflows.ts';
 
 function buildStagePrompt(
@@ -320,261 +321,260 @@ export function createCodeSessionActivities(
     },
 
     async runCodeSessionStage(workspaceId, sessionId, stage, context) {
-      const startedAt = Date.now();
-      const session = await readCodeSessionSystem(runtime, workspaceId, sessionId);
-      Context.current().heartbeat({ stage, sessionId });
-      await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-        sessionId,
-        stage,
-        stream: 'system',
-        chunk: `[${stage}] Starting ${codingAgentLabels[session.agent]} on ${session.repository} (${session.sessionBranch})…`,
-      });
+      return resumable(
+        async ({ signal, resume, remember }) => {
+          const startedAt = Date.now();
+          const session = await readCodeSessionSystem(runtime, workspaceId, sessionId);
+          remember({ stage, sessionId });
+          if (resume.attempt === 1)
+            await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+              sessionId,
+              stage,
+              stream: 'system',
+              chunk: `[${stage}] Starting ${codingAgentLabels[session.agent]} on ${session.repository} (${session.sessionBranch})…`,
+            });
 
-      if (!coding) {
-        const outcome: CodeSessionStageOutcome = {
-          kind: 'blocked',
-          reason:
-            'Code execution sandbox (Spawnbox) is not configured on this server. Configure execution to run coding agents.',
-        };
-        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-          sessionId,
-          stage,
-          stream: 'stderr',
-          chunk: outcome.reason,
-        });
-        await recordCodeSessionStep(runtime, workspaceId, {
-          sessionId,
-          stage,
-          agent: session.agent,
-          outcome: 'blocked',
-          finalMessage: outcome.reason,
-          activeMs: Date.now() - startedAt,
-        });
-        return { outcome, activeMs: Date.now() - startedAt };
-      }
+          if (!coding) {
+            const outcome: CodeSessionStageOutcome = {
+              kind: 'blocked',
+              reason:
+                'Code execution sandbox (Spawnbox) is not configured on this server. Configure execution to run coding agents.',
+            };
+            await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+              sessionId,
+              stage,
+              stream: 'stderr',
+              chunk: outcome.reason,
+            });
+            await recordCodeSessionStep(runtime, workspaceId, {
+              sessionId,
+              stage,
+              agent: session.agent,
+              outcome: 'blocked',
+              finalMessage: outcome.reason,
+              activeMs: Date.now() - startedAt,
+            });
+            return { outcome, activeMs: Date.now() - startedAt };
+          }
 
-      const choice = await resolveSessionChoice(workspaceId, session.ownerMembershipId, session.agent);
-      const effectiveAgent = choice.agent;
-      if (effectiveAgent !== session.agent) {
-        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-          sessionId,
-          stage,
-          stream: 'system',
-          chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
-        });
-      }
-      const { plan } = choice;
-      if (!plan) {
-        const reason = planRequiredMessage(session.agent);
-        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-          sessionId,
-          stage,
-          stream: 'stderr',
-          chunk: reason,
-        });
-        await recordCodeSessionStep(runtime, workspaceId, {
-          sessionId,
-          stage,
-          agent: effectiveAgent,
-          outcome: 'blocked',
-          finalMessage: reason,
-          activeMs: Date.now() - startedAt,
-        });
-        return { outcome: { kind: 'blocked', reason }, activeMs: Date.now() - startedAt };
-      }
-      const github = await resolveGitHubToken(workspaceId, session);
-      if (!github) {
-        const reason =
-          'Connect a personal GitHub account and enable Use for coding in Settings → Integrations before running a code session.';
-        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-          sessionId,
-          stage,
-          stream: 'stderr',
-          chunk: reason,
-        });
-        await recordCodeSessionStep(runtime, workspaceId, {
-          sessionId,
-          stage,
-          agent: session.agent,
-          outcome: 'blocked',
-          finalMessage: reason,
-          activeMs: Date.now() - startedAt,
-        });
-        return { outcome: { kind: 'blocked', reason }, activeMs: Date.now() - startedAt };
-      }
+          const choice = await resolveSessionChoice(workspaceId, session.ownerMembershipId, session.agent);
+          const effectiveAgent = choice.agent;
+          if (effectiveAgent !== session.agent) {
+            await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+              sessionId,
+              stage,
+              stream: 'system',
+              chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
+            });
+          }
+          const { plan } = choice;
+          if (!plan) {
+            const reason = planRequiredMessage(session.agent);
+            await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+              sessionId,
+              stage,
+              stream: 'stderr',
+              chunk: reason,
+            });
+            await recordCodeSessionStep(runtime, workspaceId, {
+              sessionId,
+              stage,
+              agent: effectiveAgent,
+              outcome: 'blocked',
+              finalMessage: reason,
+              activeMs: Date.now() - startedAt,
+            });
+            return { outcome: { kind: 'blocked', reason }, activeMs: Date.now() - startedAt };
+          }
+          const github = await resolveGitHubToken(workspaceId, session);
+          if (!github) {
+            const reason =
+              'Connect a personal GitHub account and enable Use for coding in Settings → Integrations before running a code session.';
+            await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+              sessionId,
+              stage,
+              stream: 'stderr',
+              chunk: reason,
+            });
+            await recordCodeSessionStep(runtime, workspaceId, {
+              sessionId,
+              stage,
+              agent: session.agent,
+              outcome: 'blocked',
+              finalMessage: reason,
+              activeMs: Date.now() - startedAt,
+            });
+            return { outcome: { kind: 'blocked', reason }, activeMs: Date.now() - startedAt };
+          }
 
-      if (session.baseBranch === 'HEAD') {
-        const repo = await githubApiRequest<{ default_branch?: string }>(
-          github.token,
-          'GET',
-          `/repos/${session.repository}`,
-        );
-        const branch = gitBranchNameSchema.safeParse(repo.ok ? repo.data?.default_branch : undefined);
-        if (!branch.success || branch.data === 'HEAD') {
-          return {
-            outcome: { kind: 'blocked', reason: 'Could not determine the repository default branch.' },
-            activeMs: Date.now() - startedAt,
-          };
-        }
-        session.baseBranch = await runtime.transaction(workspaceId, codeSessionCompatibility, async tx => {
-          const result = await tx.client.query(
-            `UPDATE ${qualified(tx.schema, 'tf_code_sessions')}
+          if (session.baseBranch === 'HEAD') {
+            const repo = await githubApiRequest<{ default_branch?: string }>(
+              github.token,
+              'GET',
+              `/repos/${session.repository}`,
+            );
+            const branch = gitBranchNameSchema.safeParse(repo.ok ? repo.data?.default_branch : undefined);
+            if (!branch.success || branch.data === 'HEAD') {
+              return {
+                outcome: { kind: 'blocked', reason: 'Could not determine the repository default branch.' },
+                activeMs: Date.now() - startedAt,
+              };
+            }
+            session.baseBranch = await runtime.transaction(workspaceId, codeSessionCompatibility, async tx => {
+              const result = await tx.client.query(
+                `UPDATE ${qualified(tx.schema, 'tf_code_sessions')}
              SET base_branch = CASE WHEN base_branch = 'HEAD' THEN $2 ELSE base_branch END
              WHERE id = $1 RETURNING base_branch`,
-            [sessionId, branch.data],
-          );
-          return gitBranchNameSchema.parse(result.rows[0]?.base_branch);
-        });
-      }
-      const prompt = buildStagePrompt(stage, session, context);
-      const cloneBranch =
-        stage === 'verify'
-          ? session.sessionBranch
-          : stage === 'code' && (await remoteBranchExists(github.token, session.repository, session.sessionBranch))
-            ? session.sessionBranch
-            : session.baseBranch;
-      const commitMessage = `${session.title}\n\n${CODE_SESSION_COMMIT_TRAILER}`;
-      const heartbeatTimer = setInterval(() => {
-        Context.current().heartbeat({ stage, sessionId });
-      }, 30_000);
-      const machineSizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
-      let job;
-      try {
-        job = await runCodingJob(
-          coding.backend,
-          coding.configuration,
-          {
-            workspaceId,
-            areaId: sessionId,
-            repository: session.repository,
-            task: prompt,
-            branch: cloneBranch,
-            memoryMiB: machineSizes.codingMemoryMiB,
-            cpuMillis: machineSizes.codingCpuMillis,
-            agent: effectiveAgent,
-            model: choice.model,
-            meter:
-              services.meter?.({
-                workspaceId,
-                membershipId: session.ownerMembershipId,
-                flow: { kind: 'flow', id: sessionId },
-                plan,
-                model: choice.model,
-              }) ?? null,
-            planToken: plan.token,
-            piRoute: plan.piRoute,
-            githubToken: github.token,
-            ...(stage === 'code'
-              ? {
-                  push: {
-                    branch: session.sessionBranch,
-                    name: github.login,
-                    email: `${github.login}@users.noreply.github.com`,
-                    message: commitMessage,
-                  },
-                }
-              : {}),
-          },
-          Context.current().cancellationSignal,
-        );
-      } finally {
-        clearInterval(heartbeatTimer);
-      }
-
-      const activeMs = Date.now() - startedAt;
-      const readableMessage = stripStageMarkerLines(job.message);
-      if (readableMessage) {
-        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-          sessionId,
-          stage,
-          stream: 'stdout',
-          chunk: readableMessage,
-        });
-      }
-      if (job.log?.trim()) {
-        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-          sessionId,
-          stage,
-          stream: 'stderr',
-          chunk: job.log.trim(),
-        });
-      }
-      if (stage === 'code' && job.pushed) {
-        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-          sessionId,
-          stage,
-          stream: 'system',
-          chunk: `Pushed ${job.files.length} changed file(s) to ${session.sessionBranch}.`,
-        });
-      }
-
-      const parsed = parseCodeStageMarker(job.message);
-      const failureDetail = job.log?.trim() || readableMessage || `Stage ${stage} ended with status ${job.status}.`;
-      const outcome: CodeSessionStageOutcome = (() => {
-        if (parsed?.kind === 'limit') return parsed;
-        if (job.status !== 'completed') {
-          const prefix =
-            job.status === 'clone-failed'
-              ? `Could not clone ${session.repository} (${cloneBranch}): `
-              : job.status === 'push-failed'
-                ? `Could not push changes to ${session.sessionBranch}: `
-                : job.status === 'timed-out'
-                  ? `Stage ${stage} timed out: `
-                  : '';
-          return {
-            kind: 'blocked',
-            reason: `${prefix}${failureDetail}`,
-          };
-        }
-        if (stage === 'verify') {
-          if (parsed?.kind === 'done') return parsed;
-          if (parsed?.kind === 'blocked') return parsed;
-          return {
-            kind: 'blocked',
-            reason: readableMessage || 'Verification finished without a structured verification result.',
-          };
-        }
-        if (parsed) {
-          if (parsed.kind === 'done') {
-            return {
-              ...parsed,
-              changedFiles: parsed.changedFiles.length > 0 ? parsed.changedFiles : job.files,
-              diffSummary: parsed.diffSummary ?? (job.diff || undefined),
-            };
+                [sessionId, branch.data],
+              );
+              return gitBranchNameSchema.parse(result.rows[0]?.base_branch);
+            });
           }
-          return parsed;
-        }
-        return {
-          kind: 'done',
-          summary: readableMessage || `${stage} completed.`,
-          changedFiles: job.files,
-          ...(job.diff ? { diffSummary: job.diff } : {}),
-          checks: [],
-          screenshots: [],
-        };
-      })();
+          const prompt = buildStagePrompt(stage, session, context);
+          const cloneBranch =
+            stage === 'verify'
+              ? session.sessionBranch
+              : stage === 'code' && (await remoteBranchExists(github.token, session.repository, session.sessionBranch))
+                ? session.sessionBranch
+                : session.baseBranch;
+          const commitMessage = `${session.title}\n\n${CODE_SESSION_COMMIT_TRAILER}`;
+          const machineSizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
+          const job = await runCodingJob(
+            coding.backend,
+            coding.configuration,
+            {
+              workspaceId,
+              areaId: sessionId,
+              repository: session.repository,
+              task: prompt,
+              branch: cloneBranch,
+              memoryMiB: machineSizes.codingMemoryMiB,
+              cpuMillis: machineSizes.codingCpuMillis,
+              agent: effectiveAgent,
+              model: choice.model,
+              meter:
+                services.meter?.({
+                  workspaceId,
+                  membershipId: session.ownerMembershipId,
+                  flow: { kind: 'flow', id: sessionId },
+                  plan,
+                  model: choice.model,
+                }) ?? null,
+              planToken: plan.token,
+              piRoute: plan.piRoute,
+              githubToken: github.token,
+              resume,
+              ...(stage === 'code'
+                ? {
+                    push: {
+                      branch: session.sessionBranch,
+                      name: github.login,
+                      email: `${github.login}@users.noreply.github.com`,
+                      message: commitMessage,
+                    },
+                  }
+                : {}),
+            },
+            signal,
+          );
 
-      await recordCodeSessionStep(runtime, workspaceId, {
-        sessionId,
-        stage,
-        agent: session.agent,
-        outcome: outcome.kind,
-        finalMessage:
-          outcome.kind === 'done'
-            ? outcome.summary
-            : outcome.kind === 'plan'
-              ? outcome.summary
-              : outcome.kind === 'blocked' || outcome.kind === 'limit'
-                ? outcome.reason
-                : `Asked ${outcome.questions.length} question(s).`,
-        changedFiles: outcome.kind === 'done' ? outcome.changedFiles : [],
-        diffSummary: outcome.kind === 'done' ? (outcome.diffSummary ?? null) : null,
-        checks: outcome.kind === 'done' ? outcome.checks : [],
-        screenshots: outcome.kind === 'done' ? outcome.screenshots : [],
-        activeMs,
-      });
+          const activeMs = Date.now() - startedAt;
+          const readableMessage = stripStageMarkerLines(job.message);
+          if (readableMessage) {
+            await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+              sessionId,
+              stage,
+              stream: 'stdout',
+              chunk: readableMessage,
+            });
+          }
+          if (job.log?.trim()) {
+            await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+              sessionId,
+              stage,
+              stream: 'stderr',
+              chunk: job.log.trim(),
+            });
+          }
+          if (stage === 'code' && job.pushed) {
+            await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+              sessionId,
+              stage,
+              stream: 'system',
+              chunk: `Pushed ${job.files.length} changed file(s) to ${session.sessionBranch}.`,
+            });
+          }
 
-      return { outcome, activeMs, ...(stage === 'verify' ? { headSha: job.startSha } : {}) };
+          const parsed = parseCodeStageMarker(job.message);
+          const failureDetail = job.log?.trim() || readableMessage || `Stage ${stage} ended with status ${job.status}.`;
+          const outcome: CodeSessionStageOutcome = (() => {
+            if (parsed?.kind === 'limit') return parsed;
+            if (job.status !== 'completed') {
+              const prefix =
+                job.status === 'clone-failed'
+                  ? `Could not clone ${session.repository} (${cloneBranch}): `
+                  : job.status === 'push-failed'
+                    ? `Could not push changes to ${session.sessionBranch}: `
+                    : job.status === 'timed-out'
+                      ? `Stage ${stage} timed out: `
+                      : '';
+              return {
+                kind: 'blocked',
+                reason: `${prefix}${failureDetail}`,
+              };
+            }
+            if (stage === 'verify') {
+              if (parsed?.kind === 'done') return parsed;
+              if (parsed?.kind === 'blocked') return parsed;
+              return {
+                kind: 'blocked',
+                reason: readableMessage || 'Verification finished without a structured verification result.',
+              };
+            }
+            if (parsed) {
+              if (parsed.kind === 'done') {
+                return {
+                  ...parsed,
+                  changedFiles: parsed.changedFiles.length > 0 ? parsed.changedFiles : job.files,
+                  diffSummary: parsed.diffSummary ?? (job.diff || undefined),
+                };
+              }
+              return parsed;
+            }
+            return {
+              kind: 'done',
+              summary: readableMessage || `${stage} completed.`,
+              changedFiles: job.files,
+              ...(job.diff ? { diffSummary: job.diff } : {}),
+              checks: [],
+              screenshots: [],
+            };
+          })();
+
+          await recordCodeSessionStep(runtime, workspaceId, {
+            sessionId,
+            stage,
+            agent: session.agent,
+            outcome: outcome.kind,
+            finalMessage:
+              outcome.kind === 'done'
+                ? outcome.summary
+                : outcome.kind === 'plan'
+                  ? outcome.summary
+                  : outcome.kind === 'blocked' || outcome.kind === 'limit'
+                    ? outcome.reason
+                    : `Asked ${outcome.questions.length} question(s).`,
+            changedFiles: outcome.kind === 'done' ? outcome.changedFiles : [],
+            diffSummary: outcome.kind === 'done' ? (outcome.diffSummary ?? null) : null,
+            checks: outcome.kind === 'done' ? outcome.checks : [],
+            screenshots: outcome.kind === 'done' ? outcome.screenshots : [],
+            activeMs,
+          });
+
+          return { outcome, activeMs, ...(stage === 'verify' ? { headSha: job.startSha } : {}) };
+        },
+        { failures: 2 },
+      );
     },
 
     async openCodeSessionInboxRequest(workspaceId, sessionId, payload) {

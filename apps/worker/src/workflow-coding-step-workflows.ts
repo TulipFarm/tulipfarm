@@ -1,4 +1,5 @@
 import { proxyActivities, sleep } from '@temporalio/workflow';
+import { resumableRetry } from './resumable-retry.ts';
 import type { createWorkflowCodingActivities } from './workflow-coding-steps.ts';
 
 type Activities = ReturnType<typeof createWorkflowCodingActivities>;
@@ -6,7 +7,7 @@ type Activities = ReturnType<typeof createWorkflowCodingActivities>;
 const { runWorkflowCodingStep } = proxyActivities<Activities>({
   startToCloseTimeout: '4 hours',
   heartbeatTimeout: '2 minutes',
-  retry: { maximumAttempts: 1 },
+  retry: resumableRetry,
 });
 const { interruptWorkflowCodingStep, reconcileWorkflowCodingStep } = proxyActivities<Activities>({
   startToCloseTimeout: '30 seconds',

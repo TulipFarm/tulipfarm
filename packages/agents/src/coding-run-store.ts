@@ -318,12 +318,13 @@ export async function runApprovedCodingRun(
   runId: string,
   limitMs: number,
   execute: (run: CodingRunRecord) => Promise<Record<string, unknown>>,
+  resume?: { attempt: number; lost(): boolean },
 ) {
   const claimed = await storage.transaction(workspaceId, commonCompatibility, async tx => {
     const updated = await tx.client.query(
-      `UPDATE ${runTable(tx)} SET status='running', started_at=clock_timestamp(), deadline_at=clock_timestamp() + $2 * interval '1 millisecond'
-       WHERE id=$1 AND status='waiting' AND decision='approved'`,
-      [runId, limitMs + runningGraceMs],
+      `UPDATE ${runTable(tx)} AS r SET status='running', started_at=clock_timestamp(), deadline_at=clock_timestamp() + $2 * interval '1 millisecond'
+       WHERE id=$1 AND decision='approved' AND (status='waiting' OR ($3 AND status='running' AND to_jsonb(r)->>'pull_checkpoint' IS NULL))`,
+      [runId, limitMs + runningGraceMs, (resume?.attempt ?? 1) > 1],
     );
     return updated.rowCount ? loadRow(tx, runId) : undefined;
   });
@@ -332,24 +333,26 @@ export async function runApprovedCodingRun(
   try {
     result = await execute(recordOf(claimed));
   } finally {
-    await storage.transaction(workspaceId, commonCompatibility, async tx => {
-      if (claimed.completion !== 'open' && result?.status === 'waiting-for-pull-request') {
-        checkpointSchema.parse(result);
+    const continues = !result && resume?.lost();
+    if (!continues)
+      await storage.transaction(workspaceId, commonCompatibility, async tx => {
+        if (claimed.completion !== 'open' && result?.status === 'waiting-for-pull-request') {
+          checkpointSchema.parse(result);
+          await tx.client.query(
+            `UPDATE ${runTable(tx)} SET pull_checkpoint=$2,deadline_at=clock_timestamp()+interval '7 days' WHERE id=$1 AND status='running' AND pull_checkpoint IS NULL`,
+            [runId, JSON.stringify(result)],
+          );
+          return;
+        }
+        if (claimed.completion !== 'open' && result?.status === 'completed') throw new AccessDenied();
         await tx.client.query(
-          `UPDATE ${runTable(tx)} SET pull_checkpoint=$2,deadline_at=clock_timestamp()+interval '7 days' WHERE id=$1 AND status='running' AND pull_checkpoint IS NULL`,
-          [runId, JSON.stringify(result)],
+          result
+            ? `UPDATE ${runTable(tx)} SET status='finished', finished_at=clock_timestamp(), result=$2 WHERE id=$1 AND status='running'`
+            : `UPDATE ${runTable(tx)} SET status='interrupted', finished_at=clock_timestamp() WHERE id=$1 AND status='running'`,
+          result ? [runId, JSON.stringify(result)] : [runId],
         );
-        return;
-      }
-      if (claimed.completion !== 'open' && result?.status === 'completed') throw new AccessDenied();
-      await tx.client.query(
-        result
-          ? `UPDATE ${runTable(tx)} SET status='finished', finished_at=clock_timestamp(), result=$2 WHERE id=$1 AND status='running'`
-          : `UPDATE ${runTable(tx)} SET status='interrupted', finished_at=clock_timestamp() WHERE id=$1 AND status='running'`,
-        result ? [runId, JSON.stringify(result)] : [runId],
-      );
-      await wakeCodingRunChat(tx, originOf(claimed));
-    });
+        await wakeCodingRunChat(tx, originOf(claimed));
+      });
   }
   return true;
 }

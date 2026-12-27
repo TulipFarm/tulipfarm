@@ -115,10 +115,21 @@ export async function runExecutionJob(
   outputLimit: number,
   signal: AbortSignal,
 ): Promise<ExecutionJobOutput> {
-  let state = await backend.startJob(
+  const started = await backend.startJob(
     { ...job, command, deadline: new Date(Date.now() + timeoutMs).toISOString() },
     { signal },
   );
+  return followExecutionJob(backend, job, started, outputLimit, signal);
+}
+
+export async function followExecutionJob(
+  backend: ExecutionBackend,
+  job: ExecutionJob,
+  initial: ExecutionJobState,
+  outputLimit: number,
+  signal: AbortSignal,
+): Promise<ExecutionJobOutput> {
+  let state = initial;
   let wait = defaultPollMs;
   let pollErrors = 0;
   while (state.state === 'running') {
