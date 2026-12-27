@@ -25,13 +25,15 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts",
     "test:integration": "node --test test/*.integration.ts",
-    "eval": "node suites/run.ts"
+    "eval": "node suites/run.ts",
+    "eval:messages": "node suites/message-decisions/run.ts"
   },
   "dependencies": {
     "@tulipfarm/access": "workspace:*",
     "@tulipfarm/agents": "workspace:*",
     "@tulipfarm/config": "workspace:*",
     "@tulipfarm/extensions": "workspace:*",
+    "@tulipfarm/messages": "workspace:*",
     "@tulipfarm/workspace-storage": "workspace:*",
     "zod": "4.6.6"
   },

@@ -73,7 +73,9 @@ import { registerGoogleWorkspace } from './google-workspace.ts';
 import { googleOperations, googleConfirmation } from './google-composition.ts';
 import { registerGoogleOperations } from './google-operations.ts';
 import { registerGoogleHeartbeat } from './google-heartbeat.ts';
-import { registerPreparedReplies } from './prepared-replies.ts';
+import { gmailSender } from '@tulipfarm/google-workspace/messages';
+import { startMessageCheck } from './messages-dispatch.ts';
+import { registerMessages } from './messages.ts';
 import { registerSlackActions } from './slack-actions.ts';
 import { githubAccounts } from './github-composition.ts';
 import { createGitHubBatches } from '@tulipfarm/github/batches';
@@ -413,7 +415,7 @@ export function registerStorageComposition(
   });
   registerWorkspaceMembers(app, { auth: dependencies.auth, runtime });
   registerActors(app, { auth: dependencies.auth, runtime });
-  registerRowWork(app, { auth: dependencies.auth, runtime, rowAttachments, workflows });
+  registerRowWork(app, { auth: dependencies.auth, runtime, rowAttachments, workflows, messages: services.messages });
   registerIntegrations(app, {
     auth: dependencies.auth,
     service: createIntegrationService({ runtime, keyring: integrationCredentialKeyring() }),
@@ -432,10 +434,11 @@ export function registerStorageComposition(
     approve: googleApproval.approve,
     wakePlans,
   });
-  registerPreparedReplies(app, {
+  registerMessages(app, {
     auth: dependencies.auth,
-    service: services.preparedReplies,
-    sending: { operations: google, record: googleApproval.approve },
+    service: services.messages,
+    senders: { gmail: gmailSender({ operations: google, record: googleApproval.approve }) },
+    start: work => startMessageCheck(temporal, work),
   });
   if (files) registerFilesGoogleCopy(app, { auth: dependencies.auth, files, google });
   return { runtime, files: files ?? null, wakeTask, claimMcpSelection: mcp.claimTaskSelection, workflows };

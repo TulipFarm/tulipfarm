@@ -276,7 +276,7 @@ const lastMessagePreviewColumn = (tx: AuthorizationTransaction & { commonVersion
       WHERE q.conversation_id=c.id AND q.membership_id=$2 AND q.expires_at>now()
         AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_approval_resolutions')} r WHERE r.request_id=q.id))) AS "needsReview"`;
 
-const ratingsVersion = 197;
+const ratingsVersion = 198;
 const hasRatings = (tx: { commonVersion: number }) => tx.commonVersion >= ratingsVersion;
 const pinnedColumn = (tx: AuthorizationTransaction, membership: string) =>
   hasPins(tx)

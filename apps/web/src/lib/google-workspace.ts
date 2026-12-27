@@ -25,14 +25,6 @@ import {
   type GoogleBeginOptions,
   type GoogleGrantsUpdate,
 } from '@tulipfarm/google-workspace/public-contracts';
-import {
-  approveReplySchema,
-  dismissReplySchema,
-  replyOutcomeSchema,
-  replySettingsCommandSchema,
-  replySettingsViewSchema,
-} from '@tulipfarm/google-workspace/replies-contracts';
-import { proactivitySchema, type Proactivity } from '@tulipfarm/workspace-storage/proactivity-contracts';
 import { apiOrigin } from './auth';
 import { requestJson, requestSignal, responseError } from './http';
 
@@ -85,7 +77,7 @@ export function googleError(error: unknown): string {
   }
   return 'The response could not be confirmed. Check status before making another change.';
 }
-async function request<T>(
+export async function googleRequest<T>(
   path: string,
   schema: z.ZodType<T>,
   method = 'GET',
@@ -106,26 +98,32 @@ async function request<T>(
 const base = (id: string) => `/workspaces/${encodeURIComponent(id)}/google-workspace`;
 export const googleApi = {
   propose: async (id: string, input: z.infer<typeof proposalRequestSchema>) =>
-    request(`${base(id)}/operations/proposals`, googleProposalSchema, 'POST', proposalRequestSchema.parse(input)),
+    googleRequest(`${base(id)}/operations/proposals`, googleProposalSchema, 'POST', proposalRequestSchema.parse(input)),
   read: (id: string, input: z.infer<typeof operationRequestSchema>, signal?: AbortSignal) =>
-    request(`${base(id)}/operations/read`, googleResultSchema, 'POST', operationRequestSchema.parse(input), signal),
+    googleRequest(
+      `${base(id)}/operations/read`,
+      googleResultSchema,
+      'POST',
+      operationRequestSchema.parse(input),
+      signal,
+    ),
   availability: (signal?: AbortSignal) =>
-    request('/google-workspace/availability', googleAvailabilitySchema, 'GET', undefined, signal),
-  status: (id: string, signal?: AbortSignal) => request(base(id), googleStatusSchema, 'GET', undefined, signal),
+    googleRequest('/google-workspace/availability', googleAvailabilitySchema, 'GET', undefined, signal),
+  status: (id: string, signal?: AbortSignal) => googleRequest(base(id), googleStatusSchema, 'GET', undefined, signal),
   accounts: (id: string, signal?: AbortSignal) =>
-    request(`${base(id)}/accounts`, googleAccountsListSchema, 'GET', undefined, signal),
+    googleRequest(`${base(id)}/accounts`, googleAccountsListSchema, 'GET', undefined, signal),
   begin: (id: string, app?: GoogleApp, options?: GoogleBeginOptions) =>
-    request(
+    googleRequest(
       `${base(id)}/begin${app ? `?app=${app}` : ''}`,
       googleAuthorizationSchema,
       'POST',
       options ? googleBeginOptionsSchema.parse(options) : undefined,
     ),
-  disconnect: (id: string) => request(base(id), googleDisconnectSchema, 'DELETE'),
+  disconnect: (id: string) => googleRequest(base(id), googleDisconnectSchema, 'DELETE'),
   disconnectAccount: (id: string, integrationId: string) =>
-    request(`${base(id)}/accounts/${encodeURIComponent(integrationId)}`, googleDisconnectSchema, 'DELETE'),
+    googleRequest(`${base(id)}/accounts/${encodeURIComponent(integrationId)}`, googleDisconnectSchema, 'DELETE'),
   grants: (id: string, integrationId: string, signal?: AbortSignal) =>
-    request(
+    googleRequest(
       `${base(id)}/accounts/${encodeURIComponent(integrationId)}/grants`,
       googleGrantsResponseSchema,
       'GET',
@@ -133,14 +131,14 @@ export const googleApi = {
       signal,
     ),
   setGrants: (id: string, integrationId: string, input: GoogleGrantsUpdate) =>
-    request(
+    googleRequest(
       `${base(id)}/accounts/${encodeURIComponent(integrationId)}/grants`,
       googleGrantsResponseSchema,
       'PUT',
       googleGrantsUpdateSchema.parse(input),
     ),
   proposals: (id: string, cursor: string | null, signal?: AbortSignal) =>
-    request(
+    googleRequest(
       `${base(id)}/operations/proposals?limit=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       googleProposalListSchema,
       'GET',
@@ -148,56 +146,34 @@ export const googleApi = {
       signal,
     ),
   proposal: (id: string, proposalId: string, signal?: AbortSignal) =>
-    request(`${base(id)}/operations/proposals/${proposalId}`, googleProposalSchema, 'GET', undefined, signal),
+    googleRequest(`${base(id)}/operations/proposals/${proposalId}`, googleProposalSchema, 'GET', undefined, signal),
   decide: (id: string, proposal: GoogleProposal, decision: 'approve' | 'reject') =>
-    request(
+    googleRequest(
       `${base(id)}/operations/proposals/${proposal.id}/decision`,
       googleProposalSchema,
       'POST',
       approvalDecisionSchema.parse({ digest: proposal.digest, decision }),
     ),
   execute: (id: string, proposalId: string) =>
-    request(`${base(id)}/operations/proposals/${proposalId}/execute`, googleReceiptSchema.nullable(), 'POST'),
+    googleRequest(`${base(id)}/operations/proposals/${proposalId}/execute`, googleReceiptSchema.nullable(), 'POST'),
   heartbeat: (id: string, signal?: AbortSignal) =>
-    request(`${base(id)}/heartbeat`, heartbeatViewSchema, 'GET', undefined, signal),
+    googleRequest(`${base(id)}/heartbeat`, heartbeatViewSchema, 'GET', undefined, signal),
   saveHeartbeat: (id: string, command: HeartbeatCommand) =>
-    request(`${base(id)}/heartbeat`, heartbeatViewSchema, 'POST', heartbeatCommandSchema.parse(command)),
+    googleRequest(`${base(id)}/heartbeat`, heartbeatViewSchema, 'POST', heartbeatCommandSchema.parse(command)),
   retryHeartbeat: (id: string, command: HeartbeatRetry) =>
-    request(`${base(id)}/heartbeat/retry`, heartbeatRetryResultSchema, 'POST', heartbeatRetrySchema.parse(command)),
+    googleRequest(
+      `${base(id)}/heartbeat/retry`,
+      heartbeatRetryResultSchema,
+      'POST',
+      heartbeatRetrySchema.parse(command),
+    ),
   results: (id: string, cursor: string | null, signal?: AbortSignal) =>
-    request(
+    googleRequest(
       `${base(id)}/heartbeat/results?limit=20${cursor ? `&before=${cursor}` : ''}`,
       heartbeatResultsSchema,
       'GET',
       undefined,
       signal,
-    ),
-  replySettings: (id: string, signal?: AbortSignal) =>
-    request(`${base(id)}/prepared-replies`, replySettingsViewSchema, 'GET', undefined, signal),
-  saveReplySettings: (id: string, command: z.infer<typeof replySettingsCommandSchema>) =>
-    request(`${base(id)}/prepared-replies`, replySettingsViewSchema, 'POST', replySettingsCommandSchema.parse(command)),
-  setProactivity: (id: string, value: Proactivity) =>
-    request(
-      `${base(id)}/prepared-replies/proactivity`,
-      replySettingsViewSchema,
-      'POST',
-      proactivitySchema.parse(value),
-    ),
-  approveReply: (id: string, itemId: string, command: z.infer<typeof approveReplySchema>) =>
-    request(
-      `${base(id)}/prepared-replies/${encodeURIComponent(itemId)}/approve`,
-      replyOutcomeSchema,
-      'POST',
-      approveReplySchema.parse(command),
-      undefined,
-      AbortSignal.timeout(90_000),
-    ),
-  dismissReply: (id: string, itemId: string, command: z.infer<typeof dismissReplySchema>) =>
-    request(
-      `${base(id)}/prepared-replies/${encodeURIComponent(itemId)}/dismiss`,
-      replyOutcomeSchema,
-      'POST',
-      dismissReplySchema.parse(command),
     ),
 };
 

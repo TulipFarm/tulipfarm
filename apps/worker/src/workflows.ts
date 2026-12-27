@@ -10,7 +10,7 @@ export { conversationReply } from './conversation-workflows.ts';
 export { conversationMaintenance } from './conversation-maintenance-workflows.ts';
 export { slackLinkPrompt, slackDirectMessage, slackDirectMessageFiles, slackChannelAgent } from './slack-workflows.ts';
 export { gmailHeartbeat } from './google-heartbeat-workflows.ts';
-export { gmailPreparedReplies } from './prepared-replies-workflows.ts';
+export { gmailPreparedReplies, messageCheck } from './messages-workflows.ts';
 export { businessWorkflowV1 } from '@tulipfarm/workflows/temporal';
 export async function businessOperationV1(workspace: string, id: string) {
   const activities = proxyActivities<ReturnType<typeof createOperationDispatch>['activities']>({

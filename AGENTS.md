@@ -72,6 +72,7 @@ packages/
   google-workspace/  Google Workspace (Gmail/Calendar/Drive) integration
   mcp-catalog/       Official MCP server catalog metadata
   media/             Media processing utilities
+  messages/          Message decisions, prepared replies & Needs attention items for any app
   provider-mcp/      External/custom MCP session & contracts
   slack/             Slack integration & delivery
   slack-presentation/ Slack Block Kit formatting & validation

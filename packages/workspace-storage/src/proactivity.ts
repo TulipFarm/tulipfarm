@@ -12,6 +12,8 @@ type ProactivityTransaction = Pick<Transaction, 'client' | 'schema'> & { commonV
 
 export const preparedRepliesVersion = 196;
 export const hasPreparedReplies = (tx: ProactivityTransaction) => (tx.commonVersion ?? 0) >= preparedRepliesVersion;
+export const messagesVersion = 197;
+export const hasMessages = (tx: ProactivityTransaction) => (tx.commonVersion ?? 0) >= messagesVersion;
 
 export async function readProactivity(tx: ProactivityTransaction, membershipId: string): Promise<Proactivity> {
   if (!hasPreparedReplies(tx)) return defaultProactivity;

@@ -161,7 +161,7 @@ export function useCoach(workspaceId: string) {
         if (saved && topic === 'autonomy')
           void runtime.applyChange(scope, {
             kind: 'change',
-            keys: [integrationKeys.preparedReplies(), ['inbox', workspaceId]],
+            keys: [integrationKeys.messageSettings(), ['inbox', workspaceId]],
           });
         return saved;
       }),

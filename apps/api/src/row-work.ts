@@ -41,8 +41,8 @@ import {
   webPushUnsubscribeInputSchema,
 } from '@tulipfarm/agents/row-work';
 import { webPushPublicKeyFromEnvironment } from '@tulipfarm/agents/inbox-push';
-import { preparedReplyItemSchema } from '@tulipfarm/google-workspace/replies-contracts';
-import { preparedReplyInbox } from '@tulipfarm/google-workspace/replies-store';
+import type { Messages } from '@tulipfarm/messages';
+import { messageItemSchema } from '@tulipfarm/messages/contracts';
 import { workflowInboxItemSchema, type WorkflowInboxItem } from '@tulipfarm/workflows/contracts';
 import { createRowAttachments, rowAttachmentSchema } from '@tulipfarm/agents/row-attachments';
 import { createTaskClarifications, TaskClarificationError } from '@tulipfarm/agents/task-clarifications';
@@ -62,6 +62,7 @@ export function registerRowWork(
   dependencies: {
     auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>;
     runtime: Parameters<typeof createRowWork>[0] & Parameters<typeof createTaskClarifications>[0]['runtime'];
+    messages?: Pick<Messages, 'inbox'> | undefined;
     rowAttachments?: ReturnType<typeof createRowAttachments> | undefined;
     workflows?:
       | {
@@ -73,7 +74,7 @@ export function registerRowWork(
 ) {
   const workspaceInboxSchema = z.object({
     nextWake: z.string().optional(),
-    items: z.array(z.union([rowInboxItemSchema, chatReminderSchema, workflowInboxItemSchema, preparedReplyItemSchema])),
+    items: z.array(z.union([rowInboxItemSchema, chatReminderSchema, workflowInboxItemSchema, messageItemSchema])),
     open: z.number(),
   });
   const files = dependencies.rowAttachments;
@@ -91,23 +92,28 @@ export function registerRowWork(
   const clarificationParam = row.extend({ clarificationId: z.uuid() });
   const comment = row.extend({ itemId: z.uuid() });
   const inboxItem = workspace.extend({ itemId: z.uuid() });
-  const inboxQuery = z.object({ replies: z.literal('1').optional() });
+  const inboxQuery = z.object({ replies: z.literal('1').optional(), messages: z.literal('1').optional() });
   const snoozeInput = z.strictObject({ until: z.iso.datetime() });
-  const preparedReplies = (workspaceId: string, currentUser: string) =>
-    dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx =>
-      preparedReplyInbox(tx, await lockAndResolveHuman(tx, currentUser)),
-    );
-  async function visibleInbox(workspaceId: string, currentUser: string, withReplies: boolean) {
-    const [rowInbox, workflowItems, replies, snoozes] = await Promise.all([
+  const messageItems = async (workspaceId: string, currentUser: string) =>
+    dependencies.messages
+      ? dependencies.runtime.transaction(
+          workspaceId,
+          commonCompatibility,
+          async tx => dependencies.messages?.inbox(tx, await lockAndResolveHuman(tx, currentUser)) ?? [],
+        )
+      : [];
+  const urgency = (item: object) => Number('urgent' in item && item.urgent === true);
+  async function visibleInbox(workspaceId: string, currentUser: string, withMessages: boolean) {
+    const [rowInbox, workflowItems, messages, snoozes] = await Promise.all([
       service.inbox(workspaceId, currentUser),
       dependencies.workflows ? dependencies.workflows.inboxItems(workspaceId, currentUser) : Promise.resolve([]),
-      withReplies ? preparedReplies(workspaceId, currentUser) : Promise.resolve([]),
+      withMessages ? messageItems(workspaceId, currentUser) : Promise.resolve([]),
       service.snoozes(workspaceId, currentUser),
     ]);
     const hidden = new Set(snoozes.map(row => row.item_id));
-    const items = [...rowInbox.items, ...workflowItems, ...replies]
+    const items = [...rowInbox.items, ...workflowItems, ...messages]
       .filter(item => !hidden.has(item.id))
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      .sort((a, b) => urgency(b) - urgency(a) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const nextWake = [snoozes[0]?.wake_at.toISOString(), rowInbox.nextReminder].sort()[0];
     return { items: items.slice(0, 100), open: items.length, nextWake };
   }
@@ -652,7 +658,7 @@ export function registerRowWork(
       },
       async request => {
         const p = workspace.parse(request.params);
-        return visibleInbox(p.workspaceId, user(request), 'replies' in inboxQuery.parse(request.query));
+        return visibleInbox(p.workspaceId, user(request), 'messages' in inboxQuery.parse(request.query));
       },
     );
     routes.post(
