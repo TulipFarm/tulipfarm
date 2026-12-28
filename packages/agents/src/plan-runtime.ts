@@ -63,6 +63,7 @@ import type { createAgentTasks } from './tasks.ts';
 import { taskTransition } from './task-telemetry.ts';
 import type { ReplyFence } from '@tulipfarm/conversations/runtime';
 import { requireDraftSources } from './draft-sources.ts';
+import { planContinuationPrefix } from './row-review-request.ts';
 
 class AttemptClosed extends Error {}
 export const specialistLeaseMilliseconds = 120000;
@@ -944,7 +945,7 @@ export function createPlanRuntime(
         commandId: messageId,
         messageId,
         mode: 'normal',
-        parts: [{ kind: 'text', text: `Continue the plan. Approval results: ${outcomes.join('; ')}.` }],
+        parts: [{ kind: 'text', text: `${planContinuationPrefix}${outcomes.join('; ')}.` }],
       });
       await tx.client.query(`UPDATE ${relation(tx, 'tf_conversation_turns')} SET plan_id=$2 WHERE id=$1`, [
         turnId,

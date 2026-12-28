@@ -1365,3 +1365,100 @@ test("an app chat's own file names are not a Files save, but a save naming Files
   assert.equal(attempted.needsCheck(''), true);
   assert.equal(attempted.reply(), full);
 });
+
+for (const { name, text, planFiles, expected } of [
+  { name: 'the file it saved', text: 'I created books.csv and imported it.', planFiles: ['books.csv'] },
+  { name: 'its saved file without a name', text: 'I saved the file and imported it.', planFiles: ['books.csv'] },
+  {
+    name: 'a different file that was never saved',
+    text: 'I created summary.csv.',
+    planFiles: ['books.csv'],
+    expected: "I couldn't save the file. Ask me to try again.",
+  },
+  {
+    name: 'a saved file and one that was never saved',
+    text: 'I created books.csv and summary.csv.',
+    planFiles: ['books.csv'],
+    expected: "I couldn't save the file. Ask me to try again.",
+  },
+  {
+    name: 'a file when the plan saved none',
+    text: 'I created books.csv.',
+    planFiles: [],
+    expected: "I couldn't save the file. Ask me to try again.",
+  },
+])
+  test(`a continued plan that reports ${name} ${expected ? 'is corrected' : 'keeps its reply'}`, async t => {
+    provider(t, true, [nativeReply('azure', { text })], false, () => {}, { claimsSavedFile: true });
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: 'Continue the plan. Approval results: Import the CSV: 1 applied.' }],
+      () => assert.fail('No tool is needed'),
+      undefined,
+      false,
+      null,
+      { ...options, planFiles },
+    );
+    assert.equal(result.text, expected ?? text);
+  });
+
+test('a failed save in a continued plan is still reported', async t => {
+  provider(t, false, [
+    nativeReply('azure', { calls: [use('files.create', create)] }),
+    nativeReply('azure', { text: 'Report.md is ready.' }),
+  ]);
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Continue the plan. Approval results: Import the CSV: 1 applied.' }],
+    async () => quota,
+    undefined,
+    false,
+    null,
+    { ...options, planFiles: ['books.csv'] },
+  );
+  assert.equal(result.text, full);
+});
+
+test('a continued plan can finish after its approval without being made to prepare another card', async t => {
+  const text = 'The rows are in Books and the plan is done.';
+  let calls = 0;
+  provider(t, true, [nativeReply('azure', { text })], false, () => calls++, { rowReviewRequested: true });
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [
+      { role: 'user', text: 'Add 5 rows to Books. Show me the rows first.' },
+      { role: 'assistant', text: 'The rows are on the card.' },
+      { role: 'user', text: 'Continue the plan. Approval results: Add the rows: 1 applied.' },
+    ],
+    () => assert.fail('No tool is needed'),
+    undefined,
+    false,
+    null,
+    { ...options, permissionMode: 'auto', decisions: { rowReviewIntent: async () => true } },
+  );
+  assert.equal(result.text, text);
+  assert.equal(calls, 1);
+});
+
+for (const { outcome, kept } of [
+  { outcome: '1 applied', kept: true },
+  { outcome: '0 applied, 1 declined or expired', kept: false },
+])
+  test(`after an approval with ${outcome}, a continued plan ${kept ? 'can' : 'cannot'} say the rows were imported`, async t => {
+    const text = 'I imported 5 rows into Books.';
+    provider(t, true, [nativeReply('azure', { text })]);
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [
+        { role: 'user', text: 'Import books.csv into Books. Show me the import first.' },
+        { role: 'assistant', text: 'The import is on the card.' },
+        { role: 'user', text: `Continue the plan. Approval results: Import the CSV: ${outcome}.` },
+      ],
+      () => assert.fail('No tool is needed'),
+      undefined,
+      false,
+      null,
+      { ...options, permissionMode: 'auto' },
+    );
+    assert.equal(result.text === text, kept, result.text);
+  });

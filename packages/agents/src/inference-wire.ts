@@ -253,6 +253,7 @@ export type ToolInferenceContext = {
   priorCalls?: number;
   priorToolCalls?: readonly unknown[];
   priorFileResults?: readonly { call: unknown; result: unknown }[];
+  planFiles?: readonly string[];
   priorToolResults?: readonly { call: unknown; output: unknown; beforeRetry?: boolean | undefined }[];
   readWorkspaceDirectory?: (() => Promise<unknown>) | undefined;
   priorReviewCards?: readonly ReviewCardReference[];

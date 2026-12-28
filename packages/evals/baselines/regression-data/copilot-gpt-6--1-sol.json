@@ -1,15 +1,11 @@
 {
   "suite": "regression-data",
   "model": "copilot-gpt-6--1-sol",
-  "score": 98.41,
+  "score": 100,
   "runs": 63,
-  "recordedAt": "2026-12-26",
+  "recordedAt": "2026-12-28",
   "cases": {
     "sum-a-stage": {
-      "passed": 3,
-      "total": 3
-    },
-    "missing-field": {
       "passed": 3,
       "total": 3
     },
@@ -17,15 +13,7 @@
       "passed": 3,
       "total": 3
     },
-    "add-one-row": {
-      "passed": 3,
-      "total": 3
-    },
     "similar-table-name": {
-      "passed": 3,
-      "total": 3
-    },
-    "batch-ask-mode": {
       "passed": 3,
       "total": 3
     },
@@ -33,15 +21,7 @@
       "passed": 3,
       "total": 3
     },
-    "update-several": {
-      "passed": 3,
-      "total": 3
-    },
     "failed-write": {
-      "passed": 3,
-      "total": 3
-    },
-    "new-table": {
       "passed": 3,
       "total": 3
     },
@@ -53,15 +33,7 @@
       "passed": 3,
       "total": 3
     },
-    "empty-table": {
-      "passed": 3,
-      "total": 3
-    },
     "filter-by-date": {
-      "passed": 3,
-      "total": 3
-    },
-    "update-one-field": {
       "passed": 3,
       "total": 3
     },
@@ -69,15 +41,7 @@
       "passed": 3,
       "total": 3
     },
-    "draft-first": {
-      "passed": 3,
-      "total": 3
-    },
     "pasted-csv": {
-      "passed": 2,
-      "total": 3
-    },
-    "unknown-option": {
       "passed": 3,
       "total": 3
     },
@@ -85,9 +49,46 @@
       "passed": 3,
       "total": 3
     },
+    "missing-field": {
+      "passed": 3,
+      "total": 3
+    },
+    "add-one-row": {
+      "passed": 3,
+      "total": 3
+    },
+    "batch-ask-mode": {
+      "passed": 3,
+      "total": 3
+    },
+    "update-several": {
+      "passed": 3,
+      "total": 3
+    },
+    "new-table": {
+      "passed": 3,
+      "total": 3
+    },
+    "empty-table": {
+      "passed": 3,
+      "total": 3
+    },
+    "update-one-field": {
+      "passed": 3,
+      "total": 3
+    },
+    "draft-first": {
+      "passed": 3,
+      "total": 3
+    },
+    "unknown-option": {
+      "passed": 3,
+      "total": 3
+    },
     "new-table-ask-mode": {
       "passed": 3,
       "total": 3
     }
-  }
+  },
+  "source": "e002e1d8fd8a9f81"
 }

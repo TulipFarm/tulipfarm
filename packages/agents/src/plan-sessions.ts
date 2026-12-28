@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -479,6 +480,7 @@ class Session {
   busy = false;
   closed = false;
   releasedAt = 0;
+  reply: object | undefined;
   private timer: NodeJS.Timeout | undefined;
 
   readonly key: string;
@@ -491,6 +493,10 @@ class Session {
     this.provider = provider;
     this.vendor = vendor;
     this.tools = tools;
+  }
+
+  get held() {
+    return this.busy || (this.pending.length > 0 && this.reply !== undefined);
   }
 
   continues({ system, messages, tools }: Conversation) {
@@ -587,6 +593,19 @@ class Session {
 }
 
 const sessions = new Map<string, Set<Session>>();
+const runningReply = new AsyncLocalStorage<object>();
+
+export async function withPlanSessions<T>(reply: () => Promise<T>): Promise<T> {
+  const running = {};
+  try {
+    return await runningReply.run(running, reply);
+  } finally {
+    for (const session of [...sessions.values()].flatMap(set => [...set]))
+      if (session.reply === running) session.reply = undefined;
+    makeRoom(0);
+  }
+}
+
 type OpenVendor = (
   provider: PlanSessionProvider,
   token: string,
@@ -608,12 +627,14 @@ async function claim(provider: PlanSessionProvider, token: string, conversation:
   for (const session of pool)
     if (session.continues(conversation)) {
       session.busy = true;
+      session.reply = runningReply.getStore();
       return session;
     }
   makeRoom(1);
   const vendor = await openVendor(provider, token, conversation.model, startSystem(conversation), conversation.tools);
   const session = new Session(key, provider, vendor, toolsKey(conversation.tools), conversation.system);
   session.busy = true;
+  session.reply = runningReply.getStore();
   pool.add(session);
   return session;
 }
@@ -621,7 +642,7 @@ async function claim(provider: PlanSessionProvider, token: string, conversation:
 function makeRoom(opening: number) {
   const open = [...sessions.values()].flatMap(set => [...set]);
   const idle = open
-    .filter(session => !session.busy)
+    .filter(session => !session.held)
     .sort((a, b) => Math.sign(a.pending.length) - Math.sign(b.pending.length) || a.releasedAt - b.releasedAt);
   for (let excess = open.length + opening - maxSessions; excess > 0 && idle.length; excess--) idle.shift()!.close();
 }

@@ -99,10 +99,14 @@ export function directoryLookupExpected(messages: readonly { role: string; text:
   return !!question && !/\b(?:tables?|sets?|if|suppose|assuming|imagine|calculate|multiply|divide)\b/i.test(question);
 }
 
-export const directoryTotalsClaim = (text: string) =>
-  /\bworkspace\s+(?:has|contains|teams|members)|\b(?:all|every)\s+(?:teams?|members|people)\b|\bno other\s+(?:teams|members|people)\b|\b(?:only\s+\d+|\d+\s+(?:total|teams?\s+in\s+total))\b/i.test(
-    text,
-  );
+const totalsClaims = [
+  /\bworkspace\s+(?:has|contains)\b(?!\s+no\s+(?:member|person|people|team)s?\s+(?:called|named)\b)/i,
+  /(?:^|[.!?]\s)[\s*_#>-]*(?:the\s+)?workspace\s+(?:teams|members)[*_]*\s*(?:[:(]|$|(?:are|include)\b)/im,
+  /\b(?:all|every)\s+(?:teams?|members|people)\b|\bno other\s+(?:teams|members|people)\b/i,
+  /\b(?:only\s+\d+|\d+\s+(?:total|teams?\s+in\s+total))\b/i,
+];
+
+export const directoryTotalsClaim = (text: string) => totalsClaims.some(claim => claim.test(text));
 
 export const directoryUnavailableReply =
   "I couldn't check the workspace's people and teams just now. Please try again.";

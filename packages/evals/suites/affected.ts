@@ -13,6 +13,7 @@ const evalFiles = [
   ...[
     'app-data-tools.ts',
     'app-tools.ts',
+    'calendar-text-check.ts',
     'chat-row-guard.ts',
     'chat-table-lookup.ts',
     'compact-schema.ts',
@@ -31,6 +32,7 @@ const evalFiles = [
     'task-runtime.ts',
     'tool-capabilities.ts',
     'tools',
+    'workspace-directory.ts',
   ].map(name => agents + name),
   ...['compaction.ts', 'runtime-tool-execution.ts', 'tool-recovery.ts'].map(name => conversations + name),
   'packages/config/catalog/models.json',

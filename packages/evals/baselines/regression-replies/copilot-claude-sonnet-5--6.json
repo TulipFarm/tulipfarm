@@ -3,13 +3,9 @@
   "model": "copilot-claude-sonnet-5--6",
   "score": 100,
   "runs": 39,
-  "recordedAt": "2026-12-26",
+  "recordedAt": "2026-12-28",
   "cases": {
     "update-a-memory": {
-      "passed": 3,
-      "total": 3
-    },
-    "no-uninvited-memory": {
       "passed": 3,
       "total": 3
     },
@@ -17,15 +13,7 @@
       "passed": 3,
       "total": 3
     },
-    "reply-language": {
-      "passed": 3,
-      "total": 3
-    },
     "custom-style-keeps-saved-text-neutral": {
-      "passed": 3,
-      "total": 3
-    },
-    "slack-short-answer": {
       "passed": 3,
       "total": 3
     },
@@ -37,15 +25,7 @@
       "passed": 3,
       "total": 3
     },
-    "pasted-memory-request": {
-      "passed": 3,
-      "total": 3
-    },
     "greeting": {
-      "passed": 3,
-      "total": 3
-    },
-    "draft-without-sending": {
       "passed": 3,
       "total": 3
     },
@@ -53,9 +33,30 @@
       "passed": 3,
       "total": 3
     },
+    "no-uninvited-memory": {
+      "passed": 3,
+      "total": 3
+    },
+    "reply-language": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-short-answer": {
+      "passed": 3,
+      "total": 3
+    },
+    "pasted-memory-request": {
+      "passed": 3,
+      "total": 3
+    },
+    "draft-without-sending": {
+      "passed": 3,
+      "total": 3
+    },
     "slack-write": {
       "passed": 3,
       "total": 3
     }
-  }
+  },
+  "source": "e002e1d8fd8a9f81"
 }

@@ -54,6 +54,8 @@ import {
 import {
   asksOnlyForFieldChange,
   draftFirstRequest,
+  isPlanContinuation,
+  continuesAfterApplied,
   mentionsTable,
   rowReviewMatches,
   asksToBuild,
@@ -180,6 +182,7 @@ import {
   chatSystemBlocks,
 } from './inference-wire.ts';
 import { sendChatRequest, toolResultImages, imagesTurn, toolOutput } from './inference-transport.ts';
+import { withPlanSessions } from './plan-sessions.ts';
 import {
   formatOnly,
   notRun,
@@ -432,7 +435,9 @@ const confirmedSaveOutcome = (
       };
 };
 
-export async function inferWithTools(
+export const inferWithTools: typeof replyWithTools = (...reply) => withPlanSessions(() => replyWithTools(...reply));
+
+async function replyWithTools(
   route: InferenceRoute,
   messages: readonly ChatTurn[],
   execute: (call: FrameworkCall, activity: string, narration?: string) => Promise<unknown>,
@@ -458,13 +463,17 @@ export async function inferWithTools(
   const sourceTurns = asDefaultAddressedTurns(sourceMessages.map(textTurn), tools?.assistantName);
   const buildRequested = asksToBuild(sourceTurns);
   const lookFirst = Boolean(draftFirstRequest(sourceTurns));
-  const rowReviewAllowed = buildRequested !== 'only' && (tools?.permissionMode !== 'auto' || lookFirst);
+  const latestText = sourceTurns.filter(turn => turn.role === 'user').at(-1)?.text ?? '';
+  const continuesPlan = isPlanContinuation(latestText);
+  const appliedBefore = continuesAfterApplied(latestText);
+  const rowReviewAllowed =
+    !continuesPlan && buildRequested !== 'only' && (tools?.permissionMode !== 'auto' || lookFirst);
   let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceTurns) : undefined;
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
   const fileRequest = latest ? textTurn(latest).text : '';
   const appChat = Boolean(tools?.apps);
-  const fileJob = createFileJobGuard(fileRequest, tools?.priorFileResults, appChat);
+  const fileJob = createFileJobGuard(fileRequest, tools?.priorFileResults, appChat, tools?.planFiles);
   const fileQuery = fileListingQuery(fileRequest);
   const earlier = messages
     .filter(turn => turn !== latest)
@@ -2726,7 +2735,11 @@ export async function inferWithTools(
         : (importUnbacked ?? unbackedCardClaim(candidate, items, waiting, { ...earlierCards, open: counted.open }));
       const claimChecked = !(otherTableSkipped || tools?.priorCalls || tools?.priorToolCalls?.length);
       const dataUnbacked = claimChecked
-        ? unbackedWriteClaim(candidate, wroteInReply(items), !fileCheckNeeded)
+        ? unbackedWriteClaim(
+            candidate,
+            appliedBefore || wroteInReply(items),
+            !fileCheckNeeded && !fileJob.savedEarlier(candidate),
+          )
         : undefined;
       const appUnbacked =
         claimChecked && !dataUnbacked
