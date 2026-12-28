@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { createFiles } from '@tulipfarm/files';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
@@ -258,3 +259,181 @@ test(
     assert.equal(view.approval.revision, 3);
   },
 );
+
+test('deleting a plan PDF forever detaches only the plan that used it', { timeout: 120000 }, async t => {
+  const db = await fixture();
+  let runtime;
+  t.after(async () => {
+    await runtime?.close();
+    await db.close();
+  });
+  await loadPlatformBaseline(db.platform);
+  const w = await db.create(await workspaceTableMigrations());
+  runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async () => ({ workspaceId: w.id, generation: 1, connectionString: db.login(w) }),
+  });
+  const table = (name: string) => `"${w.names.schema}".${name}`;
+  const stored = new Map<string, Buffer>();
+  const read = async (key: string) => {
+    const body = stored.get(key);
+    if (!body) throw new Error('missing');
+    return body;
+  };
+  const remove = async (key: string) => {
+    stored.delete(key);
+  };
+  const files = createFiles(runtime, {
+    putIfAbsent: async (key: string, body: Uint8Array) => {
+      if (!stored.has(key)) stored.set(key, Buffer.from(body));
+    },
+    read,
+    remove,
+  });
+  const plans = createAgentPlans(runtime);
+  const documents = createPlanDocumentStore(runtime);
+  const names = async (ids: string[]) => new Map(ids.map(id => [id, 'Starter']));
+  const sha256 = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
+  await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='auto' WHERE id=1`);
+
+  const view = (planId: string) => plans.read(w.id, w.userId, planId);
+  const file = async (planId: string) => {
+    const { fileId, fileDetached } = (
+      await db.platform.query(
+        `SELECT document_file_id AS "fileId", document_file_detached AS "fileDetached" FROM ${table('tf_agent_plans')} WHERE id=$1`,
+        [planId],
+      )
+    ).rows[0];
+    return { fileId, fileDetached };
+  };
+  const exists = async (id: string) =>
+    (await db.platform.query(`SELECT 1 FROM ${table('tf_files')} WHERE id=$1`, [id])).rowCount === 1;
+  const publish = async (planId: string, mode: 'auto' | 'recreate' = 'auto') => {
+    const at = await documents.prepare(w.id, planId, mode, names);
+    assert.ok(at);
+    const html = Buffer.from(`<p>${randomUUID()}</p>`);
+    const pdf = Buffer.from(`%PDF ${randomUUID()}`);
+    const key = randomUUID();
+    stored.set(key, pdf);
+    await documents.publish(
+      w.id,
+      planId,
+      at,
+      {
+        html: { key: randomUUID(), size: html.length, sha256: sha256(html) },
+        pdf: { key, size: pdf.length, sha256: sha256(pdf) },
+        stampTone: 'draft',
+      },
+      files,
+      { read, remove },
+    );
+  };
+  const start = async (title: string) => {
+    const chatId = randomUUID(),
+      messageId = randomUUID(),
+      turnId = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${table('tf_conversations')} (id,owner_user_id,owner_membership_id,next_message_sequence) VALUES ($1,$2,$3,2)`,
+      [chatId, w.userId, w.membershipId],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_conversation_messages')} (id,conversation_id,sequence,author_kind,membership_id) VALUES ($1,$2,1,'human',$3)`,
+      [messageId, chatId, w.membershipId],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_conversation_turns')} (id,conversation_id,source_message_id,accepted_sequence,responder) VALUES ($1,$2,$3,1,'reverse-text-v1')`,
+      [turnId, chatId, messageId],
+    );
+    const { id } = await plans.create(
+      w.id,
+      w.userId,
+      chatId,
+      randomUUID(),
+      {
+        title,
+        planning: {
+          requirements: [{ key: 'done', description: 'The work is done', tasks: ['work'] }],
+          prerequisites: [],
+          verificationTask: 'verify',
+        },
+        document: { summary: title },
+        tasks: [
+          { key: 'work', title: 'Do the work', assignee: { kind: 'coordinator' }, criteria: ['Done'] },
+          {
+            key: 'verify',
+            title: 'Verify the request',
+            assignee: { kind: 'coordinator' },
+            criteria: ['All requirements met'],
+            dependsOn: ['work'],
+          },
+        ],
+      },
+      turnId,
+    );
+    await publish(id);
+    const { fileId } = await file(id);
+    assert.ok(fileId);
+    return { id, fileId: fileId as string };
+  };
+  const revise = async (planId: string) =>
+    plans.update(w.id, w.userId, planId, randomUUID(), {
+      expectedVersion: (await view(planId)).version,
+      document: { summary: `Revised ${randomUUID()}` },
+    });
+  const forget = async (id: string) => {
+    await files.trash(w.id, w.userId, id, true);
+    return files.deleteForever(w.id, w.userId, id);
+  };
+  const detached = { fileId: null, fileDetached: true };
+
+  const untouched = await start('Untouched plan');
+  const deleted = await start('Deleted plan');
+  await revise(deleted.id);
+  await publish(deleted.id);
+
+  assert.deepEqual(await forget(deleted.fileId), { id: deleted.fileId, state: 'deleted' });
+  assert.equal(await exists(deleted.fileId), false);
+  assert.deepEqual(await file(deleted.id), detached);
+  assert.equal((await view(deleted.id)).documentRender.status, 'ready', 'the plan page still opens');
+
+  await revise(deleted.id);
+  await publish(deleted.id);
+  assert.deepEqual(await file(deleted.id), detached, 'a later revision does not bring the PDF back');
+
+  await documents.recreate(w.id, w.userId, deleted.id);
+  await publish(deleted.id, 'recreate');
+  const recreated = await file(deleted.id);
+  assert.ok(recreated.fileId && recreated.fileId !== deleted.fileId);
+  assert.equal(recreated.fileDetached, false);
+
+  await files.trash(w.id, w.userId, recreated.fileId, true);
+  await documents.recreate(w.id, w.userId, deleted.id);
+  await publish(deleted.id, 'recreate');
+  const latest = await file(deleted.id);
+  assert.ok(latest.fileId && latest.fileId !== recreated.fileId);
+  assert.equal((await files.deleteForever(w.id, w.userId, recreated.fileId)).state, 'deleted');
+  assert.deepEqual(await file(deleted.id), latest, 'deleting a replaced PDF leaves the current one linked');
+
+  const stuck = await start('Stuck plan');
+  await db.platform.query(
+    `UPDATE ${table('tf_files')} SET trashed_at=clock_timestamp(), deleting_at=clock_timestamp(), deletion_failed_at=clock_timestamp() WHERE id=$1`,
+    [stuck.fileId],
+  );
+  assert.deepEqual(await files.sweepDeletions(w.id), { attempted: 1, failed: 0 });
+  assert.equal(await exists(stuck.fileId), false);
+  assert.deepEqual(await file(stuck.id), detached);
+
+  const foldered = await start('Plan in a folder');
+  const folderId = randomUUID();
+  await files.createFolder(w.id, w.userId, folderId, { name: 'Old plans', parentId: null });
+  const { fingerprint } = await files.previewMove(w.id, w.userId, foldered.fileId, folderId);
+  await files.move(w.id, w.userId, foldered.fileId, folderId, fingerprint);
+  assert.equal((await forget(folderId)).state, 'deleted');
+  assert.equal(await exists(foldered.fileId), false);
+  assert.deepEqual(await file(foldered.id), detached);
+
+  assert.deepEqual(await file(untouched.id), { fileId: untouched.fileId, fileDetached: false });
+  assert.equal(await exists(untouched.fileId), true);
+});
