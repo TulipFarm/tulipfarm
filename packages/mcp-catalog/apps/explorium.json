@@ -21,7 +21,8 @@
     "url": "https://mcp.explorium.ai/mcp",
     "transport": "streamable-http",
     "auth": "oauth",
-    "checked": "2026-12-21"
+    "checked": "2026-12-21",
+    "unreachableSince": "2026-12-28"
   },
   "registryName": "ai.explorium/mcp-explorium",
   "icons": {
