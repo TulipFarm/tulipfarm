@@ -10,6 +10,7 @@ import {
   captureException,
   createBackgroundJob,
   errorAttributes,
+  errorSite,
   isFeatureEnabled,
   log,
   observeTemporalSlots,
@@ -854,7 +855,7 @@ export function startWorker(bindings: LocalBindings = {}) {
   return run(bindings)
     .catch(error => {
       captureException(error);
-      log('error', 'lifecycle', 'startup_failed');
+      log('error', 'lifecycle', 'startup_failed', { ...errorAttributes(error), 'error.site': errorSite(error) });
       process.exitCode = 1;
     })
     .finally(() => {

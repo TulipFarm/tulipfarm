@@ -66,7 +66,7 @@ const snippetStepSeconds = 300;
 const snippetUnreachableSeconds = 240;
 const busySnippetSchema = z.object({ waitingForSandbox: z.literal(true) });
 const acceptedSnippetSchema = z.object({ accepted: z.literal(true) });
-type CodeWork = { kind: 'code'; job: SnippetJob };
+type CodeWork = { kind: 'code'; job: SnippetJob; started: boolean };
 type AgentWork = {
   kind: 'agent';
   workflowId: string;
@@ -487,7 +487,7 @@ export function createWorkflowExecution(deps: {
               );
             return { kind: 'wait', seconds: 2 };
           }
-          return { kind: 'code', job };
+          return { kind: 'code', job, started: accepted };
         }
         if (step.kind === 'coding') {
           const fail = (error: WorkflowFailureCode, message?: string | null) => failStep(error, message);
@@ -1083,7 +1083,7 @@ export function createWorkflowExecution(deps: {
     if (progress.kind !== 'code') return progress;
     let result: SnippetResult | { kind: 'busy' | 'refused' | 'unreachable' };
     try {
-      result = resultSchema.parse(await options.snippets?.submit(progress.job));
+      result = resultSchema.parse(await options.snippets?.submit(progress.job, { started: progress.started }));
     } catch (error) {
       const refused = error instanceof SnippetRefused;
       const kind = refused ? 'refused' : error instanceof SnippetBusy ? 'busy' : 'unreachable';
@@ -1096,6 +1096,7 @@ export function createWorkflowExecution(deps: {
       result = { kind };
     }
     const next = await advanceTransaction(value, { job: progress.job, result });
+    if (next.kind !== 'wait') await options.snippets?.release?.(progress.job);
     return isProgress(next) ? next : { kind: 'continue' };
   }
   async function codingJob(workspaceId: string, runId: string, stepId: string, jobId: string) {
