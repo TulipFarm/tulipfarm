@@ -1,6 +1,9 @@
-import { runIsolated, type ChatExecutionResult } from '@tulipfarm/agents/chat-execution';
+import { runIsolated, stableExecutionId, type ChatExecutionResult } from '@tulipfarm/agents/chat-execution';
 import {
   executionBusy,
+  followExecutionJob,
+  prepareExecutionAllocation,
+  resolveExecutionProfileForMemory,
   type ExecutionBackend,
   type ExecutionCommand,
   type ExecutionConfiguration,
@@ -16,7 +19,10 @@ import {
   type SnippetResult,
 } from '@tulipfarm/workflow-snippets/protocol';
 
-const stepTimeoutMs = 20000;
+const stepTimeoutMs = 20_000;
+const machineMs = 6 * 60_000;
+const releaseMs = 5_000;
+const outputBytes = 65_536;
 
 const javascript = `const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
@@ -89,25 +95,84 @@ export function refusalCode(error: unknown) {
   return answered?.[1] && !retriedStatuses.has(answered[1]) ? answered[0] : null;
 }
 
+const machineOf = ({ runId, revision, stepId }: SnippetJob) => ({
+  areaId: runId,
+  allocationId: stableExecutionId(`code-step-machine-v1:${runId}:${revision}:${stepId}`),
+  generation: 1,
+});
+
 export function createExecutionSnippetClient(
   backend: ExecutionBackend,
   configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>,
+  { attemptMs = stepTimeoutMs }: { attemptMs?: number } = {},
 ): SnippetClient {
-  return {
-    async submit(job) {
-      const run = await runIsolated(backend, configuration, {
+  const resources = (job: SnippetJob) => ({
+    memoryMiB: job.machine?.memoryMiB ?? DEFAULT_CODE_STEP_MEMORY_MIB,
+    cpuMillis: job.machine?.cpuMillis ?? DEFAULT_CODE_STEP_CPU_MILLIS,
+  });
+  const commandOf = (job: SnippetJob) => stepCommand(job.language, job.source, JSON.stringify(job.input));
+
+  async function start(job: SnippetJob, signal: AbortSignal) {
+    const machine = machineOf(job);
+    const state = await prepareExecutionAllocation(
+      backend,
+      configuration,
+      machine,
+      {
         workspaceId: job.workspaceId,
-        areaId: job.runId,
-        memoryMiB: job.machine?.memoryMiB ?? DEFAULT_CODE_STEP_MEMORY_MIB,
-        cpuMillis: job.machine?.cpuMillis ?? DEFAULT_CODE_STEP_CPU_MILLIS,
-        command: stepCommand(job.language, job.source, JSON.stringify(job.input)),
-        timeoutMs: stepTimeoutMs,
-      }).catch((error: unknown) => {
+        profile: resolveExecutionProfileForMemory(configuration, resources(job)),
+        deadline: new Date(Date.now() + machineMs).toISOString(),
+      },
+      signal,
+    );
+    if (state !== 'ready') throw new Error(`execution-allocation-${state}`);
+    return backend.startJob(
+      {
+        ...machine,
+        jobId: machine.allocationId,
+        command: commandOf(job),
+        deadline: new Date(Date.now() + stepTimeoutMs).toISOString(),
+      },
+      { signal },
+    );
+  }
+
+  async function attempt(job: SnippetJob, started: boolean): Promise<SnippetResult> {
+    const signal = AbortSignal.timeout(attemptMs);
+    const machine = machineOf(job);
+    const execution = { ...machine, jobId: machine.allocationId };
+    const state = started ? await backend.inspectJob(execution, { signal }) : await start(job, signal);
+    if (state.state === 'outcome-unknown') return { kind: 'failed', error: 'interrupted' };
+    try {
+      return stepResult(job.language, await followExecutionJob(backend, execution, state, outputBytes, signal));
+    } catch (error) {
+      if (signal.aborted) return { kind: 'pending' };
+      throw error;
+    }
+  }
+
+  const reconnects = backend.descriptor.capabilities.reconnect;
+  return {
+    async submit(job, { started } = { started: false }) {
+      try {
+        if (reconnects) return await attempt(job, started);
+        const run = await runIsolated(backend, configuration, {
+          workspaceId: job.workspaceId,
+          areaId: job.runId,
+          ...resources(job),
+          command: commandOf(job),
+          timeoutMs: stepTimeoutMs,
+        });
+        return stepResult(job.language, run);
+      } catch (error) {
         if (executionBusy(error)) throw new SnippetBusy();
         const code = refusalCode(error);
         throw code ? new SnippetRefused(code) : error;
-      });
-      return stepResult(job.language, run);
+      }
+    },
+    async release(job) {
+      if (!reconnects) return;
+      await backend.destroy(machineOf(job), { signal: AbortSignal.timeout(releaseMs) }).catch(() => undefined);
     },
   };
 }

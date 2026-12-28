@@ -4,7 +4,7 @@ import { apiBinary } from './api-binary.ts';
 import { once } from 'node:events';
 import { configuredExecutionBackend, shutdownExtensions, startExtensions } from '@tulipfarm/extensions';
 import { executionConfiguration } from '@tulipfarm/config/execution';
-import { captureException, log, startTelemetry } from '@tulipfarm/observability';
+import { captureException, errorAttributes, errorSite, log, startTelemetry } from '@tulipfarm/observability';
 import { buildInfo } from './build-info.ts';
 import { apiRole, apiTelemetryService } from './api-role.ts';
 import { workerHealthProbe } from '@tulipfarm/config/worker-health';
@@ -62,7 +62,7 @@ async function shutdown() {
     await app.close();
   } catch (error) {
     captureException(error);
-    log('error', 'lifecycle', 'shutdown_failed');
+    log('error', 'lifecycle', 'shutdown_failed', { ...errorAttributes(error), 'error.site': errorSite(error) });
     process.exitCode = 1;
   } finally {
     setTimeout(() => {
@@ -81,7 +81,7 @@ try {
   const port = Number(portValue);
 
   if (!/^\d+$/.test(portValue) || !Number.isInteger(port) || port > 65535) {
-    throw new Error('PORT must be an integer between 0 and 65535');
+    throw Object.assign(new Error('PORT must be an integer between 0 and 65535'), { code: 'port-invalid' });
   }
 
   const host = process.env.HOST ?? '127.0.0.1';
@@ -90,7 +90,9 @@ try {
   } else if (process.env.TULIPFARM_API_FALLBACK) {
     const fallback = new URL(process.env.TULIPFARM_API_FALLBACK);
     if (fallback.hostname !== '127.0.0.1' || Number(fallback.port) !== port)
-      throw new Error('API backend must match the supervised loopback listener');
+      throw Object.assign(new Error('API backend must match the supervised loopback listener'), {
+        code: 'api-backend-mismatch',
+      });
     await app.listen({ host: '127.0.0.1', port });
   } else {
     const backend = await app.listen({ host: '127.0.0.1', port: 0 });
@@ -112,7 +114,7 @@ try {
   void checkWorker();
 } catch (error) {
   captureException(error);
-  log('error', 'lifecycle', 'startup_failed');
+  log('error', 'lifecycle', 'startup_failed', { ...errorAttributes(error), 'error.site': errorSite(error) });
   process.exitCode = 1;
   await shutdown();
 }

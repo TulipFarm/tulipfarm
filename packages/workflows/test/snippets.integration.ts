@@ -52,15 +52,25 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
       });
       let loseResult = true;
+      const attempts = new Map<string, boolean[]>();
+      const released: { stepId: string; saved: string }[] = [];
       const service = createWorkflows(runtime, {
         snippets: {
-          submit: async job => {
+          submit: async (job, attempt) => {
+            attempts.set(job.stepId, [...(attempts.get(job.stepId) ?? []), attempt.started]);
             const result = await client.submit(job);
             if (result.kind === 'completed' && loseResult) {
               loseResult = false;
               throw new Error('lost broker acknowledgement');
             }
             return result;
+          },
+          release: async job => {
+            const { rows } = await db.platform.query(
+              `SELECT status FROM "${w.names.schema}".tf_workflow_steps WHERE run_id=$1 AND step_id=$2`,
+              [job.runId, job.stepId],
+            );
+            released.push({ stepId: job.stepId, saved: rows[0].status });
           },
         },
       });
@@ -95,8 +105,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         });
         return { id, revision, work: { workspaceId: w.id, runId } };
       }
-      native = await NativeConnection.connect({ address: '127.0.0.1:7233' });
-      connection = await Connection.connect({ address: '127.0.0.1:7233' });
+      native = await NativeConnection.connect({ address: process.env.TEMPORAL_ADDRESS ?? '127.0.0.1:7233' });
+      connection = await Connection.connect({ address: process.env.TEMPORAL_ADDRESS ?? '127.0.0.1:7233' });
       const temporal = new Client({ connection }),
         taskQueue = `snippet-proof-${randomUUID()}`;
       let loseActivityAck = true;
@@ -147,6 +157,15 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       );
       assert.equal(loseResult, false);
       assert.equal(loseActivityAck, false);
+      for (const stepId of ['js', 'python']) {
+        const [initial, ...later] = attempts.get(stepId);
+        assert.equal(initial, false);
+        assert.ok(later.length > 0 && later.every(Boolean));
+      }
+      assert.deepEqual(released, [
+        { stepId: 'js', saved: 'completed' },
+        { stepId: 'python', saved: 'completed' },
+      ]);
       const history = JSON.stringify(await handle.fetchHistory(), (_key, value) =>
         value?.type === 'Buffer' ? Buffer.from(value.data).toString('utf8') : value,
       );

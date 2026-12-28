@@ -97,9 +97,9 @@ export async function runIsolated(
   const outputLimit = input.outputBytes ?? chatOutputLimit;
   const jobOf = (attempt: number) => ({
     areaId: input.areaId,
-    allocationId: resume ? stableId(`isolated-machine-v1:${resume.key}:${attempt}`) : randomUUID(),
+    allocationId: resume ? stableExecutionId(`isolated-machine-v1:${resume.key}:${attempt}`) : randomUUID(),
     generation: 1,
-    jobId: resume ? stableId(`isolated-job-v1:${resume.key}:${attempt}`) : randomUUID(),
+    jobId: resume ? stableExecutionId(`isolated-job-v1:${resume.key}:${attempt}`) : randomUUID(),
   });
   const job = jobOf(resume?.attempt ?? 1);
   const earlierJobs = Array.from({ length: (resume?.attempt ?? 1) - 1 }, (_, index) => jobOf(index + 1)).reverse();
@@ -169,10 +169,10 @@ async function lookup<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T
 }
 
 export function chatAllocationId(workspaceId: string, conversationId: string) {
-  return stableId(`chat-machine-v2:${workspaceId}:${conversationId}`);
+  return stableExecutionId(`chat-machine-v2:${workspaceId}:${conversationId}`);
 }
 
-function stableId(value: string) {
+export function stableExecutionId(value: string) {
   const hash = createHash('sha256').update(value).digest();
   hash.writeUInt8((hash.readUInt8(6) & 0x0f) | 0x40, 6);
   hash.writeUInt8((hash.readUInt8(8) & 0x3f) | 0x80, 8);
