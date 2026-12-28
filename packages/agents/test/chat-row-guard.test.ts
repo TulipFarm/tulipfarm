@@ -333,3 +333,30 @@ test('a request to see the draft first lasts through the questions it takes to p
   ])
     assert.equal(draftFirstRequest(turns), undefined, turns.at(-1)?.text);
 });
+
+test('a plan that continues by itself keeps waiting for what the person asked to see first', () => {
+  const user = text => ({ role: 'user' as const, text });
+  const bud = (text, rowReviews = []) => ({ role: 'assistant' as const, text, rowReviews });
+  const ask = user('Make a table called Books, then import the file into it. Show me the import first.');
+  const card = bud('The table is on its card.', [{ table: 'Books', input: {} }]);
+  const resumed = user('Continue the plan. Approval results: Create the table: 1 applied.');
+  const again = user('Continue the plan. Approval results: Load the file: 1 applied, 1 failed.');
+  for (const turns of [
+    [ask, card, resumed],
+    [ask, resumed],
+    [ask, card, resumed, bud('Which table should I use?'), user('Books')],
+    [ask, card, resumed, card, again],
+    [ask, bud('Which table should I use?'), user('Books'), card, resumed],
+  ])
+    assert.match(draftFirstRequest(turns) ?? '', /^Make a table called Books/);
+  assert.doesNotMatch(draftFirstRequest([ask, card, resumed]) ?? '', /Continue the plan/);
+  for (const turns of [
+    [resumed],
+    [user('Make a table called Books and import the file.'), card, resumed],
+    [ask, card, user('Go ahead, no need to ask.'), card, resumed],
+    [ask, card, resumed, card, user('Add Lime to Contacts.')],
+    [ask, card, user('Start the saved plan: Import books.'), card, resumed],
+    [ask, bud('Should I save it?'), user('Yes'), card, resumed],
+  ])
+    assert.equal(draftFirstRequest(turns), undefined, turns.at(-1)?.text);
+});

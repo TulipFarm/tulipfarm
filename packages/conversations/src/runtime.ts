@@ -819,6 +819,7 @@ export function createConversationExecutor(
               previousTarget: source.operation.facts.recordId ? ('row' as const) : ('table' as const),
             }),
             priorToolCalls: source.executionSteps.filter(step => !canRunAgain(step)).map(step => step.call),
+            ...(source.planFiles.length && { planFiles: source.planFiles }),
             priorFileResults: source.executionSteps
               .filter(
                 step =>

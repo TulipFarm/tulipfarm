@@ -64,6 +64,15 @@ import {
   type RuntimeTransactionRunner,
 } from './runtime-helpers.ts';
 
+const savedFile = z.object({ id: uuidSchema, name: z.string() });
+const planFileSchema = z
+  .object({
+    result: z
+      .object({ file: savedFile.optional().catch(undefined), files: z.array(savedFile).catch([]) })
+      .catch({ file: undefined, files: [] }),
+  })
+  .transform(({ result }) => [...(result.file ? [result.file] : []), ...result.files].map(file => file.name));
+
 export async function loadTurnContext(
   deps: {
     transaction: RuntimeTransactionRunner;
@@ -370,6 +379,26 @@ export async function loadTurnContext(
               ).rows,
             )
           : [];
+        const planFiles = turn.plan_id
+          ? z
+              .array(planFileSchema)
+              .parse(
+                (
+                  await tx.client.query(
+                    `SELECT s.output->'result' AS result FROM ${table(tx, 'tf_conversation_turns')} e
+                      JOIN ${table(tx, 'tf_conversation_tool_calls')} c ON c.turn_id=e.id AND c.status='completed'
+                        AND (c.tool IN ('execution.run','files.create') OR c.tool LIKE 'browser.%')
+                      JOIN ${table(tx, 'tf_conversation_execution_steps')} s ON s.call_id=c.id AND s.output IS NOT NULL
+                      WHERE e.conversation_id=$1 AND e.id<>$2 AND (e.plan_id=$3
+                        OR e.id=(SELECT source_turn_id FROM ${table(tx, 'tf_agent_plans')} WHERE id=$3)
+                        OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=$3 AND a.turn_id=e.id))
+                      ORDER BY e.accepted_sequence, c.sequence`,
+                    [fence.conversationId, fence.turnId, turn.plan_id],
+                  )
+                ).rows,
+              )
+              .flat()
+          : [];
         const crashing = !previousFailure && turn.attempts > crashedAttemptLimit;
         if (priorTools.length && (!resumable || crashing)) {
           await failTurn(tx, fence, previousFailure ?? 'reply-interrupted');
@@ -665,6 +694,7 @@ export async function loadTurnContext(
           invoked,
           durable,
           executionSteps,
+          planFiles,
           interactiveChat: !chat.slack && !chat.context,
           planningMode: turn.planning_mode,
           planningSkill,

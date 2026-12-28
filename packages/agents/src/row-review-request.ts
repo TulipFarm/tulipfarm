@@ -21,20 +21,30 @@ const agrees =
 const asksToSave =
   /\b(?:add|save|create|write|put|make|apply|update|change|delete|remove|activate|publish|go\s+ahead|proceed|look|looks|right|good|ok(?:ay)?|ready)\b/i;
 
+export const planContinuationPrefix = 'Continue the plan. Approval results: ';
+export const continuesAfterApplied = (text: string) => isPlanContinuation(text) && /: [1-9]\d* applied\b/.test(text);
+export const isPlanContinuation = (text: string) => text.startsWith(planContinuationPrefix);
+
 export function draftFirstRequest(
   turns: readonly { role: string; text: string; rowReviews?: readonly unknown[] }[],
 ): string | undefined {
   const recent = [...turns].reverse();
   let index = recent.findIndex(turn => turn.role === 'user');
   let request = '';
-  for (; recent[index]?.role === 'user'; index += 2) {
+  while (recent[index]?.role === 'user') {
     const { text } = recent[index]!;
+    if (isPlanContinuation(text)) {
+      const current = index;
+      index = recent.findIndex((turn, position) => position > current && turn.role === 'user');
+      continue;
+    }
     request = request ? `${text}\n${request}` : text;
     if (asksForPreview(text)) return request;
     const asked = recent[index + 1];
     const question = asked?.role === 'assistant' ? asked.text.match(/[^.!?\n]*\?/g)?.at(-1) : undefined;
     if (!question || asked?.rowReviews?.length || dropsDraft.test(text)) return undefined;
     if (agrees.test(text) && asksToSave.test(question)) return undefined;
+    index += 2;
   }
   return undefined;
 }
