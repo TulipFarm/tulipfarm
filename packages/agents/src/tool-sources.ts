@@ -5,6 +5,7 @@ import { AccessDenied, sourceDependenciesSchema, type HumanActor, type SourceDep
 import { requiredScopes } from '@tulipfarm/google-workspace/operations';
 import { googleOperationSchema } from '@tulipfarm/google-workspace/operation-contracts';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
+import { storedImportSource } from '@tulipfarm/tables/imports';
 import { blockedTableProposalSchema } from '@tulipfarm/tables/proposal-contracts';
 import { referencedRecordIds } from '@tulipfarm/tables/query';
 import { activeGeneration } from '@tulipfarm/tables/store';
@@ -470,6 +471,12 @@ export async function resultSources(
         .object({ projects: z.array(z.object({ id: z.uuid(), revision: z.number().int() })) })
         .parse(result)
         .projects.map(item => ({ kind: 'project', projectId: item.id, revision: item.revision }));
+    case 'tables.import.file': {
+      const stored = z.object({ fileId: z.uuid(), contentDigest: z.string() }).safeParse(result);
+      if (!stored.success) return [];
+      if (!actor) throw new AccessDenied();
+      return [storedImportSource(actor, stored.data)];
+    }
     case 'files.list':
       if (!actor) throw new AccessDenied();
       return z
@@ -534,7 +541,6 @@ export async function resultSources(
     case 'slack.reaction.add':
     case 'slack.thread.react':
     case 'tables.import.attachments':
-    case 'tables.import.file':
     case 'tables.import.paste':
     case 'files.create':
     case 'images.generate':

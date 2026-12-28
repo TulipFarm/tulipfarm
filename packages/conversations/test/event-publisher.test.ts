@@ -147,20 +147,27 @@ function recordingRuntime({ fail = () => false, hold = () => null } = {}) {
 test('publisher coalesces bursts, throttles, records first-text timing once, updates live buffer, and flushes on close', async t => {
   const sent = await collectNotifications(t);
   const runtime = recordingRuntime();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const advance = async ms => {
+    t.mock.timers.tick(ms);
+    for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
+  };
   const publisher = createReplyTextPublisher(runtime, fence, 100);
   publisher.update(0, 'H');
   publisher.update(0, 'He');
-  await sleep(20);
+  await advance(0);
+  assert.equal(sent.length, 1, 'first publication is immediate');
   publisher.update(0, 'Hel');
   publisher.update(0, 'Hello');
-  await sleep(40);
+  await advance(99);
   assert.equal(sent.length, 1, 'second publication waits for the interval');
-  await sleep(100);
+  await advance(1);
+  assert.equal(sent.length, 2, 'second publication starts when the interval ends');
   publisher.update(1, 'Done');
   publisher.update(1, 'Done.');
   await publisher.close();
   publisher.update(1, 'ignored after close');
-  await sleep(150);
+  await advance(150);
   assert.deepEqual(
     sent.map(({ event }) => {
       const { step, seq, text, reset } = textUpdate(event);
@@ -175,7 +182,6 @@ test('publisher coalesces bursts, throttles, records first-text timing once, upd
   assert.equal(runtime.transactions.length, 1, 'Postgres is touched once for timing_first_text_at');
   assert.deepEqual(runtime.transactions[0].range, commonCompatibility);
   assert.equal(runtime.transactions[0].workspaceId, address.workspaceId);
-  assert.ok(sent[1].at - sent[0].at >= 95, 'publications start at least one interval apart');
   const buffered = JSON.parse(
     await getTurnStreamBuffer(
       turnStreamKey(address.workspaceId, address.conversationId, identity.turnId, identity.generation, identity.epoch),

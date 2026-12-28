@@ -69,6 +69,24 @@ that a job stopped: inspect the terminal state. Unknown outcomes cannot authoriz
 replaying a command. The adapter's optional `shutdown` hook releases its client
 resources and must not indiscriminately destroy ongoing allocations.
 
+## Sandbox limit
+
+`prepare` may carry `sandboxLimit`, how many machines the allocation's workspace
+may run at the same time. A backend that enforces it waits for a free machine
+until the operation's signal aborts, then rejects with `ExecutionBusy`. Lowering
+the limit never stops a running machine. A backend that cannot enforce it, such
+as the local and Docker adapters, ignores it. `withSandboxLimit` wraps a backend
+so that every `prepare` carries the workspace's saved limit.
+
+## Snapshots
+
+A backend that declares `capabilities.snapshots` saves a prepared machine with
+`snapshot`, and `prepare` starts from it when `snapshotTemplate` names it. A
+backend can lose a snapshot, for example when its host is replaced, so it should
+offer `hasSnapshot`. The worker then starts from the normal template and saves a
+new snapshot instead of failing the run. `hasSnapshot` and `deleteSnapshot` get
+the `workspaceId`, for backends that keep snapshots per workspace.
+
 ## Templates and held secrets
 
 A descriptor may list `templates`, the machine images the backend can start,
@@ -98,6 +116,10 @@ draining appends one `end` event after the process exits and both pipes reach
 EOF. No chunks follow truncation, and no events follow the end marker. A
 completed command must not reset its hard deadline while inherited pipes are
 still open. Forced stops may leave only a partial output prefix.
+
+A reader that shows output live passes `waitMs`: the backend may hold the read
+for up to that time until there is new output. A backend can ignore it and
+answer at once; the runner then asks less often while the job is quiet.
 
 Normal job completion requires both a durable output end marker and a new file
 save. A confirmed forced stop instead retains the previous file save and marks

@@ -14,6 +14,7 @@ function fakeStore(options: {
     coding_cpu_millis: number;
     browser_cpu_millis: number;
     execution_cpu_millis: number;
+    sandbox_limit: number;
     revision: number;
   };
 }) {
@@ -27,6 +28,7 @@ function fakeStore(options: {
     coding_cpu_millis: 2000,
     browser_cpu_millis: 2000,
     execution_cpu_millis: 2000,
+    sandbox_limit: 25,
     revision: 0,
   };
   const audits: unknown[] = [];
@@ -36,7 +38,7 @@ function fakeStore(options: {
         return action({
           schema: 'ws_test',
           workspaceId,
-          commonVersion: 143,
+          commonVersion: 201,
           client: {
             async query(sql: string, values: unknown[] = []) {
               if (sql.includes('tf_memberships')) {
@@ -58,8 +60,18 @@ function fakeStore(options: {
                 return { rows: [row], rowCount: 1 };
               }
               if (sql.includes('tf_set_machine_sizes')) {
-                const [, , expectedRevision, codingMem, browserMem, executionMem, codingCpu, browserCpu, executionCpu] =
-                  values as [string, string, number, number, number, number, number, number, number];
+                const [
+                  ,
+                  ,
+                  expectedRevision,
+                  codingMem,
+                  browserMem,
+                  executionMem,
+                  codingCpu,
+                  browserCpu,
+                  executionCpu,
+                  limit,
+                ] = values as [string, string, number, number, number, number, number, number, number, number];
                 if (expectedRevision !== row.revision) {
                   return { rows: [{ saved: false }], rowCount: 1 };
                 }
@@ -70,6 +82,7 @@ function fakeStore(options: {
                   coding_cpu_millis: codingCpu,
                   browser_cpu_millis: browserCpu,
                   execution_cpu_millis: executionCpu,
+                  sandbox_limit: limit,
                   revision: row.revision + 1,
                 };
                 return { rows: [{ saved: true }], rowCount: 1 };
@@ -140,6 +153,7 @@ test('createMachineSizesService allows members to read, requires admins to save,
     codingCpuMillis: 2000,
     browserCpuMillis: 2000,
     executionCpuMillis: 2000,
+    sandboxLimit: 25,
     revision: 0,
     canManage: false,
   });
@@ -174,6 +188,7 @@ test('createMachineSizesService allows members to read, requires admins to save,
   assert.equal(saved.codingCpuMillis, 4000);
   assert.equal(saved.browserCpuMillis, 1000);
   assert.equal(saved.executionCpuMillis, 8000);
+  assert.equal(saved.sandboxLimit, 25);
   assert.equal(saved.revision, 1);
   assert.equal(saved.canManage, true);
   assert.equal(admin.audits.length, 1);

@@ -499,11 +499,11 @@ export function createAtlassianKnowledge({
           [sourceId, human.membershipId, nativeIds],
         );
         const fences = z
-          .array(z.object({ native_id: z.string(), generation: z.string() }))
+          .array(z.object({ native_id: z.string(), generation: z.string(), checked_at: z.date() }))
           .parse(
             (
               await tx.client.query(
-                `SELECT native_id,generation FROM ${table(tx, 'atlassian_access')} WHERE source_id=$1 AND membership_id=$2 AND native_id=ANY($3::text[])`,
+                `SELECT native_id,generation,clock_timestamp() AS checked_at FROM ${table(tx, 'atlassian_access')} WHERE source_id=$1 AND membership_id=$2 AND native_id=ANY($3::text[])`,
                 [sourceId, human.membershipId, nativeIds],
               )
             ).rows,
@@ -517,7 +517,8 @@ export function createAtlassianKnowledge({
       },
       false,
     );
-    if (!captured.fences.length) return { visible: 0, denied: 0 };
+    const checked = captured.fences[0]?.checked_at;
+    if (!checked) return { visible: 0, denied: 0 };
     let observed;
     try {
       observed = await corpus.permissions(
@@ -557,12 +558,10 @@ export function createAtlassianKnowledge({
           ],
         );
         if (!current.rowCount) throw new AccessDenied();
-        const checked = new Date(result.accessedAt);
         const now = z
           .object({ now: z.date() })
           .parse((await tx.client.query('SELECT clock_timestamp() AS now')).rows[0]).now;
-        if (!Number.isFinite(checked.getTime()) || checked > now || checked.getTime() + 300000 <= now.getTime())
-          throw new KnowledgeError('permission-expired');
+        if (checked.getTime() + 300000 <= now.getTime()) throw new KnowledgeError('permission-expired');
         const visible = new Set(result.visible);
         const granted = captured.fences.filter(f => visible.has(itemOf(f.native_id)));
         const denied = captured.fences.filter(f => !visible.has(itemOf(f.native_id))).map(f => f.native_id);

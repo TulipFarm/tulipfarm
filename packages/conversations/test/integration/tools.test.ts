@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { lockAndResolveHuman, lockAuthorization } from '@tulipfarm/access';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { createConversationExecutor } from '../../src/runtime.ts';
-import { createChatTools } from '../../../agents/src/tools.ts';
-import { conversationFixture } from '../fixture.ts';
+import { createChatTools, readOnlyCall } from '../../../agents/src/tools.ts';
+import { conversationFixture, planningExecutor } from '../fixture.ts';
 
 test('continuing a reply carries review identities instead of frozen summaries', async () => {
   const f = await conversationFixture();
@@ -70,25 +70,19 @@ test('continuing a reply carries review identities instead of frozen summaries',
       `UPDATE ${f.table('tf_conversation_turns')} SET retry_at=clock_timestamp()-interval '1 second' WHERE id=$1`,
       [sent.turnId],
     );
-    assert.equal(await interrupted.process({ ...work, generation: 1 }), 'stale');
-    const history = await f.store.history(w.id, w.userId, chatId);
-    const retried = await f.store.retry(w.id, w.userId, chatId, sent.turnId, {
-      commandId: randomUUID(),
-      expectedGeneration: history.messages[0].turn.generation,
-    });
     const resume = createConversationExecutor(f.runtime, async input => {
       assert.deepEqual(input.priorReviewCards, [{ kind: 'table', id: receipt.id }]);
       assert.equal('priorReviewSummaries' in input, false);
       return { text: 'Read the current review state before summarizing it.', sources: [] };
     });
-    assert.equal(await resume.process({ ...work, generation: retried.generation }), 'completed');
+    assert.equal(await resume.process({ ...work, generation: 1 }), 'completed');
   } finally {
     await f.close();
   }
 });
 
 for (const interruption of ['cancel', 'reclaim', 'membership'])
-  test(`external receipts terminalize on ${interruption} and stale completion cannot overwrite them`, async t => {
+  test(`external receipts terminalize on ${interruption} and stale completion cannot overwrite them`, async () => {
     const f = await conversationFixture();
     let release;
     const gate = new Promise(resolve => {
@@ -111,11 +105,17 @@ for (const interruption of ['cancel', 'reclaim', 'membership'])
       const ids = { workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 };
       const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
         await executeTool('skills.list', false, async () => ({ skills: [] }));
-        await executeTool('web.fetch', true, async () => {
-          entered();
-          await gate;
-          return { text: 'Late result' };
-        });
+        await executeTool(
+          'web.fetch',
+          true,
+          async () => {
+            entered();
+            await gate;
+            return { text: 'Late result' };
+          },
+          [],
+          { tool: 'web.fetch', url: 'https://example.com' },
+        );
         return 'Late answer';
       });
       work = executor.process(ids);
@@ -138,32 +138,18 @@ for (const interruption of ['cancel', 'reclaim', 'membership'])
           `UPDATE ${f.table('tf_conversation_turns')} SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1`,
           [sent.turnId],
         );
-        const lines = [];
-        const write = process.stdout.write.bind(process.stdout);
-        t.mock.method(process.stdout, 'write', (line, ...rest) => {
-          if (String(line).includes('"conversation.reply"')) lines.push(JSON.parse(line));
-          return write(line, ...rest);
-        });
         const reclaimed = await executor.claim(ids);
         assert.equal(reclaimed.epoch, 2);
         assert.deepEqual(await statuses(), [
           { tool: 'skills.list', status: 'completed' },
           { tool: 'web.fetch', status: 'failed' },
         ]);
-        assert.equal(await executor.complete(reclaimed), 'stale');
-        assert.equal(
-          (
-            await f.db.platform.query(`SELECT error_code FROM ${f.table('tf_conversation_turns')} WHERE id=$1`, [
-              sent.turnId,
-            ])
-          ).rows[0].error_code,
-          'reply-interrupted',
-        );
-        assert.deepEqual(
-          lines.map(line => [line['error.type'], line['error.code'], line['error.stage']]),
-          [['ReplyStopped', 'reply-interrupted', 'context']],
-        );
-        t.mock.restoreAll();
+        const resume = planningExecutor(f.runtime, { readOnlyCall }, async input => {
+          assert.equal(input.priorCalls, 2);
+          assert.ok(input.messages.some(({ text }) => /\(failed\)\. It did not finish/.test(text)));
+          return 'Resumed answer';
+        });
+        assert.equal(await resume.complete(reclaimed), 'completed');
       }
       if (interruption === 'membership') {
         await f.db.platform.query(`UPDATE ${f.table('tf_memberships')} SET removed_at = now() WHERE id = $1`, [
@@ -186,7 +172,7 @@ for (const interruption of ['cancel', 'reclaim', 'membership'])
     }
   });
 
-test('chat executes authorized tools, persists safe receipts, and never replays after a lost answer', async () => {
+test('chat executes authorized tools, persists safe receipts, and resumes after a lost answer without repeating them', async () => {
   const f = await conversationFixture();
   try {
     const w = f.workspace;
@@ -226,7 +212,6 @@ test('chat executes authorized tools, persists safe receipts, and never replays 
       `UPDATE ${f.table('tf_conversation_turns')} SET retry_at = clock_timestamp() - interval '1 second' WHERE id = $1`,
       [sent.turnId],
     );
-    assert.equal(await executor.process({ ...work, generation: 1 }), 'stale');
     assert.equal(calls, 1);
     const history = await f.store.history(w.id, w.userId, chatId);
     assert.deepEqual(
@@ -241,20 +226,15 @@ test('chat executes authorized tools, persists safe receipts, and never replays 
       ['Listing business tables', 'Reading a procedure'],
     );
     assert.equal(history.messages.length, 1);
-    assert.equal(history.messages[0].turn.status, 'failed');
-    assert.equal(history.messages[0].turn.errorCode, 'transient-failure');
+    assert.equal(history.messages[0].turn.status, 'queued');
     assert.equal(JSON.stringify(history).includes('did not repeat'), false);
     assert.equal(JSON.stringify(history).includes('Discover resources first'), false);
-    const retried = await f.store.retry(w.id, w.userId, chatId, sent.turnId, {
-      commandId: randomUUID(),
-      expectedGeneration: history.messages[0].turn.generation,
-    });
     let resumed;
     const resume = createConversationExecutor(f.runtime, async input => {
       resumed = input;
       return 'Continued from the completed tools.';
     });
-    assert.equal(await resume.process({ ...work, generation: retried.generation }), 'completed');
+    assert.equal(await resume.process({ ...work, generation: 1 }), 'completed');
     assert.equal(calls, 1);
     assert.equal(resumed.priorCalls, 2);
     assert.equal(
@@ -333,7 +313,7 @@ test('competing deliveries of one reply execute its tool once', async () => {
   }
 });
 
-test('a reply stopped after tools keeps the failed attempt cause instead of a tool dump', async () => {
+test('a reply that keeps failing after tools stops at the attempt limit with its cause', async () => {
   const f = await conversationFixture();
   try {
     const w = f.workspace;
@@ -360,18 +340,20 @@ test('a reply stopped after tools keeps the failed attempt cause instead of a to
       ).rows[0].error_code,
       'database-conflict',
     );
-    await f.db.platform.query(
-      `UPDATE ${f.table('tf_conversation_turns')} SET retry_at=clock_timestamp()-interval '1 second' WHERE id=$1`,
-      [sent.turnId],
-    );
-    assert.equal(await executor.process({ ...work, generation: 1 }), 'stale');
+    for (const generation of [1, 2, 3, 4]) {
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_conversation_turns')} SET retry_at=clock_timestamp()-interval '1 second' WHERE id=$1`,
+        [sent.turnId],
+      );
+      assert.equal(await executor.process({ ...work, generation }), generation === 4 ? 'failed' : 'retry');
+    }
     const history = await f.store.history(w.id, w.userId, chatId);
     assert.equal(history.messages.length, 1);
     assert.equal(history.messages[0].turn.status, 'failed');
     assert.equal(history.messages[0].turn.errorCode, 'database-conflict');
     assert.deepEqual(
       history.messages[0].tools.map(({ tool, status }) => [tool, status]),
-      [['skills.read', 'completed']],
+      Array.from({ length: 5 }, () => ['skills.read', 'completed']),
     );
     assert.equal(JSON.stringify(history).includes('interrupted'), false);
   } finally {

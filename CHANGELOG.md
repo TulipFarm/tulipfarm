@@ -37,9 +37,20 @@ One version identifies all apps and images of a release.
   sharpens it. The chat shows what was learned with **Undo**, and changing or
   removing the rating takes the rule back. Workspace migration 0200 adds the
   lessons table.
+- Workspace admins can set how many sandboxes the workspace runs at once in
+  Settings → Sandbox. The default is 10. When all are in use, more work waits,
+  and a workflow code step waits up to 30 minutes. The limit applies when the
+  deployment's execution backend supports it; local Docker doesn't. Workspace
+  migration 0201 adds the setting.
 
 ### Changed
 
+- The live view of a code session shows a Copilot CLI command's output while the
+  command is still running, about a tenth of a second after it is printed, and
+  keeps its colors. Finished commands from every coding agent keep their last
+  200 lines instead of 12, up to 320 KiB for a step.
+- The worker deletes a removed workspace's sandbox cache, and retries while a
+  sandbox still uses it.
 - Bud opens a reply that needs work with a short message of its own, such as
   "Checking your agents now.", and that message stays above the answer. Agents in
   a reply show their picture and link to the agent. Rows and columns use the
@@ -210,6 +221,19 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- A coding run no longer fails when the saved copy of its repository is gone from
+  the execution backend. It starts from the normal template, and the copy is made
+  again.
+- Reading a large file no longer stops other chats. When memory runs out, Linux
+  now stops the file reader instead of the worker, and the worker reads one file
+  at a time.
+- Files read at the same time now wait their turn. Before, a third file could
+  fail in chat, or be marked unreadable in Knowledge, only because two others
+  were being read.
+- A chat reply that is interrupted while it works now picks up where it stopped
+  and finishes by itself. Work it already saved is kept and not repeated. Before,
+  it ended with an error and waited for you to press **Continue**. Replies in
+  Slack still end with an error.
 - A chat reply that is only a table or chart no longer shrinks to a thin strip.
 - When Bud lists or counts every table, it now includes Tasks.
 - Table and chart answers no longer fail over a small slip in how the model wrote

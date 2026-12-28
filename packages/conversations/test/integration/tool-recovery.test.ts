@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
-import { createChatTools } from '../../../agents/src/tools.ts';
+import { createChatTools, readOnlyCall } from '../../../agents/src/tools.ts';
 import { createTableWithRows, tableDefinition, textValues } from '../../../tables/test/fixture.ts';
 import { createConversationRequests } from '../../src/requests.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
-import { conversationFixture } from '../fixture.ts';
+import { conversationFixture, planningExecutor } from '../fixture.ts';
 
 async function send(f, text, conversationId = randomUUID()) {
   const { id: workspaceId, userId } = f.workspace;
@@ -178,7 +178,7 @@ test('PostgreSQL contention restarts whole reads in fresh transactions; programm
   assert.doesNotMatch(JSON.stringify(observed), /private-diagnostic/);
 });
 
-test('lost acknowledgments never duplicate committed writes or reviews across concurrent delivery and continuation', async t => {
+test('lost acknowledgments never duplicate committed writes or reviews across concurrent delivery and automatic resume', async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
   const table = await contacts(f);
@@ -280,23 +280,14 @@ test('lost acknowledgments never duplicate committed writes or reviews across co
           `UPDATE ${f.table('tf_conversation_turns')} SET retry_at=clock_timestamp()-interval '1 second' WHERE id=$1`,
           [work.turnId],
         );
-        assert.equal(await executor.process({ ...work, generation: 1 }), 'stale');
-        const history = await f.store.history(work.workspaceId, f.workspace.userId, work.conversationId);
-        const { generation } = await f.store.retry(
-          work.workspaceId,
-          f.workspace.userId,
-          work.conversationId,
-          work.turnId,
-          { commandId: randomUUID(), expectedGeneration: history.messages[0].turn.generation },
-        );
         let resumed;
         const resume = createConversationExecutor(f.runtime, async input => {
           resumed = await invoke(input, call, perform);
           return 'Checked the prior request.';
         });
         const outcomes = await Promise.all([
-          resume.process({ ...work, generation }),
-          resume.process({ ...work, generation }),
+          resume.process({ ...work, generation: 1 }),
+          resume.process({ ...work, generation: 1 }),
         ]);
         assert.equal(outcomes.filter(outcome => outcome === 'completed').length, 1);
         assert.ok(outcomes.includes('idle') || outcomes.includes('stale'));
@@ -313,4 +304,175 @@ test('lost acknowledgments never duplicate committed writes or reviews across co
           1,
         );
       });
+});
+
+const helper = { kind: 'helper', name: 'Scout', role: 'Researcher', task: 'Read the page.', tools: ['web.fetch'] };
+const saved = { kind: 'saved', agentId: randomUUID(), role: 'Researcher', task: 'Send the report.' };
+for (const { name, external, call, reruns } of [
+  { name: 'a read', external: true, call: { tool: 'web.fetch', url: 'https://example.com' }, reruns: true },
+  { name: 'a workspace write', external: false, call: { tool: 'rows.create', values: {} }, reruns: true },
+  { name: 'read-only helpers', external: true, call: { tool: 'agents.delegate', agents: [helper] }, reruns: true },
+  {
+    name: 'helpers beside a saved agent',
+    external: true,
+    call: { tool: 'agents.delegate', agents: [helper, saved] },
+    reruns: false,
+  },
+  { name: 'an outside action', external: true, call: { tool: 'browser.act', action: 'click' }, reruns: false },
+  { name: 'a skill draft', external: true, call: { tool: 'skills.draft', name: 'Report' }, reruns: false },
+])
+  test(`a worker lost during ${name} ${reruns ? 'runs it again' : 'never repeats it'}`, async t => {
+    const f = await conversationFixture();
+    const gate = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let lost;
+    t.after(async () => {
+      gate.resolve();
+      await lost;
+      await f.close();
+    });
+    const work = await send(f, 'Do the work.');
+    let runs = 0;
+    let dead = false;
+    const runtime = {
+      transaction: (...args) => (dead ? Promise.reject(new Error('worker lost')) : f.runtime.transaction(...args)),
+    };
+    lost = planningExecutor(runtime, { readOnlyCall }, async input => {
+      await input.executeTool(
+        call.tool,
+        external,
+        async () => {
+          runs++;
+          if (!external) {
+            dead = true;
+            throw new Error('worker lost');
+          }
+          started.resolve();
+          await gate.promise;
+          return { result: { ok: true }, sources: [] };
+        },
+        [],
+        call,
+      );
+      return 'Late answer';
+    })
+      .process(work)
+      .catch(() => 'stale')
+      .finally(() => started.resolve());
+    await started.promise;
+    await f.db.platform.query(
+      `UPDATE ${f.table('tf_conversation_turns')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
+      [work.turnId],
+    );
+    let output, prior;
+    const resumed = planningExecutor(f.runtime, { readOnlyCall }, async input => {
+      prior = input;
+      output = await input.executeTool(
+        call.tool,
+        external,
+        async () => {
+          runs++;
+          return { result: { ok: true }, sources: [] };
+        },
+        [],
+        call,
+      );
+      return 'Finished answer';
+    });
+    assert.equal(await resumed.process(work), 'completed');
+    assert.equal(runs, reruns ? 2 : 1);
+    if (reruns) assert.equal(output.result.ok, true);
+    else assert.equal(output.result.error, 'outcome-unconfirmed');
+    const offeredAgain = call.tool === 'rows.create' || (call.tool === 'agents.delegate' && reruns);
+    assert.equal(prior.priorToolCalls.length, offeredAgain ? 0 : 1);
+    gate.resolve();
+    assert.equal(await lost, 'stale');
+    const history = await f.store.history(work.workspaceId, f.workspace.userId, work.conversationId);
+    assert.deepEqual(
+      history.messages.map(message => message.parts[0].text),
+      ['Do the work.', 'Finished answer'],
+    );
+  });
+
+for (const production of [false, true])
+  test(`a reply that keeps losing its worker after tools stops on the third attempt${production ? ' with production settings' : ''}`, async t => {
+    const f = await conversationFixture();
+    t.after(() => f.close());
+    const work = await send(f, 'Read the page.');
+    const call = { tool: 'web.fetch', url: 'https://example.com' };
+    let attempts = 0;
+    const crashed = [];
+    const gate = Promise.withResolvers();
+    const reply = async input => {
+      attempts++;
+      if (attempts > crashed.length) return 'Extra answer';
+      await input.executeTool(call.tool, true, async () => ({ result: { attempts }, sources: [] }), [], call);
+      crashed.at(-1).resolve();
+      await gate.promise;
+      return 'Late answer';
+    };
+    const executor = production
+      ? createConversationExecutor(f.runtime, reply, undefined, undefined, async () => assert.fail('no MCP action'))
+      : planningExecutor(f.runtime, { readOnlyCall }, reply);
+    const running = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      crashed.push(Promise.withResolvers());
+      running.push(executor.process(work));
+      await crashed.at(-1).promise;
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_conversation_turns')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
+        [work.turnId],
+      );
+    }
+    assert.equal(await executor.process(work), 'stale');
+    assert.equal(attempts, 2);
+    const history = await f.store.history(work.workspaceId, f.workspace.userId, work.conversationId);
+    assert.equal(history.messages[0].turn.status, 'failed');
+    assert.equal(history.messages[0].turn.errorCode, 'reply-interrupted');
+    gate.resolve();
+    assert.deepEqual(await Promise.all(running), ['stale', 'stale']);
+  });
+
+test('a Slack reply that loses its worker after tools fails instead of running again', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const work = await send(f, 'Read the page.');
+  const turns = f.table('tf_slack_default_turns');
+  await f.db.platform.query(
+    `ALTER TABLE ${turns} DROP CONSTRAINT tf_slack_default_turns_event_id_fkey, DROP CONSTRAINT tf_slack_default_turns_branch_id_fkey`,
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${turns}(event_id,branch_id,conversation_id,turn_id,thread_snapshot,request_snapshot,context_kind) VALUES($1,$2,$3,$4,'[]','{}','private')`,
+    [randomUUID(), randomUUID(), work.conversationId, work.turnId],
+  );
+  const call = { tool: 'web.fetch', url: 'https://example.com' };
+  const reached = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  let attempts = 0;
+  const executor = createConversationExecutor(
+    f.runtime,
+    async input => {
+      attempts++;
+      await input.executeTool(call.tool, true, async () => ({ result: { attempts }, sources: [] }), [], call);
+      reached.resolve();
+      await gate.promise;
+      return 'Late answer';
+    },
+    async () => ({ kind: 'private', sources: [] }),
+  );
+  const lost = executor.process(work);
+  await reached.promise;
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_conversation_turns')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
+    [work.turnId],
+  );
+  assert.equal(await executor.process(work), 'stale');
+  assert.equal(attempts, 1);
+  const { rows } = await f.db.platform.query(
+    `SELECT status,error_code FROM ${f.table('tf_conversation_turns')} WHERE id=$1`,
+    [work.turnId],
+  );
+  assert.deepEqual(rows, [{ status: 'failed', error_code: 'reply-interrupted' }]);
+  gate.resolve();
+  assert.equal(await lost, 'stale');
 });

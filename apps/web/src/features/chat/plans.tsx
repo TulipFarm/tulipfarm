@@ -659,6 +659,7 @@ export function planProgress(counts: PlanView['counts'], tasks: PlanView['tasks'
 function PlanNotice({ view }: { view: PlanView }) {
   const waiting = view.tasks.filter(task => task.waitingTaskId).length;
   const waitingApprovals = view.tasks.filter(task => task.state === 'waiting-approval' && !task.waitingTaskId).length;
+  const waitingAnswers = view.tasks.filter(task => task.state === 'waiting-input' && !task.waitingTaskId);
   const blockedPrereqs = blockedPrerequisiteChecks(view);
   const notice =
     view.lifecycle === 'paused'
@@ -715,7 +716,12 @@ function PlanNotice({ view }: { view: PlanView }) {
                     title: 'Waiting for your approval',
                     body: 'Review and approve the pending card in chat to continue this plan.',
                   }
-                : null;
+                : waitingAnswers.length > 0 && view.lifecycle === 'active'
+                  ? {
+                      title: view.canControl ? 'Waiting for your answer' : 'Waiting for an answer',
+                      body: `${waitingAnswers.map(task => task.reason ?? task.title).join(' ')} ${view.canControl ? 'Reply in this chat to continue.' : 'The person who started this plan can reply in this chat.'}`,
+                    }
+                  : null;
   if (!notice) return null;
   return (
     <Alert variant={view.lifecycle === 'failed' ? 'destructive' : 'default'}>

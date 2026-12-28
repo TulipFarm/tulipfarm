@@ -333,11 +333,13 @@ jobs:
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/table-approval.integration.ts
             pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/activation-retry.test.ts
             pnpm --filter @tulipfarm/knowledge exec node --test --test-concurrency=1 test/github-access.integration.ts
+            pnpm --filter @tulipfarm/knowledge exec node --test --test-concurrency=1 --test-name-pattern='clock ahead' test/slack-lock.integration.ts test/github-lock.integration.ts
+            pnpm --filter @tulipfarm/knowledge exec node --test --test-concurrency=1 test/retrieval.integration.ts test/google-repairs.integration.ts test/atlassian.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/task-data-scope.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-name-pattern='table enrollment' test/setup.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/activation-replacement.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/sidebar-preferences.integration.ts
-            pnpm --filter @tulipfarm/google-workspace exec node --test --test-concurrency=1 test/messages.integration.ts
+            pnpm --filter @tulipfarm/google-workspace exec node --test --test-concurrency=1 test/messages.integration.ts test/meeting-times.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/tasks.integration.ts
           ) & pids+=($!)
           (
@@ -372,6 +374,7 @@ jobs:
             pnpm --filter @tulipfarm/worker exec node --test --test-name-pattern='a reply still counts' test/conversation-next-reply.integration.ts
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/resource-credits.test.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.ts
+            pnpm --filter @tulipfarm/api exec node --test --test-concurrency=1 test/credits-personal.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/background-usage-cost.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coding-settings.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coach-settings.integration.ts

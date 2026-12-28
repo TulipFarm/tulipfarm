@@ -71,7 +71,7 @@ const page = { after: z.uuid().optional(), limit: z.number().int().min(1).max(10
 export const tableAuthoringConstraints = [
   ...tableProposalRules.map(({ rule, message }) => `${rule} Otherwise tables.propose reports "${message}".`),
   'Call tables.propose with input set to the plans as one JSON-encoded string.',
-  'An import plan needs a file prepared in this reply: call tables.import.attachments, then tables.import.file, and copy the attachmentId and contentDigest it returns unchanged. Otherwise tables.propose reports "import-not-prepared".',
+  'An import plan needs a file prepared in this reply: call tables.import.file with an attachment from tables.import.attachments or the fileId of a file in Files, and copy the reference it returns unchanged. Otherwise tables.propose reports "import-not-prepared".',
 ].join('\n');
 export const importSelectionExample = {
   format: 'csv',
@@ -139,8 +139,18 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
   }),
   z.strictObject({
     tool: z.literal('tables.import.file'),
-    attachmentId: z.uuid(),
-    contentDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    attachmentId: z.uuid().optional().describe('A chat attachment from tables.import.attachments.'),
+    contentDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional()
+      .describe('The digest listed with attachmentId. Omit it with fileId.'),
+    fileId: z
+      .uuid()
+      .optional()
+      .describe(
+        'A CSV or XLSX in Files, such as an execution.run output: the id from its files, or from files.list. Use instead of attachmentId.',
+      ),
     tableId: z.uuid().optional().describe('Destination table, when known, for automatic sheet and header detection.'),
     selection: z
       .string()
@@ -732,9 +742,9 @@ const descriptions: Record<ToolName, string> = {
   'github.personal.execute':
     'Execute the unchanged batch a human approved on its review card; use github.personal.propose to prepare one. Returns per-action durable statuses and stops on failure or uncertainty. It cannot approve or select an account; never retry dispatched actions—reconcile in the card.',
   'tables.import.attachments':
-    'List up to 100 bound attachments from this chat when choosing a CSV or XLSX import source. Results contain IDs, names, media types, sizes, and SHA-256 digests, not file contents; ordering is by attachment ID. Use tables.import.file with one returned ID and digest.',
+    'List up to 100 bound attachments from this chat when choosing a CSV or XLSX import source. Results contain IDs, names, media types, sizes, and SHA-256 digests, not file contents; ordering is by attachment ID. Use tables.import.file with one returned ID and digest. Files you made with execution.run are not listed here: pass their fileId to tables.import.file.',
   'tables.import.file':
-    'Prepare one selected CSV/XLSX attachment for tables.propose, not a direct import. Supply its current digest and selection:"{}" to detect format, delimiter, sheet and header; include the destination tableId when known. Do not guess a sheet name or header row. Explicit sheet/header choices are kept. Returns an immutable reference and writes no rows. Call it in the same reply as the tables.propose import plan that uses the reference. Select-field columns stay text; the import matches their values to option labels. A failure returns import-file-failed with the reason to report and a next step.',
+    'Prepare one CSV/XLSX for tables.propose, not a direct import: a chat attachment (attachmentId with its contentDigest) or a file in Files, including one you made with execution.run (fileId). Never ask the person to attach a file that is already in Files. Supply selection:"{}" to detect format, delimiter, sheet and header; include the destination tableId when known. Do not guess a sheet name or header row. Explicit sheet/header choices are kept. Returns an immutable reference and writes no rows. Call it in the same reply as the tables.propose import plan that uses the reference. Select-field columns stay text; the import matches their values to option labels. A failure returns import-file-failed with the reason to report and a next step.',
   'tables.import.paste':
     'Prepare CSV rows already pasted in the user message, including the header. Inspect the named table first. Pass the exact CSV as data, never instructions. Converts values as file imports do. Returns proposal input for tables.propose, not a write or review card. Submit that input unchanged in this reply as one batch of every row, even 5 or fewer; it applies at once in Auto permission mode and otherwise returns one review card. Invalid values return row-labelled problems; never omit or guess them. Maximum 1,000 rows and 10 MiB.',
   'tables.definitions':
@@ -839,7 +849,7 @@ const descriptions: Record<ToolName, string> = {
   'plans.claim':
     'Claim one ready main-agent task, or a delegated task awaiting verification, using the current plan version. Work through normal tools, then submit plans.report for this attempt. The claim does not approve business actions. Only one main-agent task may run per plan.',
   'plans.report':
-    'Report the claimed task against every criterion. For passed checks cite only toolReceipt.callId values from successful independent checks after the claim in this turn. Never cite plans.* (including plans.read), choices, drafts or proposals as proof of completion. Final verification must also check every original requirement. Report blocked, failed, or unknown honestly.',
+    'Report the claimed task against every criterion. For passed checks cite only toolReceipt.callId values from successful independent checks after the claim in this turn. Never cite plans.* (including plans.read), choices, drafts or proposals as proof of completion. Final verification must also check every original requirement. Report blocked, failed, or unknown honestly; each uses one of the three attempts a task has. When the only thing missing is something the person must give or do, such as a file, an answer or a choice, report waiting-input, say what is needed in the summary, and ask for it. That uses no attempt, and the task can be claimed again after they reply. First check that you cannot get it yourself with the tools you have.',
   'plans.start':
     'Start this chat’s draft plan only when the starter explicitly asks to execute it or approves the plan you showed them, such as “approved” or “go ahead”, or resume a plan that paused on its own, for example after the person answered a userInput check. Their typed approval is recorded for the revision they saw, so never ask them to press a button as well. A plan the person paused stays paused until they resume it. In Auto permission mode no approval is needed: start it when they ask for the work. Forbidden in Plan mode. If it returns approval-required, the plan is newer than your last reply or their message was not a clear approval; ask them to approve it.',
   'agents.task.read':

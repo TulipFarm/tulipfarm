@@ -194,6 +194,16 @@ test('Google review repairs with restricted PostgreSQL', async t => {
       await w.renew();
       assert.equal((await w.eligible(w.ws.membershipId)).rowCount, 1);
     });
+    await t.test('Google access is confirmed with the app clock ahead of the database', async () => {
+      const w = await setup();
+      w.setCheck(async () => ({ ...w.observation(), accessedAt: new Date(Date.now() + 60_000).toISOString() }));
+      assert.deepEqual(await w.renew(), { refreshed: 1, unavailable: 0, bounded: true });
+      const { rows } = await db.platform.query(
+        `SELECT observed_at<=clock_timestamp() AS observed FROM ${w.table('google_proof_fences')} WHERE document_id=$1 AND membership_id=$2`,
+        [w.doc.id, w.ws.membershipId],
+      );
+      assert.deepEqual(rows, [{ observed: true }]);
+    });
     await t.test('older successful observation cannot overwrite a newer proof', async () => {
       const w = await setup();
       const entered = deferred(),

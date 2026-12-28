@@ -10,7 +10,7 @@ export const parserLimits = Object.freeze({
   diagnosticBytes: 16 * 1024,
   expandedBytes: 64 * 1024 * 1024,
   archiveEntries: 10_000,
-  concurrency: 2,
+  concurrency: 1,
   niceness: 19,
   targetTokens: 800,
   overlapTokens: 100,
@@ -87,12 +87,6 @@ export class KnowledgeParseError extends Error {
         diagnostics[key] = value;
     }
     this.diagnostics = Object.freeze(diagnostics);
-  }
-}
-
-export class KnowledgeParserBusy extends Error {
-  constructor() {
-    super('Knowledge parser capacity is occupied');
   }
 }
 

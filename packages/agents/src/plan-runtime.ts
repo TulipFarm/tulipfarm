@@ -612,6 +612,7 @@ export function createPlanRuntime(
       if (
         lifecycle === 'active' &&
         plan.planning &&
+        !awaitsOnlyReply([...nodes.values()]) &&
         (
           await tx.client.query(
             `SELECT 1
@@ -793,7 +794,7 @@ export function createPlanRuntime(
         lifecycle === 'active' &&
         plan.planning &&
         !finalNodes.some(
-          node => node.kind === 'work' && node.assignee?.kind === 'coordinator' && node.state === 'waiting-approval',
+          node => node.kind === 'work' && node.assignee?.kind === 'coordinator' && awaitsPerson(node.state),
         ) &&
         (await loadAttempts(tx, plan.id, true)).length === 0 &&
         (await ownerEnded(tx, plan))
@@ -1085,6 +1086,31 @@ export function createPlanRuntime(
     await notifyPlanChange(tx, workspaceId, plan);
     return { version, lifecycle };
   }
+  const awaitsPerson = (state: PlanNode['state']) => state === 'waiting-approval' || state === 'waiting-input';
+  const awaitsOnlyReply = (nodes: readonly PlanNode[]) => {
+    const work = nodes.filter(node => node.kind === 'work');
+    return (
+      work.some(node => node.assignee?.kind === 'coordinator' && node.state === 'waiting-input') &&
+      work.every(
+        node => node.assignee?.kind === 'coordinator' || node.state === 'completed' || node.state === 'cancelled',
+      )
+    );
+  };
+  async function answeredSince(tx: AgentTransaction, planId: string, taskKey: string, turnId: string) {
+    return z.boolean().parse(
+      (
+        await tx.client.query(
+          `SELECT COALESCE(bool_and(asked.accepted_sequence<replying.accepted_sequence),true) AS answered
+          FROM ${relation(tx, 'tf_conversation_turns')} replying
+          LEFT JOIN ${relation(tx, 'tf_agent_plan_attempts')} a ON a.plan_id=$1 AND a.task_key=$2 AND a.coordinator
+            AND a.report->>'outcome'='waiting-input'
+          LEFT JOIN ${relation(tx, 'tf_conversation_turns')} asked ON asked.id=a.turn_id
+          WHERE replying.id=$3`,
+          [planId, taskKey, turnId],
+        )
+      ).rows[0]?.answered,
+    );
+  }
   const coordinatorReceiptSchema = z.object({
     planId: uuidSchema,
     attemptId: uuidSchema,
@@ -1135,11 +1161,13 @@ export function createPlanRuntime(
           !task ||
           task.prerequisiteBlock ||
           !(
-            ((task.state === 'ready' || task.state === 'waiting-approval') && task.assignee?.kind === 'coordinator') ||
+            ((task.state === 'ready' || awaitsPerson(task.state)) && task.assignee?.kind === 'coordinator') ||
             task.state === 'verifying'
           )
         )
           throw new PlanGraphError('invalid-transition', command.task);
+        if (task.state === 'waiting-input' && !(await answeredSince(tx, plan.id, task.key, origin.turnId)))
+          throw new PlanGraphError('answer-required', task.key);
         for (const check of neededPrerequisites(nodes, plan.planning))
           if (check.tasks.includes(task.key) && !check.optional)
             await requirePlanEvidence(tx, actor, plan, check.evidence);
@@ -1251,6 +1279,7 @@ export function createPlanRuntime(
         const coordinatorOutcome = {
           passed: { attempt: 'completed' as const, task: 'completed' as const },
           'waiting-approval': { attempt: 'yielded' as const, task: 'waiting-approval' as const },
+          'waiting-input': { attempt: 'yielded' as const, task: 'waiting-input' as const },
           blocked: { attempt: 'failed' as const, task: 'failed' as const },
           failed: { attempt: 'failed' as const, task: 'failed' as const },
           unknown: { attempt: 'failed' as const, task: 'failed' as const },

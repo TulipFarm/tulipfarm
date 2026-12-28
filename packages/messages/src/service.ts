@@ -5,14 +5,18 @@ import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
 import { uuidSchema } from '@tulipfarm/access/contracts';
 import { errorAttributes, log } from '@tulipfarm/observability';
 import {
+  hasMeetingTimes,
   hasMessages,
   hasProactivity,
+  readMeetingHours,
   readProactivity,
+  saveMeetingHours,
   saveProactivity,
 } from '@tulipfarm/workspace-storage/proactivity';
 import {
   interruptsNow,
   proactivitySchema,
+  type MeetingHours,
   type Proactivity,
   type ProactivityMode,
 } from '@tulipfarm/workspace-storage/proactivity-contracts';
@@ -22,6 +26,7 @@ import {
   approveMessageSchema,
   closeMessageSchema,
   draftMessageSchema,
+  meetingHoursCommandSchema,
   MessageError,
   messageItemSchema,
   messageSettingsCommandSchema,
@@ -38,12 +43,24 @@ import {
 } from './contracts.ts';
 import { dayIn, resultOf, type DecisionInput, type MessageDecision } from './decisions.ts';
 import {
+  freeTimes,
+  offeredTimes,
+  overlaps,
+  searchRange,
+  storedMeetingSchema,
+  timesNotOffered,
+  type OfferedTimes,
+  type Period,
+  type StoredMeeting,
+} from './meetings.ts';
+import {
   closeItem,
   currentAccount,
   loadItem,
   loadSource,
   openItems,
   recoverExpiredSends,
+  saveMeeting,
   settleSending,
   sourceOf,
   table,
@@ -70,7 +87,9 @@ export type ModelCall = {
   authorize: (guard?: Guard) => Promise<void>;
   dispatch: <T>(run: () => Promise<T>) => Promise<T>;
 };
-export type DraftInput = Pick<DecisionInput, 'today' | 'ownAddresses' | 'sender' | 'subject' | 'thread'>;
+export type DraftInput = Pick<DecisionInput, 'today' | 'ownAddresses' | 'sender' | 'subject' | 'thread'> & {
+  meeting: OfferedTimes | null;
+};
 export type MessageModel = {
   decide: (
     call: ModelCall,
@@ -91,6 +110,87 @@ const shortened = (thread: DecisionInput['thread']) =>
     ...entry,
     text: entry.text.slice(0, index === all.length - 1 ? 4000 : 1000),
   }));
+
+const periodsOf = (times: StoredMeeting['times']): Period[] =>
+  times.map(({ start, end }) => ({ start: Date.parse(start), end: Date.parse(end) }));
+
+function checkOf(drafted: { reply: string; check: string | null }, meeting: StoredMeeting | null, timeZone: string) {
+  if (meeting?.state !== 'free') return drafted.check;
+  const zones = [timeZone, ...(meeting.request.timeZone ? [meeting.request.timeZone] : [])];
+  const wrong = [...new Set(timesNotOffered(drafted.reply, periodsOf(meeting.times), zones))].slice(0, 5);
+  if (!wrong.length) return drafted.check;
+  return [`The reply mentions ${wrong.join(', ')}, which is not one of your free times.`, drafted.check]
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, 1000);
+}
+
+async function checkCalendar(
+  session: AppSession,
+  { request }: StoredMeeting,
+  hours: MeetingHours,
+  timeZone: string,
+): Promise<{ meeting: StoredMeeting; offered: OfferedTimes | null }> {
+  const now = new Date();
+  const range = searchRange(request, timeZone, now);
+  const meeting: StoredMeeting = {
+    request,
+    state: null,
+    checkedAt: now.toISOString(),
+    timeZone,
+    times: [],
+    unconfirmed: false,
+  };
+  if (!range) return { meeting, offered: null };
+  let busy: Awaited<ReturnType<AppSession['busy']>>;
+  try {
+    busy = await session.busy(range.from, range.to);
+  } catch (error) {
+    log('warn', 'activity', 'call_failed', { operation: 'message.calendar', ...errorAttributes(error) });
+    return { meeting: { ...meeting, state: 'unavailable' }, offered: null };
+  }
+  if (busy.kind === 'not-connected') return { meeting: { ...meeting, state: 'not-connected' }, offered: null };
+  const times = freeTimes({ request, busy: busy.periods, hours, timeZone, now });
+  return {
+    meeting: {
+      ...meeting,
+      state: times.length ? 'free' : 'full',
+      times: times.map(({ start, end }) => ({
+        start: new Date(start).toISOString(),
+        end: new Date(end).toISOString(),
+        taken: false,
+      })),
+    },
+    offered: offeredTimes(times, request, timeZone),
+  };
+}
+
+async function confirmTimes(
+  session: AppSession,
+  meeting: StoredMeeting,
+): Promise<{ outcome: 'time-taken' | 'calendar-unavailable'; meeting: StoredMeeting } | null> {
+  const open = periodsOf(meeting.times.filter(time => !time.taken));
+  if (meeting.state !== 'free' || !open.length) return null;
+  const now = Date.now();
+  const future = open.filter(time => time.start > now);
+  let busy: Period[] | null = [];
+  if (future.length) {
+    const from = new Date(Math.min(...future.map(time => time.start)));
+    const to = new Date(Math.max(...future.map(time => time.end)));
+    busy = await session.busy(from, to).then(
+      result => (result.kind === 'busy' ? result.periods : null),
+      () => null,
+    );
+  }
+  const times = meeting.times.map(time => {
+    const [period] = periodsOf([time]);
+    return { ...time, taken: time.taken || !period || period.start <= now || overlaps(period, busy ?? []) };
+  });
+  if (times.some((time, index) => time.taken && !meeting.times[index]?.taken))
+    return { outcome: 'time-taken', meeting: { ...meeting, times, checkedAt: new Date(now).toISOString() } };
+  if (busy || meeting.unconfirmed) return null;
+  return { outcome: 'calendar-unavailable', meeting: { ...meeting, unconfirmed: true } };
+}
 
 export function createMessages(options: {
   runtime: Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
@@ -136,7 +236,16 @@ export function createMessages(options: {
     appId: MessageAppId,
   ): Promise<MessageSettingsView> {
     const proactivity = await readProactivity(tx, membershipId);
-    const view = { app: appId, enabled: false, revision: 0, notice: null, account: null, proactivity };
+    const meetingHours = await readMeetingHours(tx, membershipId);
+    const view = {
+      app: appId,
+      enabled: false,
+      revision: 0,
+      notice: null,
+      account: null,
+      proactivity,
+      ...(meetingHours ? { meetingHours } : {}),
+    };
     if (!hasMessages(tx)) return { ...view, state: 'unavailable' };
     const app = appOf(appId);
     const row = await loadSource(tx, { membershipId, app: appId });
@@ -427,8 +536,12 @@ export function createMessages(options: {
         await authorized(tx => closeItem(tx, item.id, 'skipped', 'skipped'));
         return 'done';
       }
-      const { timeZone } = await authorized(tx => readProactivity(tx, row.membership_id));
-      const today = dayIn(timeZone, new Date());
+      const { timeZone, hours } = await authorized(async tx => ({
+        timeZone: (await readProactivity(tx, row.membership_id)).timeZone,
+        hours: await readMeetingHours(tx, row.membership_id),
+      }));
+      const at = new Date();
+      const today = dayIn(timeZone, at);
       const base = { today, ownAddresses: session.ownAddresses, sender: message.from, subject: text.subject };
 
       if (item.step === 'decide') {
@@ -436,6 +549,8 @@ export function createMessages(options: {
         const answer = await model
           .decide(modelCall, {
             ...base,
+            now: at.toISOString(),
+            timeZone,
             app: row.app,
             sentTo: message.direct ? 'the person' : 'others, with the person copied',
             automatic: message.automatic,
@@ -465,11 +580,23 @@ export function createMessages(options: {
           await note(tx, row.id, null);
         });
         if (!drafting) return 'done';
-        item = { ...item, step: 'draft', epoch: item.epoch + 1, attempts: 1 };
+        const request = decision?.meeting;
+        item = {
+          ...item,
+          step: 'draft',
+          epoch: item.epoch + 1,
+          attempts: 1,
+          meeting: request ? storedMeetingSchema.parse({ request }) : null,
+        };
       }
 
+      const checked = item.meeting && hours ? await checkCalendar(session, item.meeting, hours, timeZone) : null;
       const { modelCall, publish } = call('drafted_at');
-      const drafted = await model.draft(modelCall, { ...base, thread: text.thread });
+      const drafted = await model.draft(modelCall, {
+        ...base,
+        thread: text.thread,
+        meeting: checked?.offered ?? null,
+      });
       await publish(async tx => {
         if (drafted.kind !== 'drafted') {
           await showWithoutDraft(tx, item.id);
@@ -479,8 +606,12 @@ export function createMessages(options: {
         await tx.client.query(
           `UPDATE ${table(tx, 'items')} SET status='ready',content=content||$2::jsonb,shown_at=COALESCE(shown_at,clock_timestamp()),
              revision=revision+1,lease_until=NULL,reason=NULL WHERE id=$1`,
-          [item.id, JSON.stringify({ reply: drafted.reply, check: drafted.check })],
+          [
+            item.id,
+            JSON.stringify({ reply: drafted.reply, check: checkOf(drafted, checked?.meeting ?? null, timeZone) }),
+          ],
         );
+        if (checked) await saveMeeting(tx, item.id, checked.meeting);
         await note(tx, row.id, null);
       });
       return drafted.kind === 'blocked' ? 'blocked' : 'done';
@@ -526,6 +657,7 @@ export function createMessages(options: {
         result !== 'ignore' && (decision?.urgent ?? false),
       ],
     );
+    await saveMeeting(tx, item.id, decision?.meeting ? storedMeetingSchema.parse({ request: decision.meeting }) : null);
     if (result === 'ignore') await closeItem(tx, item.id, 'ignored', 'ignored');
     else if (drafting)
       await tx.client.query(
@@ -567,6 +699,11 @@ export function createMessages(options: {
              WHERE source_id=$1 AND status IN ('queued','working','attention','ready')`,
             [row.id],
           );
+          if (hasMeetingTimes(tx))
+            await tx.client.query(
+              `UPDATE ${table(tx, 'items')} SET meeting=NULL WHERE source_id=$1 AND status='queued'`,
+              [row.id],
+            );
           for (const item of await openItems(tx, row.id))
             if (item.status === 'unknown') await closeItem(tx, item.id, 'dismissed', 'dismissed');
           await tx.client.query(
@@ -615,6 +752,19 @@ export function createMessages(options: {
         if (!hasMessages(tx)) throw new MessageError('messages-unavailable');
         await saveProactivity(tx, actor.membershipId, value);
         await options.memory?.save({ ...tx, workspaceId }, actor, value.mode);
+        return settingsView(tx, actor.membershipId, app);
+      });
+    },
+    async setMeetingHours(
+      workspaceId: string,
+      userId: string,
+      app: MessageAppId,
+      input: z.input<typeof meetingHoursCommandSchema>,
+    ) {
+      const { timeZone, ...hours } = meetingHoursCommandSchema.parse(input);
+      return owner(workspaceId, userId, async (tx, actor) => {
+        if (!hasMeetingTimes(tx)) throw new MessageError('messages-unavailable');
+        if (!(await saveMeetingHours(tx, actor.membershipId, hours, timeZone))) throw new MessageError('message-stale');
         return settingsView(tx, actor.membershipId, app);
       });
     },
@@ -712,6 +862,7 @@ export function createMessages(options: {
           changes: async () => (await open()).changes(),
           conversation: async id => (await open()).conversation(id),
           read: async id => (await open()).read(id),
+          busy: async (from, to) => (await open()).busy(from, to),
         };
         if ((await process(work, claim, lazy, model)) === 'blocked') return;
       }
@@ -747,6 +898,7 @@ export function createMessages(options: {
         )
           continue;
         const isUp = await isConnected(item);
+        const { meeting } = item;
         items.push(
           messageItemSchema.parse({
             id: item.id,
@@ -766,6 +918,17 @@ export function createMessages(options: {
             urgent: item.urgent,
             reply: item.status === 'attention' || working ? null : content.reply,
             check: content.check,
+            ...(item.status === 'ready' && meeting?.state && meeting.checkedAt && meeting.timeZone
+              ? {
+                  meeting: {
+                    state: meeting.state,
+                    checkedAt: meeting.checkedAt,
+                    timeZone: meeting.timeZone,
+                    times: meeting.times,
+                    unconfirmed: meeting.unconfirmed,
+                  },
+                }
+              : {}),
             needsReconnect: !isUp,
             problem: item.reason === 'not-sent' || item.reason === 'draft-failed' ? item.reason : null,
             url: appOf(item.app).link(item.conversation_id),
@@ -859,6 +1022,18 @@ export function createMessages(options: {
           await held(tx => closeItem(tx, item.id, status, reason));
           await transaction(workspaceId, tx => checkSoon(tx, item.source_id));
           return { outcome: reason };
+        }
+        const stopped = item.meeting && (await confirmTimes(session, item.meeting));
+        if (stopped) {
+          await held(async tx => {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'items')} SET status='ready',command_id=NULL,sending_body=NULL,lease_until=NULL,
+                 content=content||$2::jsonb,epoch=epoch+1,revision=revision+1 WHERE id=$1`,
+              [item.id, JSON.stringify({ reply: command.reply })],
+            );
+            await saveMeeting(tx, item.id, stopped.meeting);
+          });
+          return { outcome: stopped.outcome };
         }
         await senders[item.app]({
           workspaceId,

@@ -21,6 +21,8 @@ export async function messagesFixture(extend) {
   let history = 1000;
   let sender = async () => Response.json({ id: 'sent-1', threadId: 'thread-1' });
   let beforeRead = async () => undefined;
+  const busyReads = [];
+  let calendar = async () => Response.json({ calendars: { primary: { busy: [] } } });
   const mail = (threadId, input = {}) => {
     const thread = threads.get(threadId) ?? { id: threadId, messages: [] };
     const id = input.id ?? `${threadId}-m${thread.messages.length + 1}`;
@@ -46,6 +48,11 @@ export async function messagesFixture(extend) {
   };
   const fetcher = async (raw, init = {}) => {
     const url = new URL(raw);
+    if (url.hostname === 'www.googleapis.com') {
+      assert.equal(url.pathname, '/calendar/v3/freeBusy');
+      busyReads.push({ ...JSON.parse(String(init.body)), authorization: init.headers.authorization });
+      return calendar();
+    }
     assert.equal(url.hostname, 'gmail.googleapis.com');
     const path = url.pathname.replace('/gmail/v1/users/me/', '');
     if ((init.method ?? 'GET') !== 'GET') {
@@ -82,6 +89,7 @@ export async function messagesFixture(extend) {
   const decided = [];
   const drafted = [];
   const decisions = new Map();
+  const drafts = new Map();
   const conversationOf = async itemId =>
     (await f.db.platform.query(`SELECT conversation_id FROM ${f.table('tf_message_items')} WHERE id=$1`, [itemId]))
       .rows[0].conversation_id;
@@ -93,6 +101,7 @@ export async function messagesFixture(extend) {
     due: null,
     summary: 'Rosa asks how many rows she can export.',
     action: 'Answer the question.',
+    meeting: null,
   };
   const model = {
     async decide(call, input) {
@@ -110,7 +119,7 @@ export async function messagesFixture(extend) {
       const name = await conversationOf(call.itemId);
       return call.dispatch(async () => {
         drafted.push({ call, input, name });
-        return { kind: 'drafted', reply: 'You can export 50,000 rows.', check: null };
+        return { kind: 'drafted', reply: drafts.get(name) ?? 'You can export 50,000 rows.', check: null };
       });
     },
   };
@@ -134,10 +143,17 @@ export async function messagesFixture(extend) {
     decided,
     drafted,
     decide: (name, answer) => decisions.set(name, answer),
+    reply: (name, text) => drafts.set(name, text),
+    busyReads,
+    calendar(value) {
+      calendar = value;
+    },
     model,
     work,
     inbox,
     enable: (revision = 0) => service.configure(f.workspace.id, f.member.userId, 'gmail', { enabled: true, revision }),
+    hours: (hours, timeZone = 'UTC', userId = f.member.userId) =>
+      service.setMeetingHours(f.workspace.id, userId, 'gmail', { ...hours, timeZone }),
     disable: revision => service.configure(f.workspace.id, f.member.userId, 'gmail', { enabled: false, revision }),
     async cycle(run = model) {
       const current = await work();

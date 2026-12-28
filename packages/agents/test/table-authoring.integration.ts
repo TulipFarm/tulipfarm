@@ -11,17 +11,19 @@ import { createGeneration, activateGeneration } from '@tulipfarm/tables/store';
 import { createTableService } from '@tulipfarm/tables/service';
 import { createTableExecution, createTablePublication, executionCompatibility } from '@tulipfarm/tables/execution';
 import { tableExecutionAccess } from '../../../apps/worker/src/table-access.ts';
-import { createTableProposalDecisions } from '@tulipfarm/tables/proposals';
+import { createTableProposalDecisions, createTableProposals } from '@tulipfarm/tables/proposals';
 import { importWorkbook, importObjectFixture } from '../../tables/test/import-object-fixture.ts';
 import { createChatTools } from '../src/tools.ts';
 import { AccessDenied } from '@tulipfarm/access';
+import { withFileSources } from '@tulipfarm/conversations/file-references';
+import { createFiles } from '@tulipfarm/files';
 import { createChatTableProposals, tableProposalOptions } from '../src/table-proposals.ts';
 import { requireTableSources, requireTableImportReference } from '../src/table-sources.ts';
 import { tableDefinitionMessages } from '@tulipfarm/tables/definition';
 import { tableProposalRules } from '@tulipfarm/tables/proposal-contracts';
 import { tableProposalInputSchema } from '../src/tools-catalog.ts';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
-import { tableDefinition } from '../../tables/test/fixture.ts';
+import { tableDefinition, textField } from '../../tables/test/fixture.ts';
 import { createConversationExecutor } from '@tulipfarm/conversations/runtime';
 import { createTableReplyUpdates } from '@tulipfarm/conversations/table-updates';
 import { conversationStreamKey, readConversationStreamAfter } from '@tulipfarm/workspace-storage/realtime';
@@ -280,6 +282,273 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
     (await f.db.platform.query(`SELECT proposal_id FROM ${f.table('tf_table_proposal_decisions')}`)).rowCount,
     0,
   );
+});
+
+test('a CSV saved to Files by the agent imports into the table created in the same chat', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const { workspace: w } = f;
+  const runtime = withFileSources(f.runtime);
+  const actor = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  const other = { kind: 'human', userId: `user-${randomUUID()}`, membershipId: randomUUID() };
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_memberships')}(id,user_id,role) VALUES($1,$2,'member')`, [
+    other.membershipId,
+    other.userId,
+  ]);
+  const team = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_teams')} WHERE name='_everyone'`)).rows[0].id;
+  await f.db.platform.query(`UPDATE ${f.table('tf_soul_head')} SET revision=$1 WHERE id=1`, ['a'.repeat(40)]);
+  const objects = new Map();
+  const store = {
+    putIfAbsent: async (key, bytes) => {
+      if (!objects.has(key)) objects.set(key, Buffer.from(bytes));
+    },
+    read: async key => Buffer.from(objects.get(key)),
+  };
+  const files = createFiles(runtime, store);
+  const tools = createChatTools(runtime, {
+    objects: { attachments: store, snapshots: store },
+    privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` },
+  });
+  const advance = createTableExecution({
+    ...tableExecutionAccess,
+    resolveMigrationCredential: async () => f.db.login(w, 'migration'),
+  });
+  const publish = createTablePublication({
+    runtime,
+    ...tableExecutionAccess,
+    prepareRevision: async input => ({
+      commit: createHash('sha1').update(input.commandId).digest('hex'),
+      parentCommit: input.expectedParentCommit,
+      bundle: { key: `test/${input.commandId}`, sha256: 'c'.repeat(64) },
+      projection: { definition: input.definition },
+    }),
+  });
+  const apply = async id => {
+    for (let i = 0; i < 40; i++) {
+      const state = await advance(w.id, id);
+      if (state === 'publish') await publish(w.id, id);
+      else if (state !== 'more' && state !== 'wait') return state;
+    }
+    return 'unfinished';
+  };
+  const reviewOptions = tableProposalOptions(f.runtime, { attachments: store, snapshots: store });
+  const reviews = createTableProposals(reviewOptions);
+  const decisions = createTableProposalDecisions({
+    ...reviewOptions,
+    resolveConfirmationCredential: async () => f.db.login(w, 'confirmation'),
+  });
+  const conversationId = randomUUID();
+  await f.store.create(w.id, w.userId, { chatId: conversationId, commandId: randomUUID() });
+  let turnId;
+  const say = async text => {
+    if (turnId) {
+      const responseId = randomUUID();
+      await f.db.platform.query(
+        `WITH next AS (UPDATE ${f.table('tf_conversations')} SET next_message_sequence=next_message_sequence+1 WHERE id=$2 RETURNING next_message_sequence-1 AS sequence)
+         INSERT INTO ${f.table('tf_conversation_messages')}(id,conversation_id,sequence,author_kind) SELECT $1,$2,sequence,'assistant' FROM next`,
+        [responseId, conversationId],
+      );
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_conversation_turns')} SET status='completed',lease_until=NULL,response_message_id=$2 WHERE id=$1`,
+        [turnId, responseId],
+      );
+    }
+    ({ turnId } = await f.store.send(w.id, w.userId, conversationId, {
+      model: 'gpt-astra',
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text }],
+    }));
+  };
+  let sources = [];
+  const call = async input => {
+    const output = await tools.invokeWithSources(
+      { workspaceId: w.id, actor, callId: randomUUID(), origin: { conversationId, turnId, sources } },
+      input,
+    );
+    if (input.tool === 'tables.import.file') sources = output.sources;
+    return output.result;
+  };
+  const propose = plans => call({ tool: 'tables.propose', input: JSON.stringify({ plans }) });
+  const csv = rows => Buffer.from(`Variety,Breeder\n${rows.join('\n')}\n`);
+  const save = async (who, name, rows) => {
+    const id = randomUUID();
+    await files.createDerived(w.id, who.userId, id, { name, parentId: null, mediaType: 'text/csv' }, csv(rows));
+    return id;
+  };
+  const prepare = (fileId, extra = {}) =>
+    call({
+      tool: 'tables.import.file',
+      ...(fileId ? { fileId } : {}),
+      ...extra,
+      selection: JSON.stringify({
+        format: 'csv',
+        delimiter: ',',
+        header: { kind: 'row', row: 1 },
+        conversions: {},
+        empty: 'null',
+      }),
+    });
+  const fields = [textField('Variety'), textField('Breeder')];
+  const seeds = {
+    ...tableDefinition({ owningTeamId: team, label: 'Seeds', fields }),
+    uniqueKeys: [{ id: randomUUID(), fieldIds: [fields[0].id], nulls: 'distinct' }],
+  };
+  const create = target => ({
+    kind: 'schema',
+    tableId: target.id,
+    expectedRevision: null,
+    dependsOn: [],
+    target,
+    transforms: { outputs: [] },
+  });
+  const revision = async id =>
+    (await f.db.platform.query(`SELECT applied_revision FROM ${f.table('tf_table_catalog')} WHERE id=$1`, [id])).rows[0]
+      .applied_revision;
+  const load = async (target, reference) => ({
+    kind: 'import',
+    tableId: target.id,
+    dependsOn: [],
+    expectedRevision: await revision(target.id),
+    reference,
+    matchFieldIds: [target.fields[0].id],
+    mappings: target.fields.map(field => ({ sourceColumn: field.label, fieldId: field.id })),
+  });
+  const rowCount = async target => {
+    const { rows } = await f.db.platform.query(
+      `SELECT physical_table FROM ${f.table('tf_table_catalog')} WHERE id=$1`,
+      [target.id],
+    );
+    return (await f.db.platform.query(`SELECT count(*)::int AS count FROM ${f.table(rows[0].physical_table)}`)).rows[0]
+      .count;
+  };
+
+  await say('Build me a catalogue of the seeds in this list.');
+  const created = await propose([create(seeds)]);
+  assert.equal(created.status, 'saving', JSON.stringify(created));
+  assert.equal(await apply(created.id), 'completed');
+
+  await t.test('the file is prepared by its file ID, proposed, and its rows are written', async () => {
+    const fileId = await save(actor, 'seeds.csv', ['Tulip Sunrise,Green Acre', 'Poppy Red,Hill Farm']);
+    const prepared = await prepare(fileId);
+    assert.equal(prepared.kind, 'stored-file', JSON.stringify(prepared));
+    assert.equal(prepared.fileId, fileId);
+    assert.deepEqual(prepared.columns, ['Variety', 'Breeder']);
+    assert.deepEqual(
+      sources.map(source => [source.kind, source.fileId]),
+      [['library-file', fileId]],
+    );
+    const { fileId: id, contentDigest } = prepared;
+    const proposal = await propose([await load(seeds, { kind: 'stored-file', fileId: id, contentDigest })]);
+    assert.ok(['saving', 'pending'].includes(proposal.status), JSON.stringify(proposal));
+    if (proposal.status === 'pending')
+      await decisions.decide(w.id, w.userId, conversationId, proposal.id, {
+        digest: proposal.digest,
+        commandId: randomUUID(),
+        decision: 'approve',
+      });
+    assert.equal(await apply(proposal.id), 'completed');
+    assert.equal(await rowCount(seeds), 2);
+  });
+
+  await t.test('the person can open and approve an import that waits for review', async () => {
+    const before = await rowCount(seeds);
+    const waiting = async name => {
+      const fileId = await save(actor, name, [`${name},Green Acre`]);
+      const { contentDigest } = await prepare(fileId);
+      const plan = await load(seeds, { kind: 'stored-file', fileId, contentDigest });
+      const origin = { conversationId, turnId, sources: [{ kind: 'private-conversation', conversationId }] };
+      return { fileId, ...(await reviews.propose(w.id, actor, randomUUID(), origin, { plans: [plan] })) };
+    };
+    const approve = proposal =>
+      decisions.decide(w.id, w.userId, conversationId, proposal.id, {
+        digest: proposal.digest,
+        commandId: randomUUID(),
+        decision: 'approve',
+      });
+    const proposal = await waiting('review.csv');
+    assert.equal(proposal.status, 'pending');
+    assert.equal((await reviews.read(w.id, w.userId, conversationId, proposal.id)).manifest.plans[0].effectCount, 1);
+    assert.deepEqual(await reviews.outcome(w.id, w.userId, conversationId, proposal.id), { kind: 'proposal' });
+    await approve(proposal);
+    assert.equal(await apply(proposal.id), 'completed');
+    assert.equal(await rowCount(seeds), before + 1);
+
+    const lost = await waiting('lost.csv');
+    await f.db.platform.query(`UPDATE ${f.table('tf_files')} SET trashed_at=now() WHERE id=$1`, [lost.fileId]);
+    await assert.rejects(approve(lost));
+    assert.equal(await rowCount(seeds), before + 1);
+    sources = [];
+  });
+
+  await t.test('a file ID the agent put in attachmentId still prepares that file', async () => {
+    const fileId = await save(actor, 'more.csv', ['Dune,Frank Herbert']);
+    const prepared = await prepare(undefined, { attachmentId: fileId, contentDigest: 'f'.repeat(64) });
+    assert.equal(prepared.fileId, fileId, JSON.stringify(prepared));
+  });
+
+  await t.test('a private, trashed or invented file is refused the same way', async () => {
+    const theirs = await save(other, 'private.csv', ['Secret,Nobody']);
+    const gone = await save(actor, 'gone.csv', ['Old,Nobody']);
+    await f.db.platform.query(`UPDATE ${f.table('tf_files')} SET trashed_at=now() WHERE id=$1`, [gone]);
+    const refusals = [];
+    for (const id of [theirs, gone, randomUUID()]) refusals.push(await prepare(id));
+    for (const refusal of refusals) {
+      assert.equal(refusal.code, 'file-not-found');
+      assert.deepEqual(refusal, refusals[0]);
+    }
+  });
+
+  await t.test('a file changed or lost after it was prepared cannot be proposed', async () => {
+    for (const change of [`sha256=repeat('d',64)`, 'trashed_at=now()']) {
+      const fileId = await save(actor, 'changing.csv', ['Tulip Sunrise,Green Acre']);
+      const { contentDigest } = await prepare(fileId);
+      const plan = await load(seeds, { kind: 'stored-file', fileId, contentDigest });
+      await f.db.platform.query(`UPDATE ${f.table('tf_files')} SET ${change} WHERE id=$1`, [fileId]);
+      const outcome = await propose([plan]).then(
+        result => result.status ?? 'refused',
+        () => 'refused',
+      );
+      assert.equal(outcome, 'refused', change);
+    }
+    sources = [];
+  });
+
+  await t.test('losing the file after the import is queued stops the rows', async () => {
+    const before = await rowCount(seeds);
+    const fileId = await save(actor, 'queued.csv', ['Ulysses,James Joyce']);
+    const { contentDigest } = await prepare(fileId);
+    const proposal = await propose([await load(seeds, { kind: 'stored-file', fileId, contentDigest })]);
+    assert.ok(['saving', 'pending'].includes(proposal.status), JSON.stringify(proposal));
+    if (proposal.status === 'pending')
+      await decisions.decide(w.id, w.userId, conversationId, proposal.id, {
+        digest: proposal.digest,
+        commandId: randomUUID(),
+        decision: 'approve',
+      });
+    await f.db.platform.query(`UPDATE ${f.table('tf_files')} SET trashed_at=now() WHERE id=$1`, [fileId]);
+    assert.notEqual(await apply(proposal.id).catch(() => 'refused'), 'completed');
+    assert.equal(await rowCount(seeds), before);
+    sources = [];
+  });
+
+  await t.test('rows never go to the created table when the person names another one', async () => {
+    const toolTable = tableDefinition({ owningTeamId: team, label: 'Tools', fields: [textField('Variety')] });
+    const paste = tableId =>
+      call({
+        tool: 'tables.import.paste',
+        tableId,
+        csv: 'Variety,Breeder\nAster Blue,Green Acre\n',
+      });
+    const added = await propose([create(toolTable)]);
+    assert.equal(await apply(added.id), 'completed');
+    await say('Carry on.');
+    assert.notEqual((await paste(seeds.id)).error, 'table-not-found');
+    await say('Now load these into tools.');
+    assert.equal((await paste(seeds.id)).error, 'table-not-found');
+    await say('Import this list into Records.');
+    assert.equal((await paste(seeds.id)).error, 'table-not-found');
+  });
 });
 
 test('a finished reply reports how its table change ended', async t => {
@@ -996,7 +1265,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         ambiguous.attachments.map(item => item.attachmentId).sort(),
         [only.attachmentId, other.attachmentId].sort(),
       );
-      assert.match(ambiguous.instruction, /Do not ask the person to attach it again/);
+      assert.match(ambiguous.instruction, /Do not ask the person to attach a listed file again/);
       assert.equal((await call(other.attachmentId, 'f'.repeat(64))).result.attachmentId, other.attachmentId);
     },
   );

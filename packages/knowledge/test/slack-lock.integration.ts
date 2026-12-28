@@ -35,11 +35,16 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   );
   const binding = { installationId, installationGeneration: 1, identityId, slackUserId: 'UOWNER', teamId: 'TTEAM' };
   const conversation = { conversationId: 'CGENERAL', kind: 'public', title: '#general' };
-  const state = { hold: null, calls: 0, reached: null, reach: null };
+  const state = { hold: null, calls: 0, reached: null, reach: null, ahead: 0 };
   const provider = {
     discover: async () => ({ binding, items: [], nextCursor: null }),
     inspectSelection: async () => ({ binding, title: 'Chosen', conversations: [conversation] }),
-    access: async () => ({ ...conversation, accessedAt: new Date().toISOString(), member: true, archived: false }),
+    access: async () => ({
+      ...conversation,
+      accessedAt: new Date(Date.now() + state.ahead).toISOString(),
+      member: true,
+      archived: false,
+    }),
     list: async () => {
       if (state.hold) {
         state.calls++;
@@ -162,6 +167,24 @@ test('a Slack worker whose lease was taken over is refused and writes nothing', 
     release();
     assert.deepEqual(await stale, { disposition: 'stale' });
     assert.deepEqual(await s.row(), taken, 'the refused worker wrote nothing');
+  } finally {
+    await s.close();
+  }
+});
+
+test('Slack access is confirmed with the app clock ahead of the database', { timeout: 120000 }, async () => {
+  const s = await setup();
+  try {
+    s.state.ahead = 60_000;
+    assert.deepEqual(await s.slack.refresh(s.ws.id, s.ws.userId, s.sourceId), {
+      refreshed: 1,
+      unavailable: 0,
+      bounded: true,
+    });
+    const { rows } = await s.db.platform.query(
+      `SELECT observed_at<=clock_timestamp() AS observed,expires_at<=clock_timestamp()+interval '5 minutes' AS bounded FROM ${s.table('slack_access')}`,
+    );
+    assert.deepEqual(rows, [{ observed: true, bounded: true }]);
   } finally {
     await s.close();
   }

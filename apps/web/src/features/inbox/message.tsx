@@ -8,6 +8,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { toast } from '@tulipfarm/sprout/toast';
 import { GoogleRequestError } from '@/lib/google-workspace';
+import { MessageMeeting } from '@/features/inbox/message-meeting';
 import { messageApi } from '@/lib/messages';
 
 const outcomes: Record<
@@ -35,6 +36,16 @@ const outcomes: Record<
   'message-gone': {
     title: 'Nothing was sent',
     description: 'The email is no longer in your Gmail inbox.',
+    type: 'info',
+  },
+  'time-taken': {
+    title: 'Nothing was sent',
+    description: 'A time in your reply is no longer free. Review it, then approve again.',
+    type: 'info',
+  },
+  'calendar-unavailable': {
+    title: 'Nothing was sent',
+    description: 'Your calendar could not be checked. Review the times, then approve again to send.',
     type: 'info',
   },
   drafting: { title: 'Writing a reply', description: 'It will appear here in a moment.', type: 'info' },
@@ -192,6 +203,7 @@ export function MessageRow({
               />
             </div>
           )}
+          {item.meeting && ready && <MessageMeeting meeting={item.meeting} />}
           {item.check && ready && (
             <Alert>
               <AlertDescription>Check before sending: {item.check}</AlertDescription>

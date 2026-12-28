@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { residentBytesFromProcStatus, runParserProcess } from '../dist/internal/parser/process.js';
-import { parseKnowledgeDocument, KnowledgeParseError, KnowledgeParserBusy } from '../dist/parser.js';
+import { parseKnowledgeDocument, KnowledgeParseError } from '../dist/parser.js';
 
 const worker = new URL('./fixtures/parser-process.mjs', import.meta.url);
 const input = filename => ({ bytes: Buffer.from('content'), filename, mediaType: 'text/plain' });
@@ -162,16 +162,75 @@ test('cancellation terminates the child and releases admission capacity', async 
   assert.equal((await parseKnowledgeDocument(input('after.txt'))).markdown, 'content\n');
 });
 
-test('bounds admission rather than accumulating queued upload bytes', async () => {
-  const controller = new AbortController();
-  const first = runParserProcess(input('hang'), { worker, signal: controller.signal });
-  const second = runParserProcess(input('hang'), { worker, signal: controller.signal });
-  const finished = Promise.allSettled([first, second]);
-  await assert.rejects(runParserProcess(input('third'), { worker }), KnowledgeParserBusy);
-  controller.abort();
-  assert.deepEqual(
-    (await finished).map(result => result.status),
-    ['rejected', 'rejected'],
-  );
-  assert.equal((await parseKnowledgeDocument(input('after.txt'))).markdown, 'content\n');
+test('documents wait their turn and only one parser runs at a time', async () => {
+  const order = [];
+  const pids = [];
+  const overlaps = [];
+  const running = pid => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  const parse = filename =>
+    assert.rejects(
+      runParserProcess(input(filename), {
+        worker,
+        onSpawn: pid => {
+          overlaps.push(...pids.filter(running));
+          order.push(filename);
+          pids.push(pid);
+        },
+      }),
+      failure(filename === 'crash' ? 'resource-limited' : 'unsupported'),
+    );
+  await Promise.all(['slow-1', 'crash', 'slow-2', 'slow-3'].map(parse));
+  assert.deepEqual(order, ['slow-1', 'crash', 'slow-2', 'slow-3']);
+  assert.deepEqual(overlaps, []);
 });
+
+test('a document cancelled while waiting never starts and does not hold up the next one', async () => {
+  const running = new AbortController();
+  const waiting = new AbortController();
+  let spawned = false;
+  const first = assert.rejects(
+    runParserProcess(input('hang'), { worker, signal: running.signal }),
+    processFailure('cancelled', false),
+  );
+  const second = assert.rejects(
+    runParserProcess(input('hang'), {
+      worker,
+      signal: waiting.signal,
+      onSpawn: () => {
+        spawned = true;
+      },
+    }),
+    processFailure('cancelled', false),
+  );
+  const third = parseKnowledgeDocument(input('after.txt'));
+  waiting.abort();
+  await second;
+  assert.equal(spawned, false);
+  running.abort();
+  await first;
+  assert.equal((await third).markdown, 'content\n');
+  assert.equal(spawned, false);
+});
+
+test('waiting does not use up the time a document is allowed to run', async () => {
+  const first = assert.rejects(
+    runParserProcess(input('hang'), { worker, timeoutMs: 5000 }),
+    processFailure('timeout', true),
+  );
+  const second = assert.rejects(runParserProcess(input('slow'), { worker, timeoutMs: 4900 }), failure('unsupported'));
+  await Promise.all([first, second]);
+});
+
+test(
+  'Linux kills the parser before the process that started it when memory runs out',
+  { skip: process.platform !== 'linux' && 'needs /proc' },
+  async () => {
+    await assert.rejects(runParserProcess(input('kill-order'), { worker }), failure('unsupported'));
+  },
+);

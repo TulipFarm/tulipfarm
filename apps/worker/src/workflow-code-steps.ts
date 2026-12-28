@@ -1,9 +1,15 @@
 import { runIsolated, type ChatExecutionResult } from '@tulipfarm/agents/chat-execution';
-import type { ExecutionBackend, ExecutionCommand, ExecutionConfiguration } from '@tulipfarm/execution-contract';
+import {
+  executionBusy,
+  type ExecutionBackend,
+  type ExecutionCommand,
+  type ExecutionConfiguration,
+} from '@tulipfarm/execution-contract';
 import {
   DEFAULT_CODE_STEP_CPU_MILLIS,
   DEFAULT_CODE_STEP_MEMORY_MIB,
   snippetPayloadSchema,
+  SnippetBusy,
   SnippetRefused,
   type SnippetClient,
   type SnippetJob,
@@ -97,6 +103,7 @@ export function createExecutionSnippetClient(
         command: stepCommand(job.language, job.source, JSON.stringify(job.input)),
         timeoutMs: stepTimeoutMs,
       }).catch((error: unknown) => {
+        if (executionBusy(error)) throw new SnippetBusy();
         const code = refusalCode(error);
         throw code ? new SnippetRefused(code) : error;
       });

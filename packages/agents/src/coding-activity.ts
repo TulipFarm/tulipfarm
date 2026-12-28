@@ -12,44 +12,171 @@ export const codingActivityProgram = `
 const fs = require('node:fs');
 const { StringDecoder } = require('node:string_decoder');
 const [agent, file, doneFile] = process.argv.slice(1);
-const totalBytes = 192 * 1024;
-const commandOutputBytes = 96 * 1024;
+const totalBytes = 320 * 1024;
+const commandOutputBytes = 256 * 1024;
+const liveChars = 48 * 1024;
+const tailChars = 8 * 1024;
+const resultLines = 200;
 const lineBytes = 4000;
 const readChars = 16 * 1024;
+const colourCode = /\\x1b\\[[\\d;:]{0,40}m/g;
 const parent = process.ppid;
 const checkout = process.cwd() + '/';
 let used = 0;
 let full = false;
+let outputFull = false;
 let held = null;
+let fresh = null;
 let finished = false;
 const commandCalls = new Set();
-const clean = text => String(text)
-  .replace(/\\x1b\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\\\\\)/g, '')
-  .replace(/\\x1b\\[[0-?]*[ -/]*[@-~]/g, '')
-  .replace(/\\r\\n/g, '\\n')
-  .split('\\n').map(line => line.slice(line.lastIndexOf('\\r') + 1)).join('\\n')
-  .replace(/[\\x00-\\x08\\x0b-\\x1f\\x7f]/g, '')
-  .replaceAll(checkout, '')
-  .replace(/\\n?<shellId: \\d+ completed with exit code \\d+>$/, '')
-  .trimEnd();
-const send = (kind, value, fromEnd) => {
-  let text = clean(fromEnd ? value.slice(-readChars) : value.slice(0, readChars));
-  if (!text.trim() || full) return;
-  let line = '';
-  for (let max = 3000; ; max = Math.floor(max / 2)) {
-    const chars = Array.from(text);
-    if (chars.length > max) text = fromEnd ? '…' + chars.slice(chars.length - max).join('') : chars.slice(0, max).join('') + '…';
-    line = ${JSON.stringify(codingActivityMarker)} + JSON.stringify({ kind, text }) + '\\n';
-    if (Buffer.byteLength(line) <= lineBytes) break;
+const liveCalls = new Map();
+const activeColours = (before, text) => {
+  let codes = before;
+  for (const [code] of text.matchAll(colourCode)) {
+    const values = code.slice(2, -1);
+    codes = /^0*$/.test(values) ? [] : /^0+;/.test(values) ? [code] : [...codes, code].slice(-8);
   }
-  if (used + Buffer.byteLength(line) > totalBytes) {
+  return codes;
+};
+const lastFrame = line => {
+  const at = line.lastIndexOf('\\r') + 1;
+  return at ? activeColours([], line.slice(0, at)).join('') + line.slice(at) : line;
+};
+const coloured = text => String(text)
+  .replace(/\\x1b\\][^\\x07\\x1b\\n]*(?:\\x07|\\x1b\\\\)?/g, '')
+  .replace(/\\x1b[PX^_][^\\x1b\\n]*(?:\\x1b\\\\)?/g, '')
+  .replace(/\\x1b(?!\\[[\\d;:]{0,40}m)(?:\\[[0-?]*[ -/]*[@-~]?|[ -/]+[0-~]?|[0-~]?)/g, '')
+  .replace(/\\r\\n/g, '\\n')
+  .split('\\n').map(lastFrame).join('\\n')
+  .replace(/[\\x00-\\x08\\x0b-\\x1a\\x1c-\\x1f\\x7f-\\x9f]/g, '')
+  .replaceAll(checkout, '');
+const clean = text => coloured(text).replace(colourCode, '').trimEnd();
+const post = (kind, text) => {
+  let line = ${JSON.stringify(codingActivityMarker)} + JSON.stringify({ kind, text }) + '\\n';
+  if (used + Buffer.byteLength(line) > totalBytes - 1024) {
     full = true;
     line = ${JSON.stringify(codingActivityMarker)} + JSON.stringify({ kind: 'note', text: 'The agent is still working. The rest of its live output is not shown.' }) + '\\n';
   }
   used += Buffer.byteLength(line);
   fs.writeSync(1, line);
 };
+const send = (kind, value) => {
+  let text = clean(value.slice(0, readChars));
+  if (!text.trim() || full) return;
+  for (let max = 3000; ; max = Math.floor(max / 2)) {
+    const chars = Array.from(text);
+    if (chars.length > max) text = chars.slice(0, max).join('') + '…';
+    if (Buffer.byteLength(JSON.stringify(text)) <= lineBytes - 100) break;
+  }
+  post(kind, text);
+};
+const tokensOf = text => text.match(/\\x1b\\[[\\d;:]{0,40}m|[^]/gu) || [];
+const escapedBytes = token =>
+  token[0] === '\\x1b' ? token.length + 5 : token < ' ' || /^[\\ud800-\\udfff]$/.test(token) ? 6 : token === '"' || token === '\\\\' ? 2 : Buffer.byteLength(token);
+const show = (call, text) => {
+  let chunk = '';
+  let size = 0;
+  const put = body => {
+    if (full || outputFull) return;
+    if (used > commandOutputBytes) {
+      outputFull = true;
+      post('note', 'The agent is still working. The rest of its command output is not shown.');
+      return;
+    }
+    if (body.replace(colourCode, '').trim()) post('output', call.colours.join('') + body);
+    call.colours = activeColours(call.colours, body);
+  };
+  for (const token of tokensOf(text)) {
+    const bytes = escapedBytes(token);
+    const limit = lineBytes - 100 - call.colours.reduce((sum, code) => sum + escapedBytes(code), 0);
+    if (size + bytes > limit) {
+      const at = chunk.lastIndexOf('\\n');
+      put(at > 0 ? chunk.slice(0, at) : chunk);
+      chunk = at > 0 ? chunk.slice(at + 1) : '';
+      size = tokensOf(chunk).reduce((sum, item) => sum + escapedBytes(item), 0);
+    }
+    chunk += token;
+    size += bytes;
+  }
+  put(chunk.trimEnd());
+};
+const lineCount = text => text.split('\\n').length;
+const showEnd = (call, text, maxLines, maxChars, hidden, note) => {
+  const lines = text.split('\\n');
+  let from = Math.max(0, lines.length - maxLines);
+  let length = lines.slice(from).reduce((sum, line) => sum + line.length + 1, 0);
+  while (length > maxChars && from < lines.length - 1) length -= lines[from++].length + 1;
+  const kept = tokensOf(lines.slice(from).join('\\n'));
+  const cut = Math.max(0, kept.length - maxChars);
+  call.colours = activeColours(call.colours, lines.slice(0, from).join('\\n') + kept.slice(0, cut).join(''));
+  const count = hidden + from;
+  show(call, (count ? '… ' + count + note + '\\n' : '') + (cut ? '…' : '') + kept.slice(cut).join(''));
+};
+const flush = () => {
+  if (!fresh) return;
+  const { call, lines } = fresh;
+  fresh = null;
+  show(call, lines.join('\\n'));
+};
+const append = (call, text) => {
+  if (call.sent < liveChars) {
+    call.sent += text.length;
+    if (fresh && fresh.call !== call) flush();
+    fresh ??= { call, lines: [] };
+    fresh.lines.push(text);
+    return;
+  }
+  call.tail = call.tail === null ? text : call.tail + '\\n' + text;
+  const over = call.tail.length - tailChars * 2;
+  if (over <= 0) return;
+  const at = call.tail.indexOf('\\n', over + tailChars);
+  const gone = at < 0 ? call.tail : call.tail.slice(0, at);
+  call.hidden += lineCount(gone);
+  call.colours = activeColours(call.colours, gone);
+  call.tail = at < 0 ? null : call.tail.slice(at + 1);
+};
+const live = (id, text) => {
+  if (!text || (!commandCalls.has(id) && !liveCalls.has(id))) return;
+  let call = liveCalls.get(id);
+  if (!call) liveCalls.set(id, (call = { colours: [], line: '', copy: '', sent: 0, tail: null, hidden: 0 }));
+  call.line += text;
+  const at = call.line.lastIndexOf('\\n');
+  if (at >= 0) {
+    append(call, coloured(call.line.slice(0, at)));
+    call.line = call.line.slice(at + 1);
+  }
+  if (call.line.length > readChars) call.line = call.line.slice(call.line.lastIndexOf('\\r') + 1);
+  if (call.line.length > readChars) {
+    append(call, coloured(call.line));
+    call.line = '';
+  }
+};
+const grown = (id, text) => {
+  const { copy = '' } = liveCalls.get(id) || {};
+  if (!text || copy.startsWith(text)) return;
+  let added = text;
+  for (let from = 0, tries = 0; from >= 0 && tries < 100; from = copy.indexOf(text.slice(0, 200), from + 1), tries++) {
+    if (!text.startsWith(copy.slice(from))) continue;
+    added = text.slice(copy.length - from);
+    break;
+  }
+  live(id, added);
+  const call = liveCalls.get(id);
+  if (call) call.copy = text;
+};
+const endLive = id => {
+  const call = liveCalls.get(id);
+  if (!call) return false;
+  if (call.line) append(call, coloured(call.line));
+  call.line = '';
+  flush();
+  if (call.tail !== null || call.hidden) showEnd(call, call.tail ?? '', resultLines, tailChars, call.hidden, ' lines not shown');
+  call.tail = null;
+  call.hidden = 0;
+  return true;
+};
 const release = () => {
+  flush();
   if (held) send('text', held);
   held = null;
 };
@@ -97,8 +224,9 @@ const textOf = content => typeof content === 'string'
     : '';
 const output = (id, content, failed) => {
   const command = commandCalls.delete(id);
-  if ((!command && !failed) || used > commandOutputBytes) return;
-  send('output', clean(textOf(content).slice(-readChars)).split('\\n').slice(-12).join('\\n'), true);
+  if (endLive(id) || (!command && !failed)) return;
+  const text = coloured(textOf(content)).trimEnd().replace(/\\n?<shellId: \\d+ completed with exit code \\d+>$/, '').trimEnd();
+  showEnd({ colours: [] }, text, resultLines, readChars, 0, ' earlier lines not shown');
 };
 const readers = {
   'claude-code': event => {
@@ -128,6 +256,7 @@ const readers = {
     const data = event.data || {};
     if (event.type === 'assistant.message') say(data.content);
     else if (event.type === 'tool.execution_start') tool(data.toolCallId, data.toolName, data.arguments);
+    else if (event.type === 'tool.shell_output' && typeof data.text === 'string') live(data.toolCallId, data.text);
     else if (event.type === 'tool.execution_complete')
       output(data.toolCallId, (data.result && data.result.content) || (data.error && data.error.message), data.success === false);
     else if (event.type === 'result') finished = true;
@@ -135,7 +264,12 @@ const readers = {
   pi: event => {
     if (event.type === 'message_end' && event.message && event.message.role === 'assistant') say(textOf(event.message.content));
     else if (event.type === 'tool_execution_start') tool(event.toolCallId, event.toolName, event.args);
-    else if (event.type === 'tool_execution_end') output(event.toolCallId, event.result && event.result.content, event.isError === true);
+    else if (event.type === 'tool_execution_update') grown(event.toolCallId, textOf(event.partialResult && event.partialResult.content));
+    else if (event.type === 'tool_execution_end') {
+      const content = event.result && event.result.content;
+      if (liveCalls.has(event.toolCallId)) grown(event.toolCallId, textOf(content));
+      output(event.toolCallId, content, event.isError === true);
+    }
     else if (event.type === 'agent_end') finished = true;
   },
 };
@@ -167,8 +301,10 @@ const drain = () => {
 const step = () => {
   const done = fs.existsSync(doneFile) || process.ppid !== parent;
   drain();
-  if (!done) return void setTimeout(step, 250);
+  flush();
+  if (!done) return void setTimeout(step, 100);
   each(parts.join(''));
+  for (const id of liveCalls.keys()) endLive(id);
   if (!finished) release();
 };
 step();

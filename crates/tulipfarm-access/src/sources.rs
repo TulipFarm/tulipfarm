@@ -22,6 +22,13 @@ pub enum ImportReference {
         #[serde(rename = "contentDigest")]
         content_digest: String,
     },
+    StoredFile {
+        #[serde(rename = "fileId")]
+        file_id: Uuid,
+        #[serde(rename = "contentDigest")]
+        content_digest: String,
+    },
+    #[serde(rename = "integration", alias = "result")]
     Result {
         #[serde(rename = "resultId")]
         result_id: Uuid,
@@ -1005,6 +1012,9 @@ pub async fn require_table_import_reference(
             )
             .await?
             .try_get("allowed")?
+        }
+        ImportReference::StoredFile { file_id, .. } => {
+            return require_table_files(tx, schema, actor, &[*file_id]).await;
         }
         ImportReference::Result { result_id } => {
             let res_fn = qualified(schema, "tf_table_import_result_allowed");

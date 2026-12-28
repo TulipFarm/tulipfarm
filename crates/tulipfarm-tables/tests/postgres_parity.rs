@@ -11,8 +11,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_postgres::{Client, Config, NoTls, Transaction, config::Host};
 use tulipfarm_access::{
-    AccessError, AgentPermission, HumanActor, require_agent_grant, require_table_creation,
-    require_table_permission, require_table_sources,
+    AccessError, AgentPermission, HumanActor, ImportReference, require_agent_grant,
+    require_table_creation, require_table_import_reference, require_table_permission,
+    require_table_sources,
 };
 use tulipfarm_db::{DbError, StorageUnavailableCode, WorkspaceRuntime, build_pool};
 use tulipfarm_keyring::{EncryptionKey, Keyring, encrypt_versioned, workspace_credential_aad};
@@ -1139,6 +1140,15 @@ async fn library_file_edges(
             .query_one("SELECT current_user::text", &[])
             .await?
             .try_get(0)?;
+        let unknown_result: ImportReference = serde_json::from_value(json!({
+            "kind": "integration", "resultId": Uuid::new_v4(), "contentDigest": "c".repeat(64),
+        }))?;
+        let tx = client.transaction().await?;
+        assert!(matches!(
+            require_table_import_reference(&tx, schema, member, chat, &unknown_result).await,
+            Err(AccessError::Denied)
+        ));
+        tx.rollback().await?;
         for (state, readable) in [
             ("shared", true),
             ("trashed_at", false),
@@ -1177,6 +1187,20 @@ async fn library_file_edges(
                     (Ok(()), true) | (Err(AccessError::Denied), false)
                 ) {
                     failures.push(format!("{role}: {name} ({state}): {result:?}"));
+                }
+            }
+            for (id, valid) in [(file, true), (folder, false)] {
+                let reference: ImportReference = serde_json::from_value(json!({
+                    "kind": "stored-file", "fileId": id, "contentDigest": "c".repeat(64),
+                }))?;
+                let tx = client.transaction().await?;
+                let result =
+                    require_table_import_reference(&tx, schema, member, chat, &reference).await;
+                if !matches!(
+                    (&result, valid && readable),
+                    (Ok(()), true) | (Err(AccessError::Denied), false)
+                ) {
+                    failures.push(format!("{role}: import {id} ({state}): {result:?}"));
                 }
             }
             platform.batch_execute(&undo).await?;

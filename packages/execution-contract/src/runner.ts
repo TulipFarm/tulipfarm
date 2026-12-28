@@ -24,6 +24,8 @@ export type ExecutionJobOutput = {
 const defaultPollMs = 200;
 const defaultLongestPollMs = 2_000;
 const maxConsecutivePollErrors = 5;
+const liveWaitMs = 5_000;
+const livePauseMs = 100;
 
 export function resolveExecutionProfile(configuration: RunnableExecutionConfiguration, id?: string): ExecutionProfile {
   const { policy } = configuration;
@@ -136,9 +138,12 @@ export async function followExecutionJob(
   let bytes = 0;
   let truncated = false;
   let ended = false;
-  async function readOnce() {
+  async function readOnce(waitMs?: number) {
     let seen = false;
-    for await (const event of backend.readOutput({ ...job, after, maximumBytes: outputLimit }, { signal })) {
+    for await (const event of backend.readOutput(
+      { ...job, after, maximumBytes: outputLimit, ...(waitMs ? { waitMs } : {}) },
+      { signal },
+    )) {
       seen = true;
       after = event.sequence;
       if (event.kind === 'end') ended = true;
@@ -159,17 +164,28 @@ export async function followExecutionJob(
   let state = initial;
   let wait = defaultPollMs;
   let pollErrors = 0;
+  let inspectedAt = Date.now();
   while (state.state === 'running') {
-    await delay(wait, undefined, { signal });
-    wait = Math.min(wait * 2, defaultLongestPollMs);
+    const startedAt = Date.now();
+    const seen = onStdout && !ended ? await readOnce(liveWaitMs).catch(() => false) : false;
+    if (seen) {
+      wait = defaultPollMs;
+      if (!ended) {
+        await delay(livePauseMs, undefined, { signal });
+        if (Date.now() - inspectedAt < defaultLongestPollMs) continue;
+      }
+    } else {
+      await delay(Math.max(0, wait - (Date.now() - startedAt)), undefined, { signal });
+      wait = Math.min(wait * 2, defaultLongestPollMs);
+    }
     try {
       state = await backend.inspectJob(job, { signal });
+      inspectedAt = Date.now();
       pollErrors = 0;
     } catch (error) {
       if (signal.aborted || ++pollErrors >= maxConsecutivePollErrors) throw error;
       continue;
     }
-    if (onStdout && state.state === 'running') await readOnce().catch(() => false);
   }
   while (!ended) {
     const seen = await readOnce();

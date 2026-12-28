@@ -53,11 +53,21 @@ scenario('only mail that cannot matter is dropped before the model, and nothing 
   assert.doesNotMatch(f.sent[0].mime, /attacker|Cc:|Bcc:/);
 });
 
+scenario('the model gets the current time, so it can tell how old a message is', async f => {
+  f.mail('code', { hoursAgo: 0.05 });
+  await f.enable();
+  await f.cycle();
+  const [{ input }] = f.decided;
+  const age = Date.parse(input.now) - Date.parse(input.thread.at(-1).sentAt);
+  assert.ok(age >= 180_000 && age < 240_000, `the message looks ${age} ms old`);
+});
+
 scenario('confidence decides between a draft, attention and nothing, and a draft can be asked for', async f => {
   f.mail('unsure');
   f.mail('bill');
   f.mail('quiet');
   f.mail('maybe-quiet');
+  f.mail('advert');
   f.decide('unsure', { confidence: 0.5 });
   f.decide('bill', {
     outcome: 'attention',
@@ -68,6 +78,7 @@ scenario('confidence decides between a draft, attention and nothing, and a draft
   });
   f.decide('quiet', { outcome: 'ignore' });
   f.decide('maybe-quiet', { outcome: 'ignore', confidence: 0.4 });
+  f.decide('advert', { outcome: 'ignore', category: 'promotion', confidence: 0.4 });
   await f.enable();
   await f.cycle();
   const items = Object.fromEntries((await f.inbox()).map(item => [nameOf(item), item]));
@@ -77,9 +88,11 @@ scenario('confidence decides between a draft, attention and nothing, and a draft
   assert.equal(items.bill.due, '2026-12-30');
   assert.doesNotMatch(items.bill.summary, /evil/);
   assert.equal(f.drafted.length, 0);
-  const ignored = (await f.items()).find(item => item.conversation_id === 'quiet');
-  assert.equal(ignored.status, 'ignored');
-  assert.equal(ignored.content, null);
+  for (const name of ['quiet', 'advert']) {
+    const ignored = (await f.items()).find(item => item.conversation_id === name);
+    assert.equal(ignored.status, 'ignored');
+    assert.equal(ignored.content, null);
+  }
 
   assert.deepEqual(await f.draft(items.unsure), { outcome: 'drafting', work: await f.work() });
   assert.deepEqual(await f.draft(items.unsure), { outcome: 'drafting', work: null });
@@ -88,7 +101,7 @@ scenario('confidence decides between a draft, attention and nothing, and a draft
   const ready = (await f.inbox()).find(item => nameOf(item) === 'unsure');
   assert.equal(ready.status, 'ready');
   assert.equal(f.drafted.length, 1);
-  assert.equal(f.decided.length, 4);
+  assert.equal(f.decided.length, 5);
   assert.deepEqual(await f.approve(ready), { outcome: 'sent' });
 
   assert.deepEqual(await f.done(items.bill, f.member.userId, true), { outcome: 'closed' });

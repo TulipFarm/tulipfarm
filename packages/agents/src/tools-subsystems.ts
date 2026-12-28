@@ -358,6 +358,11 @@ export function createChatToolSubsystems(deps: {
                 ...(files.length
                   ? [
                       'The saved files are shown as download cards under your reply. Refer to them by name; do not paste their content or a link.',
+                      ...(files.some(file => /\.(?:csv|xlsx)$/i.test(file.name))
+                        ? [
+                            'To import a saved CSV or XLSX into a table, call tables.import.file with its id as fileId; the person does not need to attach it.',
+                          ]
+                        : []),
                     ]
                   : []),
                 ...(missing.length

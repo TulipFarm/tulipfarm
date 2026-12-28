@@ -2,6 +2,17 @@
 
 **Build and run your business operations with AI and agents in a shared workspace for your team. Run AI agents on your team's tables, files and workflows.** Give each agent access to the records it needs and choose which changes to review before they take effect.
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/review.png">
+  <img src=".github/readme/tour.gif" alt="Sales Assistant finds an overdue lead, drafts a follow-up about pricing for 25 seats and saves it to Leads after approval, without sending an email.">
+</picture>
+
+Sales Assistant finds an overdue lead and drafts a follow-up about pricing for 25 seats. Approve the draft to save it to Leads. No email is sent.
+
+[Download the 54-second demo (MP4)](https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.5/tulipfarm-sales-assistant.mp4) · [Try Sales Assistant locally](self-host/README.md#try-sales-assistant)
+
+**If this is useful, [star TulipFarm on GitHub](https://github.com/TulipFarm/tulipfarm) to find it again.**
+
 **Run locally on macOS or Linux** · Requires Docker · Open source
 
 ```sh
@@ -14,14 +25,7 @@ tulipfarm web
 
 ## Inside a workspace
 
-Sales Assistant finds an overdue lead and drafts a follow-up about pricing for 25 seats. Approve the draft to save it to Leads. No email is sent.
-
-[Try Sales Assistant locally](self-host/README.md#try-sales-assistant) · [Download the 54-second demo (MP4)](https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.5/tulipfarm-sales-assistant.mp4)
-
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/review.png">
-  <img src=".github/readme/tour.gif" alt="Sales Assistant finds an overdue lead, drafts a follow-up about pricing for 25 seats and saves it to Leads after approval, without sending an email.">
-</picture>
+[Try Sales Assistant locally](self-host/README.md#try-sales-assistant) · [Download the 54-second demo (MP4)](https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.5/tulipfarm-sales-assistant.mp4) · [See the demo above](#tulipfarm)
 
 <details>
 <summary>Read the demo without images</summary>
@@ -33,8 +37,6 @@ Kavya at Northstar was due a follow-up on December 17. The other two leads are d
 </details>
 
 [Browse TulipFarm Packages](https://packages.tulipfarm.ai/) to preview sample records and install starter systems like Sales CRM and Support Desk.
-
-Want to use approvals like this on your team? [Star TulipFarm on GitHub](https://github.com/TulipFarm/tulipfarm) to find it again.
 
 Full-size screenshots with sample data: [Leads](.github/readme/leads.png) · [Sales Assistant](.github/readme/sales-assistant.png) · [Review the draft](.github/readme/review.png)
 
@@ -87,14 +89,16 @@ Tasks are shared work recorded as rows, with short keys like `TUL-042`. Assignin
 Use a sample lead and a qualification guide to try this.
 
 1. **Define the records.** Create a `Leads` **Table** with typed fields such as company, contact, deal size and status. Add field rules, and set per-table permissions to control who can access it.
-   <!-- TODO: screenshot: Leads table with a field rule rejecting words in the deal size field -->
 2. **Add the source material.** Put the qualification guide in **Files and Knowledge**, so chats and agents can search and cite it. A **Project** can hold the team's chats, files and instructions together.
 3. **Create the agent.** Give it a name, instructions, a model, any **Skills** it needs and its allowed actions. Saving an agent doesn't activate it: activate it before you assign work.
-   <!-- TODO: screenshot: agent settings with instructions, skills, model and allowed actions -->
 4. **Choose what waits for approval.** Hold the record update, such as marking a lead qualified, for a person's OK.
 5. **Create and assign a task.** Create a task, such as `TUL-042`, and assign it to the agent, for example: _"Review this lead against the qualification guide in Knowledge. Cite the relevant guidance, list missing information and propose a status change."_ The run reaches `waiting for a person`, and the approval appears in your **Inbox**.
 6. **Approve and check.** Approve the proposal, then open the lead row to confirm the change was applied.
-   <!-- TODO: screenshot: the approval awaiting review -->
+
+   The review card below is from the Sales Assistant demo. It shows the exact proposed row change, waiting for **Approve change**.
+
+   ![Sales Assistant review card showing the proposed Leads row change waiting for approval, with Approve change and Dismiss buttons.](.github/readme/review.png)
+
 7. **Make it repeatable.** Turn the process into a **Workflow** with a trigger and approval steps. Each execution is a run.
 
 ## How the concepts differ
@@ -112,6 +116,8 @@ See [GLOSSARY.md](GLOSSARY.md) for every term and the [docs](https://tulipfarm.a
 ### Connections
 
 Bring the tools you already use and replace them at your own pace. The repository includes connections for **Slack** (ask agents from Slack), **Google Workspace** (Gmail, Drive, Calendar), **GitHub** and **Atlassian**, plus a catalog of **351 apps** with official MCP servers.
+
+TulipFarm can also run coding agents such as **Claude Code**, **Codex**, **Copilot CLI** and **Pi** on a GitHub repository.
 
 ## When TulipFarm fits
 

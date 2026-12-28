@@ -40,6 +40,7 @@ import { linkReadsInstalled, messageLinkReads, messageLinks } from './links.ts';
 import {
   changed,
   executionStepSchema,
+  crashedAttemptLimit,
   failTurn,
   head,
   historySchema,
@@ -344,10 +345,9 @@ export async function loadTurnContext(
             priorTools.some(call => call.tool === 'present.choice' || call.tool === 'secrets.request')) &&
           !chat.slack &&
           !chat.context;
+        const resumable = priorTools.length > 0 && !chat.slack && !chat.context;
         const continued =
-          priorTools.length > 0 &&
-          !chat.slack &&
-          !chat.context &&
+          resumable &&
           Boolean(
             (
               await tx.client.query(
@@ -357,30 +357,27 @@ export async function loadTurnContext(
               )
             ).rowCount,
           );
-        const executionSteps =
-          durable || continued
-            ? z.array(executionStepSchema).parse(
-                (
-                  await tx.client.query(
-                    `SELECT s.*,c.tool,c.status,
+        const executionSteps = resumable
+          ? z.array(executionStepSchema).parse(
+              (
+                await tx.client.query(
+                  `SELECT s.*,c.tool,c.status,
                         EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_commands')} m WHERE m.conversation_id=$2 AND m.operation='retry'
                           AND m.outcome->>'turnId'=$3 AND m.created_at>c.created_at) AS before_retry
                       FROM ${table(tx, 'tf_conversation_execution_steps')} s JOIN ${table(tx, 'tf_conversation_tool_calls')} c ON c.id=s.call_id WHERE s.turn_id=$1 ORDER BY c.sequence`,
-                    [fence.turnId, fence.conversationId, fence.turnId],
-                  )
-                ).rows,
-              )
-            : [];
-        if (
-          priorTools.length &&
-          !continued &&
-          (!durable || executionSteps.length !== priorTools.length || executionSteps.some(step => step.output === null))
-        ) {
+                  [fence.turnId, fence.conversationId, fence.turnId],
+                )
+              ).rows,
+            )
+          : [];
+        const crashing = !previousFailure && turn.attempts > crashedAttemptLimit;
+        if (priorTools.length && (!resumable || crashing)) {
           await failTurn(tx, fence, previousFailure ?? 'reply-interrupted');
           return null;
         }
         for (const step of executionSteps) {
           if (step.tool !== 'present.choice' && step.tool !== 'secrets.request') continue;
+          if (step.output === null || (step.tool === 'present.choice' && step.status !== 'completed')) continue;
           if (
             step.tool === 'secrets.request' &&
             !z

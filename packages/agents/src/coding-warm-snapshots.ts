@@ -349,6 +349,22 @@ export async function findReadyWarmSnapshot(
   }
 }
 
+export async function findUsableWarmSnapshot(input: {
+  backend: ExecutionBackend;
+  runtime: RuntimeLike;
+  workspaceId: string;
+  repository: string;
+  branch: string;
+  signal: AbortSignal;
+}): Promise<CodingWarmSnapshotRecord | null> {
+  const { backend, runtime, workspaceId, repository, branch, signal } = input;
+  if (!backend.descriptor.capabilities.snapshots) return null;
+  const snapshot = await findReadyWarmSnapshot(runtime, workspaceId, repository, branch).catch(() => null);
+  if (!snapshot || !backend.hasSnapshot) return snapshot;
+  const exists = await backend.hasSnapshot({ name: snapshot.snapshotName, workspaceId }, { signal }).catch(() => true);
+  return exists ? snapshot : null;
+}
+
 export async function loadCodingRepoSetupCommand(
   runtime: RuntimeLike,
   workspaceId: string,
@@ -640,7 +656,9 @@ export async function buildWarmSnapshot(input: {
       setupHash: meta.setupHash,
     });
     if (started.previousSnapshotName && input.backend.deleteSnapshot) {
-      await input.backend.deleteSnapshot({ name: started.previousSnapshotName }, { signal }).catch(() => {});
+      await input.backend
+        .deleteSnapshot({ name: started.previousSnapshotName, workspaceId: input.workspaceId }, { signal })
+        .catch(() => {});
     }
     return { status: 'ready', snapshotName: started.snapshotName, revision: started.revision };
   } catch (error) {
@@ -685,7 +703,9 @@ export async function sweepExpiredWarmSnapshots(input: {
   let removed = 0;
   for (const row of expired) {
     if (input.backend?.deleteSnapshot) {
-      await input.backend.deleteSnapshot({ name: row.snapshot_name }, { signal }).catch(() => {});
+      await input.backend
+        .deleteSnapshot({ name: row.snapshot_name, workspaceId: input.workspaceId }, { signal })
+        .catch(() => {});
     }
     const deleted = await deleteWarmSnapshotRecord(input.runtime, input.workspaceId, {
       repository: row.repository,

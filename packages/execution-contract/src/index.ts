@@ -216,6 +216,8 @@ export const executionOutputBytes = (output: ExecutionOutput) =>
 
 type Operation = { readonly signal: AbortSignal };
 
+export type ExecutionSnapshot = { readonly name: string; readonly workspaceId?: string };
+
 export interface ExecutionBackend {
   readonly descriptor: ExecutionDescriptor;
   prepare(
@@ -230,6 +232,7 @@ export interface ExecutionBackend {
       readonly env?: Readonly<Record<string, string>>;
       readonly cache?: ExecutionCacheMount;
       readonly snapshotTemplate?: string;
+      readonly sandboxLimit?: number;
     },
     operation: Operation,
   ): Promise<ExecutionAllocationState>;
@@ -242,7 +245,7 @@ export interface ExecutionBackend {
   inspectJob(input: ExecutionJob, operation: Operation): Promise<ExecutionJobState>;
   stopJob(input: ExecutionJob, operation: Operation): Promise<ExecutionJobState>;
   readOutput(
-    input: ExecutionJob & { readonly after: number; readonly maximumBytes: number },
+    input: ExecutionJob & { readonly after: number; readonly maximumBytes: number; readonly waitMs?: number },
     operation: Operation,
   ): AsyncIterable<ExecutionOutput>;
   listFiles(input: ExecutionAllocation, operation: Operation): AsyncIterable<ExecutionFile>;
@@ -256,13 +259,15 @@ export interface ExecutionBackend {
   ): Promise<void>;
   removeFile(input: ExecutionAllocation & { readonly path: string }, operation: Operation): Promise<void>;
   snapshot?(input: ExecutionAllocation & { readonly name: string }, operation: Operation): Promise<void>;
-  deleteSnapshot?(input: { readonly name: string }, operation: Operation): Promise<void>;
+  hasSnapshot?(input: ExecutionSnapshot, operation: Operation): Promise<boolean>;
+  deleteSnapshot?(input: ExecutionSnapshot, operation: Operation): Promise<void>;
   deleteCache?(input: { readonly key: string }, operation: Operation): Promise<void>;
   shutdown?(): Promise<void>;
 }
 
 const optionalMethods = [
   'snapshot',
+  'hasSnapshot',
   'deleteSnapshot',
   'deleteCache',
   'shutdown',
@@ -308,6 +313,45 @@ export function executionProfileSupported(profile: ExecutionProfile, descriptor:
         requested.diskBytes === available.diskBytes)
     );
   });
+}
+
+export class ExecutionBusy extends Error {
+  constructor(options?: ErrorOptions) {
+    super('execution-busy', options);
+    this.name = 'ExecutionBusy';
+  }
+}
+
+export const executionBusy = (error: unknown) => error instanceof Error && error.message === 'execution-busy';
+
+export function withSandboxLimit(
+  backend: ExecutionBackend,
+  sandboxLimit: (workspaceId: string) => Promise<number | undefined>,
+): ExecutionBackend {
+  return {
+    get descriptor() {
+      return backend.descriptor;
+    },
+    async prepare(input, operation) {
+      const limit = input.workspaceId ? await sandboxLimit(input.workspaceId) : undefined;
+      return backend.prepare(limit === undefined ? input : { ...input, sandboxLimit: limit }, operation);
+    },
+    inspect: backend.inspect.bind(backend),
+    destroy: backend.destroy.bind(backend),
+    startJob: backend.startJob.bind(backend),
+    inspectJob: backend.inspectJob.bind(backend),
+    stopJob: backend.stopJob.bind(backend),
+    readOutput: backend.readOutput.bind(backend),
+    listFiles: backend.listFiles.bind(backend),
+    readFile: backend.readFile.bind(backend),
+    writeFile: backend.writeFile.bind(backend),
+    removeFile: backend.removeFile.bind(backend),
+    ...(backend.snapshot ? { snapshot: backend.snapshot.bind(backend) } : {}),
+    ...(backend.hasSnapshot ? { hasSnapshot: backend.hasSnapshot.bind(backend) } : {}),
+    ...(backend.deleteSnapshot ? { deleteSnapshot: backend.deleteSnapshot.bind(backend) } : {}),
+    ...(backend.deleteCache ? { deleteCache: backend.deleteCache.bind(backend) } : {}),
+    ...(backend.shutdown ? { shutdown: backend.shutdown.bind(backend) } : {}),
+  };
 }
 
 export * from './runner.ts';

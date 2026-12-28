@@ -10,6 +10,7 @@ const base: MessageDecision = {
   due: null,
   summary: 'Rohan asks how to add five people.',
   action: null,
+  meeting: null,
 };
 const answer = (change: Record<string, unknown> = {}) => JSON.stringify({ ...base, ...change });
 const facts = { direct: true, canReply: true };
@@ -87,4 +88,12 @@ test('hides only a confident ignore', () => {
   assert.equal(resultOf({ ...base, outcome: 'ignore' }, facts), 'ignore');
   assert.equal(resultOf({ ...base, outcome: 'ignore', confidence: 0.3 }, facts), 'attention');
   assert.equal(resultOf({ ...base, outcome: 'attention', confidence: 0.1 }, facts), 'attention');
+});
+
+test('hides a promotion the model would ignore, however unsure it is, and never one that needs the person', () => {
+  const promotion = { ...base, category: 'promotion' as const };
+  for (const confidence of [0, 0.58, 0.95])
+    assert.equal(resultOf({ ...promotion, outcome: 'ignore', confidence }, facts), 'ignore');
+  assert.equal(resultOf({ ...promotion, outcome: 'attention' }, facts), 'attention');
+  assert.equal(resultOf({ ...promotion, outcome: 'reply' }, facts), 'draft');
 });

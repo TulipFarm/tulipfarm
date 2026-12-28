@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRightIcon, BranchIcon, CodeIcon, StopIcon, TerminalIcon } from '@tulipfarm/icons';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
@@ -15,6 +15,7 @@ import {
   type CodeTerminalChunk,
 } from '@tulipfarm/agents/code-session-contracts';
 import { codeSessionApi } from './api';
+import { terminalSegments } from './terminal-text';
 
 export function liveTerminalCanvasId(sessionId: string): string {
   return `live-terminal:${sessionId}`;
@@ -28,6 +29,26 @@ const runStateVariants: Record<CodeSessionView['runState'], 'secondary' | 'warni
   failed: 'destructive',
 };
 
+const reconnectSoonMs = 200;
+const reconnectMs = 1500;
+
+const TerminalLine = memo(function TerminalLine({ chunk }: { chunk: CodeTerminalChunk }) {
+  const command = chunk.stream === 'system' && chunk.chunk.startsWith('$ ');
+  return (
+    <pre className="code-live-terminal-line" data-stream={chunk.stream} data-command={command || undefined}>
+      {terminalSegments(chunk.chunk).map((segment, index) =>
+        segment.style ? (
+          <span key={index} style={segment.style}>
+            {segment.text}
+          </span>
+        ) : (
+          segment.text
+        ),
+      )}
+    </pre>
+  );
+});
+
 export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: string; sessionId: string }) {
   const api = useMemo(() => codeSessionApi(workspaceId), [workspaceId]);
   const [session, setSession] = useState<CodeSessionView | null>(null);
@@ -37,6 +58,8 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
   const [attempt, setAttempt] = useState(0);
   const [stopping, setStopping] = useState(false);
   const lastChunkIdRef = useRef(0);
+  const arrivedRef = useRef<CodeTerminalChunk[]>([]);
+  const frameRef = useRef(0);
   const outputRef = useRef<HTMLDivElement | null>(null);
   const followRef = useRef(true);
   const lastScrollTopRef = useRef(0);
@@ -44,9 +67,29 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
   useEffect(() => {
     setChunks([]);
     lastChunkIdRef.current = 0;
+    arrivedRef.current = [];
     followRef.current = true;
     lastScrollTopRef.current = 0;
+    return () => {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
+    };
   }, [sessionId]);
+
+  const addChunks = useCallback((incoming: readonly CodeTerminalChunk[]) => {
+    for (const chunk of incoming) {
+      if (chunk.id <= lastChunkIdRef.current) continue;
+      lastChunkIdRef.current = chunk.id;
+      arrivedRef.current.push(chunk);
+    }
+    if (!arrivedRef.current.length || frameRef.current) return;
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = 0;
+      const arrived = arrivedRef.current;
+      arrivedRef.current = [];
+      setChunks(prev => [...prev, ...arrived]);
+    });
+  }, []);
 
   const terminalFinished = session ? codeSessionTerminalStages.has(session.stage) : false;
 
@@ -56,10 +99,12 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
       return;
     }
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let opened = false;
     const source = new EventSource(api.terminalStreamUrl(sessionId, lastChunkIdRef.current), {
       withCredentials: true,
     });
     source.onopen = () => {
+      opened = true;
       setConnected(true);
       setStreamError(null);
     };
@@ -69,21 +114,18 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
     });
     source.addEventListener('chunk', event => {
       const parsed = codeTerminalChunkSchema.safeParse(JSON.parse((event as MessageEvent<string>).data));
-      if (!parsed.success) return;
-      const incoming = parsed.data;
-      lastChunkIdRef.current = Math.max(lastChunkIdRef.current, incoming.id);
-      setChunks(prev => (prev.some(item => item.id === incoming.id) ? prev : [...prev, incoming]));
+      if (parsed.success) addChunks([parsed.data]);
     });
     source.onerror = () => {
       setConnected(false);
       source.close();
-      retryTimer = setTimeout(() => setAttempt(n => n + 1), 1500);
+      retryTimer = setTimeout(() => setAttempt(n => n + 1), opened ? reconnectSoonMs : reconnectMs);
     };
     return () => {
       clearTimeout(retryTimer);
       source.close();
     };
-  }, [api, sessionId, attempt, terminalFinished]);
+  }, [addChunks, api, sessionId, attempt, terminalFinished]);
 
   useEffect(() => {
     const output = outputRef.current;
@@ -94,20 +136,12 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
     try {
       const snapshot = await api.terminal(sessionId, lastChunkIdRef.current);
       setSession(snapshot.session);
-      if (snapshot.chunks.length > 0) {
-        const last = snapshot.chunks.at(-1);
-        if (last) lastChunkIdRef.current = Math.max(lastChunkIdRef.current, last.id);
-        setChunks(prev => {
-          const seen = new Set(prev.map(item => item.id));
-          const additions = snapshot.chunks.filter(item => !seen.has(item.id));
-          return additions.length > 0 ? [...prev, ...additions] : prev;
-        });
-      }
+      addChunks(snapshot.chunks);
       setStreamError(null);
     } catch (err) {
       setStreamError(err instanceof Error ? err.message : 'Unable to reach terminal stream.');
     }
-  }, [api, sessionId]);
+  }, [addChunks, api, sessionId]);
 
   async function handleStop() {
     if (!session || stopping) return;
@@ -201,11 +235,7 @@ export function LiveTerminalCanvas({ workspaceId, sessionId }: { workspaceId: st
             Connecting to {session ? codingAgentLabels[session.agent] : 'coding agent'} terminal…
           </div>
         ) : (
-          chunks.map(chunk => (
-            <pre key={chunk.id} className="code-live-terminal-line" data-stream={chunk.stream}>
-              {chunk.chunk}
-            </pre>
-          ))
+          chunks.map(chunk => <TerminalLine key={chunk.id} chunk={chunk} />)
         )}
         {streamError && (
           <div className="code-live-terminal-line" data-stream="stderr">

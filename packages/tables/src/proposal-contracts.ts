@@ -16,6 +16,7 @@ export const recordChangeSchema = z.discriminatedUnion('kind', [
 ]);
 export const importReferenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('file'), attachmentId: z.uuid(), contentDigest: digestSchema }),
+  z.strictObject({ kind: z.literal('stored-file'), fileId: z.uuid(), contentDigest: digestSchema }),
   z.strictObject({ kind: z.literal('integration'), resultId: z.uuid(), contentDigest: digestSchema }),
 ]);
 const importColumnSchema = z.string().min(1).max(120);

@@ -45,6 +45,8 @@ async function checkTableSources(
 ) {
   await lockAuthorization(tx);
   await requireNoMcpDerived(tx, sources);
+  const authorized: AgentTransaction =
+    tx.requireFileSource || tx.requireTulipFarmFile ? tx : { ...tx, ...fileAuthorization(tx, actor) };
   const allowed = (source: SourceDependency) => requireAllowedSource(tx, actor, source);
   for (const source of sources) {
     if (source.kind === 'github-personal') throw new AccessDenied();
@@ -59,7 +61,7 @@ async function checkTableSources(
     )
       await allowed(source);
     else
-      await requireDraftSources(tx, actor, [source], new Set(), undefined, {
+      await requireDraftSources(authorized, actor, [source], new Set(), undefined, {
         ownMemory: true,
         privateConversation: allowed,
         readOnly,
@@ -233,6 +235,10 @@ export async function requireTableImportReference(
   reference: ImportReference,
 ) {
   if (reference.kind === 'file') return requireTableImportAttachment(tx, actor, conversationId, reference);
+  if (reference.kind === 'stored-file') {
+    if (!(await readableTableFiles(tx, actor, [reference.fileId])).has(reference.fileId)) throw new AccessDenied();
+    return;
+  }
   await lockAuthorization(tx);
   const row = (
     await tx.client.query(`SELECT ${relation(tx, 'tf_table_import_result_allowed')}($1,$2,$3,$4) AS allowed`, [

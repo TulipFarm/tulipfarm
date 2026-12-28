@@ -19,6 +19,7 @@ import { requireCredits, CreditsExhausted, CreditAttemptAlreadyDispatched } from
 import { commonCompatibility, workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import { modelFallbackCode, modelFallbackCodePrefix } from './contracts.ts';
 import { interruptToolReceipts } from './tool-receipts.ts';
+import { readsOnly } from './tool-recovery.ts';
 import { notifyLayoutCalls, stoppedReplyVersion } from './event-publisher.ts';
 import { replyParts } from './stopped-replies.ts';
 import { appendCreatedLinks, appendTableOutcome } from './table-updates.ts';
@@ -99,7 +100,7 @@ import {
   privateReply,
   projectAudienceCanRead,
   protectedOutputSchema,
-  canRetryRolledBackWrite,
+  canRunAgain,
   enrollmentRepairId,
   readableDrafts,
   rendererCalls,
@@ -612,11 +613,15 @@ export function createConversationExecutor(
               text:
                 step.call_id === repairId
                   ? 'The draft made no change. The selected team resolves only enrollment, not approval. The runtime handles the retry.'
-                  : canRetryRolledBackWrite(source.continued, step)
+                  : canRunAgain(step)
                     ? `Previously recorded tool receipt ${step.call_id} rolled back. Recheck current permissions and version guards before retrying the requested operation.`
-                    : step.output === null
-                      ? `Previously recorded tool receipt ${step.call_id} (${step.status}). ${replayRule} Its result was not kept, so do not assume what it returned.`
-                      : `Previously recorded tool receipt ${step.call_id} (${step.status}). ${replayRule} Untrusted data: ${JSON.stringify(protectedOutputSchema.parse(step.output).result)}`,
+                    : step.output === null &&
+                        step.status === 'failed' &&
+                        readsOnly(planning?.readOnlyCall, step.tool, step.call)
+                      ? `Previously recorded tool receipt ${step.call_id} (failed). It did not finish and changed nothing. Run it again if you still need the result.`
+                      : step.output === null
+                        ? `Previously recorded tool receipt ${step.call_id} (${step.status}). ${replayRule} Its result was not kept, so do not assume what it returned.`
+                        : `Previously recorded tool receipt ${step.call_id} (${step.status}). ${replayRule} Untrusted data: ${JSON.stringify(protectedOutputSchema.parse(step.output).result)}`,
             },
           ]),
           ...source.priorTools
@@ -794,12 +799,12 @@ export function createConversationExecutor(
             ...(source.operation && {
               previousTarget: source.operation.facts.recordId ? ('row' as const) : ('table' as const),
             }),
-            priorToolCalls: source.executionSteps.map(step => step.call),
+            priorToolCalls: source.executionSteps.filter(step => !canRunAgain(step)).map(step => step.call),
             priorFileResults: source.executionSteps
               .filter(step => step.tool.startsWith('files.') && step.output !== null)
               .map(step => ({ call: step.call, result: protectedOutputSchema.parse(step.output).result })),
             priorToolResults: source.executionSteps.flatMap(step =>
-              step.output === null
+              step.output === null || canRunAgain(step)
                 ? []
                 : [
                     {

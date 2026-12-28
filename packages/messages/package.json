@@ -18,6 +18,10 @@
     "./decisions": {
       "types": "./dist/decisions.d.ts",
       "default": "./dist/decisions.js"
+    },
+    "./meetings": {
+      "types": "./dist/meetings.d.ts",
+      "default": "./dist/meetings.js"
     }
   },
   "scripts": {

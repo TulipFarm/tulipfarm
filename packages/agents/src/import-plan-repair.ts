@@ -6,6 +6,7 @@ export type RepairTable = {
 };
 export type RepairReference =
   | { kind: 'file'; attachmentId: string; contentDigest: string }
+  | { kind: 'stored-file'; fileId: string; contentDigest: string }
   | { kind: 'integration'; resultId: string; contentDigest: string };
 export type ImportPlanRepair = {
   table: (hint: { id?: string; name?: string }) => Promise<RepairTable | undefined>;
@@ -109,9 +110,11 @@ function reference(plan: Loose): RepairReference | undefined {
     if (!value) continue;
     const contentDigest = first(value.contentDigest, value.digest, value.sha256);
     const resultId = first(value.resultId);
+    const fileId = first(value.fileId);
     const attachmentId = first(value.attachmentId, value === plan ? undefined : value.id);
     if (!contentDigest || !sha.test(contentDigest)) continue;
     if (resultId && uuid.test(resultId)) return { kind: 'integration', resultId, contentDigest };
+    if (fileId && uuid.test(fileId)) return { kind: 'stored-file', fileId, contentDigest };
     if (attachmentId && uuid.test(attachmentId)) return { kind: 'file', attachmentId, contentDigest };
   }
   return undefined;

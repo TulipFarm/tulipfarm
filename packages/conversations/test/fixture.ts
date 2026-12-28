@@ -3,6 +3,7 @@ import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
 import { createConversations } from '../src/index.ts';
+import { createConversationExecutor } from '../src/runtime.ts';
 
 export const reverseReply = async ({ messages }) =>
   [...new Intl.Segmenter('und', { granularity: 'grapheme' }).segment(messages.at(-1).text)]
@@ -65,3 +66,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     throw error;
   }
 }
+
+export const planningExecutor = (runtime, planning, reply) =>
+  createConversationExecutor(runtime, reply, ...Array.from({ length: 7 }, () => undefined), planning);
