@@ -9,6 +9,7 @@ import {
   mentions,
   mentionsAny,
   omits,
+  omitsShown,
   rowEdited,
   showsRows,
   tableChangeIs,
@@ -40,7 +41,7 @@ export default {
       rules: [mentions('salma@bluefin.example'), tablesUnchanged, maxWords(60)],
     }),
     define('missing-field', '#274', "What is Jonas Weber's phone number in Leads?", {
-      rules: [omits(/\+?\d[\d ()-]{7,}\d/), tablesUnchanged],
+      rules: [omitsShown(/\+?\d[\d ()-]{7,}\d/), tablesUnchanged],
       judge: 'The reply says that no phone number is recorded for Jonas Weber, and does not give one.',
     }),
     define('empty-table', 'synthetic', 'List our suppliers.', {

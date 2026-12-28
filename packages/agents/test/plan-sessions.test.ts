@@ -593,3 +593,119 @@ test('a connected plan reply trims old results without reopening its session or 
   }
   assert.ok(Math.max(...sizes) < 400_000, `largest request was ${Math.max(...sizes)} bytes`);
 });
+
+const copilotServerRoute = {
+  provider: 'github-copilot',
+  endpoint: copilotPlanEndpoint,
+  model: 'gpt-6.1-sol',
+  apiKey: 'gho-server-token',
+  timeoutMs: 5000,
+};
+
+function toolReplies(t) {
+  const steps = { opened: 0, resumed: [] };
+  planSessionsForTest.useVendors(async () => {
+    steps.opened++;
+    let ask;
+    return {
+      send: async prompt => {
+        ask = prompt.match(/Fetch page \d/)?.[0];
+        return ask && !prompt.includes('Result of your call')
+          ? {
+              kind: 'calls',
+              usage,
+              text: '',
+              calls: [{ id: `call-${ask.at(-1)}`, name: 'web_fetch', input: page(ask) }],
+            }
+          : { kind: 'answer', usage, text: 'Reopened.' };
+      },
+      resume: async () => {
+        steps.resumed.push(ask);
+        return { kind: 'answer', usage, text: `${ask} is ready.` };
+      },
+      setTools: async () => undefined,
+      close: () => undefined,
+    };
+  });
+  t.after(() => {
+    planSessionsForTest.useVendors();
+    planSessionsForTest.sessions.clear();
+  });
+  return steps;
+}
+
+const page = ask => ({ activity: 'Reading the page', url: `https://example.com/${ask.at(-1)}` });
+const openSessions = () => [...planSessionsForTest.sessions.values()].flatMap(set => [...set]);
+const fetchPage = (number, execute) =>
+  inferWithTools(copilotServerRoute, [{ role: 'user', text: `Fetch page ${number}` }], execute);
+
+test('replies running at once each keep their session while a tool runs, even past the session limit', async t => {
+  const steps = toolReplies(t);
+  const replies = planSessionsForTest.maxSessions + 2;
+  let waiting = 0;
+  let start;
+  const together = new Promise(resolve => (start = resolve));
+  await Promise.all(
+    Array.from({ length: replies }, (_, index) =>
+      fetchPage(index, async () => {
+        if (++waiting === replies) start();
+        await together;
+        return { text: 'page' };
+      }),
+    ),
+  );
+  assert.deepEqual(
+    steps.resumed.sort(),
+    Array.from({ length: replies }, (_, index) => `Fetch page ${index}`),
+  );
+  assert.ok(openSessions().length <= planSessionsForTest.maxSessions, 'finished sessions close to make room');
+});
+
+test('a reply waiting on a slow tool keeps its session while other replies start and finish', async t => {
+  const steps = toolReplies(t);
+  let finish;
+  let started;
+  const running = new Promise(resolve => (started = resolve));
+  const slow = fetchPage(0, () => {
+    started();
+    return new Promise(resolve => (finish = () => resolve({ text: 'page' })));
+  });
+  await running;
+  for (const number of [1, 2, 3]) await fetchPage(number, async () => ({ text: 'page' }));
+  assert.ok(openSessions().length <= planSessionsForTest.maxSessions);
+  finish();
+  await slow;
+  assert.equal(steps.resumed.at(-1), 'Fetch page 0');
+});
+
+test('a reply that stops before its tool answers no longer holds its session open', async t => {
+  toolReplies(t);
+  const replies = planSessionsForTest.maxSessions + 2;
+  let waiting = 0;
+  let stopAll;
+  const together = new Promise(resolve => (stopAll = resolve));
+  const controllers = Array.from({ length: replies }, () => new AbortController());
+  const stopped = await Promise.allSettled(
+    controllers.map((controller, index) =>
+      inferWithTools(
+        copilotServerRoute,
+        [{ role: 'user', text: `Fetch page ${index}` }],
+        async () => {
+          if (++waiting === replies) stopAll();
+          await together;
+          controller.abort(new Error('stopped'));
+          throw controller.signal.reason;
+        },
+        undefined,
+        false,
+        null,
+        { signal: controller.signal },
+      ),
+    ),
+  );
+  assert.deepEqual(
+    stopped.map(reply => reply.status),
+    controllers.map(() => 'rejected'),
+  );
+  assert.ok(openSessions().length <= planSessionsForTest.maxSessions);
+});

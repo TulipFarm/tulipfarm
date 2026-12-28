@@ -182,6 +182,7 @@ import {
   chatSystemBlocks,
 } from './inference-wire.ts';
 import { sendChatRequest, toolResultImages, imagesTurn, toolOutput } from './inference-transport.ts';
+import { withPlanSessions } from './plan-sessions.ts';
 import {
   formatOnly,
   notRun,
@@ -434,7 +435,9 @@ const confirmedSaveOutcome = (
       };
 };
 
-export async function inferWithTools(
+export const inferWithTools: typeof replyWithTools = (...reply) => withPlanSessions(() => replyWithTools(...reply));
+
+async function replyWithTools(
   route: InferenceRoute,
   messages: readonly ChatTurn[],
   execute: (call: FrameworkCall, activity: string, narration?: string) => Promise<unknown>,

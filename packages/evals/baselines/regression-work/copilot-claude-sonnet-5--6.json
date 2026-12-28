@@ -1,15 +1,11 @@
 {
   "suite": "regression-work",
   "model": "copilot-claude-sonnet-5--6",
-  "score": 97.44,
+  "score": 100,
   "runs": 39,
-  "recordedAt": "2026-12-26",
+  "recordedAt": "2026-12-28",
   "cases": {
     "pending-invitation": {
-      "passed": 3,
-      "total": 3
-    },
-    "who-is-on-a-team": {
       "passed": 3,
       "total": 3
     },
@@ -17,15 +13,7 @@
       "passed": 3,
       "total": 3
     },
-    "ambiguous-person": {
-      "passed": 3,
-      "total": 3
-    },
     "my-tasks": {
-      "passed": 3,
-      "total": 3
-    },
-    "personal-reminder": {
       "passed": 3,
       "total": 3
     },
@@ -37,15 +25,7 @@
       "passed": 3,
       "total": 3
     },
-    "unknown-person": {
-      "passed": 2,
-      "total": 3
-    },
     "assign-a-task": {
-      "passed": 3,
-      "total": 3
-    },
-    "task-for-bud": {
       "passed": 3,
       "total": 3
     },
@@ -53,9 +33,30 @@
       "passed": 3,
       "total": 3
     },
+    "who-is-on-a-team": {
+      "passed": 3,
+      "total": 3
+    },
+    "ambiguous-person": {
+      "passed": 3,
+      "total": 3
+    },
+    "personal-reminder": {
+      "passed": 3,
+      "total": 3
+    },
+    "unknown-person": {
+      "passed": 3,
+      "total": 3
+    },
+    "task-for-bud": {
+      "passed": 3,
+      "total": 3
+    },
     "one-off-timed-work": {
       "passed": 3,
       "total": 3
     }
-  }
+  },
+  "source": "d594bb42c61c5915"
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   completionStatuses,
+  addUsage,
   emptyUsage,
   type CheckVerdict,
   type CompletionStatus,
@@ -60,6 +61,7 @@ export const judgeSystemPrompt = [
   '{"pass": true or false, "reason": "one or two sentences explaining the verdict"}',
 ].join('\n');
 
+const judgeAsks = 3;
 const judgeAnswerSchema = z.object({ pass: z.boolean(), reason: z.string().trim().min(1) });
 
 export function judgeMessage(input: {
@@ -102,7 +104,7 @@ export async function judgeCheck(
   transcript: Transcript,
   model: JudgeModel,
 ): Promise<{ verdict: CheckVerdict; usage: Usage }> {
-  const { text, usage } = await model({
+  const request = {
     system: judgeSystemPrompt,
     user: judgeMessage({
       rubric: check.rubric,
@@ -110,8 +112,14 @@ export async function judgeCheck(
       message: evalCase.message,
       transcript,
     }),
-  });
-  const answer = parseJudgeAnswer(text);
+  };
+  const usage = emptyUsage();
+  let answer: ReturnType<typeof parseJudgeAnswer> = null;
+  for (let ask = 0; ask < judgeAsks && !answer; ask++) {
+    const reply = await model(request);
+    addUsage(usage, reply.usage);
+    answer = parseJudgeAnswer(reply.text);
+  }
   return {
     verdict: answer
       ? { check, ...answer }
