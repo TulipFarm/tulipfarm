@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { createFileJobGuard } from '../../../agents/src/chat-file-jobs.ts';
 import { createChatTools, readOnlyCall } from '../../../agents/src/tools.ts';
 import { createTableWithRows, tableDefinition, textValues } from '../../../tables/test/fixture.ts';
 import { createConversationRequests } from '../../src/requests.ts';
@@ -142,6 +143,63 @@ test('failures before a Retry are marked, and failures after it are not', async 
   const before = { error: 'stale-generation', beforeRetry: true };
   assert.deepEqual(seen, [[], [before], [before, { ...before, beforeRetry: false }]]);
 });
+
+for (const { name, call, result, saved } of [
+  {
+    name: 'files saved by code',
+    call: { tool: 'execution.run', language: 'python', code: 'save()' },
+    result: { files: [{ id: randomUUID(), name: 'sales.csv' }] },
+    saved: true,
+  },
+  {
+    name: 'files saved by the browser',
+    call: { tool: 'browser.act' },
+    result: { files: [{ id: randomUUID(), name: 'sales.csv' }] },
+    saved: true,
+  },
+  {
+    name: 'a code run that saved nothing',
+    call: { tool: 'execution.run', language: 'python', code: 'print(1)' },
+    result: { stdout: '1', files: [] },
+    saved: false,
+  },
+])
+  test(`a resumed reply knows about ${name}`, async t => {
+    const f = await conversationFixture();
+    t.after(() => f.close());
+    const request = 'Export the sales as a CSV file.';
+    const work = await send(f, request);
+    const seen = [];
+    const choice = {
+      tool: 'present.choice',
+      prompt: 'Add a chart too?',
+      choices: [
+        { id: 'yes', label: 'Yes' },
+        { id: 'no', label: 'No' },
+      ],
+    };
+    const executor = createConversationExecutor(f.runtime, async input => {
+      seen.push(createFileJobGuard(request, input.priorFileResults).saved);
+      if (seen.length === 2) return 'Done.';
+      await input.executeTool(call.tool, false, async () => ({ result, sources: [] }), [], call);
+      await input.executeTool(choice.tool, false, async () => ({ result: {}, sources: [] }), [], choice);
+      return '';
+    });
+    assert.equal(await executor.process(work), 'idle');
+    const [{ id: requestId }] = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_conversation_requests')}`))
+      .rows;
+    await createConversationRequests(f.runtime).answer(
+      work.workspaceId,
+      f.workspace.userId,
+      work.conversationId,
+      requestId,
+      randomUUID(),
+      { commandId: randomUUID(), expectedRevision: 1, answer: { kind: 'text', text: 'No' } },
+    );
+    const [resumed] = await executor.due(work.workspaceId);
+    assert.equal(await executor.process(resumed), 'completed');
+    assert.deepEqual(seen, [false, saved]);
+  });
 
 test('PostgreSQL contention restarts whole reads in fresh transactions; programming errors fail closed', async t => {
   const f = await conversationFixture();

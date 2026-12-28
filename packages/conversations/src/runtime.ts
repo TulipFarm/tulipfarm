@@ -820,7 +820,11 @@ export function createConversationExecutor(
             }),
             priorToolCalls: source.executionSteps.filter(step => !canRunAgain(step)).map(step => step.call),
             priorFileResults: source.executionSteps
-              .filter(step => step.tool.startsWith('files.') && step.output !== null)
+              .filter(
+                step =>
+                  step.output !== null &&
+                  (step.tool === 'execution.run' || step.tool.startsWith('files.') || step.tool.startsWith('browser.')),
+              )
               .map(step => ({ call: step.call, result: protectedOutputSchema.parse(step.output).result })),
             priorToolResults: source.executionSteps.flatMap(step =>
               step.output === null || canRunAgain(step)
