@@ -1225,6 +1225,9 @@ importers:
       '@tulipfarm/conversations':
         specifier: workspace:*
         version: link:../conversations
+      '@tulipfarm/tables':
+        specifier: workspace:*
+        version: link:../tables
       '@tulipfarm/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config

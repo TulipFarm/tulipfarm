@@ -1,7 +1,6 @@
-import { AccessDenied, type HumanActor, type SourceDependency } from '@tulipfarm/access';
+import { AccessDenied, ToolExecutionError, type HumanActor, type SourceDependency } from '@tulipfarm/access';
 import { tableRowsQuerySchema, type QueryNode } from '@tulipfarm/tables/query';
 import type { createTableService } from '@tulipfarm/tables/service';
-import { GenerationError } from '@tulipfarm/tables/store';
 import type { z } from 'zod';
 import { tableWords } from './chat-table-lookup.ts';
 import { agentQueryRecordListSchema, type otherTableMatchesSchema } from './record-contracts.ts';
@@ -52,6 +51,11 @@ function bestText(row: Row, fieldIds: readonly string[], wanted: ReadonlySet<str
   return best;
 }
 
+function unavailable(error: unknown) {
+  if (error instanceof AccessDenied || error instanceof ToolExecutionError) return null;
+  throw error;
+}
+
 async function latestMessage(
   runtime: AgentStorage,
   workspaceId: string,
@@ -83,13 +87,11 @@ export async function withOtherTableMatches(
   const page = parsed.data;
   if (!page.query.search && (page.records.length || !page.query.where)) return result;
   const started = Date.now();
-  const listed = await tables.definitions(workspaceId, actor, {
-    limit: 100,
-    excludeTasks: true,
-    excludeMembers: true,
-  });
-  const searched = listed.tables.find(table => table.id === call.tableId);
-  if (!searched) return result;
+  const listed = await tables
+    .definitions(workspaceId, actor, { limit: 100, excludeTasks: true, excludeMembers: true })
+    .catch(unavailable);
+  const searched = listed?.tables.find(table => table.id === call.tableId);
+  if (!listed || !searched) return result;
   const term = page.query.search ?? filterTerm(page.query.where, searched.definition);
   if (!term || !words(term).length) return result;
   const shared = origin.sources.some(source => source.kind === 'shared-slack-turn');
@@ -119,14 +121,13 @@ export async function withOtherTableMatches(
     });
     const answer = await records
       .queryRecords(workspaceId, actor, table.id, table.revision, { query })
-      .catch((error: unknown) => {
-        if (error instanceof AccessDenied || error instanceof GenerationError) return null;
-        throw error;
-      });
+      .catch(unavailable);
     const found = agentQueryRecordListSchema.safeParse(answer);
     return found.success ? found.data.records.map(row => ({ id: row.id, ...bestText(row, fieldIds, wanted) })) : [];
   };
-  const here = page.records.length ? Math.max(0, ...(await matching(searched)).map(row => row.score)) : 0;
+  const own = page.records.length ? await matching(searched) : [];
+  if (page.records.length && !own.length) return result;
+  const here = Math.max(0, ...own.map(row => row.score));
   const matches: { score: number; table: z.infer<typeof otherTableMatchesSchema>['tables'][number] }[] = [];
   for (const table of candidates) {
     if (Date.now() - started > limits.milliseconds) break;
@@ -148,4 +149,22 @@ export async function withOtherTableMatches(
     ...page,
     otherTables: { instruction, tables: matches.slice(0, limits.shownTables).map(match => match.table) },
   };
+}
+
+export async function readableOtherTables(
+  result: unknown,
+  requireSource: (source: SourceDependency) => Promise<unknown>,
+): Promise<unknown> {
+  const parsed = agentQueryRecordListSchema.safeParse(result);
+  if (!parsed.data?.otherTables) return result;
+  const { otherTables, ...page } = parsed.data;
+  const tables: typeof otherTables.tables = [];
+  for (const table of otherTables.tables)
+    try {
+      await requireSource({ kind: 'table-rows', tableId: table.tableId, revision: table.appliedRevision });
+      tables.push(table);
+    } catch (error) {
+      if (!(error instanceof AccessDenied)) throw error;
+    }
+  return tables.length ? { ...page, otherTables: { ...otherTables, tables } } : page;
 }

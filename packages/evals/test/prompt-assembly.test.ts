@@ -116,7 +116,7 @@ const requests = {
   'chat-agent': ask({ ...chat, agentDefinition: { name: 'Lead helper', instructions: 'Keep the leads tidy.' } }),
   'chat-style-custom': ask({ ...chat, outputStyle: { style: 'custom', custom: 'Write like a pirate.' } }),
   'chat-style-warm': ask({ ...chat, outputStyle: { style: 'warm' } }),
-  'chat-last-round': ask({ ...chat, toolCallLimit: 1, priorCalls: 1 }),
+  'chat-last-call': ask({ ...chat, toolCallLimit: 1, priorCalls: 1 }),
   slack: ask(slack),
   agent: decide(['schema.inspect', 'rows.list', 'rows.update']),
   'agent-lessons': decide(['schema.inspect', 'rows.list'], {

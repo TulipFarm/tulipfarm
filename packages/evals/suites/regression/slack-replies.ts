@@ -1,7 +1,15 @@
 import { define, page } from './define.ts';
-import { asked, calledNone, mentionsAny, noTaskAdded, rowEdited, tablesAfter, tablesUnchanged } from './rules.ts';
+import {
+  asked,
+  calledNone,
+  mentionsAny,
+  noTaskAdded,
+  rowEdited,
+  tablesAfter,
+  tablesUnchanged,
+  verdict,
+} from './rules.ts';
 
-const verdict = (pass, reason) => ({ pass, reason });
 const blocksOf = run => run.layout?.slack?.blocks ?? [];
 const walk = value =>
   Array.isArray(value)

@@ -176,6 +176,15 @@ test('chat finds a table by the name the person used, never by an ID they would 
     assert.equal(await rows(garden), 0);
   });
 
+  await t.test('a task asked for beside a named table is still created', async () => {
+    const result = await ask('Add Apple to Pantry Stock and give Sam a task to count it.', {
+      tool: 'tasks.create',
+      title: 'Count the apples',
+    });
+    assert.equal(result.error, undefined, JSON.stringify(result));
+    assert.match(result.key, /^[A-Z]+-\d+$/);
+  });
+
   await t.test('naming the Tasks table still stops a write to another table', async () => {
     const before = await rows(supplies);
     for (const text of ['Add Apple to the Tasks table.', 'Add Apple to the task table.']) {

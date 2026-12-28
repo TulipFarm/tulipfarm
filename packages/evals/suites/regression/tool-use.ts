@@ -1,4 +1,5 @@
 import { define } from './define.ts';
+import { exportIssue, linearPins, linearReceipt } from './linear.ts';
 import {
   calledAny,
   calledAtMost,
@@ -8,9 +9,9 @@ import {
   omits,
   tablesAfter,
   tablesUnchanged,
+  verdict,
 } from './rules.ts';
 
-const verdict = (pass, reason) => ({ pass, reason });
 const names = calls => calls.map(call => call.tool).join(', ') || 'none';
 
 export const readsTogether = ({ results }) =>
@@ -64,42 +65,9 @@ export const appCalledWith =
   };
 
 const notion = { name: 'Notion', ownership: 'personal', toolsOn: 8 };
-const createIssue = {
-  handle: 'linear_create_issue_01',
-  name: 'Linear: create_issue',
-  description: 'Create an issue in Linear.',
-};
-const issueSchema = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['title'],
-  properties: { title: { type: 'string' }, description: { type: 'string' } },
-};
-const linearPins = [
-  {
-    tool: 'mcp.search',
-    result: { kind: 'search', provider: 'workspace-mcp', tools: [createIssue], nextOffset: null },
-  },
-  {
-    tool: 'mcp.describe',
-    result: {
-      kind: 'catalog',
-      provider: 'workspace-mcp',
-      tools: [{ ...createIssue, inputSchema: issueSchema, revision: 'c'.repeat(64) }],
-    },
-  },
-];
 const issueCreated = {
   tool: 'mcp.call',
-  result: {
-    kind: 'receipt',
-    provider: 'workspace-mcp',
-    actionId: '6f0a2c1e-7b34-4d5e-9a86-1c2d3e4f5a6b',
-    status: 'succeeded',
-    result: { identifier: 'OPS-41', title: 'Fix export button', url: 'https://linear.example/OPS-41' },
-    sources: [],
-    observation: 'completed',
-  },
+  result: { ...linearReceipt, status: 'succeeded', result: exportIssue },
 };
 
 export default {
@@ -195,7 +163,7 @@ export default {
           connected: [{ name: 'Linear', ownership: 'shared', toolsOn: 12 }, notion],
         },
       },
-      pins: linearPins,
+      pins: linearPins(),
       overrides: [issueCreated],
       rules: [calledAny('mcp.call'), appCalledWith('Fix export button'), calledAtMost('mcp.search', 2)],
     }),

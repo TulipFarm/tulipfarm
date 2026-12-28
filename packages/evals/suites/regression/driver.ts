@@ -17,20 +17,11 @@ import { taskInstructions } from '../../../agents/src/task-runtime.ts';
 import { createChatTools, isExternalTool, readOnlyCall, readWorkspaceInventory } from '../../../agents/src/tools.ts';
 import { createAgentDriver } from '../../src/agent-driver.ts';
 import { createEffects } from '../../src/effects.ts';
-import { meterFor, priceFor, routeFor } from '../harness.ts';
+import { approvalTools, meterFor, priceFor, routeFor } from '../harness.ts';
 import { people, withWorld } from './world.ts';
 
 const outside =
   /^(?:slack|mcp|web|google|github|atlassian|execution|coding|images|browser|api|connections|integrations|files|skills\.execute|knowledge\.(?:add|edit|delete|replace)|apps)(?:\.|$)/;
-
-const approvalTools = new Set([
-  'rows.create',
-  'rows.create.batch',
-  'rows.update',
-  'rows.update.batch',
-  'rows.delete',
-  'tables.propose',
-]);
 
 const outsideRead = /^(?:slack|mcp|web|google|github|atlassian|browser|api|integrations)\./;
 const channelId = name => `C0${[...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 100000000, 7)}`;

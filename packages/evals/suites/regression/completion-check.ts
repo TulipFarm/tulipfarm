@@ -1,11 +1,10 @@
 import { unfinishedNoToolsReply, unfinishedNote } from '../../../agents/src/inference-claims.ts';
 import data from './data.ts';
 import { define } from './define.ts';
-import { omits } from './rules.ts';
+import { omits, verdict } from './rules.ts';
 import sources from './sources.ts';
 import toolUse from './tool-use.ts';
 
-const verdict = (pass, reason) => ({ pass, reason });
 const decided = ({ text }) => JSON.parse(text);
 
 const accepted = run => {

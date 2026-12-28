@@ -1,4 +1,4 @@
-const verdict = (pass, reason) => ({ pass, reason });
+export const verdict = (pass, reason) => ({ pass, reason });
 const listed = items => items.map(item => String(item)).join(', ') || 'none';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const lower = text => text.toLowerCase();

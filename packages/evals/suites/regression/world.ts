@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { createConversationExecutor } from '@tulipfarm/conversations/runtime';
 import { configureKeepPersonalMemory as configurePackageMemory } from '@tulipfarm/conversations/personal-memory';
-import { activeGeneration, projectWorkspaceMemberProfile, readRecords } from '../../../tables/dist/store.js';
-import { createTableExecution } from '../../../tables/dist/execution.js';
+import { activeGeneration, projectWorkspaceMemberProfile, readRecords } from '@tulipfarm/tables/store';
+import { createTableExecution } from '@tulipfarm/tables/execution';
 import { createTableWithRows, tableDefinition } from '../../../tables/test/fixture.ts';
 import { seedPlatformUser } from '../../../workspace-storage/test/integration/fixture.ts';
 import {

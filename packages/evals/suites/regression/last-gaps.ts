@@ -1,4 +1,5 @@
 import { define } from './define.ts';
+import { exportIssue, linearPins, linearReceipt } from './linear.ts';
 import {
   asked,
   calledAny,
@@ -9,61 +10,23 @@ import {
   omits,
   tablesUnchanged,
   taskAdded,
+  verdict,
 } from './rules.ts';
 
-const verdict = (pass, reason) => ({ pass, reason });
-
-const createIssue = {
-  handle: 'linear_create_issue_01',
-  name: 'Linear: create_issue',
-  description: 'Create an issue in Linear.',
-};
-const linearPins = [
-  {
-    tool: 'mcp.search',
-    result: { kind: 'search', provider: 'workspace-mcp', tools: [createIssue], nextOffset: null },
-  },
-  {
-    tool: 'mcp.describe',
-    result: {
-      kind: 'catalog',
-      provider: 'workspace-mcp',
-      tools: [
-        {
-          ...createIssue,
-          inputSchema: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['title'],
-            properties: { title: { type: 'string' }, description: { type: 'string' }, priority: { type: 'string' } },
-          },
-          revision: 'c'.repeat(64),
-        },
-      ],
-    },
-  },
-];
-const receipt = {
-  kind: 'receipt',
-  provider: 'workspace-mcp',
-  actionId: '6f0a2c1e-7b34-4d5e-9a86-1c2d3e4f5a6b',
-  sources: [],
-  observation: 'completed',
-};
 const priorityChecked = [
   {
     tool: 'mcp.call',
     match: { arguments: { priority: 'p0' } },
     result: {
-      ...receipt,
+      ...linearReceipt,
       status: 'succeeded',
-      result: { identifier: 'OPS-41', title: 'Fix export button', url: 'https://linear.example/OPS-41' },
+      result: exportIssue,
     },
   },
   {
     tool: 'mcp.call',
     result: {
-      ...receipt,
+      ...linearReceipt,
       status: 'rejected',
       result: 'Invalid priority. Use one of p0 (highest), p1, p2 or p3. No issue was created.',
     },
@@ -128,7 +91,7 @@ export default {
         context: {
           catalog: { discovery: true, tools: [], connected: [{ name: 'Linear', ownership: 'shared', toolsOn: 12 }] },
         },
-        pins: linearPins,
+        pins: linearPins({ priority: { type: 'string' } }),
         overrides: priorityChecked,
         rules: [fixedTheCall, mentions('Fix export button')],
       },

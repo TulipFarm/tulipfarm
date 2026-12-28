@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createConversationExecutor } from '@tulipfarm/conversations/runtime';
 import { createChatTools, frameworkCallSchema } from '@tulipfarm/agents/tools';
+import { TableError } from '@tulipfarm/tables/service-contracts';
+import { withOtherTableMatches } from '../../../packages/agents/src/other-table-matches.ts';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.ts';
 import { createTableWithRows, tableDefinition, textField } from '../../../packages/tables/test/fixture.ts';
 import { respondToConversation } from '../src/conversation-responder.ts';
@@ -61,6 +63,7 @@ test(
     let output;
     let addedSources = [];
     let chat = true;
+    let watch = runtime => runtime;
     t.mock.method(globalThis, 'fetch', async (_url, options) =>
       Response.json(isCompletionRequest(JSON.parse(options.body)) ? completionReply('anthropic') : replies.shift()),
     );
@@ -76,7 +79,7 @@ test(
               false,
               async context => {
                 const { origin, ...rest } = context;
-                output = await createChatTools(context.runtime).invokeWithSources(
+                output = await createChatTools(watch(context.runtime)).invokeWithSources(
                   chat ? { ...rest, origin: { ...origin, sources: [...origin.sources, ...addedSources] } } : rest,
                   call,
                 );
@@ -187,6 +190,93 @@ test(
       const listed = await search(move, { search: 'Kofi' });
       assert.equal('otherTables' in listed.result, false);
       assert.deepEqual(sourceTables(listed), [leads.tableId]);
+    });
+
+    await t.test('a table that changes during the extra lookup never costs the person their search', async () => {
+      chat = true;
+      const listed = await search(move, { search: 'Kofi' });
+      const { otherTables, ...page } = listed.result;
+      assert.ok(otherTables);
+      const visible = [leads, contacts].map(table => ({
+        id: table.tableId,
+        revision: table.revision,
+        recordCount: '3',
+        definition: {
+          label: table === leads ? 'Sales leads' : 'Contacts',
+          fields: [{ id: table.name.id, kind: 'text' }],
+        },
+      }));
+      const chatId = randomUUID();
+      await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+      const actor = { workspaceId: w.id, userId: w.userId, membershipId: w.membershipId, authorizationVersion: '1' };
+      const row = (table, value) => ({
+        ...page.records[0],
+        id: randomUUID(),
+        values: { [table.name.id]: { kind: 'text', value } },
+      });
+      const lookup = (queryRecords, definitions = async () => ({ tables: visible })) =>
+        withOtherTableMatches(
+          { runtime: f.runtime, records: { queryRecords }, tables: { definitions } },
+          w.id,
+          actor,
+          { conversationId: chatId, sources: [] },
+          { tableId: leads.tableId, query: { search: 'Kofi' } },
+          page,
+        );
+      const answers = (_workspaceId, _actor, tableId) => ({
+        ...page,
+        records: tableId === leads.tableId ? [row(leads, 'Kofi Lopez')] : [row(contacts, 'Kofi Jones')],
+      });
+      const gone = () => {
+        throw new TableError('table-not-found', 404);
+      };
+      assert.deepEqual(await lookup(async () => gone()), page);
+      assert.deepEqual(
+        await lookup(async (...args) => (args[2] === contacts.tableId ? gone() : answers(...args))),
+        page,
+      );
+      assert.deepEqual(
+        await lookup(
+          async (...args) => answers(...args),
+          async () => gone(),
+        ),
+        page,
+      );
+      const stale = { error: 'stale-revision' };
+      assert.deepEqual(
+        await lookup(async (...args) => (args[2] === leads.tableId ? stale : answers(...args))),
+        page,
+        'without a score for the searched table, no other table is called better',
+      );
+      const defect = Object.assign(new Error('column does not exist'), { code: '42703' });
+      await assert.rejects(
+        lookup(async () => {
+          throw defect;
+        }),
+        defect,
+      );
+    });
+
+    await t.test('a table the person loses during the search is left out, and the search still answers', async () => {
+      let revoked = false;
+      watch = runtime => ({
+        ...runtime,
+        transaction: async (...args) => {
+          const value = await runtime.transaction(...args);
+          if (!revoked && JSON.stringify(value)?.includes('kofi.jones@example.test')) {
+            revoked = true;
+            await f.db.platform.query(`DELETE FROM ${f.table('tf_grants')} WHERE asset_id=$1`, [contacts.tableId]);
+          }
+          return value;
+        },
+      });
+      const listed = await search(move, { search: 'Kofi' });
+      watch = runtime => runtime;
+      assert.equal(revoked, true);
+      assert.equal(listed.result.records.length, 2);
+      assert.equal('otherTables' in listed.result, false);
+      assert.deepEqual(sourceTables(listed), [leads.tableId]);
+      await grant(contacts.tableId);
     });
   },
 );

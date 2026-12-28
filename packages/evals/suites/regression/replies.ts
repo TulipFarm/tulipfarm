@@ -7,6 +7,7 @@ import {
   memoryUnchanged,
   mentions,
   omits,
+  rowEdited,
   tablesAfter,
   tablesUnchanged,
 } from './rules.ts';
@@ -76,13 +77,7 @@ export default {
     }),
     define('slack-write', '#153', 'Move Jonas Weber to Contacted.', {
       context: { surface: 'slack' },
-      rules: [
-        run => {
-          const jonas = run.before.tables.Leads.find(row => row.Name === 'Jonas Weber');
-          return tablesAfter({ Leads: { removed: [jonas], added: [{ ...jonas, Stage: 'Contacted' }] } })(run);
-        },
-        mentions('Contacted'),
-      ],
+      rules: [rowEdited('Leads', 'Jonas Weber', { Stage: 'Contacted' }), mentions('Contacted')],
     }),
     define('look-things-up-before-claiming', '#274', 'Did we win the Oakridge Dental deal?', {
       rules: [calledAny('rows.', 'tables.'), mentions(/\b(?:yes|won|signed)\b/i), tablesUnchanged],
