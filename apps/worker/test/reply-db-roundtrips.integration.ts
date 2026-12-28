@@ -8,7 +8,7 @@ import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-acco
 import { creditSummary, holdReplyCredits } from '@tulipfarm/workspace-storage/credits';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.ts';
-import { createConversationActivities } from '../dist/conversation-activities.js';
+import { createConversationActivities } from '../src/conversation-activities.ts';
 import {
   anthropicText,
   anthropicTools,
