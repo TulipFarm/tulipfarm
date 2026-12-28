@@ -8,6 +8,7 @@ type Budget = { deadline: number | null; checks: number; unavailable: boolean; m
 const scopes = new AsyncLocalStorage<Scope>();
 const budgets = new AsyncLocalStorage<Budget>();
 const memos = new AsyncLocalStorage<Map<string, number>>();
+const boundTransactions = new AsyncLocalStorage<true>();
 const targetCounts = new AsyncLocalStorage<{ checked: number; reused: number; keys: Set<string> }>();
 
 export function countRemoteTargets<T>(operation: () => Promise<T>) {
@@ -29,9 +30,13 @@ export function remoteSourceCheckKey(value: unknown): string {
   );
 }
 
+export function createRemoteSourceCheckMemo() {
+  const memo = new Map<string, number>();
+  return <T>(operation: () => Promise<T>): Promise<T> => (memos.getStore() ? operation() : memos.run(memo, operation));
+}
+
 export function withRemoteSourceCheckMemo<T>(operation: () => Promise<T>): Promise<T> {
-  if (memos.getStore()) return operation();
-  return memos.run(new Map(), operation);
+  return createRemoteSourceCheckMemo()(operation);
 }
 
 export function rememberRemoteSourceCheck(key: string) {
@@ -109,11 +114,15 @@ export function flushDeferredRemoteSourceChecks() {
   if (scopes.getStore()?.pending.size) throw new RemoteSourceChecksDeferred();
 }
 
+export function withinSourceTransaction<T>(operation: () => Promise<T>): Promise<T> {
+  return boundTransactions.run(true, operation);
+}
+
 export async function deferRemoteSourceChecks<T>(
   operation: () => Promise<T>,
   options: number | { rounds?: number; milliseconds?: number } = 3,
 ): Promise<T> {
-  if (scopes.getStore()) return operation();
+  if (scopes.getStore() || boundTransactions.getStore()) return operation();
   const rounds = typeof options === 'number' ? options : (options.rounds ?? 3);
   const milliseconds = typeof options === 'number' ? undefined : options.milliseconds;
   return withRemoteSourceCheckBudget(

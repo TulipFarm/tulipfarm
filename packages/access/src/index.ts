@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { escapeIdentifier, type Client } from 'pg';
 import { z } from 'zod';
-import { recordAuthorizationLock } from '@tulipfarm/observability';
+import { recordAuthorizationLock, recordAuthorizationLockHold } from '@tulipfarm/observability';
 import {
   actorSchema,
   assetPermissionSchema,
@@ -17,10 +17,12 @@ import {
   forgetInTransaction,
   knownInTransaction,
   memoizeInTransaction,
+  onTransactionEnd,
   pipelined,
   relationInstalled,
   rememberInTransaction,
   sharedLookup,
+  transactionCaller,
 } from '@tulipfarm/workspace-storage/transaction-reads';
 export * from './agent-permissions.ts';
 export * from './contracts.ts';
@@ -187,8 +189,24 @@ async function takeAuthorizationLock(
   if ((await retryLockWait(transaction, mode, budgetMs, take)).taken.rowCount !== 1) throw new AccessDenied();
 }
 
+const lockHolds = new WeakMap<object, { mode: 'read' | 'write' }>();
+
 function heldLock(transaction: AuthorizationTransaction, mode: 'read' | 'write') {
-  rememberInTransaction(transaction.client, `authorization:${mode}`, true);
+  const { client } = transaction;
+  rememberInTransaction(client, `authorization:${mode}`, true);
+  const known = lockHolds.get(client);
+  if (known) {
+    if (mode === 'write') known.mode = mode;
+    return;
+  }
+  const hold = { mode };
+  const since = performance.now();
+  const holder = new Error('authorization lock holder');
+  const watched = onTransactionEnd(client, () => {
+    lockHolds.delete(client);
+    recordAuthorizationLockHold(hold.mode, performance.now() - since, holder, transactionCaller(client));
+  });
+  if (watched) lockHolds.set(client, hold);
 }
 
 function membersStable(transaction: AuthorizationTransaction) {

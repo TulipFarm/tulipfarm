@@ -7,6 +7,7 @@ import {
   slackLinkFailure,
   slackOAuthErrorCode,
   SlackChannelAccessError,
+  type createSlackEventAudience,
   type createSlackInbox,
   type createSlackWelcome,
   type createSlackInstallations,
@@ -27,6 +28,7 @@ export type SlackDependencies = {
   config: SlackConfiguration;
   installations: ReturnType<typeof createSlackInstallations>;
   inbox: ReturnType<typeof createSlackInbox>;
+  audience?: ReturnType<typeof createSlackEventAudience>;
   welcome?: ReturnType<typeof createSlackWelcome>;
   memberLinking?: ReturnType<typeof createSlackMemberLinking>;
   channels?: ReturnType<typeof createSlackChannelAgents>;
@@ -572,6 +574,8 @@ export function registerSlack(
               return reply.code(403).send({ error: 'slack-app-mismatch' });
             const route = await dependencies.installations.route(envelope.api_app_id, envelope.team_id);
             if (!route) return reply.code(404).send({ error: 'slack-installation-unavailable' });
+            if (dependencies.audience && !(await dependencies.audience.includesBot(envelope)))
+              return { accepted: true, duplicate: false, execution: 'personal' };
             const accepted = await dependencies.inbox.accept(route, envelope);
             void dependencies.welcome?.handle(route, envelope);
             return accepted;

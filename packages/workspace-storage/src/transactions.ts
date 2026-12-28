@@ -1,7 +1,7 @@
 import type { Client, PoolClient } from 'pg';
 import { z } from 'zod';
 import { observeChatDetail } from '@tulipfarm/observability';
-import { closeTransactionMemos, openTransactionMemos, pipelined } from './transaction-reads.ts';
+import { closeTransactionMemos, openTransactionEnd, openTransactionMemos, pipelined } from './transaction-reads.ts';
 
 export type SqlClient = Pick<Client, 'query'>;
 export const transactionSettingsSchema = z.object({
@@ -43,6 +43,7 @@ export async function inTransaction<T>(
   await observeChatDetail('storage-begin', () => client.query('BEGIN ISOLATION LEVEL READ COMMITTED'));
   const callbacks: (() => void)[] = [];
   commitCallbacks.set(client, callbacks);
+  const ended = openTransactionEnd(client);
   let result: T;
   try {
     await observeChatDetail('storage-settings', () =>
@@ -58,6 +59,7 @@ export async function inTransaction<T>(
     throw error;
   } finally {
     if (commitCallbacks.get(client) === callbacks) commitCallbacks.delete(client);
+    ended();
   }
   for (const callback of callbacks) runCallback(callback);
   return result;
@@ -78,6 +80,7 @@ export async function inPipelinedTransaction<T>(
   const limits = transactionSettingsSchema.parse(settings);
   const callbacks: (() => void)[] = [];
   commitCallbacks.set(client, callbacks);
+  const ended = openTransactionEnd(client);
   const memos = openTransactionMemos(client);
   let result: T;
   let reset: PromiseSettledResult<unknown> | undefined;
@@ -112,6 +115,7 @@ export async function inPipelinedTransaction<T>(
     throw error;
   } finally {
     if (commitCallbacks.get(client) === callbacks) commitCallbacks.delete(client);
+    ended();
     closeTransactionMemos(client, memos);
   }
   for (const callback of callbacks) runCallback(callback);

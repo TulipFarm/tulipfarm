@@ -1,4 +1,4 @@
-import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
+import { AccessDenied, deferRemoteSourceChecks, lockAuthorization } from '@tulipfarm/access';
 import { readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import { commonCompatibility, qualified, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { requireCurrentConversationSources } from '@tulipfarm/conversations/source-access';
@@ -7,10 +7,11 @@ import {
   renewConversationReplyLease,
   type ConversationRuntime,
   type ReplyFence,
+  type ReplyTransaction,
 } from '@tulipfarm/conversations/runtime';
 
 export function readConversationInventory(runtime: ConversationRuntime, fence: ReplyFence) {
-  return runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
+  const read = async (tx: ReplyTransaction) => {
     await lockAuthorization(tx, 'read');
     const slack = await requireCurrentConversationSources(tx, fence.conversationId, fence.turnId);
     await renewConversationReplyLease(tx, fence);
@@ -32,7 +33,8 @@ export function readConversationInventory(runtime: ConversationRuntime, fence: R
       },
     };
     return readWorkspaceInventory(local, fence.workspaceId, actor);
-  });
+  };
+  return deferRemoteSourceChecks(() => runtime.transaction(fence.workspaceId, commonCompatibility, read));
 }
 
 export type ConversationInventory = Awaited<ReturnType<typeof readConversationInventory>>;

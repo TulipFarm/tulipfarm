@@ -1472,7 +1472,8 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         id: uuidSchema.optional(),
       })
       .parse(value);
-    return human(workspaceId, userId, async (tx, actor) => {
+    const read = async (tx: AuthorizationTransaction, actor: HumanActor) => {
+      tx.readOnly = true;
       const [chat, , turn] = await pipelinedAll(tx.client, [
         () => owned(tx, actor, uuidSchema.parse(chatId)),
         () => requireConversationMcpSources(tx, actor, chatId),
@@ -1529,7 +1530,8 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         null,
         chat.projectId ? chatId : undefined,
       );
-    });
+    };
+    return deferRemoteSourceChecks(() => human(workspaceId, userId, read));
   }
 
   async function list(workspaceId: string, userId: string, value: unknown = {}) {

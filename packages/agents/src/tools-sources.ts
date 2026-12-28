@@ -436,7 +436,9 @@ export function createInvokeWithSources(deps: {
         .safeParse(call.tool === 'google.execute' ? z.object({ data: z.unknown() }).parse(result).data : result).success
     )
       return { result, sources: [] };
+    const provided = sources;
     return withHuman(runtime, context.workspaceId, context.actor, 'read', async tx => {
+      const sources = [...provided];
       if (call.tool === 'google.propose') {
         const parsed = z
           .object({ data: z.object({ id: z.uuid().optional(), proposalId: z.uuid().optional() }) })

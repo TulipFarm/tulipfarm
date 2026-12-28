@@ -1,4 +1,5 @@
 import {
+  createSlackEventAudience,
   createSlackInbox,
   createSlackInstallations,
   createSlackMemberLinking,
@@ -50,6 +51,7 @@ export function slackDependencies(
     return {
       config,
       installations,
+      audience: createSlackEventAudience({ token: config.eventToken }),
       inbox: createSlackInbox(runtime, channels?.freeze, channels?.react, channels?.unreact),
       welcome: createSlackWelcome({ runtime, cipher, appUrl: authConfig().webOrigin }),
       memberLinking: createSlackMemberLinking({

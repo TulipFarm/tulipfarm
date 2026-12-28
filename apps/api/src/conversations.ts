@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { PassThrough } from 'node:stream';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { AccessDenied } from '@tulipfarm/access';
+import { AccessDenied, createRemoteSourceCheckMemo } from '@tulipfarm/access';
 import { ConversationConflict, moveChatSchema, type createConversations } from '@tulipfarm/conversations';
 import { PersonalMemoryConflict, PersonalMemoryUnavailable } from '@tulipfarm/conversations/personal-memory';
 import {
@@ -751,6 +751,7 @@ export function registerConversations(
           if (stream.writableLength > timing.maxBufferedBytes) end();
         };
         let delivery = Promise.resolve();
+        const reuseChecks = createRemoteSourceCheckMemo();
         let queuedBytes = 0;
         const send = (update: ConversationStreamEvent, id?: string) => {
           if (ended) return;
@@ -767,7 +768,9 @@ export function registerConversations(
                   update.event === 'tool' ||
                   update.event === 'subagents' ||
                   update.event === 'progress') &&
-                !(await service.canReadStream(workspaceId, userId, chatId, { ...update.data, kind: update.event }))
+                !(await reuseChecks(() =>
+                  service.canReadStream(workspaceId, userId, chatId, { ...update.data, kind: update.event }),
+                ))
               )
                 visible = concealStreamDetails(update);
               if (!ended)
