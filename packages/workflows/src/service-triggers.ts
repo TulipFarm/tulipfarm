@@ -559,16 +559,55 @@ export function createWorkflowTriggers(deps: {
       return 'failed';
     }
   }
+  function dueQueries(tx: WorkflowTransaction) {
+    const belowRunLimits = `w.sponsor_membership_id NOT IN (SELECT r.membership_id FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.status IN ('queued','running','waiting') AND ${notHeld(tx, 'r')} AND r.membership_id IS NOT NULL AND NOT ${parked(tx, 'r')} GROUP BY r.membership_id HAVING count(*)>=${workflowLimits.member})
+      AND w.id NOT IN (SELECT r.workflow_id FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.status IN ('queued','running','waiting') AND ${notHeld(tx, 'r')} AND r.sponsorship_id IS NOT NULL GROUP BY r.workflow_id HAVING count(*) FILTER (WHERE NOT ${parked(tx, 'r')})>=${workflowLimits.workflow} OR count(*) FILTER (WHERE ${parked(tx, 'r')})>=${workflowLimits.parked})
+      AND w.id NOT IN (SELECT e.subject_id FROM ${table(tx, 'tf_audit_events')} e WHERE e.operation='workflow.sweep-failed' AND e.created_at>clock_timestamp()-interval '${failedSweepRetry}')`;
+    return {
+      events: `FROM ${table(tx, 'tf_provider_events')} e JOIN ${table(tx, 'tf_workflows')} w ON w.id=e.workflow_id AND w.active_revision=e.revision JOIN ${table(tx, 'tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=e.revision WHERE w.enabled AND NOT e.admitted AND ${belowRunLimits}`,
+      schedules: `FROM (SELECT t.workflow_id,min(t.next_run_at) AS first FROM ${table(tx, 'tf_workflow_triggers')} t WHERE t.next_run_at<=$1::timestamptz AND NOT (t.kind IN ('once','interval','cron') AND ${settling(tx, 't.workflow_id')}) GROUP BY t.workflow_id) d JOIN ${table(tx, 'tf_workflows')} w ON w.id=d.workflow_id JOIN ${table(tx, 'tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=w.active_revision WHERE w.enabled AND ${belowRunLimits}`,
+    };
+  }
+  async function dispatchable(tx: WorkflowTransaction, workspaceId: string) {
+    const rows = (
+      await tx.client.query(
+        `SELECT r.id FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.status IN ('queued','running','waiting') AND ${notHeld(tx, 'r')} ORDER BY ${parked(tx, 'r')},r.dispatched_at NULLS FIRST,${recoveryInstalled(tx) ? 'COALESCE(r.resumed_from_at,r.created_at)' : 'r.created_at'},r.id LIMIT 20 FOR UPDATE OF r SKIP LOCKED`,
+      )
+    ).rows;
+    const result = rows.map(row => workSchema.parse({ workspaceId, runId: row.id }));
+    if (result.length)
+      await tx.client.query(
+        `UPDATE ${table(tx, 'tf_workflow_runs')} SET dispatched_at=clock_timestamp() WHERE id=ANY($1::uuid[])`,
+        [result.map(work => work.runId)],
+      );
+    return result;
+  }
   async function due(workspaceId: string) {
+    const quiet = await transaction(
+      workspaceId,
+      async tx => {
+        if (await recovery.due(tx)) return null;
+        const { events, schedules } = dueQueries(tx);
+        const sweptAt = await databaseNow(tx);
+        const row = (
+          await tx.client.query(`SELECT EXISTS (SELECT 1 ${events}) OR EXISTS (SELECT 1 ${schedules}) AS due`, [
+            sweptAt.toISOString(),
+          ])
+        ).rows[0];
+        if (row?.due !== false) return null;
+        await recovery.observe(tx, workspaceId);
+        return dispatchable(tx, workspaceId);
+      },
+      'read',
+    );
+    if (quiet) return quiet;
     return wakeAfter(workspaceId, async (tx, woken) => {
-      const belowRunLimits = `w.sponsor_membership_id NOT IN (SELECT r.membership_id FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.status IN ('queued','running','waiting') AND ${notHeld(tx, 'r')} AND r.membership_id IS NOT NULL AND NOT ${parked(tx, 'r')} GROUP BY r.membership_id HAVING count(*)>=$1)
-        AND w.id NOT IN (SELECT r.workflow_id FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.status IN ('queued','running','waiting') AND ${notHeld(tx, 'r')} AND r.sponsorship_id IS NOT NULL GROUP BY r.workflow_id HAVING count(*) FILTER (WHERE NOT ${parked(tx, 'r')})>=$2 OR count(*) FILTER (WHERE ${parked(tx, 'r')})>=$3)
-        AND w.id NOT IN (SELECT e.subject_id FROM ${table(tx, 'tf_audit_events')} e WHERE e.operation='workflow.sweep-failed' AND e.created_at>clock_timestamp()-interval '${failedSweepRetry}')`;
-      await recovery.sweep(tx, workspaceId, woken, isolated);
+      const dueWork = dueQueries(tx);
+      await recovery.sweep(tx, woken, isolated);
+      await recovery.observe(tx, workspaceId);
       const events = (
         await tx.client.query(
-          `SELECT e.workflow_id,e.revision,e.trigger_id,e.fired_trigger_ids,e.event_key,e.payload,e.github_repository_id,r.definition,ARRAY(SELECT t.trigger_id FROM ${table(tx, 'tf_workflow_triggers')} t WHERE t.workflow_id=e.workflow_id AND t.enabled) AS enabled_ids FROM ${table(tx, 'tf_provider_events')} e JOIN ${table(tx, 'tf_workflows')} w ON w.id=e.workflow_id AND w.active_revision=e.revision JOIN ${table(tx, 'tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=e.revision WHERE w.enabled AND NOT e.admitted AND ${belowRunLimits} ORDER BY e.created_at,e.event_key LIMIT 20 FOR UPDATE OF e SKIP LOCKED`,
-          [workflowLimits.member, workflowLimits.workflow, workflowLimits.parked],
+          `SELECT e.workflow_id,e.revision,e.trigger_id,e.fired_trigger_ids,e.event_key,e.payload,e.github_repository_id,r.definition,ARRAY(SELECT t.trigger_id FROM ${table(tx, 'tf_workflow_triggers')} t WHERE t.workflow_id=e.workflow_id AND t.enabled) AS enabled_ids ${dueWork.events} ORDER BY e.created_at,e.event_key LIMIT 20 FOR UPDATE OF e SKIP LOCKED`,
         )
       ).rows;
       const failed = new Set<string>();
@@ -583,26 +622,15 @@ export function createWorkflowTriggers(deps: {
       const sweptAt = await databaseNow(tx);
       const schedules = (
         await tx.client.query(
-          `SELECT w.id,w.active_revision AS revision,r.definition FROM (SELECT t.workflow_id,min(t.next_run_at) AS first FROM ${table(tx, 'tf_workflow_triggers')} t WHERE t.next_run_at<=$4::timestamptz AND NOT (t.kind IN ('once','interval','cron') AND ${settling(tx, 't.workflow_id')}) GROUP BY t.workflow_id) d JOIN ${table(tx, 'tf_workflows')} w ON w.id=d.workflow_id JOIN ${table(tx, 'tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=w.active_revision WHERE w.enabled AND ${belowRunLimits} ORDER BY d.first,w.id LIMIT 20`,
-          [workflowLimits.member, workflowLimits.workflow, workflowLimits.parked, sweptAt.toISOString()],
+          `SELECT w.id,w.active_revision AS revision,r.definition ${dueWork.schedules} ORDER BY d.first,w.id LIMIT 20`,
+          [sweptAt.toISOString()],
         )
       ).rows;
       for (const row of schedules) {
         const workflowId = idSchema.parse(row.id);
         if ((await isolated(tx, workflowId, () => fireWorkflow(tx, row, sweptAt))) === 'workspace-limit') break;
       }
-      const rows = (
-        await tx.client.query(
-          `SELECT r.id FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.status IN ('queued','running','waiting') AND ${notHeld(tx, 'r')} ORDER BY ${parked(tx, 'r')},r.dispatched_at NULLS FIRST,${recoveryInstalled(tx) ? 'COALESCE(r.resumed_from_at,r.created_at)' : 'r.created_at'},r.id LIMIT 20`,
-        )
-      ).rows;
-      const result = rows.map(row => workSchema.parse({ workspaceId, runId: row.id }));
-      for (const work of result)
-        await tx.client.query(
-          `UPDATE ${table(tx, 'tf_workflow_runs')} SET dispatched_at=clock_timestamp() WHERE id=$1`,
-          [work.runId],
-        );
-      return result;
+      return dispatchable(tx, workspaceId);
     });
   }
   async function resumable(workspaceId: string) {

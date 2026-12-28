@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
+import { connect, fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { activate } from '../../../packages/workflows/test/commands.fixture.ts';
 import { workspaceTableMigrations } from '../../../packages/workspaces/src/table-migrations.ts';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
@@ -113,6 +113,18 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         'Nothing runs before the instant is due',
       );
       assert.equal(await nextRunAt(id), at);
+
+      const holder = await connect(db.connectionString);
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`SELECT 1 FROM ${schema}.tf_authorization_lock FOR SHARE`);
+        const startedAt = Date.now();
+        assert.deepEqual(await service.due(w.id), []);
+        assert.ok(Date.now() - startedAt < 1500, 'An idle sweep does not wait for people reading the workspace');
+      } finally {
+        await holder.query('ROLLBACK');
+        await holder.end();
+      }
 
       const elapsed = new Date(Date.now() - 1000).toISOString();
       await elapse(id, elapsed);

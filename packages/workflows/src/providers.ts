@@ -343,13 +343,21 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
       'read',
     );
   }
+  const duePolls = (tx: WorkflowTransaction) =>
+    `FROM ${table(tx, 'tf_provider_polls')} p JOIN ${table(tx, 'tf_workflows')} w ON w.id=p.workflow_id AND w.active_revision=p.revision JOIN ${table(tx, 'tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=p.revision JOIN ${table(tx, 'tf_workflow_triggers')} t ON t.workflow_id=p.workflow_id AND t.trigger_id=p.trigger_id WHERE w.enabled AND t.enabled AND p.next_poll<=clock_timestamp()`;
   async function poll(workspaceId: string) {
+    const waiting = await transaction(
+      workspaceId,
+      async tx => (await tx.client.query(`SELECT 1 ${duePolls(tx)} LIMIT 1`)).rowCount,
+      'read',
+    );
+    if (!waiting) return;
     const claim = await transaction(
       workspaceId,
       async tx => {
         const rows = (
           await tx.client.query(
-            `SELECT p.workflow_id,p.trigger_id,p.revision,p.cursor,r.definition FROM ${table(tx, 'tf_provider_polls')} p JOIN ${table(tx, 'tf_workflows')} w ON w.id=p.workflow_id AND w.active_revision=p.revision JOIN ${table(tx, 'tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=p.revision JOIN ${table(tx, 'tf_workflow_triggers')} t ON t.workflow_id=p.workflow_id AND t.trigger_id=p.trigger_id WHERE w.enabled AND t.enabled AND p.next_poll<=clock_timestamp() ORDER BY p.next_poll,p.workflow_id,p.trigger_id LIMIT 1`,
+            `SELECT p.workflow_id,p.trigger_id,p.revision,p.cursor,r.definition ${duePolls(tx)} ORDER BY p.next_poll,p.workflow_id,p.trigger_id LIMIT 1`,
           )
         ).rows;
         const row = rows[0];
