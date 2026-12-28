@@ -632,6 +632,7 @@ export async function beginReplySession(input: {
       if (added) inventorySources = resolveInventorySources(inventoryRead);
     },
     leaseSignal: lease.signal,
+    stop: (reason: unknown) => lease.stop(reason),
     whileLeased: <T>(reply: Promise<T>) => lease.guard(reply),
     permissionMode: started.permissionMode,
     readWorkspaceInventory: input.inventory ? async () => inventory : undefined,

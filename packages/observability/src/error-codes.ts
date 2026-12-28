@@ -59,6 +59,7 @@ const codes = new Set<string>([
   'attempts-exhausted',
   'transient-failure',
   'reply-interrupted',
+  'worker-restart',
   'tool-unavailable',
   'credits-exhausted',
   'credits-unavailable',

@@ -105,7 +105,9 @@ import {
   readableDrafts,
   rendererCalls,
   renewConversationReplyLease,
+  ReplyHandedOver,
   replyFailureCause,
+  replyHandedOver,
   replyLayout,
   replyWorkSchema,
   skillUnavailable,
@@ -145,6 +147,7 @@ export {
   namedTeamChoices,
   ownerTeamChoices,
   renewConversationReplyLease,
+  ReplyHandedOver,
   replyWorkSchema,
   type ConversationPlanning,
   type ConversationReply,
@@ -793,6 +796,7 @@ export function createConversationExecutor(
             ...(source.outputStyle && { outputStyle: source.outputStyle }),
             settle: settlement => settlements.set(attempt(fence), settlement),
             fence,
+            resumable: interactiveChat,
             timeZone: source.timeZone,
             toolCallLimit: source.toolCallLimit,
             priorCalls: source.priorTools.length,
@@ -1091,14 +1095,15 @@ export function createConversationExecutor(
         return 'stale';
       await interruptToolReceipts(tx, fence.turnId, 'failed');
       if (!turn.lease_live) return 'stale';
+      const handedOver = cause === replyHandedOver;
       const exhausted =
         creditFailure ||
         denied ||
         (modelFailure !== undefined && terminalModelFailures.has(modelFailure)) ||
         (cause !== undefined && terminalReplyCauses.has(cause)) ||
-        turn.attempts >= attemptLimit(modelFailure);
+        (!handedOver && turn.attempts >= attemptLimit(modelFailure));
       await tx.client.query(
-        `UPDATE ${table(tx, 'tf_conversation_turns')} SET status = $2, lease_until = NULL, error_code = $3, generation = generation + 1, retry_at = CASE WHEN $2 = 'queued' THEN clock_timestamp() + $4 * interval '1 second' ELSE NULL END WHERE id = $1`,
+        `UPDATE ${table(tx, 'tf_conversation_turns')} SET status = $2, lease_until = NULL, error_code = $3, generation = generation + 1, attempts = attempts - $5, retry_at = CASE WHEN $2 = 'queued' THEN clock_timestamp() + $4 * interval '1 second' ELSE NULL END WHERE id = $1`,
         [
           turn.id,
           exhausted ? 'failed' : 'queued',
@@ -1110,7 +1115,8 @@ export function createConversationExecutor(
                   ? cause
                   : 'access-denied'
                 : (cause ?? (exhausted ? 'attempts-exhausted' : 'transient-failure')))),
-          Math.min(30, 2 ** turn.attempts),
+          handedOver ? 0 : Math.min(30, 2 ** turn.attempts),
+          handedOver ? 1 : 0,
         ],
       );
       await changed(tx, fence, exhausted);
@@ -1573,7 +1579,7 @@ export function createConversationExecutor(
               (await transaction(current.workspaceId, tx => replyCancelled(tx, current.turnId)).catch(() => false));
             if (result === 'completed') report('info', ended);
             else if (stopped) report('info', 'reply-stopped');
-            else report(result === 'stale' ? 'warn' : 'error');
+            else report(result === 'stale' || error instanceof ReplyHandedOver ? 'warn' : 'error');
             await noteCancelled(current, result);
             return result;
           } finally {

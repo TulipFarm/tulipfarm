@@ -191,6 +191,7 @@ export function replyRetrying(status: string, code: string | null | undefined): 
     return 'The model provider returned an error. Retrying automatically…';
   if (code === 'transient-failure' || code === 'database-conflict')
     return 'The reply hit a temporary problem. Retrying automatically…';
+  if (code === 'worker-restart') return 'TulipFarm restarted. Continuing automatically…';
   return null;
 }
 
