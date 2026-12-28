@@ -55,8 +55,18 @@ export const baselineSchema = z.strictObject({
   score: z.number().min(0).max(100),
   runs: z.number().int().positive(),
   recordedAt: z.string(),
+  cases: z.record(z.string(), z.strictObject({ passed: z.number().int(), total: z.number().int() })).optional(),
 });
 export type Baseline = z.infer<typeof baselineSchema>;
+
+export function brokenCases(baseline: Baseline | null, cases: readonly CaseSummary[]) {
+  return cases
+    .filter(item => {
+      const before = baseline?.cases?.[item.caseId];
+      return before && before.passed === before.total && item.passed * 2 < item.total;
+    })
+    .map(item => item.caseId);
+}
 
 export interface GateInput {
   score: number;

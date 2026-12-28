@@ -3,6 +3,7 @@ import { withHuman } from './saved-policy.ts';
 import { relation, type AgentStorage } from './store.ts';
 import type { createAgentRecordTools } from './record-tools.ts';
 import { unpublishedTableSignal } from './unpublished-table-signal.ts';
+import { tasksTableId } from './task-reminders.ts';
 
 export const tableMissScope =
   'Report only that no table matched among the tables visible to you. This does not establish whether the table exists or is ready elsewhere in the workspace. Do not infer a permission denial.';
@@ -29,6 +30,8 @@ export function namesTable(texts: readonly string[], label: string) {
     return names.some(candidate => padded.includes(` ${candidate} `) || padded.includes(` ${candidate}s `));
   });
 }
+
+const namesTasksTable = (texts: readonly string[]) => texts.some(text => /\btasks? table\b/.test(tableWords(text)));
 
 export function matchesTableName(filter: string, label: string) {
   return namesTable([label], filter) || namesTable([filter], label);
@@ -235,8 +238,9 @@ export async function guessedChatTable(
     ),
   );
   if (found && !write) return null;
-  const { catalog, messages, approvedIds } = await withHuman(runtime, workspaceId, actor, 'read', async tx => ({
+  const { catalog, tasks, messages, approvedIds } = await withHuman(runtime, workspaceId, actor, 'read', async tx => ({
     catalog: await catalogTables(tx),
+    tasks: await tasksTableId(tx),
     messages: (
       await tx.client.query<{ text: string; sequence: number }>(
         `SELECT p.text,m.sequence FROM ${relation(tx, 'tf_conversation_parts')} p JOIN ${relation(tx, 'tf_conversation_messages')} m ON m.id=p.message_id AND m.conversation_id=p.conversation_id WHERE p.conversation_id=$1 AND m.author_kind='human' AND p.text IS NOT NULL ORDER BY m.sequence`,
@@ -280,7 +284,9 @@ export async function guessedChatTable(
     visible.map(table => table.owningTeamId),
   );
   const sources = tableSources;
-  const named = (texts: readonly string[]) => mostSpecific(visible.filter(table => namesTable(texts, table.name)));
+  const saysTable = (texts: readonly string[], table: CatalogTable) =>
+    table.id === tasks ? namesTasksTable(texts) : namesTable(texts, table.name);
+  const named = (texts: readonly string[]) => mostSpecific(visible.filter(table => saysTable(texts, table)));
   const target = found ? visible.find(table => table.id === tableId) : undefined;
   const latestNamed = requireNamed
     ? visible.filter(table =>
@@ -289,7 +295,7 @@ export async function guessedChatTable(
         ),
       )
     : named(latest);
-  const hasDestination = destinations.length > 0 || catalog.some(table => namesTable(latest, table.name));
+  const hasDestination = destinations.length > 0 || catalog.some(table => saysTable(latest, table));
   const usingApproved = requireNamed && !hasDestination && !latestNamed.length && approvedIds.length === 1;
   const followUp =
     !requireNamed &&

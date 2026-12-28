@@ -653,6 +653,65 @@ test('a local correction on a directory-eligible table question keeps the normal
   assert.equal(replies.length, 0);
 });
 
+const reviewRequest = [{ role: 'user', text: 'Give Sam a task to review the launch note, then post it in Slack.' }];
+const partlyDone = 'Sam has the review task. The note was not posted because Slack refused it.';
+
+for (const status of ['blocked', 'waiting', 'refused'])
+  test(`a ${status} reply supported by the complete lookup is kept`, async t => {
+    const replies = [
+      nativeReply('azure', { calls: [use('members.find')] }),
+      nativeReply('azure', { text: partlyDone }),
+      checked('grounded', status),
+    ];
+    t.mock.method(globalThis, 'fetch', async () => {
+      assert.ok(replies.length, 'a supported reply needs no rewrite');
+      return Response.json(replies.shift());
+    });
+    const result = await inferWithTools(nativeRoutes.azure, reviewRequest, async () => directory);
+    assert.equal(result.text, partlyDone);
+    assert.equal(replies.length, 0);
+  });
+
+test('a supported reply that still has work left is not accepted', async t => {
+  const replies = [
+    nativeReply('azure', { calls: [use('members.find')] }),
+    nativeReply('azure', { text: 'I will give Sam the task next.' }),
+    checked('grounded', 'continue'),
+    nativeReply('azure', { text: partlyDone }),
+    checked('grounded', 'blocked'),
+  ];
+  t.mock.method(globalThis, 'fetch', async () => {
+    assert.ok(replies.length, 'one rewrite is enough');
+    return Response.json(replies.shift());
+  });
+  const result = await inferWithTools(nativeRoutes.azure, reviewRequest, async () => directory);
+  assert.equal(result.text, partlyDone);
+  assert.equal(replies.length, 0);
+});
+
+test('a blocked reply that claims complete support after a filtered lookup triggers the complete lookup', async t => {
+  const replies = [
+    nativeReply('azure', { calls: [use('members.find', { query: 'Sam' })] }),
+    nativeReply('azure', { text: partlyDone }),
+    checked('grounded', 'blocked'),
+    nativeReply('azure', { calls: [use('members.find')] }),
+    nativeReply('azure', { text: partlyDone }),
+    checked('grounded', 'blocked'),
+  ];
+  const queries = [];
+  t.mock.method(globalThis, 'fetch', async () => {
+    assert.ok(replies.length, 'one complete lookup is enough');
+    return Response.json(replies.shift());
+  });
+  const result = await inferWithTools(nativeRoutes.azure, reviewRequest, async call => {
+    queries.push(call.query);
+    return call.query ? { ...directory, teamCount: 0, teams: [] } : directory;
+  });
+  assert.equal(result.text, partlyDone);
+  assert.deepEqual(queries, ['Sam', undefined]);
+  assert.equal(replies.length, 0);
+});
+
 test('filtered results support matching names without requiring a workspace-wide lookup', async t => {
   const replies = [
     nativeReply('azure', { calls: [use('members.find', { query: 'Operations' })] }),

@@ -25,6 +25,7 @@ import {
 import { GitHubAccountError } from '@tulipfarm/github';
 import { requireInvestigationToolBoundary } from './investigation-boundary.ts';
 import { chatTableDefinitions, guessedChatTable, tableMissScope } from './chat-table-lookup.ts';
+import { withOtherTableMatches } from './other-table-matches.ts';
 import { waitForTableChange } from './table-proposals.ts';
 import { createTableService } from '@tulipfarm/tables/service';
 import { TableError } from '@tulipfarm/tables/service-contracts';
@@ -405,6 +406,15 @@ export function createInvokeWithSources(deps: {
           .loose()
           .parse(result),
         sources,
+      );
+    if (context.origin && call.tool === 'rows.list')
+      result = await withOtherTableMatches(
+        { runtime, records: resources, tables: tableService },
+        context.workspaceId,
+        context.actor,
+        context.origin,
+        call,
+        result,
       );
     if (
       call.tool.startsWith('google.') &&

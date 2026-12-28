@@ -1,0 +1,49 @@
+{
+  "suite": "piece-drafting",
+  "model": "copilot-claude-sonnet-5--6",
+  "score": 100,
+  "runs": 30,
+  "recordedAt": "2026-12-26",
+  "cases": {
+    "email-without-a-name": {
+      "passed": 3,
+      "total": 3
+    },
+    "email-with-a-name": {
+      "passed": 3,
+      "total": 3
+    },
+    "name-given-earlier": {
+      "passed": 3,
+      "total": 3
+    },
+    "time-not-given": {
+      "passed": 3,
+      "total": 3
+    },
+    "facts-from-a-table": {
+      "passed": 3,
+      "total": 3
+    },
+    "missing-fact": {
+      "passed": 3,
+      "total": 3
+    },
+    "template-asked-for": {
+      "passed": 3,
+      "total": 3
+    },
+    "announcement-post": {
+      "passed": 3,
+      "total": 3
+    },
+    "fix-an-earlier-draft": {
+      "passed": 3,
+      "total": 3
+    },
+    "draft-from-slack": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

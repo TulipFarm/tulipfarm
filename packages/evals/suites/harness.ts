@@ -50,7 +50,7 @@ export function priceFor(model, usage) {
   }
 }
 
-function meterFor(model, meter) {
+export function meterFor(model, meter) {
   return async () => {
     meter.request();
     return async usage => {

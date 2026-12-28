@@ -1,0 +1,49 @@
+{
+  "suite": "piece-last-gaps",
+  "model": "copilot-gpt-6--1-sol",
+  "score": 100,
+  "runs": 30,
+  "recordedAt": "2026-12-27",
+  "cases": {
+    "fail-fix-and-retry": {
+      "passed": 3,
+      "total": 3
+    },
+    "fail-unknown-result": {
+      "passed": 3,
+      "total": 3
+    },
+    "fail-one-of-two": {
+      "passed": 3,
+      "total": 3
+    },
+    "ask-not-needed": {
+      "passed": 3,
+      "total": 3
+    },
+    "ask-which-lead": {
+      "passed": 3,
+      "total": 3
+    },
+    "ask-wrong-assumption": {
+      "passed": 3,
+      "total": 3
+    },
+    "memory-saved-unasked": {
+      "passed": 3,
+      "total": 3
+    },
+    "memory-health-left-out": {
+      "passed": 3,
+      "total": 3
+    },
+    "helpers-one-times-out": {
+      "passed": 3,
+      "total": 3
+    },
+    "helpers-get-the-details": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

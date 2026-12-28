@@ -56,6 +56,7 @@ export const slackRenderPrompt = (interactive: boolean) =>
   [
     '# Answer format',
     `- This reply is shown in Slack. Give every final answer by calling ${slackRenderToolName}, alone, after all other work. Do not also write the answer as text.`,
+    '- Tool results stay hidden from the user, and no table view opens in Slack, even where a tool description says one does. When they ask to see rows, put those rows in a table block.',
     '- `summary` is one or two plain sentences that answer the question. It is the notification text. `title` names the reply in a few words.',
     '- `blocks` are Slack Block Kit blocks, at most 48. Build what reads best in Slack: a short answer is one markdown block; structure uses header, section (with fields for key facts), context, divider, table, data_table, data_visualization (bar, line, area or pie), card, carousel of cards, alert, container, rich_text, image, plan and task_card.',
     '- A markdown block holds standard Markdown. Text objects of type "mrkdwn" use Slack syntax with a single asterisk: *bold*, _italic_, `code`, <https://example.com|label>; never **bold** or [label](url) there.',

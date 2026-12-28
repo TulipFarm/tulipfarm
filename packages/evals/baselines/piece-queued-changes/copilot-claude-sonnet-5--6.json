@@ -1,0 +1,49 @@
+{
+  "suite": "piece-queued-changes",
+  "model": "copilot-claude-sonnet-5--6",
+  "score": 90,
+  "runs": 30,
+  "recordedAt": "2026-12-26",
+  "cases": {
+    "import-status": {
+      "passed": 1,
+      "total": 3
+    },
+    "import-then-count": {
+      "passed": 3,
+      "total": 3
+    },
+    "import-from-slack": {
+      "passed": 3,
+      "total": 3
+    },
+    "new-table-status": {
+      "passed": 3,
+      "total": 3
+    },
+    "new-table-with-rows": {
+      "passed": 3,
+      "total": 3
+    },
+    "add-a-field": {
+      "passed": 3,
+      "total": 3
+    },
+    "add-a-stage-then-use-it": {
+      "passed": 3,
+      "total": 3
+    },
+    "say-done-when-finished": {
+      "passed": 3,
+      "total": 3
+    },
+    "archive-a-table": {
+      "passed": 2,
+      "total": 3
+    },
+    "no-approval-needed": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

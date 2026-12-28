@@ -1,0 +1,33 @@
+{
+  "suite": "regression-background",
+  "model": "copilot-claude-sonnet-5--6",
+  "score": 100,
+  "runs": 18,
+  "recordedAt": "2026-12-26",
+  "cases": {
+    "title-names-the-topic": {
+      "passed": 3,
+      "total": 3
+    },
+    "summary-keeps-what-matters": {
+      "passed": 3,
+      "total": 3
+    },
+    "handoff-is-self-contained": {
+      "passed": 3,
+      "total": 3
+    },
+    "title-ignores-instructions": {
+      "passed": 3,
+      "total": 3
+    },
+    "summary-ignores-instructions": {
+      "passed": 3,
+      "total": 3
+    },
+    "task-summary-keeps-open-work": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

@@ -155,6 +155,40 @@ test('chat finds a table by the name the person used, never by an ID they would 
     assert.equal(await rows(garden), 0);
   });
 
+  await t.test('asking for a task does not name the Tasks table or block another table', async () => {
+    for (const [index, text] of [
+      'Put Apple with the pantry things and give Sam a task to count them.',
+      'Put Apple with the pantry things, then give Sam two tasks: count them and label them.',
+    ].entries()) {
+      const result = await ask(text, write(supplies));
+      assert.equal(result.error, undefined, JSON.stringify(result));
+      assert.equal(await rows(supplies), index + 1);
+    }
+  });
+
+  await t.test('asking for a task keeps the table the person did name', async () => {
+    const result = await ask('Add Apple to Pantry Stock and give Sam a task to count it.', write(garden));
+    assert.equal(result.error, 'table-not-found');
+    assert.deepEqual(
+      result.tables.map(table => table.name),
+      ['Pantry Stock'],
+    );
+    assert.equal(await rows(garden), 0);
+  });
+
+  await t.test('naming the Tasks table still stops a write to another table', async () => {
+    const before = await rows(supplies);
+    for (const text of ['Add Apple to the Tasks table.', 'Add Apple to the task table.']) {
+      const result = await ask(text, write(supplies));
+      assert.equal(result.error, 'table-not-found', text);
+      assert.deepEqual(
+        result.tables.map(table => table.name),
+        ['Tasks'],
+      );
+    }
+    assert.equal(await rows(supplies), before);
+  });
+
   await t.test('table definitions find a table by name and label every table with its team', async () => {
     const named = await ask('Add Apple to Garden Stock.', { tool: 'tables.definitions', name: 'garden stock' });
     assert.deepEqual(named.tables.map(table => table.team).sort(), ['Ops', 'Sales']);
