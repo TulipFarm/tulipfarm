@@ -140,7 +140,11 @@ export function WebhookSetup({
       )}
       <p className="break-all text-sm">POST {url}</p>
       <p className="text-sm">{webhookInstructions(payload, instructionsMode)}</p>
-      <CodeBlock code={webhookCurl(url, payload, instructionsMode)} filename="curl example" lineNumbers={false} />
+      <CodeBlock
+        code={webhookCurl(url, payload, instructionsMode, workflow.definition.steps)}
+        filename="curl example"
+        lineNumbers={false}
+      />
       <p className="text-sm text-muted-foreground">
         Set TULIPFARM_WEBHOOK_KEY to your key before you run the example. The example never contains the key.
       </p>

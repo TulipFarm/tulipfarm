@@ -624,7 +624,7 @@ function workflowNote(proposal: WorkflowProposal) {
     return 'Disabling stops new runs and blocks runs in progress.';
   const activates = proposal.kind === 'workflow-activation' || proposal.input.activate;
   if (!activates) return null;
-  return `Automatic runs start without you and use your access.${hasTrigger(proposal, 'webhook') ? ' Create webhook keys on the Workflows page.' : ''}`;
+  return `Automatic runs start without you and use your access.${hasTrigger(proposal, 'webhook') ? ' This card shows the webhook URL and key after you save.' : ''}`;
 }
 
 const agentFieldLabels: Record<AgentDefinitionField, string> = {
