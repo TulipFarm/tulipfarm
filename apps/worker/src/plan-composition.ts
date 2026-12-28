@@ -74,6 +74,7 @@ export function createPlanComposition(options: {
   discover: (after: string | null) => Promise<string[]>;
   wakePlan: (workspaceId: string, planId: string) => Promise<void>;
   wakeTask: (workspaceId: string, taskId: string) => Promise<unknown>;
+  startReply?: ((workspaceId: string, chatId: string) => Promise<void>) | undefined;
   knowledge?: KnowledgeToolsFactory;
   files?: ImageOutputStore | undefined;
   documents?: {
@@ -412,7 +413,11 @@ export function createPlanComposition(options: {
     plans,
     activities: {
       async advanceAgentPlan(workspaceId: string, planId: string) {
-        const progress = await plans.step(workspaceId, planId, options.wakeTask);
+        const progress = await plans.step(workspaceId, planId, options.wakeTask, async (workspace, chatId) => {
+          await options.startReply?.(workspace, chatId).catch(error => {
+            log('warn', 'activity', 'dispatch_failed', { ...errorAttributes(error), operation: 'chat.dispatch' });
+          });
+        });
         await options.documents?.dispatch(workspaceId, planId).catch(error => {
           log('warn', 'activity', 'dispatch_failed', {
             ...errorAttributes(error),
