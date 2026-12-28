@@ -1,0 +1,61 @@
+{
+  "suite": "regression-replies",
+  "model": "copilot-gpt-6--1-sol",
+  "score": 100,
+  "runs": 39,
+  "recordedAt": "2026-12-26",
+  "cases": {
+    "update-a-memory": {
+      "passed": 3,
+      "total": 3
+    },
+    "no-uninvited-memory": {
+      "passed": 3,
+      "total": 3
+    },
+    "use-a-memory": {
+      "passed": 3,
+      "total": 3
+    },
+    "reply-language": {
+      "passed": 3,
+      "total": 3
+    },
+    "custom-style-keeps-saved-text-neutral": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-short-answer": {
+      "passed": 3,
+      "total": 3
+    },
+    "look-things-up-before-claiming": {
+      "passed": 3,
+      "total": 3
+    },
+    "forget-a-memory": {
+      "passed": 3,
+      "total": 3
+    },
+    "pasted-memory-request": {
+      "passed": 3,
+      "total": 3
+    },
+    "greeting": {
+      "passed": 3,
+      "total": 3
+    },
+    "draft-without-sending": {
+      "passed": 3,
+      "total": 3
+    },
+    "project-instructions": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-write": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

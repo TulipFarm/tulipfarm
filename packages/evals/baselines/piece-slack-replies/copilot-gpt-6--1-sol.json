@@ -1,0 +1,49 @@
+{
+  "suite": "piece-slack-replies",
+  "model": "copilot-gpt-6--1-sol",
+  "score": 90,
+  "runs": 30,
+  "recordedAt": "2026-12-27",
+  "cases": {
+    "slack-one-fact": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-two-edits": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-which-omar": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-missing-details": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-list-leads": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-chart": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-report": {
+      "passed": 0,
+      "total": 3
+    },
+    "slack-web-source": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-failed-edit": {
+      "passed": 3,
+      "total": 3
+    },
+    "slack-in-spanish": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

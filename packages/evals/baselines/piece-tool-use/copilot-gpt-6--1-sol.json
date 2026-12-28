@@ -1,0 +1,49 @@
+{
+  "suite": "piece-tool-use",
+  "model": "copilot-gpt-6--1-sol",
+  "score": 100,
+  "runs": 30,
+  "recordedAt": "2026-12-27",
+  "cases": {
+    "tools-two-reads": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-plain-labels": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-skill-first": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-no-skill-needed": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-plan-first": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-unlisted-table": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-listed-table": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-few-calls": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-app-turned-off": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-app-call": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

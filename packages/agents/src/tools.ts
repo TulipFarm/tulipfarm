@@ -928,8 +928,8 @@ export function createChatTools(
               status: 'saving',
               decision: 'workspace-policy',
               instruction: isUpdate
-                ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
-                : `The table is being created now. Do not link to the table or say it exists until it is ready. Say it is still being created. Do not call it unconfirmed or ask the person to check again. Tell the person: ${newTableVisibility}`,
+                ? 'The change is accepted and applies on its own. The person does not need to approve it. Call it done only after you read the table and see the result there; until then, say it is being applied. If one check does not show it yet, that is normal: stop checking, and do not call it stalled or submit it again.'
+                : `The table is accepted and is created on its own. Until a read shows it, say it is still being created, and do not link to it. If one check does not find it yet, that is normal: stop checking, and do not call it unconfirmed or blocked, or ask the person to check. Tell the person: ${newTableVisibility}`,
             };
           });
           if (applied && 'result' in applied) {

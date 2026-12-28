@@ -25,6 +25,7 @@ import {
 import { GitHubAccountError } from '@tulipfarm/github';
 import { requireInvestigationToolBoundary } from './investigation-boundary.ts';
 import { chatTableDefinitions, guessedChatTable, tableMissScope } from './chat-table-lookup.ts';
+import { readableOtherTables, withOtherTableMatches } from './other-table-matches.ts';
 import { waitForTableChange } from './table-proposals.ts';
 import { createTableService } from '@tulipfarm/tables/service';
 import { TableError } from '@tulipfarm/tables/service-contracts';
@@ -357,7 +358,7 @@ export function createInvokeWithSources(deps: {
     let sources = await withHuman(runtime, context.workspaceId, context.actor, 'read', tx =>
       providerSources(tx, context.actor, call),
     );
-    let result;
+    let result: unknown;
     try {
       result = await invoke(context, call);
     } catch (error) {
@@ -406,6 +407,15 @@ export function createInvokeWithSources(deps: {
           .parse(result),
         sources,
       );
+    if (context.origin && call.tool === 'rows.list')
+      result = await withOtherTableMatches(
+        { runtime, records: resources, tables: tableService },
+        context.workspaceId,
+        context.actor,
+        context.origin,
+        call,
+        result,
+      );
     if (
       call.tool.startsWith('google.') &&
       z.object({ provider: z.literal('google-workspace'), error: z.string() }).safeParse(result).success
@@ -439,6 +449,8 @@ export function createInvokeWithSources(deps: {
         sources.push(...(await providerSources(tx, context.actor, { tool: 'atlassian.proposal', proposalId: id })));
       }
       if (call.tool.startsWith('google.') && !sources.length) throw new AccessDenied();
+      if (call.tool === 'rows.list')
+        result = await readableOtherTables(result, source => requireDraftSources(tx, context.actor, [source]));
       sources.push(
         ...(await resultSources(tx, call, result, context.actor, { conversationId: context.origin?.conversationId })),
       );

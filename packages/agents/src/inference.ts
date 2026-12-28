@@ -3042,7 +3042,7 @@ export async function inferWithTools(
         directoryLookup = true;
       }
       const directoryGrounded =
-        checked.status === 'completed' &&
+        checked.status !== 'continue' &&
         !directoryLeak &&
         ((checked.workspaceDirectory === 'grounded' && !!directory) ||
           (checked.workspaceDirectory === 'matches-grounded' &&
@@ -3050,7 +3050,7 @@ export async function inferWithTools(
             !directoryTotalsClaim(candidate)));
       const directoryNotApplicable =
         checked.workspaceDirectory === 'not-applicable' && !directoryTotalsClaim(candidate);
-      if (directoryExpected && directoryGrounded) return accept();
+      if (directoryExpected && directoryGrounded && checked.status === 'completed') return accept();
       if (
         directoryExpected &&
         ((directoryLookup && !directoryGrounded && !directoryNotApplicable) ||

@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@tulipfarm/conversations": "workspace:*",
+    "@tulipfarm/tables": "workspace:*",
     "@tulipfarm/typescript-config": "workspace:*",
     "@tulipfarm/workspaces": "workspace:*",
     "@types/node": "26.6.3"

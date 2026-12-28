@@ -59,6 +59,17 @@ export const agentQueryCapabilitiesSchema = z.strictObject({
 export const agentTableInspectSchema = agentTableStatusSchema.extend({ query: agentQueryCapabilitiesSchema });
 
 const canonical = { version: z.literal(2), rsql: z.string(), references: z.record(z.uuid(), z.string()) };
+export const otherTableMatchesSchema = z.strictObject({
+  instruction: z.string(),
+  tables: z.array(
+    z.strictObject({
+      tableId: z.uuid(),
+      table: z.string(),
+      appliedRevision: z.string(),
+      rows: z.array(z.strictObject({ id: z.uuid(), text: z.string() })),
+    }),
+  ),
+});
 export const agentQueryRecordListSchema = z.strictObject({
   ...canonical,
   mode: z.literal('rows'),
@@ -66,6 +77,7 @@ export const agentQueryRecordListSchema = z.strictObject({
   records: z.array(agentRecordSchema),
   total: z.string().nullable(),
   nextCursor: cursorSchema.nullable(),
+  otherTables: otherTableMatchesSchema.optional(),
 });
 export const agentQuerySummarySchema = z.strictObject({
   ...canonical,

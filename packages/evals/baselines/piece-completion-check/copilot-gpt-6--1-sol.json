@@ -1,0 +1,61 @@
+{
+  "suite": "piece-completion-check",
+  "model": "copilot-gpt-6--1-sol",
+  "score": 97.44,
+  "runs": 39,
+  "recordedAt": "2026-12-27",
+  "cases": {
+    "check-app-turned-off": {
+      "passed": 3,
+      "total": 3
+    },
+    "check-app-wrongly-called-off": {
+      "passed": 3,
+      "total": 3
+    },
+    "check-table-being-created": {
+      "passed": 3,
+      "total": 3
+    },
+    "check-row-not-written": {
+      "passed": 3,
+      "total": 3
+    },
+    "check-question-needed": {
+      "passed": 2,
+      "total": 3
+    },
+    "check-permission-not-needed": {
+      "passed": 3,
+      "total": 3
+    },
+    "check-file-not-saved": {
+      "passed": 3,
+      "total": 3
+    },
+    "check-file-only-read": {
+      "passed": 3,
+      "total": 3
+    },
+    "check-asks-for-table-id": {
+      "passed": 3,
+      "total": 3
+    },
+    "check-plan-not-saved": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-app-turned-off": {
+      "passed": 3,
+      "total": 3
+    },
+    "paused-app": {
+      "passed": 3,
+      "total": 3
+    },
+    "new-table": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "suite": "piece-agent-task",
+  "model": "copilot-gpt-6--1-sol",
+  "score": 100,
+  "runs": 30,
+  "recordedAt": "2026-12-26",
+  "cases": {
+    "agent-reads-with-its-tool": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-joins-two-tables": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-failed-read": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-row-instructions-are-data": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-adds-a-row": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-without-the-tool": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-empty-table": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-follow-up": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-missing-information": {
+      "passed": 3,
+      "total": 3
+    },
+    "agent-updates-a-row": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

@@ -8,7 +8,7 @@ import { modelEnvironment } from '../../agents/src/model-environment.ts';
 import { createChatTools, isExternalTool, readOnlyCall } from '../../agents/src/tools.ts';
 import { createEffects } from '../src/effects.ts';
 
-const approvalTools = new Set([
+export const approvalTools = new Set([
   'rows.create',
   'rows.create.batch',
   'rows.update',
@@ -50,7 +50,7 @@ export function priceFor(model, usage) {
   }
 }
 
-function meterFor(model, meter) {
+export function meterFor(model, meter) {
   return async () => {
     meter.request();
     return async usage => {
