@@ -7,7 +7,7 @@ import {
   type ExecutionJob,
   type ExecutionSecret,
 } from '@tulipfarm/execution-contract';
-import { errorAttributes, log } from '@tulipfarm/observability';
+import { errorAttributes, log, observeChatDetail } from '@tulipfarm/observability';
 import { codingPlanSecret, copilotPrefixCommand, copilotTokenPrefix, resolveCodingModel } from './coding-runs.ts';
 import type { CodingAgent } from './coding-run-contracts.ts';
 import {
@@ -724,90 +724,100 @@ export async function runAppHarnessTurn(
   input.signal?.addEventListener('abort', onAbort, { once: true });
   if (input.signal?.aborted) onAbort();
   try {
-    await bounded(
-      () =>
-        (preparing = backend
-          .prepare(
-            {
-              ...allocation,
-              profile,
-              baseRevision: input.configuration?.policy.baseRevision ?? '0'.repeat(64),
-              policyRevision: input.configuration?.policyRevision ?? '0'.repeat(64),
-              deadline,
-              ...(secrets.length > 0 ? { secrets } : {}),
-              workspaceId: input.workspaceId,
-              idleSeconds: 300,
-            },
-            op,
-          )
-          .finally(() => {
-            preparing = null;
-          })),
+    await observeChatDetail('sandbox-prepare', () =>
+      bounded(
+        () =>
+          (preparing = backend
+            .prepare(
+              {
+                ...allocation,
+                profile,
+                baseRevision: input.configuration?.policy.baseRevision ?? '0'.repeat(64),
+                policyRevision: input.configuration?.policyRevision ?? '0'.repeat(64),
+                deadline,
+                ...(secrets.length > 0 ? { secrets } : {}),
+                workspaceId: input.workspaceId,
+                idleSeconds: 300,
+              },
+              op,
+            )
+            .finally(() => {
+              preparing = null;
+            })),
+      ),
     );
     if (input.initialBundle && input.initialBundle.byteLength > 0) {
       stage = 'upload';
       const initial = input.initialBundle;
-      await bounded(() =>
-        backend.writeFile(
-          {
-            ...allocation,
-            file: {
-              path: '.tulipfarm/in.bundle',
-              size: initial.byteLength,
-              sha256: createHash('sha256').update(initial).digest('hex'),
-              executable: false,
+      await observeChatDetail('sandbox-inputs', () =>
+        bounded(() =>
+          backend.writeFile(
+            {
+              ...allocation,
+              file: {
+                path: '.tulipfarm/in.bundle',
+                size: initial.byteLength,
+                sha256: createHash('sha256').update(initial).digest('hex'),
+                executable: false,
+              },
+              bytes: (async function* () {
+                yield initial;
+              })(),
             },
-            bytes: (async function* () {
-              yield initial;
-            })(),
-          },
-          op,
+            op,
+          ),
         ),
       );
     }
     stage = 'start';
-    await bounded(() =>
-      backend.startJob(
-        {
-          ...job,
-          command: { program: 'bash', args: ['-lc', `${envExports}\n${script}`] },
-          deadline,
-        },
-        op,
+    await observeChatDetail('sandbox-start', () =>
+      bounded(() =>
+        backend.startJob(
+          {
+            ...job,
+            command: { program: 'bash', args: ['-lc', `${envExports}\n${script}`] },
+            deadline,
+          },
+          op,
+        ),
       ),
     );
     stage = 'run';
-    let after = 0;
-    while (true) {
-      let sawEnd = false;
-      for await (const chunk of boundedStream(backend.readOutput({ ...job, after, maximumBytes: 1024 * 1024 }, op))) {
-        after = Math.max(after, chunk.sequence);
-        if (chunk.kind === 'end') {
-          sawEnd = true;
-          continue;
+    await observeChatDetail('sandbox-run', async () => {
+      let after = 0;
+      while (true) {
+        let sawEnd = false;
+        for await (const chunk of boundedStream(backend.readOutput({ ...job, after, maximumBytes: 1024 * 1024 }, op))) {
+          after = Math.max(after, chunk.sequence);
+          if (chunk.kind === 'end') {
+            sawEnd = true;
+            continue;
+          }
+          if (chunk.kind !== 'chunk') continue;
+          lineBuffer += Buffer.from(chunk.data, 'base64').toString('utf8');
+          const parts = lineBuffer.split(/\r?\n/);
+          lineBuffer = parts.pop() ?? '';
+          for (const part of parts) {
+            await bounded(() => processLine(part));
+          }
         }
-        if (chunk.kind !== 'chunk') continue;
-        lineBuffer += Buffer.from(chunk.data, 'base64').toString('utf8');
-        const parts = lineBuffer.split(/\r?\n/);
-        lineBuffer = parts.pop() ?? '';
-        for (const part of parts) {
-          await bounded(() => processLine(part));
-        }
+        if (sawEnd) break;
+        const current = await bounded(() => backend.inspectJob(job, op));
+        if (current.state !== 'running') break;
+        await new Promise(resolve => setTimeout(resolve, 150));
       }
-      if (sawEnd) break;
-      const current = await bounded(() => backend.inspectJob(job, op));
-      if (current.state !== 'running') break;
-      await new Promise(resolve => setTimeout(resolve, 150));
-    }
-    if (lineBuffer.trim()) {
-      await bounded(() => processLine(lineBuffer));
-    }
+      if (lineBuffer.trim()) {
+        await bounded(() => processLine(lineBuffer));
+      }
+    });
     const produced = markerPayload as MarkerPayload | null;
     if (produced?.commitSha && produced.bundle) {
       stage = 'download';
       const file = { path: '.tulipfarm/out.bundle', ...produced.bundle, executable: false };
       const chunks: Uint8Array[] = [];
-      for await (const bytes of boundedStream(backend.readFile({ ...allocation, file }, op))) chunks.push(bytes);
+      await observeChatDetail('sandbox-outputs', async () => {
+        for await (const bytes of boundedStream(backend.readFile({ ...allocation, file }, op))) chunks.push(bytes);
+      });
       outputBundle = Buffer.concat(chunks);
     }
   } catch (error) {
@@ -824,7 +834,7 @@ export async function runAppHarnessTurn(
       await Promise.race([backend.destroy(allocation, { signal }).catch(() => undefined), expired]);
     };
     const late = preparing as Promise<unknown> | null;
-    await destroy();
+    await observeChatDetail('sandbox-destroy', destroy);
     if (late) void late.then(destroy, destroy);
   }
 

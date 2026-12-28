@@ -14,6 +14,7 @@ import {
   type ExecutionSecret,
   type RunnableExecutionConfiguration as RunnableConfiguration,
 } from '@tulipfarm/execution-contract';
+import { observeChatDetail } from '@tulipfarm/observability';
 
 export type ChatExecutionLanguage = 'python' | 'javascript' | 'typescript' | 'bash';
 export type ChatExecutionResult = ExecutionJobOutput;
@@ -290,7 +291,7 @@ export function createChatExecution(
     );
     preparing.set(machine, settled);
     try {
-      await prepared;
+      await observeChatDetail('sandbox-prepare', () => prepared);
     } finally {
       if (preparing.get(machine) === settled) preparing.delete(machine);
     }
@@ -329,7 +330,7 @@ export function createChatExecution(
       if (removed?.state !== 'completed' || removed.exitCode !== 0) await destroy();
     };
     try {
-      if (stage && !(await stage(write))) {
+      if (stage && !(await observeChatDetail('sandbox-inputs', () => stage(write)))) {
         await unstage();
         return undefined;
       }
@@ -347,56 +348,62 @@ export function createChatExecution(
       const jobId = randomUUID();
       const command = commands[language](code);
       const marked = outputs.length && save;
-      const result = await job(
-        allocation,
-        marked
-          ? {
-              ...command,
-              program: 'bash',
-              args: [
-                '-c',
-                'touch -- "${TMPDIR:-/tmp}/.tulipfarm-run-$0" && exec "$@"',
-                jobId,
-                command.program,
-                ...command.args,
-              ],
-            }
-          : command,
-        chatJobMs,
-        signal,
-        jobId,
+      const result = await observeChatDetail('sandbox-run', () =>
+        job(
+          allocation,
+          marked
+            ? {
+                ...command,
+                program: 'bash',
+                args: [
+                  '-c',
+                  'touch -- "${TMPDIR:-/tmp}/.tulipfarm-run-$0" && exec "$@"',
+                  jobId,
+                  command.program,
+                  ...command.args,
+                ],
+              }
+            : command,
+          chatJobMs,
+          signal,
+          jobId,
+        ),
       );
       if (!outputs.length || !save) return result;
       if (result.state !== 'completed' || result.exitCode !== 0) {
         for (const path of outputs) await save({ path, error: 'not-run' });
         return result;
       }
-      const checked = await job(
-        allocation,
-        { program: 'bash', args: ['-c', checkOutputs, 'check', jobId, String(chatFileBytes), ...outputs] },
-        60000,
-        signal,
+      const checked = await observeChatDetail('sandbox-check', () =>
+        job(
+          allocation,
+          { program: 'bash', args: ['-c', checkOutputs, 'check', jobId, String(chatFileBytes), ...outputs] },
+          60000,
+          signal,
+        ),
       );
       const lines = checked.stdout.split('\n');
-      let total = 0;
-      for (const [index, path] of outputs.entries()) {
-        const line = checkedSchema.exec(checked.state === 'completed' ? (lines[index] ?? '') : '');
-        if (!line) {
-          await save({ path, error: 'unreadable' });
-          continue;
+      await observeChatDetail('sandbox-outputs', async () => {
+        let total = 0;
+        for (const [index, path] of outputs.entries()) {
+          const line = checkedSchema.exec(checked.state === 'completed' ? (lines[index] ?? '') : '');
+          if (!line) {
+            await save({ path, error: 'unreadable' });
+            continue;
+          }
+          if (line[3]) {
+            await save({ path, error: line[3] as 'missing' | 'not-a-file' | 'unchanged' | 'too-large' });
+            continue;
+          }
+          const size = Number(line[1]);
+          total += size;
+          if (total > chatRunBytes) {
+            await save({ path, error: 'too-large' });
+            continue;
+          }
+          await save(await read(allocation, { path, size, sha256: line[2]!, executable: false }, signal));
         }
-        if (line[3]) {
-          await save({ path, error: line[3] as 'missing' | 'not-a-file' | 'unchanged' | 'too-large' });
-          continue;
-        }
-        const size = Number(line[1]);
-        total += size;
-        if (total > chatRunBytes) {
-          await save({ path, error: 'too-large' });
-          continue;
-        }
-        await save(await read(allocation, { path, size, sha256: line[2]!, executable: false }, signal));
-      }
+      });
       return result;
     }
   };

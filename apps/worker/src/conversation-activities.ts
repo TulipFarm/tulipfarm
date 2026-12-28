@@ -942,12 +942,12 @@ export function createConversationActivities(
   const turnFiles = objects ? chatTurnFiles(runtime, objects) : undefined;
   const coding = codingRuns?.(runtime);
   const generateTitle = conversationTitleActivity(storage);
-  const run = <T>(
+  const run = async <T>(
     work: unknown,
     process: (executor: ReturnType<typeof createConversationExecutor>, work: ReplyWork) => Promise<T>,
-  ) =>
-    withChatMeasurements(async () => {
-      const parsed = replyWorkSchema.parse(work);
+  ) => {
+    const parsed = replyWorkSchema.parse(work);
+    return withChatMeasurements(async () => {
       if (mcp) await observeChatStage('recovery', () => mcp(runtime).recover(parsed.workspaceId));
       const execution = mcp ?? null;
       const inventory = compactor ? undefined : conversationInventoryReads(runtime);
@@ -1062,7 +1062,8 @@ export function createConversationActivities(
           });
         }
       return result;
-    });
+    }, parsed.turnId);
+  };
   const startNext = async (work: ReplyWork, outcome: string) => {
     if (!startNextReply || (outcome !== 'completed' && outcome !== 'failed')) return;
     try {
