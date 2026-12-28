@@ -47,7 +47,5 @@
     }
   },
   "source": "f3080cfe19467555",
-  "acceptedDrops": [
-    "tools-listed-table"
-  ]
+  "acceptedDrops": ["tools-listed-table"]
 }
