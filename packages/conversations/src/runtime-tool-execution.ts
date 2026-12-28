@@ -611,6 +611,7 @@ export function createTurnToolExecutor(deps: {
         const context = await guarded(async (tx, context) => {
           await receipt(tx, 'running');
           await planning?.authorizeTool?.(tx, fence, name, callId, call);
+          const sourcesCheckedAround = name === 'knowledge.retrieve';
           const guardedRuntime: ConversationRuntime = {
             transaction: async (workspace, range, action) =>
               runAuthorizedTransaction(
@@ -622,21 +623,23 @@ export function createTurnToolExecutor(deps: {
                       const chat = await root(current, fence);
                       if (!chat) throw new AccessDenied();
                       await renewConversationReplyLease(current, fence, leaseMs);
-                      if (chat.slack)
-                        await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
-                      if (name !== 'github.personal.execute')
-                        await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
-                      await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
-                      await requireKnowledgeSources(
-                        current,
-                        chat.requester,
-                        unchangedKnowledge([...inheritedSources, ...currentSources]),
-                      );
-                      await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
-                      await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
-                        ...inheritedSources,
-                        ...currentSources,
-                      ]);
+                      if (!sourcesCheckedAround) {
+                        if (chat.slack)
+                          await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
+                        if (name !== 'github.personal.execute')
+                          await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                        await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                        await requireKnowledgeSources(
+                          current,
+                          chat.requester,
+                          unchangedKnowledge([...inheritedSources, ...currentSources]),
+                        );
+                        await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
+                        await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
+                          ...inheritedSources,
+                          ...currentSources,
+                        ]);
+                      }
                       if (chat.context && externalContext) await externalContext(current, fence, currentSources);
                       await planning?.authorizeTool?.(current, fence, name, callId, call);
                       flushDeferredRemoteSourceChecks();
