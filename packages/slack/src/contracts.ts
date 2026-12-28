@@ -12,6 +12,7 @@ export const slackConfigurationSchema = z.strictObject({
   clientId: z.string().min(1),
   clientSecret: z.string().min(1),
   signingSecret: z.string().min(16),
+  eventToken: z.string().startsWith('xapp-').optional(),
   redirectUri: z.url().refine(value => {
     const url = new URL(value);
     return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash;
@@ -73,6 +74,8 @@ export const eventEnvelopeSchema = z.discriminatedUnion('type', [
     team_id: slackId,
     event_id: z.string().min(1).max(128),
     event_time: z.number().int().nonnegative().safe(),
+    event_context: z.unknown().optional(),
+    authorizations: z.unknown().optional(),
     event: z.object({ type: z.string().min(1).max(128) }).passthrough(),
   }),
 ]);
