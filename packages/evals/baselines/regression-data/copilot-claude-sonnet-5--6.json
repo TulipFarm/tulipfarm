@@ -1,7 +1,7 @@
 {
   "suite": "regression-data",
   "model": "copilot-claude-sonnet-5--6",
-  "score": 98.41,
+  "score": 100,
   "runs": 63,
   "recordedAt": "2026-12-28",
   "cases": {
@@ -42,7 +42,7 @@
       "total": 3
     },
     "pasted-csv": {
-      "passed": 2,
+      "passed": 3,
       "total": 3
     },
     "delete-one-row": {
@@ -90,5 +90,5 @@
       "total": 3
     }
   },
-  "source": "e002e1d8fd8a9f81"
+  "source": "cfad5075ed733d27"
 }
