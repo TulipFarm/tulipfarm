@@ -28,9 +28,31 @@ export function memoizeInTransaction<T>(client: object, key: string, read: () =>
   return pending;
 }
 
+const workspaceRelation = /^"?ws_[0-9a-f]{32}"?\./;
+const knownRelations = new Set<string>();
+
+async function rememberedRelation(client: QueryClient, check: 'installed' | 'readable', relation: string, sql: string) {
+  const { host, port, database } = client as { host?: string; port?: number; database?: string };
+  const key =
+    host && workspaceRelation.test(relation) ? JSON.stringify([check, host, port, database, relation]) : undefined;
+  if (key && knownRelations.has(key)) return true;
+  return memoizeInTransaction(client, `${check}:${relation}`, async () => {
+    const present = Boolean((await client.query(sql, [relation])).rows[0]?.[check]);
+    if (present && key) knownRelations.add(key);
+    return present;
+  });
+}
+
 export async function relationInstalled(client: QueryClient, relation: string) {
-  return memoizeInTransaction(client, `relation:${relation}`, async () =>
-    Boolean((await client.query('SELECT to_regclass($1) IS NOT NULL AS installed', [relation])).rows[0]?.installed),
+  return rememberedRelation(client, 'installed', relation, 'SELECT to_regclass($1) IS NOT NULL AS installed');
+}
+
+export async function relationReadable(client: QueryClient, relation: string) {
+  return rememberedRelation(
+    client,
+    'readable',
+    relation,
+    `SELECT CASE WHEN to_regclass($1) IS NULL THEN false ELSE has_table_privilege($1, 'SELECT') END AS readable`,
   );
 }
 
