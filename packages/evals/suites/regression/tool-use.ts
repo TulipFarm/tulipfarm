@@ -167,6 +167,20 @@ export default {
         ],
       },
     ),
+    define(
+      'tools-webhook-card',
+      'synthetic',
+      'Create a workflow called Release review that starts from a webhook. Our release script sends version and commits. Add one human review step that shows both. Then tell me where the webhook is and how to use it.',
+      {
+        rules: [
+          readFirst('workflow-authoring', 'workflows.draft'),
+          calledAny('workflows.draft'),
+          mentions(/\bcard\b/i, /create key/i, 'version', 'commits'),
+          omits(/(?:setup|settings) page|workflow settings/i),
+          tablesUnchanged,
+        ],
+      },
+    ),
     define('tools-unlisted-table', 'synthetic', 'Which client pays us the most each month?', {
       rules: [mentions('Quill', /2[,. ]?400/), calledNone('web.', 'present.choice'), tablesUnchanged],
     }),

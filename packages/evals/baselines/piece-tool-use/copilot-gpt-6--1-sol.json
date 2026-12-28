@@ -2,7 +2,7 @@
   "suite": "piece-tool-use",
   "model": "copilot-gpt-6--1-sol",
   "score": 100,
-  "runs": 36,
+  "runs": 39,
   "recordedAt": "2026-12-28",
   "cases": {
     "tools-two-reads": {
@@ -13,11 +13,27 @@
       "passed": 3,
       "total": 3
     },
-    "tools-app-turned-off": {
+    "tools-few-calls": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-app-data-asks": {
       "passed": 3,
       "total": 3
     },
     "tools-plain-labels": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-webhook-card": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-app-turned-off": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-skill-first": {
       "passed": 3,
       "total": 3
     },
@@ -29,7 +45,7 @@
       "passed": 3,
       "total": 3
     },
-    "tools-skill-first": {
+    "tools-no-skill-needed": {
       "passed": 3,
       "total": 3
     },
@@ -40,19 +56,7 @@
     "tools-app-data-share": {
       "passed": 3,
       "total": 3
-    },
-    "tools-no-skill-needed": {
-      "passed": 3,
-      "total": 3
-    },
-    "tools-few-calls": {
-      "passed": 3,
-      "total": 3
-    },
-    "tools-app-data-asks": {
-      "passed": 3,
-      "total": 3
     }
   },
-  "source": "49dda314b8bbc197"
+  "source": "06837598dbf4e6b1"
 }

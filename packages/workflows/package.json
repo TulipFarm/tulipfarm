@@ -23,6 +23,10 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
+    "./webhook-example": {
+      "types": "./dist/webhook-example.d.ts",
+      "default": "./dist/webhook-example.js"
+    },
     "./calendar-contracts": {
       "types": "./dist/calendar-contracts.d.ts",
       "default": "./dist/calendar-contracts.js"

@@ -5,6 +5,7 @@ import type {
   webhookModeSchema,
   workflowSchema,
 } from '@tulipfarm/workflows/contracts';
+import { webhookExample } from '@tulipfarm/workflows/webhook-example';
 
 type Workflow = z.infer<typeof workflowSchema>;
 export type WebhookMode = z.infer<typeof webhookModeSchema>;
@@ -82,11 +83,16 @@ export function webhookInstructions(payload: RawWebhook | undefined, mode: Webho
 const shellQuoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const generatedId = `'"$(uuidgen)"'`;
 
-export function webhookCurl(url: string, payload: RawWebhook | undefined, mode: WebhookMode) {
+export function webhookCurl(
+  url: string,
+  payload: RawWebhook | undefined,
+  mode: WebhookMode,
+  steps: Workflow['definition']['steps'] = [],
+) {
   const marker = 'TULIPFARM_GENERATED_ID';
-  let body: unknown = payload ? { example: true } : { requestId: marker, input: { example: true } };
-  if (payload?.dedupe.source === 'body')
-    body = payload.dedupe.path.reduceRight<unknown>((value, part) => ({ [part]: value }), marker);
+  const example = webhookExample(payload, steps, marker);
+  const fields = Object.keys(example.fields).length ? example.fields : { example: true };
+  const body = payload ? fields : { requestId: marker, input: fields };
   const quotedBody = shellQuoted(JSON.stringify(body)),
     at = quotedBody.lastIndexOf(marker);
   const dedupeHeader =

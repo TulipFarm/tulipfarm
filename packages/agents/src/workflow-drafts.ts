@@ -208,6 +208,12 @@ export function workflowDefinitionProblem(
   return null;
 }
 
+export function savedWebhookInstruction(triggers: Workflow['definition']['triggers']) {
+  return triggers.some(trigger => trigger.kind === 'webhook')
+    ? 'Webhook setup happens on the saved workflow card now shown in this chat, not on the workflow page. Tell the human to select Create key on that card, then copy its webhook URL and curl example, and that Send test event starts a real run. List the fields to send with a short example body. Never ask for the key in chat.'
+    : null;
+}
+
 export function summarizeWorkflow(workflow: Workflow) {
   return {
     id: workflow.id,

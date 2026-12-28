@@ -2744,6 +2744,62 @@ const planItems = (...results) => [
   },
 ];
 
+const savedWorkflowReceipt = {
+  workflowId: '10000000-0000-4000-8000-000000000003',
+  status: 'saved',
+  enabled: true,
+  decision: 'workspace-policy',
+};
+const savedWorkflow = (receipt: object = savedWorkflowReceipt, error = false, name = 'Release review') => [
+  {
+    kind: 'model',
+    text: '',
+    calls: [{ id: '0', name: 'workflows_draft', input: { definition: JSON.stringify({ name }) } }],
+    raw: null,
+  },
+  ...planItems(['workflows.draft', receipt, error]),
+];
+const savedCardReplies = [
+  'On its card above, select **Create key**, then copy the webhook URL and curl example.',
+  'On the saved card above, select **Create key**.',
+  '**Your webhook is on the workflow card above.**',
+  'The webhook is on the workflow card above: select **Create key**, then copy the URL.',
+  '**Set up the webhook from the saved Release review card in this chat:**',
+  'The card has the URL and a Create key button.',
+];
+
+test('a workflow saved without a review may point to its saved card', () => {
+  for (const text of savedCardReplies) assert.equal(unbackedCardClaim(text, savedWorkflow()), undefined, text);
+});
+
+test('a workflow saved without a review does not back an approval card', () => {
+  for (const text of [
+    'The approval card is ready.',
+    'The Release review approval card is above.',
+    'The review card is in this chat.',
+    'The card above is waiting for your approval.',
+    'The card above needs you to approve it.',
+    'Approve it on the card below.',
+    'The table change card is below.',
+  ])
+    assert.equal(unbackedCardClaim(text, savedWorkflow())?.status, 'continue', text);
+  assert.equal(
+    unbackedCardClaim('Approval card is ready.', savedWorkflow(savedWorkflowReceipt, false, 'Approval'))?.status,
+    'continue',
+  );
+});
+
+test('only a workflow that was really saved backs its saved card', () => {
+  for (const items of [
+    [],
+    savedWorkflow(savedWorkflowReceipt, true),
+    savedWorkflow({ error: 'invalid-arguments' }),
+    savedWorkflow({ ...savedWorkflowReceipt, status: 'already-active', decision: undefined }),
+    planItems(['workflows.list', savedWorkflowReceipt]),
+  ])
+    assert.equal(unbackedCardClaim(savedCardReplies[2], items)?.status, 'continue');
+});
+
 test('a saved plan may describe approval cards its steps will need later', () => {
   const saved = planItems(['plans.create', savedPlanReceipt]);
   for (const text of [

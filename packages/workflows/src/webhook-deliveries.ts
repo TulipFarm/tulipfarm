@@ -1,4 +1,5 @@
-import type { Trigger } from './contracts.ts';
+import type { Definition, Trigger } from './contracts.ts';
+import { webhookExample } from './webhook-example.ts';
 
 type WebhookTrigger = Extract<Trigger, { kind: 'webhook' }>;
 export type WebhookHeaders = Record<string, string | string[] | undefined>;
@@ -27,18 +28,19 @@ export function deliveryRequestId(trigger: Trigger | null, body: unknown, header
   return text || null;
 }
 
-export function webhookSample(trigger: WebhookTrigger, requestId: string): { body: unknown; headers: WebhookHeaders } {
+export function webhookSample(
+  trigger: WebhookTrigger,
+  requestId: string,
+  steps: Definition['steps'] = [],
+): { body: unknown; headers: WebhookHeaders } {
   const payload = trigger.payload;
-  if (!payload) return { body: { requestId, input: { test: true } }, headers: {} };
+  const { fields, headers } = webhookExample(payload, steps, requestId);
+  const body = { test: true, ...fields };
+  if (!payload) return { body: { requestId, input: body }, headers };
   const dedupe = payload.dedupe;
-  if (dedupe.source === 'header') return { body: { test: true, requestId }, headers: { [dedupe.name]: requestId } };
-  if (dedupe.source === 'body')
-    return {
-      body: Object.assign(
-        { test: true },
-        dedupe.path.reduceRight<unknown>((value, part) => ({ [part]: value }), requestId),
-      ),
-      headers: {},
-    };
-  return { body: { test: true, requestId }, headers: {} };
+  if (dedupe.source === 'body') return { body, headers };
+  return {
+    body: { ...body, requestId },
+    headers: dedupe.source === 'header' ? { ...headers, [dedupe.name]: requestId } : headers,
+  };
 }

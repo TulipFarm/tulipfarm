@@ -294,8 +294,10 @@ export function createWorkflowWebhooks(deps: {
         [idSchema.parse(id), triggerIdSchema.parse(triggerId)],
       )
     ).rows[0];
-    const trigger = row ? definitionSchema.parse(row.definition).triggers.find(item => item.id === triggerId) : null;
-    return row && trigger?.kind === 'webhook' ? { row, trigger, enabled: row.enabled === true } : null;
+    if (!row) return null;
+    const { triggers, steps } = definitionSchema.parse(row.definition);
+    const trigger = triggers.find(item => item.id === triggerId);
+    return trigger?.kind === 'webhook' ? { row, trigger, steps, enabled: row.enabled === true } : null;
   }
   async function webhook(
     workspaceId: string,
@@ -417,7 +419,7 @@ export function createWorkflowWebhooks(deps: {
         const active = await activeWebhook(tx, id, triggerId);
         if (!active) throw new WorkflowConflict('workflow-inactive');
         if (!active.enabled) throw new WorkflowConflict('trigger-disabled');
-        const sample = webhookSample(active.trigger, input.requestId);
+        const sample = webhookSample(active.trigger, input.requestId, active.steps);
         return receive(tx, id, active.trigger, sample.body, sample.headers);
       },
       'write',

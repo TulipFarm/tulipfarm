@@ -7,6 +7,7 @@ import { workflowRequest, WorkflowRequestError } from '@/features/workflows/api'
 import { useWorkflows, useWorkflowChanges } from '@/features/workflows/queries';
 import { activationFailureMessage } from '@/features/workflows/activation-feedback';
 import { workspaceRoute } from '@/router';
+import { WorkflowWebhookDetails } from './workflow-webhook-details';
 
 export function WorkflowSavedActions({
   outcome,
@@ -133,6 +134,11 @@ export function WorkflowSavedActions({
           {error}
         </p>
       )}
+      {workflow?.capabilities.manage &&
+        workflow.revision === outcome.revision &&
+        workflow.definition.triggers
+          .filter(trigger => trigger.kind === 'webhook')
+          .map(trigger => <WorkflowWebhookDetails key={trigger.id} workflow={workflow} triggerId={trigger.id} />)}
     </div>
   );
 }

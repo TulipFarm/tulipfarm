@@ -710,9 +710,43 @@ function describesPlannedCard(text: string, clause: string) {
   return !readyState.test(clause) && !readerActs.test(clause) && futureCard.test(clause);
 }
 
+const savedWorkflowReceipt = z.object({
+  workflowId: z.string().min(1),
+  status: z.literal('saved'),
+  decision: z.literal('workspace-policy'),
+});
+const namedDefinition = z.object({ name: z.string() });
+const approvalCard =
+  /\b(?:approv\w*|review\w*|confirm\w*|pending|a?waiting|declin\w*|dismiss\w*)\b|\b(?:import|proposal|change|draft|row|creation)s? cards?\b/i;
+
+function savedWorkflowNames(items: readonly LoopItem[]) {
+  const names: string[] = [];
+  let saved = false;
+  let calls: readonly { id: string; input: unknown }[] = [];
+  for (const item of items) {
+    if (item.kind === 'model') calls = item.calls;
+    if (item.kind !== 'results') continue;
+    for (const result of item.results) {
+      if (result.error || result.name !== nativeToolName('workflows.draft')) continue;
+      if (!savedWorkflowReceipt.safeParse(toolResultValue(result.output)).success) continue;
+      saved = true;
+      const input = z
+        .object({ definition: z.unknown() })
+        .safeParse(calls.find(call => call.id === result.id)?.input).data;
+      const definition = typeof input?.definition === 'string' ? toolResultValue(input.definition) : input?.definition;
+      const name = namedDefinition.safeParse(definition).data?.name.trim();
+      if (name && /\s/.test(name)) names.push(name);
+    }
+  }
+  return saved ? names : undefined;
+}
+
 export function claimedCards(candidate: string, items: readonly LoopItem[]) {
   if (cardInReply(items)) return [];
-  const claims = cardClaims(candidate);
+  const names = savedWorkflowNames(items);
+  const claims = cardClaims(candidate).filter(
+    claim => !names || approvalCard.test(names.reduce((text, name) => text.replaceAll(name, 'workflow'), claim)),
+  );
   return draftPlanSaved(items) ? claims.filter(claim => !describesPlannedCard(candidate, claim)) : claims;
 }
 

@@ -111,7 +111,12 @@ import { authoredDefinitionSchema, type Work } from '@tulipfarm/workflows/contra
 import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
 import { createWorkflows, WorkflowConflict } from '@tulipfarm/workflows';
 import type { FileBytes } from '@tulipfarm/files';
-import { createWorkflowDrafts, previewWorkflowRun, summarizeWorkflow } from './workflow-drafts.ts';
+import {
+  createWorkflowDrafts,
+  previewWorkflowRun,
+  savedWebhookInstruction,
+  summarizeWorkflow,
+} from './workflow-drafts.ts';
 import { invokeWorkflowRunTool } from './workflow-tools.ts';
 import {
   agentLinkedWorkflow,
@@ -1715,6 +1720,7 @@ export function createChatTools(
                 : enabled
                   ? 'Link to the active workflow. Tell the human it has been activated immediately.'
                   : 'Link to the workflow. It is now disabled.';
+              const webhook = enabled ? savedWebhookInstruction(current.definition.triggers) : null;
               return {
                 workflowId: current.id,
                 url,
@@ -1722,7 +1728,7 @@ export function createChatTools(
                 enabled,
                 ...(recoveredRunId ? { recoveredRunId } : {}),
                 decision: 'workspace-policy',
-                instruction,
+                instruction: webhook ? `${instruction} ${webhook}` : instruction,
               };
             },
           );
@@ -1804,6 +1810,7 @@ export function createChatTools(
                 : call.activate === false
                   ? 'Link to the saved workflow. Tell the human it is off, as asked.'
                   : 'Link to the saved workflow. Tell the human it is off.';
+            const webhook = savedWebhookInstruction(definition.triggers);
             return {
               workflowId: targetId,
               url,
@@ -1811,7 +1818,7 @@ export function createChatTools(
               enabled,
               ...(recoveredRunId ? { recoveredRunId } : {}),
               decision: 'workspace-policy',
-              instruction,
+              instruction: webhook ? `${instruction} ${webhook}` : instruction,
             };
           },
           { keepInactive, activate: call.activate },
