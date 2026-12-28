@@ -5,6 +5,7 @@ import {
   directoryAnswerExpected,
   directoryListingExpected,
   directoryReply,
+  directoryTotalsClaim,
   directoryUnavailableReply,
 } from '../src/workspace-directory.ts';
 import {
@@ -321,6 +322,44 @@ for (const question of [
     assert.equal(result.text, text);
     assert.equal(replies.length, 0);
   });
+
+for (const text of [
+  "I couldn't find Ada Lin. She isn't among the workspace members or open invitations.",
+  "I couldn't find Ada Lin. I searched Workspace members, Customers and Leads.",
+  'None of the workspace members are called Ada Lin.',
+  'The workspace has no member called Ada Lin.',
+])
+  test(`a person who is not found keeps the checked answer: ${text}`, async t => {
+    const replies = [
+      nativeReply('azure', { calls: [use('members.find', { query: 'Ada Lin' })] }),
+      nativeReply('azure', { text }),
+      checked('matches-grounded'),
+    ];
+    t.mock.method(globalThis, 'fetch', async () => {
+      assert.ok(replies.length, 'a checked answer about one person needs no full lookup');
+      return Response.json(replies.shift());
+    });
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: "What is Ada Lin's role here?" }],
+      async call => {
+        assert.equal(call.query, 'Ada Lin');
+        return { ...partialDirectory, memberCount: 0, members: [], teamCount: 0, teams: [] };
+      },
+    );
+    assert.equal(result.text, text);
+    assert.equal(replies.length, 0);
+  });
+
+for (const text of [
+  'The workspace has 2 teams.',
+  'Workspace teams: Operations and Finance.',
+  'Here they are.\n\n**Workspace members**\n- Sam',
+  'The workspace members are Sam and Ada.',
+  'The workspace has no other teams.',
+])
+  test(`partial data never supports a claim about the whole workspace: ${JSON.stringify(text)}`, () =>
+    assert.equal(directoryTotalsClaim(text), true));
 
 for (const verdict of ['omitted', 'failed', 'invalid', 'not-applicable', 'grounded', 'matches-grounded'])
   test(`the model path cannot pass a ${verdict} check from partial data into workspace totals`, async t => {

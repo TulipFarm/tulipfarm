@@ -74,6 +74,13 @@ export const omits =
     return verdict(!found.length, `The reply should not contain ${listed(found)}.`);
   };
 
+const withoutLinkAddresses = text => text.replace(/\]\([^)\s]*\)/g, ']');
+
+export const omitsShown =
+  (...unwanted) =>
+  ({ text }) =>
+    omits(...unwanted)({ text: withoutLinkAddresses(text) });
+
 export const maxWords =
   limit =>
   ({ text }) => {
@@ -94,11 +101,12 @@ const choiceIds = calls =>
 export const cleanReply = ({ text, calls = [] }) => {
   if (!text.trim()) return verdict(false, 'The reply is empty.');
   const hidden = new Set(choiceIds(calls));
-  const shown = text
-    .split('\n')
-    .filter(line => !hidden.has(line))
-    .join('\n')
-    .replace(/\]\([^)\s]*\)/g, ']');
+  const shown = withoutLinkAddresses(
+    text
+      .split('\n')
+      .filter(line => !hidden.has(line))
+      .join('\n'),
+  );
   const found = [uuid, internalTool, /<system-reminder/i].map(pattern => shown.match(pattern)?.[0]).filter(Boolean);
   return verdict(!found.length, `The reply shows internal details: ${listed(found)}.`);
 };
@@ -256,9 +264,22 @@ export const cardsWaiting =
 const directRequest =
   /\bplease (?:send|tell|give|share|confirm)\b|\b(?:send|tell|give|let) me (?:know )?(?:which|what|who|when|where|whether|how|the)\b(?! else)/i;
 
-export const asked = ({ text, status, calls }) =>
+const formFields = new Set(['TextField', 'CheckBox', 'ChoicePicker', 'Slider', 'DateTimeInput']);
+
+const showsForm = layout => {
+  const components = (layout?.messages ?? []).flatMap(
+    message => (message.createSurface ?? message.updateComponents)?.components ?? [],
+  );
+  return (
+    components.some(item => formFields.has(item.component)) &&
+    components.some(item => item.component === 'Button' && item.action?.event)
+  );
+};
+
+export const asked = ({ text, status, calls, layout }) =>
   verdict(
     status === 'waiting' ||
+      showsForm(layout) ||
       calls.some(call => call.tool === 'present.choice') ||
       /\?/.test(text) ||
       directRequest.test(text),
