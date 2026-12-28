@@ -300,6 +300,7 @@ export type ConversationReply = (input: {
   priorCalls?: number;
   previousTarget?: 'table' | 'row';
   priorToolCalls?: readonly unknown[];
+  resumable?: boolean;
   priorFileResults?: readonly { call: unknown; result: unknown }[];
   priorToolResults?: readonly { call: unknown; output: unknown }[];
   readWorkspaceDirectory?: () => Promise<unknown>;
@@ -509,7 +510,16 @@ export const terminalModelFailures = new Set<ModelFailure>([
   'model-copilot-not-eligible',
   'model-copilot-member-required',
 ]);
+export const replyHandedOver = 'worker-restart';
+export class ReplyHandedOver extends Error {
+  readonly code = replyHandedOver;
+  constructor() {
+    super('conversation-worker-restart');
+    this.name = 'ReplyHandedOver';
+  }
+}
 export function replyFailureCause(error: unknown): string | undefined {
+  if (error instanceof ReplyHandedOver) return error.code;
   const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
   if (error instanceof AccessDenied && (code === 'source-changed' || code === 'source-limit')) return code;
   if (code === '40P01' || code === '40001') return 'database-conflict';
