@@ -215,8 +215,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await assert.rejects(admit([{ ...steps[0], source: `/*${'界'.repeat(32740)}*/return input` }]));
       for (const action of ['cancel', 'disable', 'revoke']) {
         const fenced = await admit();
+        const freed: string[] = [];
         const fencing = createWorkflows(runtime, {
           snippets: {
+            release: async job => void freed.push(`${job.runId}/${job.revision}/${job.stepId}`),
             submit: async job => {
               let result;
               for (let i = 0; i < 100; i++) {
@@ -247,6 +249,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         const result = (await service.history(w.id, w.userId, fenced.id).then(page => page.runs))[0];
         assert.equal(result.status, action === 'cancel' ? 'cancelled' : 'blocked');
         assert.equal(result.steps[0].output, null);
+        freed.length = 0;
+        assert.deepEqual(await fencing.advance(fenced.work), { kind: 'done' });
+        assert.deepEqual(freed, [`${fenced.work.runId}/${fenced.revision}/js`]);
       }
     } finally {
       if (worker) {

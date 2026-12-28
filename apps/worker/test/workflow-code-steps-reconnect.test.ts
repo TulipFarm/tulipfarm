@@ -24,7 +24,7 @@ const configuration = {
 
 function machines(options: { bootMs?: number; codeMs?: number; loseStartReply?: boolean; reconnect?: boolean } = {}) {
   const booted = new Map<string, number>();
-  const jobs = new Map<string, { endsAt: number; seconds: number }>();
+  const jobs = new Map<string, { endsAt: number; deadline: string }>();
   const state = { created: 0, runs: 0, destroyed: 0, seconds: 0, lifetimeMs: 0 };
   let loseStartReply = options.loseStartReply ?? false;
   const ready = (id: string) => (booted.get(id)! <= Date.now() ? ('ready' as const) : ('preparing' as const));
@@ -52,10 +52,12 @@ function machines(options: { bootMs?: number; codeMs?: number; loseStartReply?: 
     },
     async startJob(input) {
       if (!booted.has(input.allocationId)) throw new Error('execution-allocation-absent');
-      if (!jobs.has(input.jobId)) {
+      const known = jobs.get(input.jobId);
+      if (known && known.deadline !== input.deadline) throw new Error('request-conflict');
+      if (!known) {
         state.runs++;
         state.seconds = (Date.parse(input.deadline) - Date.now()) / 1000;
-        jobs.set(input.jobId, { endsAt: Date.now() + (options.codeMs ?? 0), seconds: state.seconds });
+        jobs.set(input.jobId, { endsAt: Date.now() + (options.codeMs ?? 0), deadline: input.deadline });
       }
       if (loseStartReply) {
         loseStartReply = false;
@@ -73,7 +75,11 @@ function machines(options: { bootMs?: number; codeMs?: number; loseStartReply?: 
       if (input.after < 2) yield { kind: 'end', sequence: 2 };
     },
   } as Partial<ExecutionBackend> as ExecutionBackend;
-  return { backend, state, lose: () => booted.clear() };
+  const lose = () => {
+    booted.clear();
+    jobs.clear();
+  };
+  return { backend, state, lose };
 }
 const step = (): SnippetJob => ({
   workspaceId: randomUUID(),
@@ -112,7 +118,49 @@ test('A lost reply to the start does not start the code again', async () => {
   const { backend, state } = machines({ loseStartReply: true });
   const job = step();
   await assert.rejects(client(backend).submit(job));
-  assert.deepEqual(await client(backend).submit(job), completed);
+  assert.deepEqual(await client(backend).submit(job, { started: true }), completed);
+  assert.equal(state.runs, 1);
+});
+
+test('The start is recorded once the machine is ready and before the code runs', async () => {
+  const { backend, state } = machines({ bootMs: attemptMs / 3 });
+  const seen: number[][] = [];
+  const starting = async () => void seen.push([state.created, state.runs]);
+  assert.deepEqual(await client(backend).submit(step(), { started: false, starting }), completed);
+  assert.deepEqual(seen, [[1, 0]]);
+});
+
+test('Code does not run when its start cannot be recorded', async () => {
+  const { backend, state } = machines();
+  const starting = async () => {
+    throw new Error('snippet-start-refused');
+  };
+  await assert.rejects(client(backend).submit(step(), { started: false, starting }), /snippet-start-refused/);
+  assert.equal(state.runs, 0);
+});
+
+test('A recorded start that never reached the machine runs the code there, once', async () => {
+  const { backend, state } = machines();
+  const job = step();
+  const startJob = backend.startJob;
+  backend.startJob = async () => {
+    throw new Error('fetch failed');
+  };
+  await assert.rejects(client(backend).submit(job, { started: false, starting: async () => {} }));
+  backend.startJob = startJob;
+  assert.deepEqual(await client(backend).submit(job, { started: true }), completed);
+  assert.deepEqual(await client(backend).submit(job, { started: true }), completed);
+  assert.equal(state.created, 1);
+  assert.equal(state.runs, 1);
+});
+
+test('A recorded start waits for a machine that is not ready again yet', async () => {
+  const { backend, state } = machines({ bootMs: attemptMs * 1.5 });
+  const job = step();
+  await assert.rejects(client(backend).submit(job));
+  await assert.rejects(client(backend).submit(job, { started: true }), /execution-allocation-preparing/);
+  await delay(attemptMs);
+  assert.deepEqual(await client(backend).submit(job, { started: true }), completed);
   assert.equal(state.runs, 1);
 });
 
@@ -120,7 +168,7 @@ test('A result can be read again until the step releases its machine', async () 
   const { backend, state } = machines();
   const job = step();
   assert.deepEqual(await client(backend).submit(job), completed);
-  assert.deepEqual(await client(backend).submit(job), completed);
+  assert.deepEqual(await client(backend).submit(job, { started: true }), completed);
   assert.equal(state.runs, 1);
   assert.equal(state.destroyed, 0);
   await client(backend).release?.(job);
