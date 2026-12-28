@@ -80,7 +80,17 @@ export type SearchEngineOptions<Context, Source extends { kind: string }> = {
   clock: Clock;
   callTimeoutMs: number;
   index?: KnowledgeIndexSearch<Context>;
+  renew?: (request: {
+    workspaceId: string;
+    actor: HumanActor;
+    documentIds: string[];
+    deadlineAt: number;
+    signal?: AbortSignal;
+  }) => Promise<ReadonlyMap<string, string>>;
 };
+const pageSize = 20;
+const renewalMilliseconds = 5000;
+const pageReserveMilliseconds = 1000;
 export function createSearchEngine<Context, Source extends { kind: string }>({
   runtime,
   store,
@@ -92,6 +102,7 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
   clock,
   callTimeoutMs,
   index,
+  renew,
 }: SearchEngineOptions<Context, Source>) {
   type Transaction = Context;
   const { AccessDenied, SourceAuthorizationUnavailable } = errors;
@@ -110,17 +121,53 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
       return operation(tx, actor);
     });
   }
+  async function lapsedPublications(tx: Transaction, actor: HumanActor, filters: KnowledgeSearchFilters) {
+    if (!renew) return [];
+    const result = await sessions(tx).lapsedPublications?.(values(actor, filters));
+    return z.array(eligibleSchema).parse(result?.rows ?? []);
+  }
+  async function renewPage(
+    workspaceId: string,
+    userId: string,
+    session: Session,
+    offset: number,
+    deadlineAt: number,
+    signal: AbortSignal | undefined,
+  ) {
+    const documentIds = session.candidates.slice(offset, offset + pageSize).map(candidate => candidate.document_id);
+    if (!renew || !documentIds.length) return false;
+    const lapsed = await transaction(workspaceId, userId, deadlineAt, async (tx, actor) => ({
+      actor,
+      documentIds: (await lapsedPublications(tx, actor, { ...session.filters, documentIds })).map(
+        row => row.document_id,
+      ),
+    }));
+    if (!lapsed.documentIds.length) return false;
+    const outcomes = await renew({
+      workspaceId,
+      ...lapsed,
+      deadlineAt: Math.min(deadlineAt - pageReserveMilliseconds, clock.now() + renewalMilliseconds),
+      ...(signal ? { signal } : {}),
+    });
+    signal?.throwIfAborted();
+    return [...outcomes.values()].includes('unavailable');
+  }
   async function readable(
     externalIndex: KnowledgeIndexSearch<Context>,
     workspaceId: string,
     userId: string,
     filters: KnowledgeSearchFilters,
     deadlineAt: number,
+    renewable: boolean,
   ) {
     return transaction(workspaceId, userId, deadlineAt, async (tx, actor) => {
-      const eligible = z
+      const live = z
         .array(eligibleSchema)
         .parse((await sessions(tx).eligiblePublications(values(actor, filters))).rows);
+      const known = new Set(live.map(row => row.document_id));
+      const eligible = renewable
+        ? [...live, ...(await lapsedPublications(tx, actor, filters)).filter(row => !known.has(row.document_id))]
+        : live;
       const held = eligible.length
         ? await externalIndex.held(
             tx,
@@ -302,14 +349,18 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
         },
       }));
       const next =
-        rows.length === 20 ? (rows.at(-1)?.position ?? session.candidates.length) + 1 : session.candidates.length;
+        rows.length === pageSize
+          ? (rows.at(-1)?.position ?? session.candidates.length) + 1
+          : renew
+            ? Math.max((rows.at(-1)?.position ?? -1) + 1, offset + pageSize)
+            : session.candidates.length;
       return {
         hits,
         mode: 'hybrid',
         reason: null,
         coverage:
           freshRows.length < rows.length ||
-          rows.length < Math.min(20, session.candidates.length - offset) ||
+          rows.length < Math.min(pageSize, session.candidates.length - offset) ||
           session.coverage !== 'complete'
             ? 'partial'
             : 'complete',
@@ -325,6 +376,8 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
       };
     });
   }
+  const marked = (result: KnowledgeSearchResult, unchecked: boolean): KnowledgeSearchResult =>
+    unchecked ? { ...result, coverage: 'partial', accessUnchecked: true } : result;
   async function search(
     workspaceId: string,
     userId: string,
@@ -339,7 +392,8 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
       const [id, position] = input.continuation.split(':');
       const session = await readSession(workspaceId, userId, uuidSchema.parse(id), deadlineAt);
       if (!session) throw new KnowledgeError('superseded');
-      return page(workspaceId, userId, session, Number(position), deadlineAt, false);
+      const unchecked = await renewPage(workspaceId, userId, session, Number(position), deadlineAt, signal);
+      return marked(await page(workspaceId, userId, session, Number(position), deadlineAt, false), unchecked);
     }
     const filters = {
       kinds: [...new Set(input.filters.kinds)].sort(),
@@ -351,11 +405,12 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
       const previous = await readSession(workspaceId, userId, input.commandId, deadlineAt);
       if (previous) {
         if (previous.fingerprint !== hash) throw new KnowledgeError('conflict');
-        return page(workspaceId, userId, previous, 0, deadlineAt, false);
+        const unchecked = await renewPage(workspaceId, userId, previous, 0, deadlineAt, signal);
+        return marked(await page(workspaceId, userId, previous, 0, deadlineAt, false), unchecked);
       }
     }
     if (!index?.configured()) throw new KnowledgeSearchUnavailable('not-configured');
-    const found = await readable(index, workspaceId, userId, filters, deadlineAt - 400);
+    const found = await readable(index, workspaceId, userId, filters, deadlineAt - 400, input.kind !== 'typing');
     signal?.throwIfAborted();
     const session: Session = {
       id: input.kind === 'submitted' ? input.commandId : randomUUID(),
@@ -367,7 +422,11 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
       coverage: found.complete ? 'complete' : 'partial',
       expires_at: new Date(clock.now() + 300000),
     };
-    const result = await page(workspaceId, userId, session, 0, deadlineAt, input.kind === 'submitted');
+    const unchecked = input.kind !== 'typing' && (await renewPage(workspaceId, userId, session, 0, deadlineAt, signal));
+    const result = marked(
+      await page(workspaceId, userId, session, 0, deadlineAt, input.kind === 'submitted'),
+      unchecked,
+    );
     return input.kind === 'typing' ? { ...result, continuation: null } : result;
   }
   return {

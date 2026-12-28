@@ -24,6 +24,7 @@ import {
   shutdownExtensions,
   startExtensions,
 } from '@tulipfarm/extensions';
+import { workerKnowledgeRenewal } from './knowledge-renewal-composition.ts';
 import { temporalSlotReadings, workerTelemetry } from './telemetry.ts';
 import { loadModelCatalog } from '@tulipfarm/config';
 import { readBuildInfo } from '@tulipfarm/build-info/node';
@@ -458,7 +459,9 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
       !resources
     )
       throw new Error('Slack requires isolated workspace storage');
-    const guarded = coreResources ? withKnowledgeSourceAuthorization(coreResources.runtime) : undefined;
+    const guarded = coreResources
+      ? withKnowledgeSourceAuthorization(coreResources.runtime, workerKnowledgeRenewal(coreResources.runtime))
+      : undefined;
     modelBundles = coreResources ? createModelBundleRegistry() : undefined;
     codingDispatch = coreResources && coding ? createCodingRunDispatcher() : undefined;
     const workspaceName = async (workspaceId: string) =>

@@ -1,11 +1,25 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { createGoogleKnowledge, createSlackKnowledge, withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
+import {
+  createGoogleKnowledge,
+  createKnowledgeAccessRenewal,
+  createKnowledgeAgentTools,
+  createKnowledgeKeepFeed,
+  createKnowledgeKeepIndex,
+  createKnowledgeSearch,
+  createSlackKnowledge,
+  withKnowledgeSourceAuthorization,
+} from '@tulipfarm/knowledge';
+import { SourceAuthorizationUnavailable } from '@tulipfarm/access';
+import { GoogleCorpusError } from '@tulipfarm/google-workspace/corpus-contracts';
 import { createConversationActivities } from '../src/conversation-activities.ts';
+import { workerKnowledgeRenewal } from '../src/knowledge-renewal-composition.ts';
 import { createKnowledgeTools } from '../src/knowledge-tools-composition.ts';
+import { fakeKnowledgeKeep } from '../../../packages/knowledge/test/fake-keep.ts';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.ts';
-import { createConversations } from '../../../packages/conversations/src/index.ts';
+import { createConversations, knowledgeUncheckedReply } from '@tulipfarm/conversations';
 import {
   completionReply,
   isCompletionRequest,
@@ -42,7 +56,16 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
   try {
     const w = f.workspace;
     const table = name => f.table(name.startsWith('tf_') ? name : `tf_knowledge_${name}`);
+    const insideTransaction = new AsyncLocalStorage();
+    const { transaction } = f.runtime;
+    f.runtime = {
+      ...f.runtime,
+      transaction: (workspaceId, compatibility, operation) =>
+        transaction(workspaceId, compatibility, tx => insideTransaction.run(true, () => operation(tx))),
+    };
     f.store = createConversations(withKnowledgeSourceAuthorization(f.runtime));
+    const checks = { drive: 0, slack: 0 };
+    let driveCheck = async () => driveFile();
 
     const driveBinding = {
       integrationId: randomUUID(),
@@ -75,7 +98,11 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
           title: 'My Drive (all files)',
         }),
         list: async () => ({ observations: [driveFile()], nextCursor: null }),
-        check: async () => driveFile(),
+        check: async () => {
+          assert.equal(insideTransaction.getStore(), undefined);
+          checks.drive++;
+          return driveCheck();
+        },
         read: async () => {
           const o = driveFile();
           return {
@@ -147,14 +174,18 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
           title: '#support',
           conversations: [{ conversationId: 'CSUPPORT', kind: 'public', title: '#support' }],
         }),
-        access: async () => ({
-          conversationId: 'CSUPPORT',
-          kind: 'public',
-          title: '#support',
-          accessedAt: new Date().toISOString(),
-          member: true,
-          archived: false,
-        }),
+        access: async () => {
+          assert.equal(insideTransaction.getStore(), undefined);
+          checks.slack++;
+          return {
+            conversationId: 'CSUPPORT',
+            kind: 'public',
+            title: '#support',
+            accessedAt: new Date().toISOString(),
+            member: true,
+            archived: false,
+          };
+        },
         list: async () => ({ observations: [thread()], nextCursor: null }),
         read: async () => ({
           ...thread(),
@@ -174,7 +205,10 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
     });
     await sync(slack, w.id, channel.sourceId, table, f.db, 'slack_sources');
 
-    const knowledge = createKnowledgeTools({ runtime: f.runtime, env: {} });
+    const keep = fakeKnowledgeKeep();
+    const feed = createKnowledgeKeepFeed({ runtime: f.runtime, client: () => keep.client });
+    for (const work of await feed.due(w.id, null, 50)) await feed.sync(w.id, work.document_id);
+    let knowledge = createKnowledgeTools({ runtime: f.runtime, env: {}, keepClient: () => keep.client });
     const requests = [];
     const plan = [];
     t.mock.method(globalThis, 'fetch', async (_url, options) => {
@@ -182,9 +216,9 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
       if (isTitleRequest(body)) return Response.json(anthropicText('Knowledge question'));
       if (isCompletionRequest(body)) return Response.json(completionReply('anthropic'));
       requests.push(body);
-      return respond(plan.shift()(JSON.stringify(body.messages)));
+      return respond(await plan.shift()(JSON.stringify(body.messages)));
     });
-    async function ask(text, steps) {
+    async function ask(text, steps, expected = 'completed') {
       plan.push(...steps);
       const chatId = randomUUID();
       await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
@@ -203,7 +237,7 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
           undefined,
           knowledge,
         ).processConversationReply({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
-        'completed',
+        expected,
       );
       return f.store.history(w.id, w.userId, chatId);
     }
@@ -235,6 +269,209 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
       /Prefer knowledge.retrieve/,
     );
     assert.ok(requests[0].tools.some(tool => tool.name === 'knowledge_retrieve'));
+
+    const providers = { google, slack };
+    const renewal = createKnowledgeAccessRenewal({ runtime: f.runtime, providers: () => providers });
+    workerKnowledgeRenewal(f.runtime).attach(providers);
+    knowledge = runtime =>
+      createKnowledgeAgentTools({
+        runtime,
+        search: createKnowledgeSearch({
+          runtime,
+          ...providers,
+          index: createKnowledgeKeepIndex({ client: () => keep.client }),
+          renewal,
+        }),
+        renewal,
+      });
+    const reader = () =>
+      createConversations(
+        withKnowledgeSourceAuthorization(
+          f.runtime,
+          createKnowledgeAccessRenewal({ runtime: f.runtime, providers: () => providers }),
+        ),
+      );
+    f.store = reader();
+    const expire = async () => {
+      await f.db.platform.query(
+        `UPDATE ${table('access_proofs')} SET acl_checked_at=now()-interval '9 minutes',membership_checked_at=now()-interval '9 minutes',expires_at=now()-interval '5 minutes'`,
+      );
+      await f.db.platform.query(
+        `UPDATE ${table('slack_access')} SET observed_at=now()-interval '9 minutes',expires_at=now()-interval '5 minutes' WHERE observed_at IS NOT NULL`,
+      );
+      checks.drive = checks.slack = 0;
+    };
+    const lastText = history => history.messages.at(-1).parts[0].text;
+    const refundSteps = [
+      () => ({ kind: 'tool', call: { tool: 'knowledge.search', query: 'refunds', kind: 'google' } }),
+      messages => {
+        assert.match(messages, /within 14 days of a returned order/);
+        return { kind: 'answer', text: 'Refunds are issued within 14 days.' };
+      },
+    ];
+
+    await t.test('a check that ran out before the search is made again', async () => {
+      await expire();
+      assert.equal(lastText(await ask('Refund time?', refundSteps)), 'Refunds are issued within 14 days.');
+      assert.equal(checks.drive, 1);
+      await expire();
+      const outage = await ask('Why the outage?', [
+        () => ({ kind: 'tool', call: { tool: 'knowledge.search', query: 'warehouse outage', kind: 'slack' } }),
+        messages => {
+          assert.match(messages, /failed conveyor motor/);
+          return { kind: 'answer', text: 'A conveyor motor.' };
+        },
+      ]);
+      assert.equal(lastText(outage), 'A conveyor motor.');
+      assert.equal(checks.slack, 1);
+    });
+
+    await t.test('retrieval also makes the check again', async () => {
+      await expire();
+      const retrieved = await ask('Refund time, in detail?', [
+        () => ({ kind: 'tool', call: { tool: 'knowledge.retrieve', action: 'search', query: 'refunds' } }),
+        refundSteps[1],
+      ]);
+      assert.equal(lastText(retrieved), 'Refunds are issued within 14 days.');
+    });
+
+    let chatId;
+    await t.test('a check that runs out while the reply is written does not fail it', async () => {
+      const history = await ask('Refund time again?', [
+        refundSteps[0],
+        async messages => {
+          await expire();
+          return refundSteps[1](messages);
+        },
+      ]);
+      assert.equal(lastText(history), 'Refunds are issued within 14 days.');
+      assert.equal(checks.drive, 1);
+      chatId = history.chat?.id ?? history.id ?? history.chatId;
+      if (!chatId)
+        chatId = (
+          await f.db.platform.query(`SELECT id FROM ${table('tf_conversations')} ORDER BY created_at DESC LIMIT 1`)
+        ).rows[0].id;
+    });
+    const read = store => store.history(w.id, w.userId, chatId);
+
+    await t.test('a saved answer stays readable, and readers at the same time share one check', async () => {
+      await expire();
+      const store = reader();
+      for (const history of await Promise.all([read(store), read(store), read(store)]))
+        assert.equal(lastText(history), 'Refunds are issued within 14 days.');
+      assert.equal(checks.drive, 1);
+      await read(store);
+      assert.equal(checks.drive, 1);
+    });
+
+    await t.test('an outage says so, keeps the rest of the chat, and recovers', async () => {
+      await expire();
+      driveCheck = async () => {
+        throw new GoogleCorpusError('transient');
+      };
+      const store = reader();
+      const history = await read(store);
+      assert.equal(lastText(history), knowledgeUncheckedReply);
+      assert.equal(history.messages[0].parts[0].text, 'Refund time again?');
+      await read(store);
+      assert.equal(checks.drive, 1);
+      driveCheck = async () => driveFile();
+      assert.equal(lastText(await read(reader())), 'Refunds are issued within 14 days.');
+    });
+
+    await t.test('an outage during a search, a read or a download is reported as an outage', async () => {
+      const passage = (
+        await f.db.platform.query(
+          `SELECT p.id,p.document_id,p.revision_id FROM ${table('publications')} p JOIN ${table('documents')} d ON d.id=p.document_id WHERE d.source_id=$1 ORDER BY p.created_at DESC LIMIT 1`,
+          [drive.sourceId],
+        )
+      ).rows[0];
+      const citationId = `${passage.id}:0`;
+      const outage = async () => {
+        await expire();
+        driveCheck = async () => {
+          throw new GoogleCorpusError('transient');
+        };
+      };
+      const access = () => createKnowledgeAccessRenewal({ runtime: f.runtime, providers: () => providers });
+      const tools = () => {
+        const renewal = access();
+        return createKnowledgeAgentTools({
+          runtime: f.runtime,
+          search: createKnowledgeSearch({
+            runtime: f.runtime,
+            ...providers,
+            index: createKnowledgeKeepIndex({ client: () => keep.client }),
+            renewal,
+          }),
+          renewal,
+        });
+      };
+      const usual = knowledge;
+      knowledge = () => tools();
+      for (const call of [
+        { tool: 'knowledge.search', query: 'refunds', kind: 'google' },
+        { tool: 'knowledge.read', citationId },
+      ]) {
+        await outage();
+        await ask(`Refund time during an outage, ${call.tool}?`, [
+          () => ({ kind: 'tool', call }),
+          messages => {
+            assert.match(messages, /could not be checked/);
+            assert.doesNotMatch(messages, /No authorized knowledge matched|14 days/);
+            return { kind: 'answer', text: 'I could not check that just now.' };
+          },
+        ]);
+      }
+      await outage();
+      await ask('Refund time during an outage, retrieval?', [
+        () => ({ kind: 'tool', call: { tool: 'knowledge.retrieve', action: 'search', query: 'refunds' } }),
+        messages => {
+          assert.match(messages, /source-authorization-unavailable/);
+          return { kind: 'answer', text: 'I could not check that just now.' };
+        },
+      ]);
+      knowledge = usual;
+
+      const unavailable = SourceAuthorizationUnavailable;
+      const cited = { documentId: passage.document_id, publicationId: passage.id, revisionId: passage.revision_id };
+      const downloads = () => access().renewingReads(google);
+      const original = () => downloads().original(w.id, w.userId, cited.documentId, cited.revisionId);
+      await outage();
+      await assert.rejects(tools().readCitation(w.id, w.userId, citationId), unavailable);
+      await assert.rejects(original(), unavailable);
+      driveCheck = async () => driveFile();
+      checks.drive = 0;
+      await original();
+      assert.equal(checks.drive, 1);
+      const { sources } = await tools().readCitation(w.id, w.userId, citationId);
+      assert.equal(sources.length, 1);
+      await expire();
+      await downloads().evidence(w.id, w.userId, { ...sources[0], ordinal: 0 });
+      assert.equal(checks.drive, 1);
+    });
+
+    await t.test('lost access hides the answer and is not asked about on every read', async () => {
+      await expire();
+      driveCheck = async () => {
+        throw new GoogleCorpusError('not-found');
+      };
+      const store = reader();
+      const text = lastText(await read(store));
+      assert.notEqual(text, knowledgeUncheckedReply);
+      assert.doesNotMatch(text, /14 days/);
+      const asked = checks.drive;
+      assert.equal(lastText(await read(store)), text);
+      assert.equal(checks.drive, asked);
+      const search = await ask('Refund time once more?', [
+        refundSteps[0],
+        messages => {
+          assert.doesNotMatch(messages.split('Refund time once more?').at(-1), /within 14 days of a returned order/);
+          return { kind: 'answer', text: 'I found nothing.' };
+        },
+      ]);
+      assert.equal(lastText(search), 'I found nothing.');
+    });
   } finally {
     await f.close();
   }

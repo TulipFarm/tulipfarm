@@ -28,6 +28,11 @@ export {
 export * from './contracts.ts';
 export * from './settings-contracts.ts';
 export * from './retrieval-contracts.ts';
+export {
+  createKnowledgeAccessRenewal,
+  type KnowledgeAccessProviders,
+  type KnowledgeAccessRenewal,
+} from './internal/access-renewal.ts';
 export { createKnowledgeSearch } from './internal/search.ts';
 export {
   createKnowledgeKeepFeed,

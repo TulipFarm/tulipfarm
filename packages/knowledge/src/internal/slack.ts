@@ -43,7 +43,10 @@ import {
   sha256Digest as digest,
   type KnowledgeRuntime as Runtime,
   type KnowledgeTx as Tx,
+  itemFault,
+  logSyncFailure,
 } from './provider-common.ts';
+import { settleKnowledgeAccess } from './access-renewal.ts';
 
 const cursorSchema = z.strictObject({
   phase: z.enum(['listing', 'sweep']),
@@ -569,6 +572,15 @@ export function createSlackKnowledge({
       false,
     );
   }
+  async function renewAccess(
+    workspaceId: string,
+    actor: HumanActor,
+    sourceId: string,
+    target: { documentId: string; key: string },
+  ) {
+    denyMcpEgress();
+    return settleKnowledgeAccess(() => check(workspaceId, actor, sourceId, target.key, false), denial);
+  }
   async function renew(workspaceId: string, userId: string, sourceId: string, limit: number, staleOnly: boolean) {
     const captured = await memberRead(workspaceId, userId, async (tx, actor) => {
       await store.source(tx, actor, sourceId);
@@ -822,6 +834,8 @@ export function createSlackKnowledge({
       });
     } catch (error) {
       if (error instanceof KnowledgeError && error.code === 'superseded') throw error;
+      const faulty = !(error instanceof KnowledgeParseError || error instanceof SlackCorpusError) && itemFault(error);
+      if (faulty) logSyncFailure('slack', 'item', error);
       await fenced(work, token, async tx => {
         if (error instanceof SlackCorpusError && ['not-found', 'outside-selection'].includes(error.code))
           await clear(tx, documentId, true);
@@ -855,6 +869,7 @@ export function createSlackKnowledge({
         );
       });
       if (
+        !faulty &&
         !(error instanceof KnowledgeParseError) &&
         !(error instanceof KnowledgeError && ['quota', 'permission-expired'].includes(error.code)) &&
         !(error instanceof SlackCorpusError && skippable.includes(error.code))
@@ -1037,6 +1052,8 @@ export function createSlackKnowledge({
     } catch (error) {
       if (stoppedBy(signal, error))
         return transaction(work.workspaceId, 'read', tx => requeueStoppedSource(tx, 'slack', work, token));
+      if (!(error instanceof SlackCorpusError || error instanceof KnowledgeError || error instanceof AccessDenied))
+        logSyncFailure('slack', 'source', error);
       return transaction(work.workspaceId, 'read', async tx => {
         const owned = await tx.client.query(
           `SELECT failure FROM ${table(tx, 'slack_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 FOR NO KEY UPDATE`,
@@ -1089,6 +1106,7 @@ export function createSlackKnowledge({
     evidence,
     original,
     refresh,
+    renewAccess,
     status,
     authority,
   };

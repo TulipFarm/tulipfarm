@@ -42,7 +42,7 @@ export function registerKnowledgeRoutes(
   },
   services: KnowledgeServices,
 ) {
-  const { service, conversations, google, slack, github, atlassian, defaults, search } = services;
+  const { service, conversations, google, slack, github, atlassian, defaults, renewal, search } = services;
   async function documentAdapter(workspaceId: string, userId: string, documentId: string) {
     const provider = await dependencies.runtime.transaction(
       uuidSchema.parse(workspaceId),
@@ -114,7 +114,7 @@ export function registerKnowledgeRoutes(
     service,
     search,
     documentAdapter,
-    citations: createKnowledgeAgentTools({ runtime: dependencies.runtime, search }),
+    citations: createKnowledgeAgentTools({ runtime: dependencies.runtime, search, renewal }),
     sourceFailures: createKnowledgeSourceFailures({ runtime: dependencies.runtime }),
   });
   registerGoogleKnowledge(app, {

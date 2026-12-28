@@ -3,7 +3,7 @@ import Fastify from 'fastify';
 import type { ModelContinuity } from '@tulipfarm/agents/chat';
 import { registerFlagSubjectResolver } from '@tulipfarm/observability';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
-import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
+import { createKnowledgeAccessRenewal, withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import { isolatedStorageEnabled, workspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { registerLiveness } from './health.ts';
 import { createTemporalClient } from './temporal.ts';
@@ -38,7 +38,10 @@ export function buildJobsApp(options: { agentModel?: ModelContinuity | null } = 
         jobs.addHook('onClose', async () => {
           await storage?.close();
         });
-        const runtime = storage ? withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)) : undefined;
+        const renewal = storage ? createKnowledgeAccessRenewal({ runtime: storage }) : undefined;
+        const runtime = storage
+          ? withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage), renewal)
+          : undefined;
         const defaultKnowledge = defaultKnowledgeStarter(jobs, temporal);
         if (!runtime) return;
         workspaces = runtime;
@@ -53,6 +56,7 @@ export function buildJobsApp(options: { agentModel?: ModelContinuity | null } = 
             ? { attachSlack: slack.channels.attachSetup, inspectSlack: slack.channels.inspectSetup }
             : undefined,
           defaultKnowledge,
+          renewal,
         };
         registerStorageSweeps(jobs, dependencies, createStorageServices(jobs, dependencies));
       });

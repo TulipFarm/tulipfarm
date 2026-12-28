@@ -19,6 +19,7 @@ import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime'
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import { errorAttributes, log } from '@tulipfarm/observability';
 import { CreditAttemptAlreadyDispatched, CreditsExhausted } from '@tulipfarm/workspace-storage/credits';
+import { workerKnowledgeRenewal } from './knowledge-renewal-composition.ts';
 import { compactionMeter, compactionPlans, type PlanConnection } from './compaction-inference.ts';
 import { conversationCompactor } from './conversation-compactor.ts';
 import { conversationModel, type ConversationModel } from './conversation-model.ts';
@@ -29,7 +30,9 @@ const answerTimeoutMs = 25_000;
 export type LessonAnswer = (work: ReplyLessonWork, prepared: PreparedLesson, attempt: number) => Promise<string>;
 
 export function createReplyLessonActivities(storage: ConversationRuntime, options: { answer?: LessonAnswer } = {}) {
-  const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
+  const runtime = withFileSources(
+    withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage), workerKnowledgeRenewal(storage)),
+  );
   const lessons = createReplyLessons(runtime);
   const compactor = conversationCompactor(runtime, family => conversationModel(family));
   const plans = compactionPlans(runtime, false);

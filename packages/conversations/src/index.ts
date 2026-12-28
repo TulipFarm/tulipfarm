@@ -55,6 +55,7 @@ import {
   countRemoteTargets,
   remoteTargetCounts,
   requireAgentGrant,
+  KnowledgeAuthorizationUnavailable,
   SourceAuthorizationUnavailable,
   warmConversationSources,
   uuidSchema,
@@ -230,8 +231,18 @@ async function listable<T extends { id: string; projectId: string | null }>(
 }
 export const knowledgeUnavailableReply =
   'This reply is unavailable because a knowledge source it cited changed or your access to it ended. Search knowledge again to make a new request.';
+export const knowledgeUncheckedReply =
+  "This reply can't be shown right now because your access to a knowledge source it used couldn't be checked. Reload this chat to try again.";
 export const knowledgeRemovedReply =
   'This reply is unavailable because a Knowledge source it used was removed or replaced by you. Make a new request to use current Knowledge.';
+async function detailsVisible(...input: Parameters<typeof canReadToolDetails>) {
+  try {
+    return await canReadToolDetails(...input);
+  } catch (error) {
+    if (error instanceof KnowledgeAuthorizationUnavailable) return false;
+    throw error;
+  }
+}
 const createdFileOutput = z.object({ result: z.object({ file: z.object({ id: uuidSchema }) }) });
 const followUpsVersion = 27;
 const pinsVersion = 43;
@@ -1220,7 +1231,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
       for (const message of messages) {
         const generated = origins.get(message.id);
         if (!generated && !message.followUp) continue;
-        if (await canReadToolDetails(tx, actor, generated, null, chat.projectId ? chatId : undefined)) continue;
+        if (await detailsVisible(tx, actor, generated, null, chat.projectId ? chatId : undefined)) continue;
         if (message.followUp) {
           message.followUp = { ...message.followUp, instruction: 'Follow-up unavailable' };
           message.parts = [
@@ -1238,10 +1249,12 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           try {
             await check(results.get(message.id));
           } catch (error) {
-            if (error instanceof SourceAuthorizationUnavailable) throw error;
+            const unchecked = error instanceof KnowledgeAuthorizationUnavailable;
+            if (error instanceof SourceAuthorizationUnavailable && !unchecked) throw error;
             if (!(error instanceof AccessDenied)) throw error;
             if (hide) hidden.add(message.id);
-            message.parts = [{ kind: 'text', text: typeof text === 'function' ? text(error) : text }];
+            const reason = typeof text === 'function' ? text(error) : text;
+            message.parts = [{ kind: 'text', text: unchecked && !chat.projectId ? knowledgeUncheckedReply : reason }];
           }
         }
       }
@@ -1321,7 +1334,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             const retained = sourceDependenciesSchema.safeParse(row.sources);
             const generated = origins.get(message.id);
             if (generated && retained.success) row.sources = mergeSources([...retained.data, ...generated]);
-            if (!(await canReadToolDetails(tx, actor, row.sources, row.output, chat.projectId ? chatId : undefined))) {
+            if (!(await detailsVisible(tx, actor, row.sources, row.output, chat.projectId ? chatId : undefined))) {
               const privateQuestion = storedPrivateQuestion(row);
               message.tools.push(
                 toolReceiptSchema.parse({

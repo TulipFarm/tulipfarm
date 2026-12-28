@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { SourceAuthorizationUnavailable } from './index.ts';
 
 type Outcome = { ok: true } | { ok: false; error: unknown };
-type Scope = { outcomes: Map<string, Outcome>; pending: Map<string, () => Promise<void>>; inline: boolean };
+type Pending = { check: () => Promise<void>; concurrent: boolean };
+type Scope = { outcomes: Map<string, Outcome>; pending: Map<string, Pending>; inline: boolean };
 type Budget = { deadline: number | null; checks: number; unavailable: boolean; milliseconds: number };
 const scopes = new AsyncLocalStorage<Scope>();
 const budgets = new AsyncLocalStorage<Budget>();
@@ -18,7 +19,7 @@ export function remoteTargetCounts() {
   if (counts) return { checked: counts.checked, reused: counts.reused, distinct: counts.keys.size };
 }
 
-export const remoteSourceCheckLimits = { milliseconds: 10_000, checks: 32, reuseMilliseconds: 60_000 };
+export const remoteSourceCheckLimits = { milliseconds: 10_000, checks: 32, concurrent: 8, reuseMilliseconds: 60_000 };
 
 export function remoteSourceCheckKey(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) =>
@@ -58,11 +59,11 @@ function remembered(key: string) {
 }
 
 function spent(budget: Budget) {
-  return (
-    budget.unavailable ||
-    budget.checks >= remoteSourceCheckLimits.checks ||
-    (budget.deadline !== null && Date.now() >= budget.deadline)
-  );
+  return budget.unavailable || budget.checks >= remoteSourceCheckLimits.checks || expired(budget);
+}
+
+function expired(budget: Budget) {
+  return budget.deadline !== null && Date.now() >= budget.deadline;
 }
 
 function start(budget: Budget) {
@@ -121,6 +122,29 @@ export async function deferRemoteSourceChecks<T>(
   );
 }
 
+async function runConcurrent(budget: Budget, scope: Scope, pending: [string, Pending][]) {
+  if (!pending.length) return;
+  start(budget);
+  const queue = pending.values();
+  await Promise.all(
+    Array.from({ length: Math.min(remoteSourceCheckLimits.concurrent, pending.length) }, async () => {
+      for (const [key, { check }] of queue) {
+        if (expired(budget)) {
+          scope.outcomes.set(key, { ok: false, error: new SourceAuthorizationUnavailable() });
+          continue;
+        }
+        try {
+          await scopes.exit(check);
+          scope.outcomes.set(key, { ok: true });
+          rememberRemoteSourceCheck(key);
+        } catch (error) {
+          scope.outcomes.set(key, { ok: false, error });
+        }
+      }
+    }),
+  );
+}
+
 async function deferWithin<T>(budget: Budget, operation: () => Promise<T>, rounds: number): Promise<T> {
   const scope: Scope = { outcomes: new Map(), pending: new Map(), inline: false };
   return scopes.run(scope, async () => {
@@ -133,7 +157,13 @@ async function deferWithin<T>(budget: Budget, operation: () => Promise<T>, round
       }
       const pending = [...scope.pending];
       scope.pending.clear();
-      for (const [key, check] of pending) {
+      await runConcurrent(
+        budget,
+        scope,
+        pending.filter(([, { concurrent }]) => concurrent),
+      );
+      for (const [key, { check, concurrent }] of pending) {
+        if (concurrent) continue;
         if (spent(budget)) {
           scope.outcomes.set(key, { ok: false, error: new SourceAuthorizationUnavailable() });
           continue;
@@ -153,7 +183,11 @@ async function deferWithin<T>(budget: Budget, operation: () => Promise<T>, round
   });
 }
 
-export function remoteSourceCheck(key: string, check: () => Promise<void>): 'inline' | 'verified' | 'deferred' {
+export function remoteSourceCheck(
+  key: string,
+  check: () => Promise<void>,
+  { concurrent = false }: { concurrent?: boolean } = {},
+): 'inline' | 'verified' | 'deferred' {
   const scope = scopes.getStore();
   const outcome = scope?.outcomes.get(key);
   if (outcome) {
@@ -162,7 +196,9 @@ export function remoteSourceCheck(key: string, check: () => Promise<void>): 'inl
   }
   if (remembered(key)) return 'verified';
   const budget = budgets.getStore();
-  if (budget && spent(budget)) throw new SourceAuthorizationUnavailable();
+  if (concurrent && budget?.milliseconds === 0) throw new SourceAuthorizationUnavailable();
+  if (concurrent && (!scope || scope.inline)) return 'inline';
+  if (budget && (concurrent ? expired(budget) : spent(budget))) throw new SourceAuthorizationUnavailable();
   if (!scope || scope.inline) {
     if (budget) {
       budget.checks++;
@@ -170,6 +206,6 @@ export function remoteSourceCheck(key: string, check: () => Promise<void>): 'inl
     }
     return 'inline';
   }
-  scope.pending.set(key, check);
+  scope.pending.set(key, { check, concurrent });
   return 'deferred';
 }
