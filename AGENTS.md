@@ -134,6 +134,7 @@ pnpm build                      # build all workspaces (build deps before DB tes
 ## Keeping Docs Current
 
 - **Docs line:** a pull request that changes product code needs a line in its description that says what people will notice: `Docs: files can be up to 10 MB each, down from 100 MB`. If nobody will notice, write `Docs: none, <reason>`. Cover changed labels, limits, defaults, permissions, prices, errors and self-hosting settings. `tooling/docs-line.ts` checks this in CI, and [tulipfarm.ai/docs](https://tulipfarm.ai/docs/) is updated from these lines after each release.
+- **Evals line:** a pull request that changes prompts, tool descriptions, the model catalog or the agent loop needs a line in its description with the eval scores before and after, or `Evals: none, <reason>`. The evals run on your machine, not in CI. `tooling/evals-line.ts` checks that the saved scores match the code. A case that got worse needs a maintainer's approval. See [packages/evals/README.md](packages/evals/README.md).
 - **Guides change with the code:** when a change makes a fact in an `AGENTS.md`, `README.md`, `DEVELOPMENT.md`, `GLOSSARY.md` or `self-host/README.md` wrong, fix it in the same pull request. Add a rule only if it will help the next person; delete rules that no longer apply.
 - **Guide check:** `tooling/check-agent-guides.ts` runs in `pnpm lint`. It fails when the layout above misses a workspace, or a guide names a path, link or `pnpm` script that does not exist.
 
