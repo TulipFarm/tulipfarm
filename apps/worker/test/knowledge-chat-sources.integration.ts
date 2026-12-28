@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import pg from 'pg';
 import {
   createGoogleKnowledge,
   createKnowledgeAccessRenewal,
@@ -449,6 +450,87 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
       await expire();
       await downloads().evidence(w.id, w.userId, { ...sources[0], ordinal: 0 });
       assert.equal(checks.drive, 1);
+    });
+
+    await t.test('a follow-up retrieval checks earlier documents once before and once after it runs', async () => {
+      await expire();
+      const driveDocument = (
+        await f.db.platform.query(`SELECT id FROM ${table('documents')} WHERE source_id=$1`, [drive.sourceId])
+      ).rows[0].id;
+      const usual = keep.client.searchKnowledge;
+      const query = pg.Client.prototype.query;
+      let checked = 0;
+      let counting = false;
+      const spy = t.mock.method(pg.Client.prototype, 'query', function (...args) {
+        const [text, values] = args;
+        if (counting && typeof text === 'string' && /tf_knowledge_documents"? WHERE id=\$1$/.test(text.trim()))
+          if (values?.[0] === driveDocument) checked++;
+        return query.apply(this, args);
+      });
+      const first = () => ({ kind: 'tool', call: { tool: 'knowledge.retrieve', action: 'search', query: 'refunds' } });
+      const expand = {
+        tool: 'knowledge.retrieve',
+        action: 'expand',
+        branches: ['conveyor', 'warehouse', 'motor'].map(query => ({ query, reason: 'More about the outage' })),
+      };
+      const lookup = { tool: 'knowledge.search', query: 'warehouse outage', kind: 'slack' };
+      const followUp = async (call, during) => {
+        checked = 0;
+        await expire();
+        let answered = '';
+        await ask(
+          `Refunds and the outage, ${randomUUID()}?`,
+          [
+            first,
+            messages => {
+              assert.match(messages, /within 14 days of a returned order/);
+              counting = true;
+              keep.client.searchKnowledge = async input => {
+                await during?.();
+                return usual(input);
+              };
+              return { kind: 'tool', call };
+            },
+            messages => {
+              counting = false;
+              answered = messages.slice(messages.lastIndexOf('tool_result'));
+              return { kind: 'answer', text: 'Both answered.' };
+            },
+          ],
+          during ? 'failed' : 'completed',
+        );
+        counting = false;
+        keep.client.searchKnowledge = usual;
+        plan.length = 0;
+        return { answered, checked };
+      };
+      const short = await followUp({ ...expand, branches: expand.branches.slice(0, 1) });
+      const long = await followUp(expand);
+      const other = await followUp(lookup);
+      t.diagnostic(`document checks: one branch ${short.checked}, three ${long.checked}, other tool ${other.checked}`);
+      assert.match(long.answered, /failed conveyor motor/);
+      assert.equal(long.checked, short.checked);
+      assert.ok(other.checked > long.checked);
+
+      const epoch = change =>
+        f.db.platform.query(`UPDATE ${table('access_proofs')} SET access_epoch=access_epoch+$2 WHERE document_id=$1`, [
+          driveDocument,
+          change,
+        ]);
+      let lost = false;
+      const { answered } = await followUp(expand, async () => {
+        if (!lost) assert.equal((await epoch(1000)).rowCount, 1);
+        lost = true;
+      });
+      assert.equal(lost, true);
+      assert.equal(answered, '');
+      const saved = await f.db.platform.query(
+        `SELECT output FROM ${table('tf_conversation_execution_steps')} s JOIN ${table('tf_conversation_turns')} n ON n.id=s.turn_id
+          WHERE n.conversation_id=(SELECT id FROM ${table('tf_conversations')} ORDER BY created_at DESC LIMIT 1)`,
+      );
+      assert.doesNotMatch(JSON.stringify(saved.rows), /conveyor motor/);
+      await epoch(-1000);
+      spy.mock.restore();
     });
 
     await t.test('lost access hides the answer and is not asked about on every read', async () => {
