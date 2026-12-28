@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { AccessDenied, lockAuthorization, type HumanActor } from '@tulipfarm/access';
+import type { CalendarBusy } from '@tulipfarm/messages/meetings';
+import { commonCompatibility, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import type { ConversationText, MessageApp, SendReply } from '@tulipfarm/messages/app';
 import { MessageError } from '@tulipfarm/messages/contracts';
 import { createMessageProvider } from './message-provider.ts';
@@ -7,6 +10,7 @@ import type { createGoogleApproval } from './operation-approval.ts';
 import type { createGoogleOperations } from './operations.ts';
 import { loadIntegration, table } from './operation-store.ts';
 import { GoogleWorkspaceError } from './contracts.ts';
+import { GoogleLifecycleError } from './lifecycle-contracts.ts';
 import type { createGoogleWorkspaceService, GoogleExecutionFence } from './service.ts';
 
 const readScopes = ['https://www.googleapis.com/auth/gmail.modify'];
@@ -130,6 +134,36 @@ export function gmailMessages(options: {
         }),
       };
     }),
+  };
+}
+
+export function calendarBusy(options: {
+  runtime: Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
+  integrations: Pick<ReturnType<typeof createGoogleWorkspaceService>, 'withCredential'>;
+  providerFetch?: typeof fetch;
+}) {
+  const provider = createMessageProvider(options.integrations, options.providerFetch);
+  return async (workspaceId: string, actor: HumanActor, from: Date, to: Date): Promise<CalendarBusy> => {
+    const integration = await options.runtime.transaction(workspaceId, commonCompatibility, async tx => {
+      await lockAuthorization(tx);
+      return loadIntegration(tx, actor, calendarScopes).catch((error: unknown) => {
+        if (
+          error instanceof GoogleWorkspaceError ||
+          error instanceof GoogleLifecycleError ||
+          error instanceof AccessDenied
+        )
+          return null;
+        throw error;
+      });
+    });
+    if (!integration) return { kind: 'not-connected' };
+    const { integrationId, accountId, generation } = integration;
+    const periods = await provider.busy(
+      { workspaceId, actor, integrationId, accountId, generation, requiredScopes: calendarScopes },
+      from,
+      to,
+    );
+    return { kind: 'busy', periods };
   };
 }
 

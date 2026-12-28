@@ -1,4 +1,4 @@
-import { slackConfigurationSchema, slackCredentialCipher } from '@tulipfarm/slack';
+import { slackConfigurationSchema, slackCredentialCipher, slackId } from '@tulipfarm/slack';
 import { createSlackActions, type SlackActionsFactory } from './slack-actions.ts';
 import { createSlackChannelAgents } from './slack-channels.ts';
 import { slackOutboundEnabled } from './slack-outbound.ts';
@@ -38,6 +38,19 @@ export function slackActionSettings(env: NodeJS.ProcessEnv = process.env) {
   return {
     appId: config.appId,
     outbound: true,
+    cipher: slackCredentialCipher(JSON.parse(env.SLACK_CREDENTIAL_KEYS ?? '')),
+  };
+}
+
+export function slackMessageSettings(env: NodeJS.ProcessEnv = process.env) {
+  const teams = (env.SLACK_PREPARED_REPLIES_TEAMS ?? '').split(',').flatMap(team => team.trim() || []);
+  if (!teams.length) return null;
+  const config = slackConfigurationSchema.parse(JSON.parse(env.SLACK_CONFIGURATION ?? ''));
+  if (!config.memberLinking || teams.some(team => !slackId.safeParse(team).success))
+    throw new Error('slack-prepared-replies-configuration-invalid');
+  return {
+    appId: config.appId,
+    teams,
     cipher: slackCredentialCipher(JSON.parse(env.SLACK_CREDENTIAL_KEYS ?? '')),
   };
 }

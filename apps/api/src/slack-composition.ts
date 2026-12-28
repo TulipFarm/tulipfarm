@@ -7,6 +7,8 @@ import {
   slackConfigurationSchema,
   slackCredentialCipher,
 } from '@tulipfarm/slack';
+import { createSlackPersonalEvents } from '@tulipfarm/slack/messages';
+import { slackMessageSettings } from '@tulipfarm/agents/slack-environment';
 import { createSlackChannelAgents } from '@tulipfarm/agents/slack-channels';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { authConfig } from './better-auth.ts';
@@ -52,6 +54,7 @@ export function slackDependencies(
       config,
       installations,
       audience: createSlackEventAudience({ token: config.eventToken }),
+      personal: createSlackPersonalEvents({ runtime, settings: slackMessageSettings() }),
       inbox: createSlackInbox(runtime, channels?.freeze, channels?.react, channels?.unreact),
       welcome: createSlackWelcome({ runtime, cipher, appUrl: authConfig().webOrigin }),
       memberLinking: createSlackMemberLinking({

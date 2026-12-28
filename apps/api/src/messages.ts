@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { AccessDenied } from '@tulipfarm/access';
 import { GoogleWorkspaceError } from '@tulipfarm/google-workspace/contracts';
 import { GoogleLifecycleError } from '@tulipfarm/google-workspace/operations';
-import type { gmailSender } from '@tulipfarm/google-workspace/messages';
 import type { Messages } from '@tulipfarm/messages';
+import type { SendReply } from '@tulipfarm/messages/app';
 import {
   approveMessageSchema,
   closeMessageSchema,
@@ -13,6 +13,7 @@ import {
   messageAppSchema,
   MessageError,
   messageOutcomeSchema,
+  type MessageAppId,
   messageSettingsCommandSchema,
   messageSettingsViewSchema,
   type MessageWork,
@@ -28,7 +29,7 @@ export function registerMessages(
   dependencies: {
     auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>;
     service: Messages;
-    senders: { gmail: ReturnType<typeof gmailSender> };
+    senders: Record<MessageAppId, SendReply>;
     start: (work: MessageWork) => Promise<unknown>;
   },
 ) {

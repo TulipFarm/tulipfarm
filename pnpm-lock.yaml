@@ -1786,6 +1786,9 @@ importers:
       '@tulipfarm/knowledge':
         specifier: workspace:*
         version: link:../knowledge
+      '@tulipfarm/messages':
+        specifier: workspace:*
+        version: link:../messages
       '@tulipfarm/observability':
         specifier: workspace:*
         version: link:../observability

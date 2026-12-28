@@ -19,6 +19,8 @@ export const messagesVersion = 197;
 export const hasMessages = (tx: ProactivityTransaction) => (tx.commonVersion ?? 0) >= messagesVersion;
 export const meetingTimesVersion = 202;
 export const hasMeetingTimes = (tx: ProactivityTransaction) => (tx.commonVersion ?? 0) >= meetingTimesVersion;
+export const slackMessagesVersion = 203;
+export const hasSlackMessages = (tx: ProactivityTransaction) => (tx.commonVersion ?? 0) >= slackMessagesVersion;
 
 export async function readProactivity(tx: ProactivityTransaction, membershipId: string): Promise<Proactivity> {
   if (!hasPreparedReplies(tx)) return defaultProactivity;

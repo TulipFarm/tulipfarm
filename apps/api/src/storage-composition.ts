@@ -73,6 +73,8 @@ import { registerGoogleWorkspace } from './google-workspace.ts';
 import { googleOperations, googleConfirmation } from './google-composition.ts';
 import { registerGoogleOperations } from './google-operations.ts';
 import { registerGoogleHeartbeat } from './google-heartbeat.ts';
+import { slackMessageSettings } from '@tulipfarm/agents/slack-environment';
+import { slackSender } from '@tulipfarm/slack/messages';
 import { gmailSender } from '@tulipfarm/google-workspace/messages';
 import { startMessageCheck } from './messages-dispatch.ts';
 import { registerMessages } from './messages.ts';
@@ -442,7 +444,10 @@ export function registerStorageComposition(
   registerMessages(app, {
     auth: dependencies.auth,
     service: services.messages,
-    senders: { gmail: gmailSender({ operations: google, record: googleApproval.approve }) },
+    senders: {
+      gmail: gmailSender({ operations: google, record: googleApproval.approve }),
+      slack: slackSender({ runtime, settings: slackMessageSettings() }),
+    },
     start: work => startMessageCheck(temporal, work),
   });
   if (files) registerFilesGoogleCopy(app, { auth: dependencies.auth, files, google });

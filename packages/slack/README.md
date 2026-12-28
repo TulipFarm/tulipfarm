@@ -30,6 +30,24 @@ direct messages would be treated as messages to TulipFarm.
 Event subscriptions and App Home settings take effect when saved; they don't
 need a reconnect unless Slack also asks for new scopes.
 
+### Prepared replies
+
+A member can let Bud prepare replies to their own direct messages, group
+messages, and mentions in channels Bud is in. Nothing is sent until they
+approve it, and it is then sent as them. It is off unless all of these are set:
+
+1. `eventToken`, as above.
+2. `SLACK_PREPARED_REPLIES_TEAMS`: the Slack team IDs allowed to use it,
+   separated by commas.
+3. These **events on behalf of users**: `message.im`, `message.mpim`,
+   `message.channels` and `message.groups`. They need the matching
+   `im:history`, `mpim:history`, `channels:history` and `groups:history` user
+   scopes. Sending needs the `chat:write` user scope.
+
+For members who turned it on, TulipFarm stores which conversation changed, not
+the message text, and reads the conversation with that member's own Slack
+access. A send with an unclear result is shown as unclear and never repeated.
+
 ### Follow-ups in Slack
 
 A mention or direct message such as "in 10 minutes remind @asha here" lets the
