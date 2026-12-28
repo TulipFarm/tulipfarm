@@ -1898,6 +1898,14 @@ export const settings: readonly Setting[] = [
     description: '`true` enables direct messages. Requires link prompts.',
   },
   {
+    name: 'SLACK_PREPARED_REPLIES_TEAMS',
+    group: 'Slack',
+    services: apiWorker,
+    requirement: 'optional',
+    secret: false,
+    description: 'Comma-separated Slack team IDs where members can turn on prepared replies. Unset keeps it off.',
+  },
+  {
     name: 'WEB_PUSH_VAPID_PUBLIC_KEY',
     group: 'Runtime',
     services: apiWorker,

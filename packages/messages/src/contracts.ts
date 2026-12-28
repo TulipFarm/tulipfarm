@@ -9,7 +9,7 @@ import { messageCategories } from './decisions.ts';
 import { meetingStateSchema, meetingTimeSchema } from './meetings.ts';
 
 export const replyBodyLimit = 20_000;
-export const messageAppSchema = z.enum(['gmail']);
+export const messageAppSchema = z.enum(['gmail', 'slack']);
 export type MessageAppId = z.infer<typeof messageAppSchema>;
 export const messageWorkSchema = z.strictObject({ workspaceId: z.uuid(), sourceId: z.uuid() });
 export type MessageWork = z.infer<typeof messageWorkSchema>;

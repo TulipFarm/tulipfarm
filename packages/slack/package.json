@@ -7,6 +7,10 @@
       "types": "./dist/action-contracts.d.ts",
       "default": "./dist/action-contracts.js"
     },
+    "./messages": {
+      "types": "./dist/messages.d.ts",
+      "default": "./dist/messages.js"
+    },
     "./corpus": {
       "types": "./dist/corpus-provider.d.ts",
       "default": "./dist/corpus-provider.js"
@@ -26,6 +30,7 @@
     "@tulipfarm/conversations": "workspace:*",
     "@tulipfarm/integrations": "workspace:*",
     "@tulipfarm/knowledge": "workspace:*",
+    "@tulipfarm/messages": "workspace:*",
     "@tulipfarm/observability": "workspace:*",
     "@tulipfarm/slack-presentation": "workspace:*",
     "@tulipfarm/workspace-storage": "workspace:*",

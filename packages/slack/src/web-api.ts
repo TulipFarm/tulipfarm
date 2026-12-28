@@ -34,6 +34,7 @@ const accessErrors = new Set([
   'ekm_access_denied',
   'not_allowed_token_type',
 ]);
+const uncertainErrors = new Set(['internal_error', 'fatal_error', 'request_timeout', 'service_unavailable']);
 const responseLimit = 2 * 1024 * 1024;
 
 function retryAfter(response: Response) {
@@ -95,6 +96,7 @@ export async function callSlackApi(input: {
     if (authErrors.has(failure.data.error)) throw new SlackApiError('provider-auth-rejected');
     if (failure.data.error === 'ratelimited') throw new SlackApiError('rate-limited', 60);
     if (accessErrors.has(failure.data.error)) throw new AccessDenied();
+    if (uncertainErrors.has(failure.data.error)) throw uncertain();
     throw new SlackApiError('provider-error');
   }
   const success = z.looseObject({ ok: z.literal(true) }).safeParse(value);

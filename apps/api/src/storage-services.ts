@@ -26,7 +26,9 @@ import { createGitHubSubscriptions } from '@tulipfarm/workflows/github-triggers'
 import { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { createGmailHeartbeat } from '@tulipfarm/google-workspace/heartbeat';
 import { proactivityMemory } from '@tulipfarm/recommendations/coach';
-import { gmailMessages } from '@tulipfarm/google-workspace/messages';
+import { slackMessageSettings } from '@tulipfarm/agents/slack-environment';
+import { slackMessages } from '@tulipfarm/slack/messages';
+import { calendarBusy, gmailMessages } from '@tulipfarm/google-workspace/messages';
 import { createMessages } from '@tulipfarm/messages';
 import { skillRuntimeEnabled } from '@tulipfarm/workflow-snippets/skill-protocol';
 import type { createTemporalClient } from './temporal.ts';
@@ -181,7 +183,14 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
     gmail: createGmailHeartbeat({ runtime, integrations: googleService }),
     messages: createMessages({
       runtime,
-      apps: [gmailMessages({ integrations: googleService })],
+      apps: [
+        gmailMessages({ integrations: googleService }),
+        slackMessages({
+          runtime,
+          settings: slackMessageSettings(),
+          busy: calendarBusy({ runtime, integrations: googleService }),
+        }),
+      ],
       memory: proactivityMemory,
     }),
   };

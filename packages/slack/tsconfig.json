@@ -1,6 +1,7 @@
 {
   "extends": "@tulipfarm/typescript-config/base.json",
   "compilerOptions": {
+    "lib": ["ES2024"],
     "rootDir": "src",
     "outDir": "dist",
     "rewriteRelativeImportExtensions": true,

@@ -220,7 +220,7 @@ scenario('meeting hours belong to one person and survive every other setting', a
 test('a workspace that has not been migrated keeps the replies it has today', async () => {
   let rest;
   const f = await messagesFixture(async stream => {
-    const cut = stream.findIndex(({ name }) => name === '0201_meeting_times.sql');
+    const cut = stream.findIndex(({ name }) => name === '0202_meeting_times.sql');
     rest = stream;
     return stream.slice(0, cut);
   });
