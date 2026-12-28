@@ -573,6 +573,13 @@ ol[aria-label='Messages'] {
   color: var(--chat-accent-text);
 }
 
+.sprout-a2ui .sprout-chat-sources-checked {
+  display: inline;
+  height: auto;
+  text-align: start;
+  white-space: normal;
+}
+
 .sprout-a2ui .sprout-a2ui-row > .sprout-a2ui-badge {
   align-self: center;
 }

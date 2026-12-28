@@ -22,8 +22,27 @@ test('record links are found alone, inside other text and side by side', () => {
   assert.deepEqual(linkParts(link('Harbor \\[old\\]')), [{ label: 'Harbor [old]', href, tableId: orders }]);
 });
 
-test('a link to anything but a record stays as written', () => {
-  for (const text of ['[x](https://example.com)', '[x](/settings)', '[x](javascript:alert(1))', '[open', ''])
+test('Knowledge sources are found alone, after text and beside record links', () => {
+  const source = '[Harrow Road notice](#knowledge-citation=44444444-4444-4444-8444-444444444444:0)';
+  const part = { label: 'Harrow Road notice', citationId: '44444444-4444-4444-8444-444444444444:0' };
+  assert.deepEqual(linkParts(source), [part]);
+  assert.deepEqual(linkParts(`For Scotland. ${source}`), ['For Scotland. ', part]);
+  assert.deepEqual(linkParts(`${link('SO-1')} ${source}`).slice(1), [' ', part]);
+  const listed = view(orders);
+  assert.equal(tableViewFor([{ order: `${link('SO-1')} ${source}` }], ['order'], [listed]), listed);
+  assert.equal(tableViewFor([{ note: source }], ['note'], [listed]), undefined);
+});
+
+test('a link to anything but a record or a source stays as written', () => {
+  for (const text of [
+    '[x](#knowledge-citation=made-up)',
+    '[x](#knowledge-citation=44444444-4444-4444-8444-444444444444)',
+    '[x](https://example.com)',
+    '[x](/settings)',
+    '[x](javascript:alert(1))',
+    '[open',
+    '',
+  ])
     assert.equal(
       linkParts(text)
         .map(part => (typeof part === 'string' ? part : 'link'))
