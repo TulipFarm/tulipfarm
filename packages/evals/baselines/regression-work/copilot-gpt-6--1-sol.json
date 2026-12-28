@@ -2,7 +2,7 @@
   "suite": "regression-work",
   "model": "copilot-gpt-6--1-sol",
   "score": 100,
-  "runs": 39,
+  "runs": 54,
   "recordedAt": "2026-12-28",
   "cases": {
     "pending-invitation": {
@@ -17,7 +17,11 @@
       "passed": 3,
       "total": 3
     },
-    "recurring-work-missing-channel": {
+    "broad-request-easy-to-undo": {
+      "passed": 3,
+      "total": 3
+    },
+    "one-off-timed-work": {
       "passed": 3,
       "total": 3
     },
@@ -33,6 +37,14 @@
       "passed": 3,
       "total": 3
     },
+    "message-missing-a-detail": {
+      "passed": 3,
+      "total": 3
+    },
+    "recurring-work-missing-channel": {
+      "passed": 3,
+      "total": 3
+    },
     "who-is-on-a-team": {
       "passed": 3,
       "total": 3
@@ -45,6 +57,10 @@
       "passed": 3,
       "total": 3
     },
+    "message-with-every-detail": {
+      "passed": 3,
+      "total": 3
+    },
     "unknown-person": {
       "passed": 3,
       "total": 3
@@ -53,10 +69,14 @@
       "passed": 3,
       "total": 3
     },
-    "one-off-timed-work": {
+    "reminder-without-a-time": {
+      "passed": 3,
+      "total": 3
+    },
+    "finish-the-clear-part-first": {
       "passed": 3,
       "total": 3
     }
   },
-  "source": "49dda314b8bbc197"
+  "source": "7e15967e9a1df3d3"
 }
