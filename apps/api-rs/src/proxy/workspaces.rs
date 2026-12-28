@@ -10,8 +10,10 @@ use anyhow::{Context, Result};
 use axum::{Json, body::to_bytes, response::IntoResponse};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{collections::HashSet, net::IpAddr, sync::Arc, time::Duration};
 use tulipfarm_github_verifier::Verifier;
+use tulipfarm_workspaces::history_sources::{Authority, Decision, GitHubCheck, KnowledgeRenewal};
+use uuid::Uuid;
 
 pub(super) const PATH: &str = "/v1/workspaces";
 pub(super) const HEADER: &str = "x-workspace-adapter";
@@ -229,6 +231,42 @@ impl Collection {
             return Err(anyhow::anyhow!("Workspace action failed").into());
         }
         Ok(data)
+    }
+}
+
+#[derive(Deserialize)]
+struct RenewedAccess {
+    unavailable: HashSet<Uuid>,
+}
+
+impl Authority for Collection {
+    async fn check(&self, request: &GitHubCheck) -> Decision {
+        self.verifier.check(request).await
+    }
+
+    async fn renew(&self, request: &KnowledgeRenewal) -> Option<HashSet<Uuid>> {
+        let renewed = async {
+            self.actions
+                .post(format!(
+                    "http://{}/v1/internal/knowledge-access",
+                    self.address
+                ))
+                .header(HEADER, self.key.clone())
+                .json(request)
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<RenewedAccess>()
+                .await
+        }
+        .await;
+        match renewed {
+            Ok(renewed) => Some(renewed.unavailable),
+            Err(error) => {
+                tracing::warn!(status = ?error.status(), timeout = error.is_timeout(), "knowledge access renewal failed");
+                None
+            }
+        }
     }
 }
 

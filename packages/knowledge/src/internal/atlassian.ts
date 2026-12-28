@@ -45,7 +45,10 @@ import {
   sha256Digest as digest,
   type KnowledgeRuntime as Runtime,
   type KnowledgeTx as Tx,
+  itemFault,
+  logSyncFailure,
 } from './provider-common.ts';
+import { settleKnowledgeAccess } from './access-renewal.ts';
 const cursorSchema = z.strictObject({
   phase: z.enum(['listing', 'sweep']),
   index: z.number().int().min(0).max(limits.targets),
@@ -488,8 +491,8 @@ export function createAtlassianKnowledge({
           .parse(
             (
               await tx.client.query(
-                `SELECT account_id,account_generation,atlassian_account_id FROM ${table(tx, 'atlassian_readers')} WHERE source_id=$1 AND membership_id=$2 AND user_id=$3 ORDER BY account_id LIMIT 1`,
-                [sourceId, human.membershipId, human.userId],
+                `SELECT account_id,account_generation,atlassian_account_id FROM ${table(tx, 'atlassian_readers')} WHERE source_id=$1 AND membership_id=$2 AND user_id=$3 ORDER BY (account_id::text=$4) DESC,account_id LIMIT 1`,
+                [sourceId, human.membershipId, human.userId, s.binding.accountId],
               )
             ).rows[0],
           );
@@ -588,6 +591,18 @@ export function createAtlassianKnowledge({
         return { visible: advanced.length, denied: captured.fences.length - advanced.length };
       },
       false,
+    );
+  }
+  async function renewAccess(
+    workspaceId: string,
+    actor: HumanActor,
+    sourceId: string,
+    target: { documentId: string; key: string },
+  ) {
+    denyMcpEgress();
+    return settleKnowledgeAccess(
+      async () => (await check(workspaceId, actor, sourceId, [target.key])).visible > 0,
+      error => credentialDenied(error) || (error instanceof AtlassianCorpusError && itemGone.includes(error.code)),
     );
   }
   async function renew(
@@ -892,6 +907,8 @@ export function createAtlassianKnowledge({
         await gone(work, token, s, item.nativeId, error.code);
         return;
       }
+      if (!(error instanceof AtlassianCorpusError || error instanceof KnowledgeParseError) && itemFault(error))
+        logSyncFailure('atlassian', 'item', error);
       await fenced(work, token, async tx => {
         const failure =
           error instanceof KnowledgeParseError
@@ -1101,6 +1118,8 @@ export function createAtlassianKnowledge({
     } catch (error) {
       if (stoppedBy(signal, error))
         return transaction(work.workspaceId, 'read', tx => requeueStoppedSource(tx, 'atlassian', work, token));
+      if (!(error instanceof AtlassianCorpusError || error instanceof KnowledgeError || error instanceof AccessDenied))
+        logSyncFailure('atlassian', 'source', error);
       return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token)
@@ -1159,6 +1178,7 @@ export function createAtlassianKnowledge({
     evidence,
     original,
     refresh,
+    renewAccess,
     status,
     authority,
   };

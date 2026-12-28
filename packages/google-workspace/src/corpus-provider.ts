@@ -630,7 +630,7 @@ export function createGoogleCorpusProvider(options: {
             } catch (error) {
               if (
                 !(error instanceof GoogleCorpusError) ||
-                !['attachments-unsupported', 'mime-unsupported'].includes(error.code)
+                !['attachments-unsupported', 'mime-unsupported', 'invalid-response'].includes(error.code)
               )
                 throw error;
               observation.coverage =
@@ -730,6 +730,7 @@ export function createGoogleCorpusProvider(options: {
             exported ? { mimeType: format.mediaType } : { alt: 'media', supportsAllDrives: 'true' },
           ),
         );
+        if (!original.byteLength) throw new GoogleCorpusError('unsupported');
         if (!exported && before.size !== undefined && BigInt(original.byteLength) !== BigInt(before.size))
           throw new GoogleCorpusError('source-changed');
         if (!exported && before.md5Checksum && createHash('md5').update(original).digest('hex') !== before.md5Checksum)

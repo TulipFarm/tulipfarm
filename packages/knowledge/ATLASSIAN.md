@@ -80,7 +80,8 @@ and issue security levels. Up to 50 items are checked per request.
 `tf_knowledge_atlassian_access` stores each check per source, item and member. It
 expires five minutes after the time recorded before the request. A fence generation
 rejects a check that started before a later denial. Failed, rate-limited or timed-out
-checks never write. The binding includes the account ID, Atlassian account ID and
+checks never write. A reader with several accounts on the site is checked with the
+source's own account when they have it. The binding includes the account ID, Atlassian account ID and
 account generation. Per-document `tf_knowledge_access_proofs` rows copy the
 observation time and expiry and bind the current revision.
 
@@ -112,8 +113,10 @@ Failures are isolated by scope:
   active source is not due again until its owner has reader access; if the next
   pass fails either way again, it waits 10 minutes instead of 30 seconds.
 
-Search makes no Atlassian requests. Readers refresh up to 100 items per request.
-Owner work items renew at most 50 stale owner checks each.
+Readers refresh up to 100 items per request. Owner work items renew at most 50 stale
+owner checks each. Otherwise, an
+expired proof is checked again
+[when a document is used](GOOGLE.md#checking-access-when-a-document-is-used).
 
 ## Reader-first rollout
 

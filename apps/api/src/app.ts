@@ -44,7 +44,7 @@ import { createGitHubInvestigation } from '@tulipfarm/github/investigation';
 import { createGitHubPostAsSettings } from '@tulipfarm/github/bot';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
-import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
+import { createKnowledgeAccessRenewal, withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import { registerWorkspaceMcpClientMetadata } from './workspace-mcp-composition.ts';
 import { registerUserVisits } from './user-visits.ts';
 import { registerViewer } from './viewer.ts';
@@ -333,7 +333,10 @@ export function buildApp(
           auth.auth,
           storage ? (userId, slug) => getWorkspace({ pool: auth.pool, runtime: storage }, userId, slug) : undefined,
         );
-        const runtime = storage ? withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)) : undefined;
+        const renewal = storage ? createKnowledgeAccessRenewal({ runtime: storage }) : undefined;
+        const runtime = storage
+          ? withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage), renewal)
+          : undefined;
         const defaultKnowledge = defaultKnowledgeStarter(business, temporal);
         const slack = slackDependencies(auth.pool, runtime, defaultKnowledge.hook);
         registerSlack(business, auth.auth, slack);
@@ -390,6 +393,7 @@ export function buildApp(
             : undefined,
           defaultKnowledge,
           devPlans ? (workspaceId, userId) => devPlans.ensure(workspaceId, userId) : undefined,
+          renewal,
         );
         if (runtime)
           registerModelCatalog(business, {

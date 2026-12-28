@@ -38,6 +38,8 @@ import {
   sha256Digest as digest,
   type KnowledgeRuntime as Runtime,
   type KnowledgeTx as Tx,
+  itemFault,
+  logSyncFailure,
 } from './provider-common.ts';
 import {
   externalRecognitionDue,
@@ -51,6 +53,7 @@ import {
   type KnowledgeRecognitionAvailability,
   type KnowledgeRecognitionPort,
 } from './media.ts';
+import { settleKnowledgeAccess } from './access-renewal.ts';
 
 const cursorSchema = z.strictObject({
   phase: z.enum(['listing', 'sweep']),
@@ -84,6 +87,7 @@ const sourceSchema = z.object({
   access_epoch: z.number().int(),
 });
 type Source = z.infer<typeof sourceSchema>;
+const unexpectedItemFault = (error: unknown) => !(error instanceof KnowledgeParseError) && itemFault(error);
 const denial = (error: unknown) =>
   error instanceof GoogleCorpusError &&
   [
@@ -477,6 +481,15 @@ export function createGoogleKnowledge({
       false,
     );
   }
+  async function renewAccess(
+    workspaceId: string,
+    actor: HumanActor,
+    sourceId: string,
+    target: { documentId: string; key: string },
+  ) {
+    denyMcpEgress();
+    return settleKnowledgeAccess(() => proof(workspaceId, actor, sourceId, target.documentId, target.key), denial);
+  }
   async function renew(workspaceId: string, userId: string, sourceId: string, staleOnly: boolean) {
     denyMcpEgress();
     sourceId = uuidSchema.parse(sourceId);
@@ -640,6 +653,16 @@ export function createGoogleKnowledge({
       recognition !== undefined &&
       (await fenced(work, token, tx => externalRecognitionDue(tx, previous.id))) &&
       (recognitionAvailable ? await recognitionAvailable(work.workspaceId) : true);
+    const confirm = async () => {
+      try {
+        await proof(work.workspaceId, actor, s.source_id, documentId, item.nativeId);
+      } catch (error) {
+        const gone = error instanceof GoogleCorpusError && ['not-found', 'outside-selection'].includes(error.code);
+        if (stoppedBy(signal, error) || (!gone && (error instanceof GoogleCorpusError || !itemFault(error))))
+          throw error;
+        await recordFailure(work, token, s, documentId, item.nativeId, error);
+      }
+    };
     if (reparse && previous)
       await fenced(work, token, async tx => {
         await markRecognitionRetry(tx, previous.id);
@@ -649,7 +672,7 @@ export function createGoogleKnowledge({
         );
       });
     if (!reparse && previous?.source_revision === item.sourceRevision && previous.lexical_publication_id) {
-      await proof(work.workspaceId, actor, s.source_id, documentId, item.nativeId);
+      await confirm();
       return;
     }
     if (!reparse && previous?.source_revision === item.sourceRevision) {
@@ -665,7 +688,7 @@ export function createGoogleKnowledge({
           ).rowCount,
       );
       if (terminal) {
-        await proof(work.workspaceId, actor, s.source_id, documentId, item.nativeId);
+        await confirm();
         return;
       }
     }
@@ -840,6 +863,8 @@ export function createGoogleKnowledge({
     error: unknown,
   ) {
     if (error instanceof KnowledgeError && error.code === 'superseded') throw error;
+    const faulty = error instanceof GoogleCorpusError ? error.code === 'invalid-response' : unexpectedItemFault(error);
+    if (faulty) logSyncFailure('google', 'item', error);
     await fenced(work, token, async tx => {
       if (denial(error)) {
         await invalidate(tx, documentId);
@@ -878,6 +903,7 @@ export function createGoogleKnowledge({
       );
     });
     if (
+      !faulty &&
       !(error instanceof KnowledgeParseError) &&
       !(error instanceof KnowledgeError && error.code === 'quota') &&
       !(
@@ -1062,6 +1088,8 @@ export function createGoogleKnowledge({
     } catch (error) {
       if (stoppedBy(signal, error))
         return transaction(work.workspaceId, 'read', tx => requeueStoppedSource(tx, 'google', work, token));
+      if (!(error instanceof GoogleCorpusError || error instanceof KnowledgeError))
+        logSyncFailure('google', 'source', error);
       return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token) return { disposition: 'stale' };
@@ -1127,6 +1155,7 @@ export function createGoogleKnowledge({
     evidence,
     original,
     refresh,
+    renewAccess,
     status,
     authority,
   };

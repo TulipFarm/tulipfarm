@@ -1521,10 +1521,13 @@ export function createConversationExecutor(
           } catch (error) {
             if (error instanceof ExternalActionWaiting) return 'idle';
             if (error instanceof CreditAttemptAlreadyDispatched) return 'stale';
+            const cause = error instanceof AccessDenied ? error.cause : undefined;
             const code =
               telemetryErrorCode(
                 typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined,
-              ) ?? (error instanceof Error ? modelErrorClass(error.message) : undefined);
+              ) ??
+              telemetryErrorCode(cause instanceof Error && 'code' in cause ? cause.code : undefined) ??
+              (error instanceof Error ? modelErrorClass(error.message) : undefined);
             const origin = errorAttributes(error)['error.origin'];
             const report = (level: 'info' | 'warn' | 'error', endedCode?: EndedReply | 'reply-stopped') => {
               const reported = endedCode ?? code;

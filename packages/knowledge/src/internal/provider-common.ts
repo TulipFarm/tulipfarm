@@ -7,7 +7,13 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
-import { qualified, type createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import {
+  qualified,
+  type createWorkspaceRuntime,
+  commonCompatibility,
+  StorageUnavailableError,
+} from '@tulipfarm/workspace-storage/runtime';
+import { errorAttributes, errorSite, log, transientFailure } from '@tulipfarm/observability';
 import { citationSchema, KnowledgeError } from './contracts.ts';
 import { createKnowledgeStore, type ExternalSource, type KnowledgeOptions } from './store.ts';
 
@@ -19,6 +25,37 @@ export const knowledgeTable = (tx: AuthorizationTransaction, name: string) =>
   qualified(tx.schema, `tf_knowledge_${name}`);
 
 export const unlinkedFailures = ['not-linked', 'reconnect-required'];
+
+const itemSqlState = /^(22...|23514)$/;
+
+export function itemFault(error: unknown) {
+  if (
+    !(error instanceof Error) ||
+    error.name === 'AbortError' ||
+    error instanceof AccessDenied ||
+    error instanceof KnowledgeError ||
+    error instanceof StorageUnavailableError ||
+    transientFailure(error)
+  )
+    return false;
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : '';
+  return !/^[0-9A-Z]{5}$/.test(code) || itemSqlState.test(code);
+}
+
+export function logSyncFailure(
+  provider: 'google' | 'slack' | 'github' | 'atlassian',
+  stage: 'item' | 'source' | 'access',
+  error: unknown,
+) {
+  const site = errorSite(error);
+  log('error', 'activity', 'call_failed', {
+    ...errorAttributes(error),
+    operation: `knowledge.${provider}.${stage}`,
+    provider,
+    outcome: 'error',
+    ...(site ? { 'error.site': site } : {}),
+  });
+}
 
 export const failureRetryMs = (previous: string | null, failure: string, retryAfterMs?: number | null) =>
   Math.max(
