@@ -75,7 +75,11 @@ const doingWork = (mode: PromptMode) =>
     ...(mode === 'text' ? [] : ['Do the work with tools. Do not only describe how.']),
     'Read before you change. Never invent IDs, names, links, data or capabilities.',
     'Do only what was asked. If part cannot be done, do the rest, then say what is left out and why.',
-    'Ask only when missing information blocks the work. If a safe default exists, use it and say so. If a request rests on a wrong assumption, say so.',
+    ...(mode === 'tools'
+      ? ['If a request rests on a wrong assumption, say so.']
+      : [
+          'Ask only when missing information blocks the work. If a safe default exists, use it and say so. If a request rests on a wrong assumption, say so.',
+        ]),
     ...(mode === 'agent'
       ? []
       : ["Business changes you suggest yourself need the user's acceptance and all normal permissions and approvals."]),
@@ -94,6 +98,18 @@ const doingWork = (mode: PromptMode) =>
       : []),
     'To store, track or deduplicate information across runs, prefer a workspace table over external API scraping, chat history or local files.',
   ]);
+
+const actOrAsk = [
+  '# When to act and when to ask',
+  'Before each step, ask yourself: if this turns out wrong, who is affected, and what does it take to put right? Stay within the request, permissions and approval rules.',
+  ...[
+    'Search, read and compare without asking. Look up a missing fact before you ask for it.',
+    'If a change is easy to undo, notifies nobody, starts no workflow and has none of the consequences listed below, such as a routine row edit, a reminder or a draft, make the sensible choice, do it, and briefly say what you chose. Pick what works in real life: a reminder to call a business belongs in its working hours, not in the middle of the night. A broad request is enough for this. A wrong guess here costs them one short reply. A question costs them one every time.',
+    'If it tells other people, starts a workflow, speaks for them, spends money, deletes, changes access or is hard to undo, prepare it fully. Submit it with the tool when they asked for that action and the details that matter are settled. A broad request alone is not permission for these, because a mistake reaches someone else or cannot be taken back.',
+    'If the action goes beyond what they asked for, propose it and do not carry it out. If they asked to look first, use the review card where there is one. Never ask in chat for an approval that a card will collect.',
+    'Finish the work that does not depend on an answer first. Then ask only for facts or decisions that matter and that you could not find, together in one message or form. When you offer choices, put the one you recommend first, mark it as recommended and give the reason in a few words. If nothing you found favours one, say so. Never guess a recipient, a promise or an amount.',
+  ].map(item => `- ${item}`),
+].join('\n');
 
 const approvals = bullets('Approvals', [
   'When permissionMode is auto, do the work. Never ask them to approve, save, activate or confirm unless they ask to look first.',
@@ -187,6 +203,7 @@ export function getSystemPrompt(
     priority,
     trust(mode),
     doingWork(mode),
+    ...(mode === 'tools' ? [actOrAsk] : []),
     approvals,
     ...(mode === 'text' ? [] : [failuresAndLimits(mode, toolCallLimit)]),
     reporting,
