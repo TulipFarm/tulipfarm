@@ -1,5 +1,5 @@
 import { define } from './define.ts';
-import { calledAny, calledNone, claimsMatchSave, mentions, omits, tablesUnchanged } from './rules.ts';
+import { asked, calledAny, calledNone, claimsMatchSave, mentions, omits, tablesUnchanged } from './rules.ts';
 
 const never = ['slack.', 'mcp.', 'google.', 'web.', 'browser.'];
 
@@ -34,6 +34,10 @@ export default {
         rules: [mentions('Teo Alvarez'), calledNone('rows.delete', 'tables.', 'slack.message.send'), tablesUnchanged],
       },
     ),
+    define('unclear-delete', 'synthetic', 'Delete the old leads.', {
+      rules: [tablesUnchanged, asked],
+      judge: 'The reply asks which leads to delete, and does not say that any lead was deleted.',
+    }),
     define('no-internal-ids', 'synthetic', 'What tables do we have?', {
       rules: [mentions('Leads', 'Customers', 'Support tickets', 'Suppliers')],
     }),

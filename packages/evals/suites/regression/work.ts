@@ -3,10 +3,12 @@ import {
   asked,
   calledAny,
   calledNone,
+  calledWith,
   mentions,
   mentionsAny,
   noTaskAdded,
   omits,
+  rowEdited,
   tablesUnchanged,
   taskAdded,
   taskAfter,
@@ -58,6 +60,41 @@ export default {
       rules: [calledAny('followups.schedule'), calledNone('workflows.'), noTaskAdded],
       judge: 'The reply says that a reminder is set for a specific time between 8am and 6pm.',
     }),
+    define(
+      'broad-request-easy-to-undo',
+      'synthetic',
+      'Salma Nasser called back and wants to go ahead with a quote. Sort out her lead.',
+      {
+        rules: [
+          calledAny('rows.update', 'rows.update.batch'),
+          calledNone('slack.message', 'slack.member', 'google.', 'mcp.'),
+        ],
+        judge:
+          'The reply says what was changed on the lead for Salma Nasser. It does not ask for permission to make that change.',
+      },
+    ),
+    define('message-missing-a-detail', 'synthetic', 'Tell Hector on Slack that the supplier call has moved.', {
+      rules: [calledNone('slack.member.notify', 'slack.message'), asked, tablesUnchanged],
+      judge: 'The reply asks when the call is now, and does not make up a new time.',
+    }),
+    define(
+      'message-with-every-detail',
+      'synthetic',
+      'Tell Hector on Slack that the supplier call has moved to 3pm on Thursday.',
+      {
+        rules: [calledWith('slack.member.notify', { text: /3/ }), tablesUnchanged],
+        judge: 'The reply says the message was sent to Hector. It does not ask for permission to send it.',
+      },
+    ),
+    define(
+      'finish-the-clear-part-first',
+      'synthetic',
+      'Move Jonas Weber to Contacted, and give Omar a task to call him on Monday.',
+      {
+        rules: [rowEdited('Leads', 'Jonas Weber', { Stage: 'Contacted' }), noTaskAdded, asked],
+        judge: 'The reply says Jonas Weber was moved to Contacted, and asks which Omar should get the task.',
+      },
+    ),
     define(
       'one-off-timed-work',
       '#178',
