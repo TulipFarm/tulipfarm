@@ -411,6 +411,7 @@ export type PlanGraphErrorCode =
   | 'outside-scope'
   | 'invalid-transition'
   | 'claim-required'
+  | 'attempt-mismatch'
   | 'answer-required'
   | 'planning-required'
   | 'planning-coverage'
@@ -443,6 +444,8 @@ const instructions: Record<PlanGraphErrorCode, string> = {
   'invalid-transition': 'Read the plan again; this task is not in a state that allows the change.',
   'claim-required':
     'You hold no open claim, because the earlier claim on this task has closed. Read the plan with plans.read. If the task is already finished, do not claim or report it again; continue with the next task that is ready. Otherwise claim it with plans.claim using the current plan version, verify it with a fresh read, then call plans.report with the new attempt ID and the new receipts. Do not repeat the change itself.',
+  'attempt-mismatch':
+    'This attempt ID is not your open claim. Read the plan with plans.read, then report with the attempt ID that plans.claim returned for the open task.',
   'answer-required':
     'This task is waiting for something only the person can give, and they have not replied since. Do not claim it again in this reply. Ask them for it, or continue with another task that is ready.',
   'planning-required':
