@@ -77,6 +77,7 @@ test(
               stream.dispatchEvent(new MessageEvent(data.kind, { data: JSON.stringify(data) }));
             }
         };
+        window.openStreams = () => streams.filter(stream => stream.readyState !== 2).length;
         window.budChatEvent = ({ event, data }) => {
           for (const stream of streams)
             if (stream.readyState === 1 && /\/conversations\/[^/]+\/events$/.test(stream.url)) {
@@ -231,6 +232,13 @@ test(
           membershipId: membership.membershipId,
           version: 1,
         });
+      const visibility = value =>
+        page.evaluate(value => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+          Object.defineProperty(document, 'hidden', { configurable: true, value: value === 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, value);
+      const openStreams = () => page.evaluate(() => window.openStreams());
       const budChat = page.locator('[data-bud-conversation]');
       const composer = budChat.getByRole('textbox', { name: 'Message', exact: true });
       const budButton = page.getByRole('button', { name: 'Bud Personal agent', exact: true });
@@ -365,6 +373,12 @@ test(
       await shot('bud-nudge');
       await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
       await page.getByRole('region', { name: 'Bud suggestion' }).waitFor({ state: 'hidden' });
+      const visibleStreams = await openStreams();
+      assert.ok(visibleStreams > 0);
+      await visibility('hidden');
+      assert.equal(await openStreams(), 0, 'an idle background tab holds no connection');
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      assert.equal(await openStreams(), 0, 'coming back online does not reconnect a background tab');
       state.nudge = {
         fingerprint: 'b'.repeat(64),
         suggestionId: 'personalize-bud',
@@ -376,7 +390,9 @@ test(
             'Ask me how I want you to reply, using bud.preference.ask for reply-style. Ask only one short question.',
         },
       };
-      await emit('changed');
+      await visibility('visible');
+      assert.equal(await openStreams(), visibleStreams, 'returning to the tab reconnects');
+      await page.getByRole('region', { name: 'Bud suggestion' }).waitFor();
       failNudge = true;
       await page.getByRole('button', { name: "Let's do it", exact: true }).click();
       await page.getByRole('alert').first().waitFor();
