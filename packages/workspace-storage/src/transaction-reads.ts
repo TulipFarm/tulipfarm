@@ -15,6 +15,45 @@ export function closeTransactionMemos(client: object, memos: Memos) {
   if (transactionMemos.get(client) === memos) transactionMemos.delete(client);
 }
 
+const endHooks = new WeakMap<object, (() => void)[]>();
+
+export function openTransactionEnd(client: object) {
+  const hooks: (() => void)[] = [];
+  endHooks.set(client, hooks);
+  return () => {
+    if (endHooks.get(client) === hooks) endHooks.delete(client);
+    for (const hook of hooks)
+      try {
+        hook();
+      } catch {}
+  };
+}
+
+export function onTransactionEnd(client: object, hook: () => void) {
+  const hooks = endHooks.get(client);
+  hooks?.push(hook);
+  return hooks !== undefined;
+}
+
+const callers = new WeakMap<object, Error>();
+
+export function captureCaller(below: (...args: never[]) => unknown) {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 32;
+  const caller = new Error('transaction caller');
+  Error.captureStackTrace(caller, below);
+  Error.stackTraceLimit = limit;
+  return caller;
+}
+
+export function rememberCaller(client: object, caller: Error) {
+  callers.set(client, caller);
+}
+
+export function transactionCaller(client: object) {
+  return callers.get(client);
+}
+
 export function memoizeInTransaction<T>(client: object, key: string, read: () => Promise<T>): Promise<T> {
   const memos = transactionMemos.get(client);
   if (!memos) return read();

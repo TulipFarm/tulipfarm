@@ -8,6 +8,7 @@ import {
   requireTeamAssignment,
   requireTeamMember,
   uuidSchema,
+  withRemoteSourceCheckMemo,
   type HumanActor,
 } from '@tulipfarm/access';
 import {
@@ -599,10 +600,10 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
     return operation(actor);
   }
   return {
-    list,
+    list: (...input: Parameters<typeof list>) => withRemoteSourceCheckMemo(() => list(...input)),
     recent,
-    detail,
-    home,
+    detail: (...input: Parameters<typeof detail>) => withRemoteSourceCheckMemo(() => detail(...input)),
+    home: (...input: Parameters<typeof home>) => withRemoteSourceCheckMemo(() => home(...input)),
     context,
     sharingCandidates,
     policy,

@@ -13,6 +13,7 @@ import {
   transientStorageFailure,
 } from '@tulipfarm/observability';
 import { commonTables, qualified, workspaceIdSchema, workspaceNames } from './names.ts';
+import { captureCaller, rememberCaller } from './transaction-reads.ts';
 import { inPipelinedTransaction, settledValue, type SqlClient } from './transactions.ts';
 
 export {
@@ -601,7 +602,8 @@ export function createWorkspaceRuntime(
       commonVersion: number;
     }) => Promise<T>,
   ): Promise<T> {
-    return observeChatTransaction(() => runTransaction(workspaceIdInput, compatibility, operation));
+    const caller = captureCaller(transaction);
+    return observeChatTransaction(() => runTransaction(workspaceIdInput, compatibility, operation, caller));
   }
 
   async function runTransaction<T>(
@@ -619,6 +621,7 @@ export function createWorkspaceRuntime(
       workspaceId: string;
       commonVersion: number;
     }) => Promise<T>,
+    caller: Error,
   ) {
     const workspaceId = workspaceIdSchema.parse(workspaceIdInput);
     const versions = compatibilitySchema.parse(compatibility);
@@ -714,6 +717,7 @@ export function createWorkspaceRuntime(
                 if (version < versions.minimum || version > versions.maximum)
                   throw new StorageUnavailableError('incompatible_version');
                 deadline.check();
+                rememberCaller(connection, caller);
                 try {
                   return await observeChatDetail('storage-operation', () =>
                     operation({ client: connection, schema: names.schema, workspaceId, commonVersion: version }),
