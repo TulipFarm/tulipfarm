@@ -95,7 +95,7 @@ export function refusalCode(error: unknown) {
   return answered?.[1] && !retriedStatuses.has(answered[1]) ? answered[0] : null;
 }
 
-const machineOf = ({ runId, revision, stepId }: SnippetJob) => ({
+const machineOf = ({ runId, revision, stepId }: Pick<SnippetJob, 'runId' | 'revision' | 'stepId'>) => ({
   areaId: runId,
   allocationId: stableExecutionId(`code-step-machine-v1:${runId}:${revision}:${stepId}`),
   generation: 1,
@@ -112,20 +112,8 @@ export function createExecutionSnippetClient(
   });
   const commandOf = (job: SnippetJob) => stepCommand(job.language, job.source, JSON.stringify(job.input));
 
-  async function start(job: SnippetJob, signal: AbortSignal) {
+  const run = (job: SnippetJob, signal: AbortSignal) => {
     const machine = machineOf(job);
-    const state = await prepareExecutionAllocation(
-      backend,
-      configuration,
-      machine,
-      {
-        workspaceId: job.workspaceId,
-        profile: resolveExecutionProfileForMemory(configuration, resources(job)),
-        deadline: new Date(Date.now() + machineMs).toISOString(),
-      },
-      signal,
-    );
-    if (state !== 'ready') throw new Error(`execution-allocation-${state}`);
     return backend.startJob(
       {
         ...machine,
@@ -135,13 +123,42 @@ export function createExecutionSnippetClient(
       },
       { signal },
     );
+  };
+
+  async function start(job: SnippetJob, signal: AbortSignal, starting?: () => Promise<void>) {
+    const state = await prepareExecutionAllocation(
+      backend,
+      configuration,
+      machineOf(job),
+      {
+        workspaceId: job.workspaceId,
+        profile: resolveExecutionProfileForMemory(configuration, resources(job)),
+        deadline: new Date(Date.now() + machineMs).toISOString(),
+      },
+      signal,
+    );
+    if (state !== 'ready') throw new Error(`execution-allocation-${state}`);
+    await starting?.();
+    return run(job, signal);
   }
 
-  async function attempt(job: SnippetJob, started: boolean): Promise<SnippetResult> {
+  async function resume(job: SnippetJob, signal: AbortSignal) {
+    const machine = machineOf(job);
+    const found = await backend.inspectJob({ ...machine, jobId: machine.allocationId }, { signal });
+    if (found.state !== 'outcome-unknown') return found;
+    const { state } = await backend.inspect(machine, { signal });
+    if (state === 'preparing') throw new Error(`execution-allocation-${state}`);
+    return state === 'ready' ? run(job, signal) : found;
+  }
+
+  async function attempt(
+    job: SnippetJob,
+    { started, starting }: { started: boolean; starting?: () => Promise<void> },
+  ): Promise<SnippetResult> {
     const signal = AbortSignal.timeout(attemptMs);
     const machine = machineOf(job);
     const execution = { ...machine, jobId: machine.allocationId };
-    const state = started ? await backend.inspectJob(execution, { signal }) : await start(job, signal);
+    const state = started ? await resume(job, signal) : await start(job, signal, starting);
     if (state.state === 'outcome-unknown') return { kind: 'failed', error: 'interrupted' };
     try {
       return stepResult(job.language, await followExecutionJob(backend, execution, state, outputBytes, signal));
@@ -153,9 +170,9 @@ export function createExecutionSnippetClient(
 
   const reconnects = backend.descriptor.capabilities.reconnect;
   return {
-    async submit(job, { started } = { started: false }) {
+    async submit(job, given = { started: false }) {
       try {
-        if (reconnects) return await attempt(job, started);
+        if (reconnects) return await attempt(job, given);
         const run = await runIsolated(backend, configuration, {
           workspaceId: job.workspaceId,
           areaId: job.runId,
