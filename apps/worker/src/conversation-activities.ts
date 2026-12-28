@@ -24,6 +24,7 @@ import {
   type ToolInferenceContext,
 } from '@tulipfarm/agents/inference';
 import { asDefaultAddressedTurns } from '@tulipfarm/agents/assistant-address';
+import { workerKnowledgeRenewal } from './knowledge-renewal-composition.ts';
 import { chatTurnFiles } from './turn-files-composition.ts';
 import type { AttachmentBytes } from '@tulipfarm/conversations/attachments';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
@@ -372,13 +373,12 @@ export function meteredReply(
               references,
             )
         : undefined;
-    const turnMode =
+    const [turnMode, person, name] = await Promise.all([
       !externalContext && !project && requester
-        ? await getConversationTurnMode(runtime, fence.workspaceId, requester, fence.conversationId).catch(
+        ? getConversationTurnMode(runtime, fence.workspaceId, requester, fence.conversationId).catch(
             () => 'normal' as const,
           )
-        : ('normal' as const);
-    const [person, name] = await Promise.all([
+        : ('normal' as const),
       requester && !externalContext
         ? runtime
             .transaction(fence.workspaceId, commonCompatibility, tx => readPersonFacts(tx, requester.membershipId))
@@ -928,7 +928,9 @@ export function createConversationActivities(
   startNextReply?: (workspaceId: string, conversationId: string) => Promise<void>,
   workspaceName?: (workspaceId: string) => Promise<string | undefined>,
 ) {
-  const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
+  const runtime = withFileSources(
+    withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage), workerKnowledgeRenewal(storage)),
+  );
   const slack = slackActionsFromEnvironment()?.(runtime);
   const secretServices = secretsServices(storage);
   const secrets = {

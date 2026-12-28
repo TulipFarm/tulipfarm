@@ -7,9 +7,19 @@ export function createPostgresSearchSessions(
   client: MemoryQueryClient,
   names: PostgresMemoryNames,
   eligibility: () => string,
+  lapsed?: () => string | null,
 ): SearchSessions {
   const table = (name: string) => memoryTable(names, name);
+  const lapsedPublications: SearchSessions['lapsedPublications'] = async values => {
+    const sql = lapsed?.();
+    if (!sql) return { rows: [], rowCount: 0 };
+    return client.query(
+      `SELECT e.document_id,e.source_id,e.revision_id,e.publication_id,e.access_epoch FROM (${sql}) e`,
+      values,
+    );
+  };
   return {
+    ...(lapsed && { lapsedPublications }),
     eligiblePublications(
       values: [membershipId: string, userId: string, kinds: string[], sources: string[], documents: string[]],
     ) {

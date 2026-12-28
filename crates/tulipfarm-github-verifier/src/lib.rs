@@ -27,8 +27,7 @@ use tulipfarm_keyring::{Keyring, VersionedEnvelope, decrypt_versioned, parse_key
 use tulipfarm_workspaces::{
     Store,
     history_sources::{
-        Authority, Binding, Decision, DownloadKind, DownloadOperation, GitHubCheck, Read,
-        WorkerSnapshot,
+        Binding, Decision, DownloadKind, DownloadOperation, GitHubCheck, Read, WorkerSnapshot,
     },
 };
 use uuid::Uuid;
@@ -1331,8 +1330,8 @@ impl Verifier {
     }
 }
 
-impl Authority for Verifier {
-    async fn check(&self, request: &GitHubCheck) -> Decision {
+impl Verifier {
+    pub async fn check(&self, request: &GitHubCheck) -> Decision {
         let limit = self.limit.clone();
         let worker = self.worker.clone();
         let request = request.clone();

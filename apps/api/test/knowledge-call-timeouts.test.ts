@@ -36,7 +36,7 @@ for (const kind of ['search', 'citation'])
           close: async () => {},
         },
         citations: {
-          read: (_workspace, _user, citationId, context) =>
+          readCitation: (_workspace, _user, citationId, context) =>
             run(context.deadlineAt, context.signal, {
               result: {
                 citationId,

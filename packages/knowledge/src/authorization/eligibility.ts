@@ -26,6 +26,33 @@ export function createKnowledgeEligibilityFilter(
   };
 }
 
+export function lapsedEligibility(
+  schema: string,
+  selection: Pick<KnowledgeEligibilitySelection, 'google' | 'slack' | 'github' | 'atlassian'>,
+): string | null {
+  const table = (name: string) => qualified(schema, `tf_knowledge_${name}`);
+  const families = (['google', 'slack', 'github', 'atlassian'] as const).filter(family => selection[family]);
+  if (!families.length) return null;
+  return `SELECT d.id AS document_id,d.source_id,d.observed_revision_id AS revision_id,
+    d.lexical_publication_id AS publication_id,s.access_epoch
+    FROM ${table('documents')} d
+    JOIN ${table('sources')} s ON s.id=d.source_id
+    JOIN ${table('revisions')} r ON r.id=d.observed_revision_id AND r.document_id=d.id
+    JOIN ${table('publications')} p ON p.id=d.lexical_publication_id AND p.revision_id=r.id
+    JOIN ${table('access_proofs')} a ON a.document_id=d.id AND a.membership_id=$1 AND a.access_epoch=s.access_epoch
+    WHERE a.expires_at<=clock_timestamp() AND d.tombstoned_at IS NULL AND s.state IN ('active','paused')
+      AND r.sources='[]'::jsonb AND r.original->>'kind'='object' AND r.original->>'key'=r.id::text
+      AND s.provider=ANY($3::text[])
+      AND (cardinality($4::uuid[])=0 OR s.id=ANY($4::uuid[]))
+      AND (cardinality($5::uuid[])=0 OR d.id=ANY($5::uuid[]))
+      AND (${families
+        .map(
+          family =>
+            `EXISTS (SELECT 1 FROM ${table(`${family}_readers`)} e WHERE e.source_id=s.id AND e.membership_id=$1 AND e.user_id=$2)`,
+        )
+        .join(' OR ')})`;
+}
+
 export function searchEligibility(
   schema: string,
   google = false,

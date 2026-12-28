@@ -11,6 +11,7 @@ import {
 } from '@tulipfarm/knowledge';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { worthLearning } from '@tulipfarm/agents/decisions';
+import { workerKnowledgeRenewal } from './knowledge-renewal-composition.ts';
 import { conversationCompactor } from './conversation-compactor.ts';
 import { auxiliaryModel, conversationModel } from './conversation-model.ts';
 
@@ -21,7 +22,9 @@ export function createConversationMaintenanceActivities(
     publish?: ConversationRecapPublisher;
   } = {},
 ) {
-  const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
+  const runtime = withFileSources(
+    withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage), workerKnowledgeRenewal(storage)),
+  );
   const maintenance = createConversationMaintenance(runtime);
   const compactor =
     options.compactor ?? conversationCompactor(runtime, family => auxiliaryModel(conversationModel(family)));

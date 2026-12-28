@@ -3,10 +3,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader, stdin};
 use tulipfarm_github_verifier::Verifier;
-use tulipfarm_workspaces::{
-    Store,
-    history_sources::{Authority, GitHubCheck},
-};
+use tulipfarm_workspaces::{Store, history_sources::GitHubCheck};
 
 #[derive(Deserialize)]
 struct Line {

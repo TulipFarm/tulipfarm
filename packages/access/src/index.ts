@@ -94,6 +94,7 @@ export class WorkspaceMembershipDenied extends AccessDenied {
 }
 
 export class SourceAuthorizationUnavailable extends AccessDenied {}
+export class KnowledgeAuthorizationUnavailable extends SourceAuthorizationUnavailable {}
 export class SkillUnavailable extends AccessDenied {
   readonly code = 'skill-unavailable';
 }

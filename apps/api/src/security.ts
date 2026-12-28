@@ -214,7 +214,11 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
           return;
         }
       }
-      if (request.routeOptions.url === '/v1/internal/workspace-action' && workspaceAdapter(request)) return;
+      if (
+        ['/v1/internal/workspace-action', '/v1/internal/knowledge-access'].includes(request.routeOptions.url ?? '') &&
+        workspaceAdapter(request)
+      )
+        return;
       if (
         authority?.isolated
           ? await spend('address', max, ip)

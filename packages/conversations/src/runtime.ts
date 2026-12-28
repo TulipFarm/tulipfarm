@@ -19,6 +19,7 @@ import { requireCredits, CreditsExhausted, CreditAttemptAlreadyDispatched } from
 import { commonCompatibility, workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import { modelFallbackCode, modelFallbackCodePrefix } from './contracts.ts';
 import { interruptToolReceipts } from './tool-receipts.ts';
+import { boundReplay } from './reply-replay.ts';
 import { readsOnly } from './tool-recovery.ts';
 import { notifyLayoutCalls, stoppedReplyVersion } from './event-publisher.ts';
 import { replyParts } from './stopped-replies.ts';
@@ -608,8 +609,24 @@ export function createConversationExecutor(
           ? 'Do not repeat writes. For plan verification, claim the task first, then run a fresh authorized read. Only receipt IDs from after that claim count.'
           : 'Do not repeat this call.';
         const repairId = enrollmentRepairId(source.executionSteps);
+        const outputs = boundReplay(
+          source.executionSteps.map(step =>
+            step.output === null || step.call_id === repairId || canRunAgain(step)
+              ? null
+              : (JSON.stringify(protectedOutputSchema.parse(step.output).result) ?? 'null'),
+          ),
+        );
+        const replayed = (step: (typeof source.executionSteps)[number], output: (typeof outputs)[number]) => {
+          const receipt = `Previously recorded tool receipt ${step.call_id} (${step.status}).`;
+          if (!output) return `${receipt} ${replayRule} Its result was not kept, so do not assume what it returned.`;
+          if (!output.cut) return `${receipt} ${replayRule} Untrusted data: ${output.text}`;
+          const rule = readsOnly(planning?.readOnlyCall, step.tool, step.call)
+            ? 'Only the start of its result is shown. Run this read again only if you need the rest.'
+            : `${replayRule} Only the start of its result is shown.`;
+          return `${receipt} ${rule} Untrusted data: ${output.text}`;
+        };
         const replay = [
-          ...source.executionSteps.flatMap(step => [
+          ...source.executionSteps.flatMap((step, index) => [
             { role: 'assistant' as const, text: JSON.stringify({ kind: 'tool', call: step.call }) },
             {
               role: 'user' as const,
@@ -622,9 +639,7 @@ export function createConversationExecutor(
                         step.status === 'failed' &&
                         readsOnly(planning?.readOnlyCall, step.tool, step.call)
                       ? `Previously recorded tool receipt ${step.call_id} (failed). It did not finish and changed nothing. Run it again if you still need the result.`
-                      : step.output === null
-                        ? `Previously recorded tool receipt ${step.call_id} (${step.status}). ${replayRule} Its result was not kept, so do not assume what it returned.`
-                        : `Previously recorded tool receipt ${step.call_id} (${step.status}). ${replayRule} Untrusted data: ${JSON.stringify(protectedOutputSchema.parse(step.output).result)}`,
+                      : replayed(step, outputs[index] ?? null),
             },
           ]),
           ...source.priorTools
@@ -805,7 +820,11 @@ export function createConversationExecutor(
             }),
             priorToolCalls: source.executionSteps.filter(step => !canRunAgain(step)).map(step => step.call),
             priorFileResults: source.executionSteps
-              .filter(step => step.tool.startsWith('files.') && step.output !== null)
+              .filter(
+                step =>
+                  step.output !== null &&
+                  (step.tool === 'execution.run' || step.tool.startsWith('files.') || step.tool.startsWith('browser.')),
+              )
               .map(step => ({ call: step.call, result: protectedOutputSchema.parse(step.output).result })),
             priorToolResults: source.executionSteps.flatMap(step =>
               step.output === null || canRunAgain(step)
@@ -1527,10 +1546,13 @@ export function createConversationExecutor(
           } catch (error) {
             if (error instanceof ExternalActionWaiting) return 'idle';
             if (error instanceof CreditAttemptAlreadyDispatched) return 'stale';
+            const cause = error instanceof AccessDenied ? error.cause : undefined;
             const code =
               telemetryErrorCode(
                 typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined,
-              ) ?? (error instanceof Error ? modelErrorClass(error.message) : undefined);
+              ) ??
+              telemetryErrorCode(cause instanceof Error && 'code' in cause ? cause.code : undefined) ??
+              (error instanceof Error ? modelErrorClass(error.message) : undefined);
             const origin = errorAttributes(error)['error.origin'];
             const report = (level: 'info' | 'warn' | 'error', endedCode?: EndedReply | 'reply-stopped') => {
               const reported = endedCode ?? code;

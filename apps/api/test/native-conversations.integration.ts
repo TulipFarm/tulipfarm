@@ -35,6 +35,7 @@ import { credentialCipher as teamCipher } from '../../../packages/integrations/s
 import { readMigrations } from '../../database/src/migrations.ts';
 import { apiBinary } from '../src/api-binary.ts';
 import { mintAccessToken } from '../src/access-token-secret.ts';
+import { knowledgeUncheckedReply } from '@tulipfarm/conversations';
 import { toolNarration } from '@tulipfarm/conversations/tool-narration';
 import { logsOrigin, personalReadCases, readCasesProvider, runReadCases, teamReadCases } from './history-read-cases.ts';
 import { seedReceipts, sitesDomain } from './history-receipt-cases.ts';
@@ -180,8 +181,15 @@ test('the public listener owns conversation reads and matches Fastify history', 
   process.env.GITHUB_MCP_READ_BINDINGS = reviewed;
   app = buildApp({ agentModel: null });
   let hits = 0;
-  app.server.on('request', () => {
-    hits++;
+  app.server.on('request', request => {
+    if (request.url !== '/v1/internal/knowledge-access') hits++;
+  });
+  const accessChecks: unknown[] = [];
+  let beforeAccessCheck = async () => {};
+  app.addHook('preHandler', async request => {
+    if (request.url !== '/v1/internal/knowledge-access') return;
+    accessChecks.push(request.body);
+    await beforeAccessCheck();
   });
   await app.ready();
   const personalToken = randomUUID();
@@ -1912,7 +1920,55 @@ test('the public listener owns conversation reads and matches Fastify history', 
     `UPDATE ${proofs} SET acl_checked_at=now()-interval '2 minutes',membership_checked_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' WHERE document_id=$1`,
     [jira.documentId],
   );
+  accessChecks.length = 0;
   assert.match(await answer(), /knowledge source/);
+  assert.deepEqual(accessChecks, [
+    { workspaceId: item.id, userId: member.id, membershipId: member.mid, documentIds: [jira.documentId] },
+  ]);
+  beforeAccessCheck = async () => {
+    throw new Error('knowledge check failed');
+  };
+  assert.equal(await answer(), knowledgeUncheckedReply);
+  beforeAccessCheck = async () => {
+    await db.platform.query(
+      `UPDATE ${proofs} SET acl_checked_at=now(),membership_checked_at=now(),expires_at=now()+interval '4 minutes' WHERE document_id=$1`,
+      [jira.documentId],
+    );
+  };
+  assert.match(await answer(), /Answer/);
+  const checked = accessChecks.length;
+  assert.match(await answer(), /Answer/);
+  assert.equal(accessChecks.length, checked);
+  beforeAccessCheck = async () => {};
+  const adapterKey = createHmac('sha256', env.BETTER_AUTH_SECRET).update('workspace-adapter-v1').digest('hex');
+  const accessCheck = async (payload: object, key?: string) =>
+    (
+      await app.inject({
+        method: 'POST',
+        url: '/v1/internal/knowledge-access',
+        remoteAddress: '127.0.0.1',
+        headers: { origin, ...(key ? { 'x-workspace-adapter': key } : {}) },
+        payload,
+      })
+    ).statusCode;
+  const accessRequest = {
+    workspaceId: item.id,
+    userId: member.id,
+    membershipId: member.mid,
+    documentIds: [jira.documentId],
+  };
+  assert.equal(await accessCheck(accessRequest), 404);
+  assert.equal(await accessCheck(accessRequest, '0'.repeat(64)), 404);
+  assert.equal(await accessCheck({ ...accessRequest, membershipId: other.mid }, adapterKey), 403);
+  assert.equal(await accessCheck({ ...accessRequest, userId: randomUUID() }, adapterKey), 403);
+  assert.equal(await accessCheck({ ...accessRequest, documentIds: [] }, adapterKey), 400);
+  assert.equal(await accessCheck(accessRequest, adapterKey), 200);
+  const throughListener = await fetch(`${front.address}/v1/internal/knowledge-access`, {
+    method: 'POST',
+    headers: { origin, cookie: member.cookie, 'content-type': 'application/json' },
+    body: JSON.stringify(accessRequest),
+  });
+  assert.equal(throughListener.status, 404);
   const beforeNested = providerCalls.length;
   await dependencies([github(1)]);
   assert.match(await answer(), /Answer/);

@@ -34,6 +34,7 @@ import { createAgentWork, registerAgentSweeps } from './agent-sweeps.ts';
 import { createFilesService } from './files-service.ts';
 import { createWorkspaceExports, registerWorkspaceExportSweep } from './workspace-export.ts';
 import { createKnowledgeServices, registerKnowledgeSweeps } from './knowledge-services.ts';
+import type { KnowledgeAccessRenewal } from '@tulipfarm/knowledge';
 import type { defaultKnowledgeStarter } from './knowledge-defaults-dispatch.ts';
 import { registerKnowledgeDispatch } from './knowledge-dispatch.ts';
 import { registerRecommendationDispatch } from './recommendation-dispatch.ts';
@@ -57,12 +58,13 @@ export type StorageServiceDependencies = {
   modelFamilyEligibility?: ModelFamilyEligibility | undefined;
   agentSetup?: AgentSetupOptions | undefined;
   defaultKnowledge?: ReturnType<typeof defaultKnowledgeStarter> | undefined;
+  renewal?: KnowledgeAccessRenewal | undefined;
 };
 
 export type StorageServices = ReturnType<typeof createStorageServices>;
 
 export function createStorageServices(app: FastifyInstance, dependencies: StorageServiceDependencies) {
-  const { pool, temporal, runtime, modelFamilyEligibility, defaultKnowledge } = dependencies;
+  const { pool, temporal, runtime, modelFamilyEligibility, defaultKnowledge, renewal } = dependencies;
   for (const key of [
     'WORKSPACE_PROVISIONING_DATABASE_URL',
     'WORKSPACE_MIGRATION_KEY',
@@ -107,6 +109,7 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
     pool,
     googleService,
     recognitionAvailable: recognitionAvailability(runtime),
+    ...(renewal ? { renewal } : {}),
     ...(files ? { files } : {}),
     ...(defaultKnowledge ? { defaultKnowledge } : {}),
   });

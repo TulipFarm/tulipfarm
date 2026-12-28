@@ -364,6 +364,53 @@ test('successful repeated API reads remain refreshable and ordinary tools keep t
   }
 });
 
+const openAgent = id => ({ tool: 'agents.context', agentId: id });
+const agentPage = (id, round) => JSON.stringify({ id, round, text: 'x'.repeat(80_000) });
+
+test('reopening the same large items stops even when one answer differs each time', () => {
+  const guard = createChatToolGuard();
+  let rounds = 0;
+  while (!guard.stalled && rounds < 40) {
+    guard.round();
+    for (let id = 0; id < 14; id++) guard.record(openAgent(id), agentPage(id, id ? 0 : rounds));
+    rounds++;
+  }
+  assert.equal(rounds, 5);
+});
+
+test('a restarted reply remembers what it already read again', () => {
+  const calls = Array.from({ length: 28 }, (_, index) => openAgent(index % 14));
+  const guard = createChatToolGuard(
+    calls,
+    calls.map((call, index) => ({ call, output: agentPage(call.agentId, index) })),
+  );
+  for (let round = 0; round < 3; round++) {
+    guard.round();
+    guard.record(openAgent(0), agentPage(0, `again ${round}`));
+  }
+  assert.equal(guard.stalled, true);
+});
+
+test('waiting on a small status, new reads and reads after a write still count as progress', () => {
+  const guard = createChatToolGuard();
+  for (let round = 0; round < 200; round++) {
+    guard.round();
+    guard.record({ tool: 'workflows.runs', workflowId: 'a' }, JSON.stringify({ status: 'running', round }));
+    assert.equal(guard.stalled, false);
+  }
+  for (let id = 0; id < 60; id++) {
+    guard.round();
+    guard.record(openAgent(id), agentPage(id, 0));
+    assert.equal(guard.stalled, false);
+  }
+  for (let round = 0; round < 60; round++) {
+    guard.round();
+    guard.record(openAgent(0), agentPage(0, round));
+    guard.record({ tool: 'schema.save', tableId: 'leads', name: `v${round}` }, '{"status":"saved"}');
+    assert.equal(guard.stalled, false);
+  }
+});
+
 const write = {
   tool: 'rows.create',
   tableId: '11111111-1111-4111-8111-111111111111',

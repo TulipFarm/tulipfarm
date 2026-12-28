@@ -140,8 +140,9 @@ export function createRetrievalEngine<Context, Source extends { kind: string }>(
         context.signal,
       );
       branch.mode = found.mode;
-      branch.reason = found.reason;
+      branch.reason = found.accessUnchecked ? 'source-authorization-unavailable' : found.reason;
       branch.coverage = found.coverage;
+      if (found.accessUnchecked) branch.status = 'failed';
       ids = [
         ...ids,
         ...found.hits.slice(0, maximumDocuments).map(hit => idOf(hit.citation.publicationId, hit.citation.ordinal)),

@@ -21,6 +21,7 @@ import {
 import type { TenantRuntime } from '@tulipfarm/memory-core/ports/tenant-runtime';
 import type { KnowledgeAuthorization } from '@tulipfarm/memory-core/ports/knowledge-authorization';
 import type { ExternalSource } from '@tulipfarm/memory-core/documents/records';
+import type { KnowledgeAccessRenewal } from './internal/access-renewal.ts';
 
 export type KnowledgeTransaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };
 export const knowledgeUsageVersion = 99;
@@ -54,6 +55,7 @@ export function knowledgeAuthorization(
   external: {
     requireExternalSource?: (tx: AuthorizationTransaction, actor: HumanActor, source: ExternalSource) => Promise<void>;
     requireExternalProof?: (tx: AuthorizationTransaction, actor: HumanActor, documentId: string) => Promise<void>;
+    renewal?: Pick<KnowledgeAccessRenewal, 'require'>;
   } = {},
 ): KnowledgeAuthorization<KnowledgeTransaction, SourceDependency> {
   return {

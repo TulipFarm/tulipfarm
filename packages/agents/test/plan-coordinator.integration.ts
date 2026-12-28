@@ -284,6 +284,25 @@ test(
       }),
       { code: 'planning-evidence', reason: 'own-receipt', instruction: /plans\.read/ },
     );
+    const rejectsNamingOpenStep = async (attemptId, body, open) => {
+      const before = await plans.read(w.id, w.userId, created.id);
+      await assert.rejects(
+        coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
+          planId: created.id,
+          attemptId,
+          report: body,
+        }),
+        error => {
+          assert.equal(error.code, 'attempt-mismatch');
+          assert.equal(error.key, open.task);
+          assert.ok(error.instruction.includes(open.attemptId));
+          return true;
+        },
+      );
+      assert.deepEqual(await plans.read(w.id, w.userId, created.id), before);
+    };
+    await rejectsNamingOpenStep(randomUUID(), report(checked), resumedClaim);
+    await rejectsNamingOpenStep(claimed.attemptId, report(checked), resumedClaim);
     const reportOrigin = await origin('plans.report');
     const submitted = { planId: created.id, attemptId: resumedClaim.attemptId, report: report(checked) };
     const accepted = await coordinator.reportCoordinator(w.id, w.userId, reportOrigin, submitted);
@@ -352,21 +371,12 @@ test(
         requirements: [{ key: 'active', outcome: 'passed', evidence: [finalEvidence] }],
       },
     };
-    await assert.rejects(
-      coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), finalReport),
-      AccessDenied,
-    );
+    await rejectsNamingOpenStep(finalReport.attemptId, finalReport.report, verify);
     await db.platform.query(
       `UPDATE ${table('tf_conversation_execution_steps')} SET plan_attempt_id=$1 WHERE call_id=$2`,
       [verify.attemptId, finalEvidence.callId],
     );
-    await assert.rejects(
-      coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
-        ...finalReport,
-        attemptId: resumedClaim.attemptId,
-      }),
-      AccessDenied,
-    );
+    await rejectsNamingOpenStep(resumedClaim.attemptId, finalReport.report, verify);
     const finalOrigin = await origin('plans.report');
     const completed = await coordinator.reportCoordinator(w.id, w.userId, finalOrigin, finalReport);
     assert.equal(completed.attemptId, verify.attemptId);

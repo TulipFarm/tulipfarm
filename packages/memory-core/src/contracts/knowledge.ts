@@ -133,6 +133,7 @@ export const knowledgeSearchResultSchema = z.object({
   continuation: z.string().nullable().default(null),
   coverage: z.enum(['complete', 'partial']),
   bounded: z.boolean().default(true),
+  accessUnchecked: z.boolean().optional(),
 });
 export type KnowledgeFreshness = z.infer<typeof knowledgeFreshnessSchema>;
 export type KnowledgeSearchFilters = z.infer<typeof knowledgeSearchFiltersSchema>;

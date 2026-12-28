@@ -11,6 +11,7 @@ import { chargedBytes } from '@tulipfarm/files';
 import { sniffMediaType } from '@tulipfarm/media';
 import { activeGeneration } from '@tulipfarm/tables/store';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { recordsTypedWrites } from '@tulipfarm/tables/typed-writes';
 import { deliverRowFiles, rowExists } from './row-assignments.ts';
 import type { AgentTransaction } from './store.ts';
@@ -33,10 +34,7 @@ const columns = 'id,filename,media_type AS "mediaType",size::integer AS size';
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 export async function rowAttachmentsInstalled(tx: AgentTransaction) {
-  return Boolean(
-    (await tx.client.query('SELECT to_regclass($1) IS NOT NULL AS installed', [relation(tx, 'tf_row_attachments')]))
-      .rows[0]?.installed,
-  );
+  return relationInstalled(tx.client, relation(tx, 'tf_row_attachments'));
 }
 
 export async function listRowAttachments(tx: AgentTransaction, tableId: string, rowId: string) {

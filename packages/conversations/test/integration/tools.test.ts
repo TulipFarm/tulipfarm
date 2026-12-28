@@ -252,6 +252,81 @@ test('chat executes authorized tools, persists safe receipts, and resumes after 
   }
 });
 
+test('a resumed reply gets a bounded replay with the newest results first and the full results on record', async () => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace;
+    const chatId = randomUUID();
+    await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await f.store.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Open every page' }],
+    });
+    const work = { workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 };
+    const readOnlyCall = call => call.tool === 'agents.context';
+    const pages = 40;
+    const big = 'é'.repeat(50_000);
+    const executor = createConversationExecutor(
+      f.runtime,
+      async ({ executeTool }) => {
+        await executeTool('schema.save', false, async () => ({ result: { status: 'saved', big }, sources: [] }), [], {
+          tool: 'schema.save',
+          name: 'Leads',
+        });
+        for (let page = 0; page < pages; page++)
+          await executeTool('agents.context', false, async () => ({ result: { page, big }, sources: [] }), [], {
+            tool: 'agents.context',
+            page,
+          });
+        await executeTool(
+          'agents.context',
+          false,
+          async () => ({ result: { page: 'last', small: true }, sources: [] }),
+          [],
+          {
+            tool: 'agents.context',
+            page: 'last',
+          },
+        );
+        throw new Error('lost model answer');
+      },
+      ...Array(7).fill(undefined),
+      { readOnlyCall, load: async () => null },
+    );
+    assert.equal(await executor.process(work), 'retry');
+    await f.db.platform.query(
+      `UPDATE ${f.table('tf_conversation_turns')} SET retry_at = clock_timestamp() - interval '1 second' WHERE id = $1`,
+      [sent.turnId],
+    );
+    let resumed;
+    const resume = createConversationExecutor(
+      f.runtime,
+      async input => {
+        resumed = input;
+        return 'Done.';
+      },
+      ...Array(7).fill(undefined),
+      { readOnlyCall, load: async () => null },
+    );
+    assert.equal(await resume.process({ ...work, generation: 1 }), 'completed');
+    const receipts = resumed.messages.map(({ text }) => text).filter(text => text.startsWith('Previously recorded'));
+    assert.equal(receipts.length, pages + 2);
+    assert.ok(Buffer.byteLength(receipts.join('')) < 320 * 1024);
+    assert.match(receipts.at(-1), /Do not repeat this call\. Untrusted data: \{"page":"last","small":true\}$/);
+    assert.ok(Buffer.byteLength(receipts.at(-2)) > 60_000);
+    assert.ok(Buffer.byteLength(receipts[1]) < 1000);
+    assert.match(receipts[1], /Run this read again only if you need the rest/);
+    assert.match(receipts[0], /^Previously recorded tool receipt \S+ \(completed\)\. Do not repeat this call\./);
+    assert.doesNotMatch(receipts[0], /Run this read again/);
+    assert.ok(receipts.every(text => !text.includes('\uFFFD')));
+    assert.equal(resumed.priorToolResults.length, pages + 2);
+    assert.equal(resumed.priorToolResults[1].output.big, big);
+  } finally {
+    await f.close();
+  }
+});
+
 test('cancellation fences a subsequent tool and hides raw failures from history', async () => {
   const f = await conversationFixture();
   try {

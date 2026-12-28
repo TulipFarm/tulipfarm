@@ -8,6 +8,7 @@ const monday = new Date('2026-12-28T06:30:00Z');
 const kolkata = 'Asia/Kolkata';
 const request = (change: Partial<MeetingRequest> = {}): MeetingRequest => ({
   windows: [{ date: '2026-12-30', from: '12:00', to: '18:00' }],
+  otherWindows: [],
   minutes: 30,
   timeZone: null,
   ...change,
@@ -51,6 +52,44 @@ test('a full day moves to other days in the week, and a full week offers nothing
   const other = find({}, [day]);
   assert.deepEqual(other, ['2026-12-31T06:30:00.000Z', '2027-01-01T06:30:00.000Z', '2027-01-04T06:30:00.000Z']);
   assert.deepEqual(find({}, [day, ['2026-12-30T18:30:00Z', '2027-01-08T00:00:00Z']]), []);
+});
+
+const restOfWeek = ['2026-12-28', '2026-12-29', '2026-12-31', '2027-01-01'].map(date => ({
+  date,
+  from: null,
+  to: null,
+}));
+
+test('offers only the first choice while it has a free time, even when that is one time', () => {
+  assert.deepEqual(find({ otherWindows: restOfWeek }), find());
+  const nearlyFull: [string, string][] = [
+    ['2026-12-30T06:30:00Z', '2026-12-30T09:00:00Z'],
+    ['2026-12-30T09:30:00Z', '2026-12-30T12:30:00Z'],
+  ];
+  assert.deepEqual(find({ otherWindows: restOfWeek }, nearlyFull), ['2026-12-30T09:00:00.000Z']);
+});
+
+test('uses only the days named as a fallback when the first choice is full, past or too far ahead', () => {
+  const friday = [{ date: '2027-01-01', from: '15:00', to: '16:00' }];
+  const times = ['2027-01-01T09:30:00.000Z', '2027-01-01T10:00:00.000Z'];
+  assert.deepEqual(find({ otherWindows: friday }, [['2026-12-30T06:30:00Z', '2026-12-30T12:30:00Z']]), times);
+  for (const date of ['2026-12-21', '2027-06-01'])
+    assert.deepEqual(find({ windows: [{ date, from: null, to: null }], otherWindows: friday }), times);
+});
+
+test('reads the calendar as far as the latest fallback, and searches the week when both are full', () => {
+  const later = [{ date: '2027-01-20', from: '10:00', to: '11:00' }];
+  assert.equal(
+    searchRange(request({ otherWindows: later }), kolkata, monday)?.to.toISOString(),
+    '2027-01-20T18:30:00.000Z',
+  );
+  assert.deepEqual(
+    find({ otherWindows: later }, [
+      ['2026-12-30T06:30:00Z', '2026-12-30T12:30:00Z'],
+      ['2027-01-20T04:30:00Z', '2027-01-20T05:30:00Z'],
+    ]),
+    ['2026-12-30T06:00:00.000Z', '2026-12-31T06:30:00.000Z', '2027-01-01T06:30:00.000Z'],
+  );
 });
 
 test('never offers the past, the next hour, a day off, or an hour outside meeting hours', () => {
@@ -118,6 +157,7 @@ test('drops only the bad parts of a meeting request, and never the decision', ()
   const good = { date: '2026-12-30', from: '12:00', to: '18:00' };
   assert.deepEqual(parseDecision(answer({ windows: [good], minutes: 30, timeZone: 'Asia/Kolkata' })).meeting, {
     windows: [good],
+    otherWindows: [],
     minutes: 30,
     timeZone: 'Asia/Kolkata',
   });
@@ -125,13 +165,19 @@ test('drops only the bad parts of a meeting request, and never the decision', ()
     parseDecision(
       answer({
         windows: [good, { ...good, date: '2026-02-30' }, { ...good, from: '25:00' }, { ...good, to: '09:00' }, 'soon'],
+        otherWindows: ['later', { ...good, date: '2026-12-31' }],
         minutes: -5,
         timeZone: 'Mars/Base',
       }),
     ).meeting,
-    { windows: [good], minutes: 30, timeZone: null },
+    { windows: [good], otherWindows: [{ ...good, date: '2026-12-31' }], minutes: 30, timeZone: null },
   );
-  assert.deepEqual(parseDecision(answer({})).meeting, { windows: [], minutes: 30, timeZone: null });
+  assert.deepEqual(parseDecision(answer({})).meeting, {
+    windows: [],
+    otherWindows: [],
+    minutes: 30,
+    timeZone: null,
+  });
   assert.equal(parseDecision(answer({ windows: [], minutes: 100_000 })).meeting?.minutes, 30);
   for (const meeting of [null, undefined, 'Wednesday', 7, []]) {
     const decision = parseDecision(answer(meeting));

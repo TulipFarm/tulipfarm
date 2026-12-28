@@ -10,8 +10,9 @@ import {
 } from '../storage-ports.ts';
 import { selectedKnowledgeReaders } from '../authorization/authorizer.ts';
 import { knowledgeAvailability } from '../authorization/availability.ts';
-import { createKnowledgeEligibilityFilter } from '../authorization/eligibility.ts';
+import { createKnowledgeEligibilityFilter, lapsedEligibility } from '../authorization/eligibility.ts';
 import { createKnowledgeStore, type KnowledgeOptions } from './store.ts';
+import type { KnowledgeAccessRenewal } from './access-renewal.ts';
 import type { GoogleKnowledge } from './google.ts';
 import type { SlackKnowledge } from './slack.ts';
 import type { GitHubKnowledge } from './github.ts';
@@ -29,6 +30,7 @@ export function createKnowledgeSearch({
   clock = systemClock,
   callTimeoutMs = knowledgeHostPolicy.callTimeoutMs,
   index = createKnowledgeKeepIndex(),
+  renewal,
 }: {
   runtime: KnowledgeOptions['runtime'];
   google?: GoogleKnowledge;
@@ -38,6 +40,7 @@ export function createKnowledgeSearch({
   clock?: Clock;
   callTimeoutMs?: number;
   index?: KnowledgeIndexSearch<Transaction>;
+  renewal?: Pick<KnowledgeAccessRenewal, 'renew'>;
 }) {
   const store = createKnowledgeStore({
     runtime,
@@ -51,12 +54,15 @@ export function createKnowledgeSearch({
   const slackReaders = new WeakMap<object, boolean>();
   const githubReaders = new WeakMap<object, boolean>();
   const atlassianReaders = new WeakMap<object, boolean>();
+  const families = (tx: Transaction) => ({
+    google: !!google,
+    slack: slackReaders.get(tx.client) === true,
+    github: githubReaders.get(tx.client) === true,
+    atlassian: atlassianReaders.get(tx.client) === true,
+  });
   const eligibility = (tx: Transaction) =>
     createKnowledgeEligibilityFilter(tx.schema).predicate({
-      google: !!google,
-      slack: slackReaders.get(tx.client) === true,
-      github: githubReaders.get(tx.client) === true,
-      atlassian: atlassianReaders.get(tx.client) === true,
+      ...families(tx),
       conversation: tx.commonVersion >= 1,
     });
 
@@ -65,7 +71,14 @@ export function createKnowledgeSearch({
     runtime: knowledgeTenantRuntime(runtime),
     store,
     authorization: knowledgeAuthorization(),
-    sessions: transactionRepository(tx => createPostgresSearchSessions(tx.client, names(tx), () => eligibility(tx))),
+    sessions: transactionRepository(tx =>
+      createPostgresSearchSessions(
+        tx.client,
+        names(tx),
+        () => eligibility(tx),
+        () => lapsedEligibility(tx.schema, families(tx)),
+      ),
+    ),
     selectReaders: async (tx, actor) => {
       const readers = await selectedKnowledgeReaders(tx, actor, {
         slack: !!slack,
@@ -86,5 +99,6 @@ export function createKnowledgeSearch({
     clock,
     callTimeoutMs,
     index,
+    ...(renewal ? { renew: renewal.renew } : {}),
   });
 }

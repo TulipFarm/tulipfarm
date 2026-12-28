@@ -28,6 +28,7 @@ import {
 } from '@tulipfarm/workspace-storage/credits';
 import { knowledgeTaskSpend } from '@tulipfarm/workspace-storage/knowledge-credits';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { AttachmentError } from './attachments.ts';
 import type { ImageReceipt } from './contracts.ts';
 import {
@@ -255,8 +256,7 @@ const limitReached = (origin: ImageOrigin, remaining: number) =>
   );
 
 export async function recoverImageHolds(tx: AuthorizationTransaction, ids?: readonly string[]) {
-  if ((await tx.client.query(`SELECT to_regclass($1) AS present`, [generationsTable(tx)])).rows[0]?.present === null)
-    return 0;
+  if (!(await relationInstalled(tx.client, generationsTable(tx)))) return 0;
   const stale = z.array(z.object({ id: z.uuid(), usage_id: z.string().nullable(), saved: z.boolean() })).parse(
     (
       await tx.client.query(
