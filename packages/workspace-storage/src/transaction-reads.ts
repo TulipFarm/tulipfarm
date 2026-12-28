@@ -100,3 +100,69 @@ export async function pipelinedAll<const T extends readonly (() => Promise<unkno
     throw (failed.find(result => (result.reason as { code?: unknown } | null)?.code !== '25P02') ?? failed[0])!.reason;
   return settled.map(result => (result as PromiseFulfilledResult<unknown>).value) as Results;
 }
+
+type LookupType = 'uuid' | 'text';
+type LookupRow = Record<string, any>;
+type LookupResult = { rows: LookupRow[]; rowCount: number };
+type Lookup = { values: readonly string[]; resolve: (result: LookupResult) => void; reject: (error: unknown) => void };
+
+const waitingLookups = new WeakMap<object, Map<string, Lookup[]>>();
+
+export async function sharedLookup(
+  client: QueryClient,
+  sql: string,
+  types: readonly LookupType[],
+  values: readonly string[],
+): Promise<LookupResult> {
+  if (!(client as { pipeline?: boolean | undefined }).pipeline) return single(client, sql, values);
+  const waiting = waitingLookups.get(client) ?? new Map<string, Lookup[]>();
+  waitingLookups.set(client, waiting);
+  const key = `${types.join()}:${sql}`;
+  return new Promise<LookupResult>((resolve, reject) => {
+    const lookup = { values, resolve, reject };
+    const batch = waiting.get(key);
+    if (batch) {
+      batch.push(lookup);
+      return;
+    }
+    const opened = [lookup];
+    waiting.set(key, opened);
+    setImmediate(() => {
+      waiting.delete(key);
+      void runLookups(client, sql, types, opened);
+    });
+  });
+}
+
+async function single(client: QueryClient, sql: string, values: readonly string[]): Promise<LookupResult> {
+  const { rows } = await client.query<LookupRow>(sql, [...values]);
+  return { rows, rowCount: rows.length };
+}
+
+async function runLookups(client: QueryClient, sql: string, types: readonly LookupType[], batch: readonly Lookup[]) {
+  const keys = batch.map(lookup => JSON.stringify(lookup.values));
+  const distinct = [...new Map(batch.map((lookup, index) => [keys[index]!, lookup.values] as const))].sort(
+    ([left], [right]) => (left < right ? -1 : 1),
+  );
+  try {
+    if (distinct.length === 1) {
+      const result = await single(client, sql, distinct[0]![1]);
+      for (const lookup of batch) lookup.resolve(result);
+      return;
+    }
+    const columns = types.map((_, index) => `v${index + 1}`);
+    const arrays = types.map((type, index) => `$${index + 1}::${type}[]`);
+    const { rows } = await client.query<LookupRow>(
+      `SELECT lookup.position AS lookup_position, found.* FROM unnest(${arrays.join()}) WITH ORDINALITY AS lookup(${columns.join()},position) CROSS JOIN LATERAL (${sql.replace(/\$(\d+)/g, 'lookup.v$1')} OFFSET 0) found`,
+      types.map((_, index) => distinct.map(([, values]) => values[index])),
+    );
+    const found = new Map(distinct.map(([key]) => [key, [] as LookupRow[]]));
+    for (const { lookup_position: position, ...row } of rows) found.get(distinct[Number(position) - 1]![0])!.push(row);
+    for (const [index, lookup] of batch.entries()) {
+      const own = found.get(keys[index]!)!;
+      lookup.resolve({ rows: own, rowCount: own.length });
+    }
+  } catch (error) {
+    for (const lookup of batch) lookup.reject(error);
+  }
+}

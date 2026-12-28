@@ -21,6 +21,7 @@ import {
 } from '@tulipfarm/access';
 import { requireCitedLibraryFile, requireReadableFile } from '@tulipfarm/files';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
 import { z } from 'zod';
 import { sourceDependencySchema } from './results.ts';
 import { standaloneTurn, turnRequester } from './turn-requester.ts';
@@ -365,10 +366,22 @@ export async function requireFileSources(tx: AuthorizationTransaction, actor: Hu
 }
 
 export async function canReadTableSources(tx: AuthorizationTransaction, actor: HumanActor, sources: unknown) {
-  for (const source of sourceDependenciesSchema.parse(sources)) {
-    if (source.kind !== 'table' && source.kind !== 'table-rows' && source.kind !== 'table-schema') continue;
-    const key = ['table', actor.membershipId, source.tableId, source.kind === 'table-schema'];
-    if (!(await checkOnce(tx, key, () => tableSourceReadable(tx, actor, source)))) return false;
+  const tables = sourceDependenciesSchema
+    .parse(sources)
+    .filter(source => source.kind === 'table' || source.kind === 'table-rows' || source.kind === 'table-schema');
+  for (let start = 0; start < tables.length; start += 25) {
+    const readable = await pipelinedAll(
+      tx.client,
+      tables
+        .slice(start, start + 25)
+        .map(
+          source => () =>
+            checkOnce(tx, ['table', actor.membershipId, source.tableId, source.kind === 'table-schema'], () =>
+              tableSourceReadable(tx, actor, source),
+            ),
+        ),
+    );
+    if (readable.includes(false)) return false;
   }
   return true;
 }

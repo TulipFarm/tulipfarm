@@ -279,12 +279,17 @@ export async function readEffectiveCapabilities(tx: AgentTransaction, actor: Hum
   const tables = [];
   let complete = catalog.length <= 100;
   let remainingTeams = 100;
-  for (const table of catalog.slice(0, 100)) {
-    const allowed = await pipelinedAll(
-      tx.client,
+  const listed = catalog.slice(0, 100);
+  const allowed = await pipelinedAll(
+    tx.client,
+    listed.flatMap(table =>
       scopedTablePermissions.map(permission => () => canAccessTable(tx, actor, table.id, permission)),
+    ),
+  );
+  for (const [position, table] of listed.entries()) {
+    const effective: TablePermission[] = scopedTablePermissions.filter(
+      (_, index) => allowed[position * scopedTablePermissions.length + index],
     );
-    const effective: TablePermission[] = scopedTablePermissions.filter((_, index) => allowed[index]);
     const readable = effective.includes('table.row.read');
     const permissions = effective.filter(
       permission => readable || (permission !== 'table.row.create' && permission !== 'table.row.update'),

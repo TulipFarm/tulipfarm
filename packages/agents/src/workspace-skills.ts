@@ -14,6 +14,7 @@ import {
 } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { trackEvent } from '@tulipfarm/observability';
+import { sharedLookup } from '@tulipfarm/workspace-storage/transaction-reads';
 import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { AgentError } from './saved-contracts.ts';
@@ -215,8 +216,10 @@ export function createWorkspaceSkills(storage: AgentStorage) {
   async function definition(tx: AgentTransaction, id: string, revision: string) {
     return publicDefinition(
       (
-        await tx.client.query(
+        await sharedLookup(
+          tx.client,
           `SELECT definition FROM ${relation(tx, 'tf_workspace_skill_revisions')} WHERE skill_id=$1 AND revision=$2`,
+          ['uuid', 'text'],
           [id, revision],
         )
       ).rows[0]?.definition,

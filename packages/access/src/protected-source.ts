@@ -19,6 +19,7 @@ import {
   reviewSourceClosure,
   type SourceReview,
 } from './mcp-provenance.ts';
+import { sharedLookup } from '@tulipfarm/workspace-storage/transaction-reads';
 import { checkersOf, checkOnce } from './checked-sources.ts';
 import { requireMcpSource, requireMcpTaskRun, requirePrivateTaskSource } from './mcp-source.ts';
 import type { SourceDependency } from './source-dependencies.ts';
@@ -155,7 +156,8 @@ export async function requirePersonalMemorySource(
 export async function tableSourceReadable(tx: AuthorizationTransaction, actor: HumanActor, source: SourceDependency) {
   if (source.kind !== 'table' && source.kind !== 'table-rows' && source.kind !== 'table-schema') return true;
   const catalog = `${escapeIdentifier(tx.schema)}.${escapeIdentifier('tf_table_catalog')}`;
-  if (!(await tx.client.query(`SELECT 1 FROM ${catalog} WHERE id=$1`, [source.tableId])).rowCount) return false;
+  if (!(await sharedLookup(tx.client, `SELECT 1 FROM ${catalog} WHERE id=$1`, ['uuid'], [source.tableId])).rowCount)
+    return false;
   return (
     (await canAccessTable(tx, actor, source.tableId, 'table.row.read')) ||
     (source.kind === 'table-schema' && (await canAccessTable(tx, actor, source.tableId, 'table.schema.manage')))
@@ -259,13 +261,24 @@ async function checkProtectedSource(
     case 'table':
     case 'table-rows':
     case 'table-schema':
-      if (!(await tx.client.query(`SELECT 1 FROM ${table('tf_table_catalog')} WHERE id=$1`, [source.tableId])).rowCount)
+      if (
+        !(
+          await sharedLookup(
+            tx.client,
+            `SELECT 1 FROM ${table('tf_table_catalog')} WHERE id=$1`,
+            ['uuid'],
+            [source.tableId],
+          )
+        ).rowCount
+      )
         throw new AccessDenied();
       if (
         source.kind !== 'table' &&
         !(
-          await tx.client.query(
+          await sharedLookup(
+            tx.client,
             `SELECT 1 FROM ${table('tf_table_catalog')} WHERE id=$1 AND ${source.kind === 'table-schema' ? 'target_revision' : 'applied_revision'}=$2 FOR SHARE`,
+            ['uuid', 'text'],
             [source.tableId, source.revision],
           )
         ).rowCount
@@ -404,8 +417,10 @@ async function checkProtectedSource(
       await requireAgentGrant(tx, actor, source.agentId, 'read', { deleted: true });
       if (
         !(
-          await tx.client.query(
+          await sharedLookup(
+            tx.client,
             `SELECT 1 FROM ${table('tf_agent_saved_revisions')} WHERE agent_id=$1 AND (soul_revision=$2 OR definition_revision=$2)`,
+            ['uuid', 'text'],
             [source.agentId, source.revision],
           )
         ).rowCount
@@ -423,8 +438,10 @@ async function checkProtectedSource(
       await requireSkillGrant(tx, actor, source.skillId, 'read');
       {
         const skill = (
-          await tx.client.query(
+          await sharedLookup(
+            tx.client,
             `SELECT s.enabled FROM ${table('tf_workspace_skills')} s JOIN ${table('tf_workspace_skill_reviews')} r ON r.skill_id=s.id WHERE s.id=$1 AND r.revision=$2`,
+            ['uuid', 'text'],
             [source.skillId, source.revision],
           )
         ).rows[0];
