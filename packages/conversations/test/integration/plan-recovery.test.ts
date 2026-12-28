@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { registerExtension, resetExtensions } from '@tulipfarm/extensions';
+import { createTableWithRows, tableDefinition, textValues } from '../../../tables/test/fixture.ts';
 import { chatSkills } from '../../../agents/src/chat-skills.ts';
 import { conversationPlanning, createChatTools, frameworkCallSchema } from '../../../agents/src/tools.ts';
 import { createAgentPlans } from '../../../agents/src/plans.ts';
@@ -385,4 +386,131 @@ for (const [name, approved, refused] of [
         }
         assert.notEqual((await task())?.state, 'waiting-approval');
       }),
+  );
+
+for (const { name, request, released, held, files } of [
+  {
+    name: 'waits for the approval the person asked for',
+    request: 'Set up the workflow, then add Ada to Contacts. Show me the row first and wait for my approval.',
+    held: true,
+    files: ['books.csv'],
+  },
+  {
+    name: 'saves without asking when the person did not ask to see it',
+    request: 'Set up the workflow, then add Ada to Contacts.',
+    held: false,
+    files: ['books.csv'],
+  },
+  {
+    name: 'saves after the person drops the request to see it',
+    request: 'Set up the workflow, then add Ada to Contacts. Show me the row first and wait for my approval.',
+    released: 'Go ahead and add it, no need to ask.',
+    held: false,
+    files: [],
+  },
+])
+  test(`in Auto, a plan that continues by itself ${name}`, { timeout: 60000 }, () =>
+    withFixture(async f => {
+      const { w, chatId, send, reply, plans } = await harness(f);
+      await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
+      const { id: owningTeamId } = (
+        await f.db.platform.query(`SELECT id FROM ${f.table('tf_teams')} WHERE name='_admin'`)
+      ).rows[0];
+      const table = await createTableWithRows({
+        ...f,
+        definition: tableDefinition({ owningTeamId, label: 'Contacts' }),
+      });
+      const saved = async () =>
+        (await f.db.platform.query(`SELECT 1 FROM ${f.table(table.generation.physical_table)}`)).rowCount;
+      const run = async (input: any, result: unknown) =>
+        input.executeTool('execution.run', false, async () => ({ result, sources: [] }), [], {
+          tool: 'execution.run',
+          language: 'python',
+          code: 'save()',
+        });
+      const other = await send('Make other.csv.');
+      await reply(other.turnId, async (_invoke, input) => {
+        await run(input, { files: [{ id: randomUUID(), name: 'other.csv' }] });
+        return { text: 'Done.', sources: [] };
+      });
+      const runtime = createPlanRuntime(f.runtime);
+      const { turnId } = await send(request);
+      let planId = '',
+        cardId = '';
+      await reply(turnId, async (invoke, input) => {
+        const created = await invoke({
+          tool: 'plans.create',
+          title: 'Contacts',
+          execution: 'execute',
+          planning: planning(),
+          tasks,
+        });
+        planId = created.planId;
+        const { version } =
+          created.lifecycle === 'draft'
+            ? await invoke({ tool: 'plans.start', planId, expectedVersion: created.version })
+            : created;
+        const claimed = await invoke({ tool: 'plans.claim', planId, task: 'pull', expectedVersion: version });
+        if (files.length) await run(input, { files: files.map(name => ({ id: randomUUID(), name })) });
+        await input.executeTool(
+          'workflows.draft',
+          false,
+          async (context: { callId: string }) => {
+            cardId = context.callId;
+            return { result: { status: 'review-required' }, sources: [] };
+          },
+          [],
+          { tool: 'workflows.draft' },
+        );
+        await cards.workflow!.create(f, { id: cardId, chatId, turnId });
+        const reported = await invoke({
+          tool: 'plans.report',
+          planId,
+          attemptId: claimed.attemptId,
+          report: {
+            outcome: 'waiting-approval',
+            summary: 'The workflow is waiting for review.',
+            checks: [
+              { criterion: 0, outcome: 'waiting-approval', evidence: [{ callId: cardId, summary: 'Review card.' }] },
+            ],
+          },
+        });
+        assert.equal(reported.error, undefined, JSON.stringify(reported));
+        return { text: 'The workflow is on its card.', sources: [] };
+      });
+      if (released) {
+        const typed = await send(released);
+        await runtime.step(w.id, planId);
+        await reply(typed.turnId, async invoke => {
+          const { version } = await plans.read(w.id, w.userId, planId);
+          await invoke({ tool: 'plans.start', planId, expectedVersion: version });
+          return { text: 'I will add it after the workflow.', sources: [] };
+        });
+      }
+      await cards.workflow!.decide(f, { id: cardId, chatId, turnId }, true);
+      await runtime.step(w.id, planId);
+      await runtime.step(w.id, planId);
+      const [latest] = (
+        await f.db.platform.query(
+          `SELECT id,plan_id FROM ${f.table('tf_conversation_turns')} ORDER BY accepted_sequence DESC LIMIT 1`,
+        )
+      ).rows;
+      assert.equal(latest.plan_id, planId);
+      let seen: any, written: any;
+      await reply(latest.id, async (invoke, input) => {
+        seen = input;
+        const { version } = await plans.read(w.id, w.userId, planId);
+        const claimed = await invoke({ tool: 'plans.claim', planId, task: 'pull', expectedVersion: version });
+        assert.equal(claimed.error, undefined, JSON.stringify(claimed));
+        written = await invoke({
+          tool: 'rows.create',
+          tableId: table.tableId,
+          expectedAppliedRevision: table.revision,
+          values: textValues(table.definition.fields[0], 'Ada'),
+        });
+        return { text: 'Done.', sources: [] };
+      });
+      assert.equal(await saved(), held ? 0 : 1, JSON.stringify(written));
+      assert.deepEqual(seen.planFiles ?? [], files);
+    }),
   );

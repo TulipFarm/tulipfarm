@@ -38,7 +38,7 @@ import {
 } from './hold-phrases.ts';
 import { readChosenAssistantName } from '@tulipfarm/conversations/assistant-name';
 import { asDefaultAddress, asDefaultAddressedTurns } from './assistant-address.ts';
-import { draftFirstRequest } from './row-review-request.ts';
+import { draftFirstRequest, isPlanContinuation } from './row-review-request.ts';
 
 type Context = {
   workspaceId: string;
@@ -812,7 +812,10 @@ const asksForReview = async (
   conversationId: string,
   actor: HumanActor,
   turn: { text: string; sequence: number },
-) => (mode === 'auto' ? draftAskedFirst(tx, conversationId, actor, turn) : explicitPreviewOptOut.test(turn.text));
+) =>
+  mode === 'auto' || isPlanContinuation(turn.text)
+    ? draftAskedFirst(tx, conversationId, actor, turn)
+    : explicitPreviewOptOut.test(turn.text);
 
 export const isAutoWorkspace = (runtime: AgentStorage, workspaceId: string, actor: HumanActor) =>
   withHuman(runtime, workspaceId, actor, 'read', tx => isAutoMode(tx));
@@ -919,7 +922,7 @@ export async function policyWrite(
     const auto = policy.mode === 'auto';
     if (
       !row &&
-      (!auto && action === 'create-agent' && !options?.agent
+      (!auto && action === 'create-agent' && !options?.agent && !isPlanContinuation(turn.text)
         ? agentSaveReview(turn.text)
         : await asksForReview(tx, policy.mode, origin.conversationId, actor, turn))
     ) {

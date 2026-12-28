@@ -51,10 +51,14 @@ export function fileListingQuery(request: string): string | undefined {
 
 const filesLibrary =
   /\b(?:[Ii]n|[Tt]o|[Ii]nto|[Ff]rom)\s+(?:(?:my|your|the)\s+)?Files\b(?!\s+(?:page|folder|directory|section|tab|list|route|view|link)\b)/;
+const namedFile = /[\p{L}\p{N}_-][\p{L}\p{N}._-]*\.[a-z][a-z0-9]{1,4}\b/giu;
+const namedFiles = (text: string) => text.match(namedFile) ?? [];
+
 export function createFileJobGuard(
   request: string,
   prior: readonly { call: unknown; result: unknown }[] = [],
   appChat = false,
+  planFiles: readonly string[] = [],
 ) {
   let calls = 0;
   let attempted = false;
@@ -63,8 +67,16 @@ export function createFileJobGuard(
   const failures = new Map<string, number>();
   let repeated = false;
   let needsListing = false;
+  const earlierNames = new Set(planFiles.map(name => name.toLowerCase()));
+  const savedEarlier = (text: string) =>
+    !attempted &&
+    earlierNames.size > 0 &&
+    namedFiles(planFiles.reduce((rest, name) => rest.replaceAll(name, ' '), text)).every(name =>
+      earlierNames.has(name.toLowerCase()),
+    );
   const needsCheck = (text = '') =>
     !saved &&
+    !savedEarlier(text) &&
     (attempted ||
       (appChat
         ? filesLibrary.test(request) ||
@@ -126,6 +138,7 @@ export function createFileJobGuard(
     },
     record,
     needsCheck,
+    savedEarlier,
     checkerFailedReply(text: string) {
       const claimed = text
         .split(/(?<=[.!?])\s+|\n+/)

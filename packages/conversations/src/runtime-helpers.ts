@@ -252,6 +252,7 @@ export const turnSchema = z.object({
   lease_live: z.boolean(),
   retry_due: z.boolean(),
   planning_mode: z.boolean(),
+  plan_id: uuidSchema.nullable(),
   error_code: z.string().nullable(),
 });
 
@@ -302,6 +303,7 @@ export type ConversationReply = (input: {
   priorToolCalls?: readonly unknown[];
   resumable?: boolean;
   priorFileResults?: readonly { call: unknown; result: unknown }[];
+  planFiles?: readonly string[];
   priorToolResults?: readonly { call: unknown; output: unknown }[];
   readWorkspaceDirectory?: () => Promise<unknown>;
   priorReviewCards?: readonly import('./results.ts').ReviewCardReference[];
@@ -949,6 +951,7 @@ export async function head(tx: AuthorizationTransaction, conversationId: string)
     (
       await tx.client.query(
         `SELECT id, source_message_id, accepted_sequence, responder, status, attempt_epoch, attempts, generation, error_code, COALESCE((to_jsonb(t)->>'planning_mode')::boolean, false) AS planning_mode,
+    (to_jsonb(t)->>'plan_id')::uuid AS plan_id,
     COALESCE(lease_until > clock_timestamp(), false) AS lease_live,
     COALESCE(retry_at <= clock_timestamp(), true) AS retry_due
     FROM ${table(tx, 'tf_conversation_turns')} t WHERE conversation_id = $1 AND status NOT IN ('completed', 'cancelled', 'blocked') ORDER BY accepted_sequence LIMIT 1 FOR UPDATE`,
