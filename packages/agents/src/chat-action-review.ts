@@ -262,6 +262,39 @@ export async function chatConfirmedShownMessage(
   return !!row && chatActionConfirmation(row.answer) && showsExactMessage(row.shown, message.text, message.recipients);
 }
 
+export async function chatConfirmedDataView(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  origin: ChatOrigin,
+  asked: { tool: string; viewId: string; table: string },
+) {
+  const name = (s: string) => relation(tx, s);
+  const row = (
+    await tx.client.query<{ answer: string; shown: string }>(
+      `SELECT (SELECT COALESCE(string_agg(p.text,' ' ORDER BY p.ordinal),'') FROM ${name('tf_conversation_parts')} p
+           WHERE p.message_id=m.id AND p.kind='text') AS answer,
+         (SELECT COALESCE(string_agg(p.text,E'\\n' ORDER BY p.ordinal),'') FROM ${name('tf_conversation_parts')} p
+           WHERE p.message_id=previous.id AND p.kind='text') AS shown
+       FROM ${name('tf_conversation_turns')} t
+       JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=t.conversation_id
+       JOIN LATERAL (SELECT id,author_kind FROM ${name('tf_conversation_messages')} p
+         WHERE p.conversation_id=m.conversation_id AND p.sequence<m.sequence ORDER BY p.sequence DESC LIMIT 1) previous
+         ON previous.author_kind='assistant'
+       JOIN ${name('tf_conversation_turns')} asked ON asked.response_message_id=previous.id
+       WHERE t.id=$1 AND t.conversation_id=$2 AND t.status='processing'
+         AND m.author_kind='human' AND m.membership_id=$3
+         AND EXISTS (SELECT 1 FROM ${name('tf_conversation_execution_steps')} s WHERE s.turn_id=asked.id
+           AND s.call->>'tool'=$4 AND s.call->>'viewId'=$5 AND s.output->'result'->>'status'='waiting-approval')`,
+      [origin.turnId, origin.conversationId, actor.membershipId, asked.tool, asked.viewId],
+    )
+  ).rows[0];
+  return (
+    !!row &&
+    chatActionConfirmation(row.answer) &&
+    shownText(row.shown).toLowerCase().includes(shownText(asked.table).toLowerCase())
+  );
+}
+
 export async function chatApproval(
   runtime: AgentStorage,
   workspaceId: string,

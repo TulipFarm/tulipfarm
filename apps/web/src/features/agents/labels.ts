@@ -143,6 +143,11 @@ export const toolLabels: Record<ReturnType<typeof toolNameSchema.parse>, string>
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build': 'Build an app',
   'apps.code.run': 'Run app code',
+  'apps.data.list': "List an app's data views",
+  'apps.data.create': 'Create an app data view',
+  'apps.data.share': 'Share a data view with an app',
+  'apps.data.approve': "Approve an app's data access",
+  'apps.data.revoke': 'Stop sharing a data view',
   'images.generate': 'Generate images',
   'browser.act': 'Use a browser',
   'browser.handoff': 'Hand off a browser session',

@@ -2,7 +2,7 @@
 name: app-authoring
 title: Build and design a TulipFarm app
 description: Guide architecture, intentional visual design, responsiveness, accessibility, copy, and branding when creating or updating a public or private TulipFarm app. Use before apps.create or apps.code.run.
-tools: apps.list apps.create apps.status apps.files.list apps.files.read apps.files.write apps.files.delete apps.preview.build apps.code.run
+tools: apps.list apps.create apps.status apps.files.list apps.files.read apps.files.write apps.files.delete apps.preview.build apps.code.run apps.data.list apps.data.create apps.data.share apps.data.approve apps.data.revoke
 ---
 
 # Build and design a TulipFarm app

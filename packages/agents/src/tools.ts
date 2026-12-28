@@ -1564,10 +1564,16 @@ export function createChatTools(
       // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
       case 'apps.preview.build':
       case 'apps.code.run':
+      case 'apps.data.list':
+      case 'apps.data.create':
+      case 'apps.data.share':
+      case 'apps.data.approve':
+      case 'apps.data.revoke':
         if (!apps || !context.origin || telemetryRuntime !== 'chat') throw new AccessDenied();
         return apps.invoke(
           { workspaceId, actor, conversationId: context.origin.conversationId, signal: context.signal },
           call,
+          { turnId: context.origin.turnId, callId },
         );
       case 'coding.run': {
         const origin = context.origin;

@@ -1386,7 +1386,12 @@
                         "apps.files.write",
                         "apps.files.delete",
                         "apps.preview.build",
-                        "apps.code.run"
+                        "apps.code.run",
+                        "apps.data.list",
+                        "apps.data.create",
+                        "apps.data.share",
+                        "apps.data.approve",
+                        "apps.data.revoke"
                       ]
                     }
                   },

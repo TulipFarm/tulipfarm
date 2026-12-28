@@ -166,6 +166,11 @@ export const toolActivityLabels = {
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build': 'Building the app',
   'apps.code.run': 'Coding the app',
+  'apps.data.list': "Checking the app's data access",
+  'apps.data.create': 'Creating a data view',
+  'apps.data.share': 'Sharing data with the app',
+  'apps.data.approve': "Approving the app's data access",
+  'apps.data.revoke': "Stopping the app's data access",
   'github.issue.read': 'Reading a GitHub issue',
   'github.personal.account': 'Checking available GitHub accounts',
   'github.investigation.account': 'Choosing a private GitHub investigation source',

@@ -36,6 +36,7 @@ import {
   type AppTransaction,
 } from '@tulipfarm/apps/store';
 import { listDataViews, type DataViewEntry } from '@tulipfarm/tables/data-view-store';
+import { appDataToolCallSchemas, appDataToolDescriptions, createAppDataTools } from './app-data-tools.ts';
 import type { AppHarnessKind, AppHarnessTurnResult } from './app-coding-harness.ts';
 import { codingAgents } from './coding-run-contracts.ts';
 import { activeMembers } from './members.ts';
@@ -108,6 +109,7 @@ export const appToolCallSchemas = [
       .optional()
       .describe('Optional preferred harness (claude-code, codex, copilot, or pi); defaults to connected plan or pi.'),
   }),
+  ...appDataToolCallSchemas,
 ] as const;
 const appToolCallSchema = z.discriminatedUnion('tool', appToolCallSchemas);
 export type AppToolCall = z.infer<typeof appToolCallSchema>;
@@ -144,7 +146,7 @@ function codeView(view: DataViewEntry) {
 }
 
 const dataGuide =
-  "A server app reads and changes workspace table rows only through these views, and only while it answers a visitor's request. For each call, POST JSON to `<API origin>/v1/app-data/views/<view id>/<operation>`, where the API origin is the TULIPFARM_API_URL environment variable of the app's server, with the content-type: application/json header and the TulipFarm-Request header copied from the visitor's request. A call made outside a visitor's request fails. Operations: list takes {parameters, query: {limit}} and returns {records}; read takes {parameters, recordId} and returns {record}; mutate takes {parameters, kind: 'create', recordId: a new UUID, values}, {parameters, kind: 'update', recordId, expectedToken: the record's token, values} or {parameters, kind: 'delete', recordId, expectedToken}, and returns {record}. parameters names a value for each of the view's parameters. Values are keyed by field id as {kind, value}, such as {\"kind\": \"text\", \"value\": \"Hello\"}. A 401 means the visitor's request has closed and a 403 means the view does not allow the call. Only people create and approve views; a view with blockers does not answer yet.";
+  "A server app reads and changes workspace table rows only through these views, and only while it answers a visitor's request. For each call, POST JSON to `<API origin>/v1/app-data/views/<view id>/<operation>`, where the API origin is the TULIPFARM_API_URL environment variable of the app's server, with the content-type: application/json header and the TulipFarm-Request header copied from the visitor's request. A call made outside a visitor's request fails. Operations: list takes {parameters, query: {limit}} and returns {records}; read takes {parameters, recordId} and returns {record}; mutate takes {parameters, kind: 'create', recordId: a new UUID, values}, {parameters, kind: 'update', recordId, expectedToken: the record's token, values} or {parameters, kind: 'delete', recordId, expectedToken}, and returns {record}. parameters names a value for each of the view's parameters. Values are keyed by field id as {kind, value}, such as {\"kind\": \"text\", \"value\": \"Hello\"}. A 401 means the visitor's request has closed and a 403 means the view does not allow the call. Create and share views with apps.data.create and apps.data.share; a view with blockers does not answer yet.";
 
 const recipeGuide = `An optional app.json at the app root says how to build it; without one the files are served as they are. It takes one of these shapes and no other keys; install is optional. ${appRecipeExamples
   .map(([use, recipe]) => `${use}: ${JSON.stringify(recipe)}.`)
@@ -175,6 +177,7 @@ export const appToolDescriptions: Record<AppToolName, string> = {
     "Save and build an app (this chat's app, or the given appId). Waits up to two minutes and returns the build status, published flag, and liveUrl.",
   'apps.code.run':
     'Run the coding harness (connected Claude Code / Codex / Copilot plan, or built-in Pi fallback) in an isolated sandbox to build or edit a public or private app, verify typecheck/build, save the draft, and build the app. Read skills.read(app-authoring) first and pass a clear brief. Prefer this over manual apps.files.write loops whenever creating or meaningfully changing an app.',
+  ...appDataToolDescriptions,
 };
 
 export type AppChat = {
@@ -238,6 +241,7 @@ function text(bytes: Uint8Array) {
 
 export function createAppEditing(runtime: AgentStorage, options: AppEditingOptions) {
   const { repositories } = options;
+  const data = createAppDataTools(runtime, (tx, conversationId) => chatApp(appTx(tx), conversationId));
   const buildWaitMs = options.buildWaitMs ?? 120_000;
   const buildPollMs = options.buildPollMs ?? 2_000;
 
@@ -588,7 +592,11 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
       return !('error' in (await withApp(chat, undefined, async () => ({ admitted: true }))));
     },
 
-    invoke(chat: AppChat, call: AppToolCall): Promise<unknown> {
+    invoke(
+      chat: AppChat,
+      call: AppToolCall,
+      request: { readonly turnId: string; readonly callId: string },
+    ): Promise<unknown> {
       switch (call.tool) {
         case 'apps.status':
           return status(chat, call.appId);
@@ -607,6 +615,12 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
           return build(chat, call.appId);
         case 'apps.code.run':
           return codeRun(chat, call.appId, call.prompt, call.harness);
+        case 'apps.data.list':
+        case 'apps.data.create':
+        case 'apps.data.share':
+        case 'apps.data.approve':
+        case 'apps.data.revoke':
+          return data.invoke(chat, call, request);
       }
     },
 

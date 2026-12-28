@@ -584,6 +584,11 @@ export async function resultSources(
     // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
     case 'apps.preview.build':
     case 'apps.code.run':
+    case 'apps.data.list':
+    case 'apps.data.create':
+    case 'apps.data.share':
+    case 'apps.data.approve':
+    case 'apps.data.revoke':
       return [];
     case 'bud.preference.ask':
     case 'bud.preference.propose':

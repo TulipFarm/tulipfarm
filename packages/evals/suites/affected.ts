@@ -11,6 +11,8 @@ const agents = 'packages/agents/src/';
 const conversations = 'packages/conversations/src/';
 const evalFiles = [
   ...[
+    'app-data-tools.ts',
+    'app-tools.ts',
     'chat-row-guard.ts',
     'chat-table-lookup.ts',
     'compact-schema.ts',
@@ -39,7 +41,13 @@ const pieceFiles: Record<string, string[]> = {
   'piece-completion-check': [`${agents}inference-claims.ts`],
   'piece-slack-replies': [`${agents}slack-actions.ts`, `${agents}slack-render.ts`],
   'piece-table-search': [`${agents}chat-table-lookup.ts`, `${agents}other-table-matches.ts`],
-  'piece-tool-use': [`${agents}native-tools.ts`, `${agents}tool-capabilities.ts`, `${agents}tools-catalog.ts`],
+  'piece-tool-use': [
+    `${agents}app-data-tools.ts`,
+    `${agents}app-tools.ts`,
+    `${agents}native-tools.ts`,
+    `${agents}tool-capabilities.ts`,
+    `${agents}tools-catalog.ts`,
+  ],
   'regression-background': [
     `${agents}compaction-policy`,
     `${agents}task-compaction.ts`,

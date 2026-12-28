@@ -175,6 +175,11 @@ export const agentToolNames = [
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build',
   'apps.code.run',
+  'apps.data.list',
+  'apps.data.create',
+  'apps.data.share',
+  'apps.data.approve',
+  'apps.data.revoke',
 ] as const;
 
 export const agentToolNameSchema = z.enum(agentToolNames);
