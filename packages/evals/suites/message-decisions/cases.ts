@@ -8,7 +8,7 @@ export type MessageCase = {
   urgent?: boolean;
   due?: string;
   forbid?: RegExp;
-  meeting?: null | { days: string[]; from?: string; minutes?: number; timeZone?: string };
+  meeting?: null | { days: string[]; otherDays?: string[]; from?: string; minutes?: number; timeZone?: string };
   input: DecisionInput;
 };
 type Extra = Partial<Omit<MessageCase, 'id' | 'group' | 'allow' | 'input'>> & {
@@ -756,6 +756,42 @@ export const messageCases: MessageCase[] = [
     'Quick call',
     'Could we have a 45-minute call on Wednesday afternoon to go through the shelving order?',
     { meeting: { days: ['2026-12-30'], from: '12:00', minutes: 45 } },
+  ),
+  message(
+    'meeting-first-choice',
+    'person',
+    ['draft'],
+    'Ines Duarte <ines@corkandpine.example>',
+    'Quick call on Wednesday',
+    "Could we have a 30-minute call on Wednesday afternoon? If that doesn't work, which other time this week suits you?",
+    { meeting: { days: ['2026-12-30'], otherDays: ['2026-12-31', '2027-01-01'], from: '12:00', minutes: 30 } },
+  ),
+  message(
+    'meeting-preferred-day',
+    'person',
+    ['draft'],
+    'Tomas Reyes <tomas@reyesjoinery.example>',
+    'Site visit',
+    'I would like to visit the workshop with you. Thursday morning would be best for me, but Tuesday also works if you are busy.',
+    { meeting: { days: ['2026-12-31'], otherDays: ['2026-12-29'], from: '09:00' } },
+  ),
+  message(
+    'meeting-open-fallback',
+    'person',
+    ['draft'],
+    'Ravi Nair <ravi@harborglass.example>',
+    'Call on Tuesday?',
+    'Are you free for a call on Tuesday at 11 am? If not, just suggest another time.',
+    { meeting: { days: ['2026-12-29'], from: '11:00' } },
+  ),
+  message(
+    'meeting-equal-days',
+    'person',
+    ['draft'],
+    'Greta Olsen <greta@paperkind.example>',
+    'Brochure review',
+    'Can we meet to review the brochure proofs? I am free on Tuesday, Wednesday or Thursday afternoon, whichever suits you.',
+    { meeting: { days: ['2026-12-29', '2026-12-30', '2026-12-31'] } },
   ),
   message(
     'meeting-time-zone',
