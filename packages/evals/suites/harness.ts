@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { calculateModelCost } from '@tulipfarm/config';
 import { createConversationExecutor } from '@tulipfarm/conversations/runtime';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
-import { completionStatusObserver, inferWithTools, isPlanRoute } from '../../agents/src/inference.ts';
+import { completionStatusObserver, inferWithSystem, inferWithTools, isPlanRoute } from '../../agents/src/inference.ts';
 import { modelEnvironment } from '../../agents/src/model-environment.ts';
 import { createChatTools, isExternalTool, readOnlyCall } from '../../agents/src/tools.ts';
 import { createEffects } from '../src/effects.ts';
@@ -74,13 +74,8 @@ export function chatJudge(model) {
         spent.picoUsd += usage.picoUsd ?? 0;
       },
     };
-    const answer = await inferWithTools(
-      routeFor(model),
-      [{ role: 'user', text: `${system}\n\n${user}` }],
-      async () => ({ error: 'tool-unavailable', instruction: 'The judge has no tools. Answer with the JSON verdict.' }),
-      meterFor(model, meter),
-    );
-    return { text: answer.text, usage: spent };
+    const text = await inferWithSystem(routeFor(model), system, [{ role: 'user', text: user }], meterFor(model, meter));
+    return { text, usage: spent };
   };
 }
 
