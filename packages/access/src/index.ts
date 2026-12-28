@@ -20,6 +20,7 @@ import {
   pipelined,
   relationInstalled,
   rememberInTransaction,
+  sharedLookup,
 } from '@tulipfarm/workspace-storage/transaction-reads';
 export * from './agent-permissions.ts';
 export * from './contracts.ts';
@@ -359,8 +360,10 @@ export async function lockAndResolvePrincipal<A>(
 
 export async function currentMember(transaction: AuthorizationTransaction, actor: HumanActor) {
   const read = async () => {
-    const result = await transaction.client.query(
+    const result = await sharedLookup(
+      transaction.client,
       `SELECT id, user_id, role FROM ${table(transaction, 'tf_memberships')} WHERE id = $1 AND user_id = $2 AND removed_at IS NULL`,
+      ['uuid', 'text'],
       [actor.membershipId, actor.userId],
     );
     const member = membershipSchema.optional().parse(result.rows[0]);
@@ -461,11 +464,13 @@ export async function canAccessAsset(
     if (
       installed &&
       (
-        await transaction.client.query(
+        await sharedLookup(
+          transaction.client,
           `SELECT 1 FROM ${table(transaction, 'tf_system_package_installations')} i,
         LATERAL jsonb_array_elements(i.nodes) node
        WHERE node->>'kind'='table' AND node->>'resourceId'=$1
          AND node->>'state'<>'completed' LIMIT 1`,
+          ['text'],
           [assetId],
         )
       ).rowCount
@@ -501,21 +506,24 @@ async function canMemberAccess(
     const predicate = await humanTableGrantPredicate(transaction, {
       membershipId: '$1',
       assetId: '$2',
-      permissions: '$3::text[]',
+      permissions: 'ARRAY[$3::text]',
     });
-    const result = await transaction.client.query(`SELECT 1 WHERE ${predicate}`, [
-      actor.membershipId,
-      assetId,
-      [permission],
-    ]);
+    const result = await sharedLookup(
+      transaction.client,
+      `SELECT 1 WHERE ${predicate}`,
+      ['uuid', 'uuid', 'text'],
+      [actor.membershipId, assetId, permission],
+    );
     return result.rowCount === 1;
   }
   const target = grantTarget(permission);
   const person = target.people
     ? `SELECT 1 FROM ${table(transaction, target.people)} p WHERE p.membership_id = $1 AND p.${target.column} = $2 AND p.permission = $3 UNION ALL `
     : '';
-  const result = await transaction.client.query(
+  const result = await sharedLookup(
+    transaction.client,
     `${person}SELECT 1 FROM ${table(transaction, 'tf_member_teams')} mt JOIN ${table(transaction, target.name)} g ON g.team_id = mt.team_id WHERE mt.membership_id = $1 AND g.${target.column} = $2 AND g.permission = $3 LIMIT 1`,
+    ['uuid', 'uuid', 'text'],
     [actor.membershipId, assetId, target.permission],
   );
   return Boolean(result.rowCount);

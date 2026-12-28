@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pipelined, pipelinedAll } from '../../src/transaction-reads.ts';
+import { pipelined, pipelinedAll, sharedLookup } from '../../src/transaction-reads.ts';
 import { Client } from 'pg';
 
 async function client(t) {
@@ -58,4 +58,78 @@ test('concurrent pipelined batches beside plain reads each get their own rows', 
   );
   assert.deepEqual(failures, []);
   assert.equal(db.pipeline, false);
+});
+
+async function grants(t) {
+  const { db, failures } = await client(t);
+  await db.query('CREATE TEMP TABLE shared_grants (item uuid, person uuid, permission text) ON COMMIT DROP');
+  const items = Array.from({ length: 30 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+  const people = ['a', 'b'].map(letter => `${letter.repeat(8)}-0000-4000-8000-000000000000`);
+  const allowed = (item, person, permission) =>
+    (items.indexOf(item) + people.indexOf(person) + (permission === 'read' ? 0 : 1)) % 3 === 0;
+  const checks = items.flatMap(item =>
+    people.flatMap(person => ['read', 'manage'].map(permission => [item, person, permission])),
+  );
+  for (const [item, person, permission] of checks)
+    if (allowed(item, person, permission))
+      await db.query('INSERT INTO shared_grants VALUES ($1,$2,$3)', [item, person, permission]);
+  let sent = 0;
+  const query = db.query.bind(db) as (...args: unknown[]) => unknown;
+  (db as { query: unknown }).query = (...args: unknown[]) => {
+    sent++;
+    return query(...args);
+  };
+  return { db, failures, items, people, allowed, checks, sent: () => sent };
+}
+
+const grantSql = 'SELECT item, person, permission FROM shared_grants WHERE item=$1 AND person=$2 AND permission=$3';
+const grantTypes = ['uuid', 'uuid', 'text'] as const;
+
+test('shared lookups give each item, person and permission only its own answer', async t => {
+  const { db, failures, allowed, checks, sent } = await grants(t);
+  const asked = [...checks, ...checks.toReversed()];
+  const answers = await pipelinedAll(
+    db,
+    asked.map((values, index) => async () => {
+      for (let step = 0; step < index % 4; step++) await Promise.resolve();
+      return sharedLookup(db, grantSql, grantTypes, values);
+    }),
+  );
+  for (const [index, [item, person, permission]] of asked.entries()) {
+    const expected = allowed(item, person, permission) ? [{ item, person, permission }] : [];
+    assert.deepEqual(answers[index]!.rows, expected);
+    assert.equal(answers[index]!.rowCount, expected.length);
+  }
+  assert.equal(sent(), 1);
+  assert.deepEqual(failures, []);
+});
+
+test('a shared lookup sees writes made earlier in the transaction', async t => {
+  const { db, items, people } = await grants(t);
+  const read = () =>
+    pipelinedAll(
+      db,
+      items.map(item => () => sharedLookup(db, grantSql, grantTypes, [item, people[0]!, 'read'])),
+    );
+  assert.equal((await read())[0]!.rowCount, 1);
+  await db.query('DELETE FROM shared_grants');
+  assert.ok((await read()).every(result => result.rowCount === 0));
+});
+
+test('a failed shared lookup rejects every caller with the real error', async t => {
+  const { db, items } = await grants(t);
+  const settled = await pipelined(db, () => [
+    ...items.map(item => sharedLookup(db, 'SELECT 1/0 AS broken WHERE $1 IS NOT NULL', ['uuid'], [item])),
+    sharedLookup(db, 'SELECT 1 WHERE $1 IS NULL', ['uuid'], [items[0]!]),
+  ]);
+  const codes = settled.map(result => (result.status === 'rejected' ? result.reason.code : 'answered'));
+  assert.deepEqual(new Set(codes.slice(0, -1)), new Set(['22012']));
+  assert.equal(codes.at(-1), '25P02');
+});
+
+test('outside a pipelined batch a shared lookup is one plain query', async t => {
+  const { db, items, people, sent } = await grants(t);
+  const result = await sharedLookup(db, grantSql, grantTypes, [items[0]!, people[0]!, 'read']);
+  assert.equal(result.rowCount, 1);
+  assert.equal(sent(), 1);
 });

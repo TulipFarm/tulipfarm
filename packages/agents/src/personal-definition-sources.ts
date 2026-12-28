@@ -9,7 +9,7 @@ import {
   type HumanActor,
   type SourceDependency,
 } from '@tulipfarm/access';
-import { pipelined, pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
+import { pipelined, pipelinedAll, sharedLookup } from '@tulipfarm/workspace-storage/transaction-reads';
 import { relation, type AgentTransaction } from './store.ts';
 import { savedSkillSources } from './skill-sources.ts';
 
@@ -29,8 +29,10 @@ async function readPersonalDefinitionSources(tx: AgentTransaction, sources: read
   const references: SourceDependency[] = [];
   for (const source of sources) {
     if (source.kind === 'agent-definition' && source.revision === 'all-saved-revisions') {
-      const saved = await tx.client.query(
+      const saved = await sharedLookup(
+        tx.client,
         `SELECT soul_revision FROM ${relation(tx, 'tf_agent_saved_revisions')} WHERE agent_id=$1`,
+        ['uuid'],
         [source.agentId],
       );
       references.push(
@@ -78,12 +80,16 @@ async function readPersonalDefinitionSources(tx: AgentTransaction, sources: read
 }
 
 async function agentDraftSources(tx: AgentTransaction, agentId: string): Promise<SourceDependency[]> {
-  const drafts = await tx.client.query(
+  const drafts = await sharedLookup(
+    tx.client,
     `SELECT d.sources FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id WHERE d.proposal->>'targetId'=$1 AND c.outcome->>'kind'='agent'`,
+    ['text'],
     [agentId],
   );
-  const definitions = await tx.client.query(
+  const definitions = await sharedLookup(
+    tx.client,
     `SELECT definition->'skills' AS skills FROM ${relation(tx, 'tf_agent_definitions')} WHERE agent_id=$1`,
+    ['uuid'],
     [agentId],
   );
   const skills = new Map<string, SourceDependency>();
@@ -100,8 +106,10 @@ async function agentDraftSources(tx: AgentTransaction, agentId: string): Promise
     tx.client,
     [...skills.values()].filter(isDefinition).map(skill => async () => {
       if (skill.kind !== 'workspace-skill') return [];
-      const found = await tx.client.query(
+      const found = await sharedLookup(
+        tx.client,
         `SELECT 1 FROM ${relation(tx, 'tf_workspace_skill_revisions')} WHERE skill_id=$1 AND revision=$2`,
+        ['uuid', 'text'],
         [skill.skillId, skill.revision],
       );
       return found.rowCount ? [skill] : [];

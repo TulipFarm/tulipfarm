@@ -20,7 +20,12 @@ import {
 import { uuidSchema } from './contracts.ts';
 import { githubTaskContext, withoutGitHubSourcesBefore } from './github-task.ts';
 import { checkOnce } from './checked-sources.ts';
-import { pipelined, pipelinedAll, relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
+import {
+  pipelined,
+  pipelinedAll,
+  relationInstalled,
+  sharedLookup,
+} from '@tulipfarm/workspace-storage/transaction-reads';
 
 const referenceSchema = z.union([
   sourceDependencySchema,
@@ -258,16 +263,20 @@ async function readDefinition(
   switch (source.kind) {
     case 'workspace-skill': {
       const row = (
-        await tx.client.query(
+        await sharedLookup(
+          tx.client,
           `SELECT definition FROM ${table(tx, 'tf_workspace_skill_revisions')} WHERE skill_id=$1 AND revision=$2`,
+          ['uuid', 'text'],
           [source.skillId, source.revision],
         )
       ).rows[0];
       if (!row) throw new AccessDenied();
       const references: DefinitionReferences[] = [{ sources: row.definition.sources ?? [] }];
       if (!(await readsDrafts())) return references;
-      const drafts = await tx.client.query(
+      const drafts = await sharedLookup(
+        tx.client,
         `SELECT d.sources FROM ${draftTables} WHERE d.proposal->>'targetId'=$1 AND c.outcome->>'kind'='skill' AND c.outcome->'receipt'->>'savedRevision'=$2`,
+        ['text', 'text'],
         [source.skillId, source.revision],
       );
       return [...references, ...drafts.rows.map(draft => ({ sources: draft.sources }))];
@@ -281,8 +290,10 @@ async function readDefinition(
       return drafts.rows.map(draft => ({ sources: draft.sources }));
     }
     case 'agent-definition': {
-      const definitions = await tx.client.query(
+      const definitions = await sharedLookup(
+        tx.client,
         `SELECT DISTINCT d.definition FROM ${table(tx, 'tf_agent_definitions')} d LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=d.agent_id AND s.definition_revision=d.revision WHERE d.agent_id=$1 AND (s.soul_revision=$2 OR d.revision=$2)`,
+        ['uuid', 'text'],
         [source.agentId, source.revision],
       );
       if (!definitions.rowCount) throw new AccessDenied();
@@ -296,8 +307,10 @@ async function readDefinition(
         },
       ]);
       if (!(await readsDrafts())) return references;
-      const drafts = await tx.client.query(
+      const drafts = await sharedLookup(
+        tx.client,
         `SELECT d.sources,d.conversation_id FROM ${draftTables} JOIN ${table(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND (a.accepted_revision=$2 OR s.definition_revision=$2) AND c.outcome->>'kind'='agent'`,
+        ['uuid', 'text'],
         [source.agentId, source.revision],
       );
       return [

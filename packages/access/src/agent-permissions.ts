@@ -1,6 +1,6 @@
 import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
-import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
+import { relationInstalled, sharedLookup } from '@tulipfarm/workspace-storage/transaction-reads';
 import { AccessDenied, currentMember, type AuthorizationTransaction, type HumanActor } from './index.ts';
 
 const table = (tx: AuthorizationTransaction, name: string) =>
@@ -58,8 +58,10 @@ export async function requireAgentGrant(
   const lifecycle = options.archived ? 'a.archived_at IS NOT NULL' : options.deleted ? 'TRUE' : 'a.deleted_at IS NULL';
   if (
     !(
-      await tx.client.query(
+      await sharedLookup(
+        tx.client,
         `SELECT 1 FROM ${table(tx, 'tf_agents')} a WHERE a.id=$1 AND a.saved_revision IS NOT NULL AND ${lifecycle} AND ${predicate}`,
+        ['uuid', 'uuid', 'text'],
         [agentId, actor.membershipId, permission],
       )
     ).rowCount
@@ -126,11 +128,12 @@ export async function requireSkillGrant(
   const predicate = definitionGrantPredicate(tx, 'skill', 's.id', '$2', '$3');
   if (
     !(
-      await tx.client.query(`SELECT 1 FROM ${table(tx, 'tf_workspace_skills')} s WHERE s.id=$1 AND ${predicate}`, [
-        skillId,
-        actor.membershipId,
-        permission,
-      ])
+      await sharedLookup(
+        tx.client,
+        `SELECT 1 FROM ${table(tx, 'tf_workspace_skills')} s WHERE s.id=$1 AND ${predicate}`,
+        ['uuid', 'uuid', 'text'],
+        [skillId, actor.membershipId, permission],
+      )
     ).rowCount
   )
     throw new AccessDenied();
