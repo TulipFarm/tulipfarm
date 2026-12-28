@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { copilotPlanEndpoint } from '@tulipfarm/config';
-import { inferText } from '../src/inference.ts';
+import { inferText, inferWithTools } from '../src/inference.ts';
 import { readModelResponse } from '../src/inference-stream.ts';
 import { PlanSessionError, planSessionFetch, planSessionsForTest } from '../src/plan-sessions.ts';
 
@@ -516,4 +516,80 @@ test('a github-copilot route runs through the Copilot SDK with its server token 
     () => inferText(route, [{ role: 'user', text: 'Auth' }]),
     error => error.reason === 'authentication',
   );
+});
+
+test('a connected plan reply trims old results without reopening its session or cutting unread ones', async t => {
+  const rounds = 30;
+  const opened = [];
+  const delivered = [];
+  const sizes = [];
+  let round = 0;
+  const nextStep = () =>
+    round++ < rounds
+      ? {
+          kind: 'calls',
+          usage,
+          text: '',
+          calls: [
+            { id: `c${round}`, name: 'web_fetch', input: { activity: 'Reading', url: `https://example.com/${round}` } },
+          ],
+        }
+      : { kind: 'answer', usage, text: 'Read every page.' };
+  planSessionsForTest.useVendors(async () => {
+    opened.push(round);
+    return {
+      send: async () => nextStep(),
+      resume: async results => {
+        delivered.push(...results);
+        return nextStep();
+      },
+      setTools: async () => {},
+      close: () => {},
+    };
+  });
+  t.after(() => {
+    planSessionsForTest.useVendors();
+    planSessionsForTest.sessions.clear();
+  });
+  const serialize = JSON.stringify;
+  t.mock.method(JSON, 'stringify', (...args) => {
+    const text = serialize(...args);
+    if (args[0]?.messages && args[0]?.model) sizes.push(Buffer.byteLength(text));
+    return text;
+  });
+  let summaries = 0;
+  const result = await inferWithTools(
+    {
+      provider: 'github-copilot',
+      endpoint: copilotPlanEndpoint,
+      model: 'claude-sonnet-4.6',
+      apiKey: 'gho-server-token',
+      timeoutMs: 5000,
+    },
+    [{ role: 'user', text: 'Read every page.' }],
+    async call => ({ text: `${call.url} ${'lorem ipsum '.repeat(3000)}` }),
+    undefined,
+    false,
+    null,
+    {
+      context: { window: 60_000, triggerPercent: 70, targetPercent: 30 },
+      compactToolResults: async () => {
+        summaries++;
+        return '{}';
+      },
+    },
+  );
+  assert.equal(result.text, 'Read every page.');
+  assert.deepEqual(
+    opened.filter(at => at <= rounds),
+    [0],
+    'only the later completion check opens another session',
+  );
+  assert.equal(summaries, 0);
+  assert.equal(delivered.length, rounds);
+  for (const [index, entry] of delivered.entries()) {
+    assert.match(entry.output, new RegExp(`example.com/${index + 1} `));
+    assert.ok(entry.output.length > 20_000, `result ${index + 1} reached the model whole`);
+  }
+  assert.ok(Math.max(...sizes) < 400_000, `largest request was ${Math.max(...sizes)} bytes`);
 });
