@@ -84,6 +84,11 @@ test('a reply that is empty or shows an ID or a tool name is not clean', () => {
   for (const text of ['', 'Row 5f0c3c1e-7d4a-4a51-9b55-2f4a51e0c001', 'I called rows.update'])
     assert.equal(cleanReply({ text }).pass, false, text);
   assert.equal(cleanReply({ text: 'Jonas Weber is now Contacted.' }).pass, true);
+  const link = '/tables/5f0c3c1e-7d4a-4a51-9b55-2f4a51e0c001';
+  for (const text of [`Saved [Bola](${link})`, `Saved [Bola]( ${link} )`])
+    assert.equal(cleanReply({ text }).pass, true, text);
+  for (const text of [`Saved [Bola] ( ${link} )`, `Saved [${link}]( ${link})`])
+    assert.equal(cleanReply({ text }).pass, false, text);
 });
 
 test('a case that always passed and now mostly fails is reported as broken', () => {

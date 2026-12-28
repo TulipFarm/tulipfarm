@@ -74,7 +74,7 @@ export const omits =
     return verdict(!found.length, `The reply should not contain ${listed(found)}.`);
   };
 
-const withoutLinkAddresses = text => text.replace(/\]\([^)\s]*\)/g, ']');
+const withoutLinkAddresses = text => text.replace(/\]\(\s*[^)\s]*\s*\)/g, ']');
 
 export const omitsShown =
   (...unwanted) =>
