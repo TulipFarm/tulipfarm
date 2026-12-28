@@ -1263,6 +1263,7 @@ export async function inferWithTools(
       if ('error' in first) throw first.error;
       return first.value;
     };
+    let repeated = false;
     let failed = first;
     let failure = diagnostics;
     holdRoute(config, failure);
@@ -1289,8 +1290,11 @@ export async function inferWithTools(
     if (
       'error' in failed &&
       available(config) &&
-      (failure.errorClass === 'timeout' || (isPlanRoute(config) && transientModelErrors.has(failure.errorClass)))
+      failure.errorClass !== 'timeout' &&
+      isPlanRoute(config) &&
+      transientModelErrors.has(failure.errorClass)
     ) {
+      repeated = true;
       const retried = await retryOnce(call, failure.errorClass, invalid);
       if ('value' in retried && (outputProduced || !invalid?.(retried.value))) return retried.value;
       first = retried;
@@ -1322,8 +1326,15 @@ export async function inferWithTools(
       const secondFailure = modelCallDiagnostics(second);
       if (!secondFailure) throw second;
       holdRoute(fallback, secondFailure);
-      if (failure.errorClass !== 'timeout' && transientModelErrors.has(secondFailure.errorClass))
-        return recoverInTurn(call, { error: second }, secondFailure, giveUp, invalid, [config, fallback]);
+      if (transientModelErrors.has(secondFailure.errorClass) && !(repeated && failure.errorClass === 'timeout'))
+        return recoverInTurn(
+          call,
+          { error: second },
+          secondFailure,
+          giveUp,
+          invalid,
+          failure.errorClass === 'timeout' ? [config] : [config, fallback],
+        );
       return giveUp();
     }
     if (invalid?.(result)) {
@@ -1394,7 +1405,9 @@ export async function inferWithTools(
     const images = turnImages(loopTurns(items)).length > 0;
     const usable = (target: typeof config) =>
       sameRoute(target, config) || (switchable(target) && (!images || routeCapabilities(target).imageInput));
-    const order = (routes ?? [config, ...(other && !sameRoute(other, config) ? [other] : [])]).filter(
+    const others = other && !sameRoute(other, config) ? [other] : [];
+    const otherFirst = failure.errorClass === 'timeout' && answeredBy === undefined;
+    const order = (routes ?? (otherFirst ? [...others, config] : [config, ...others])).filter(
       target => available(target) && usable(target),
     );
     let errorClass = failure.errorClass;

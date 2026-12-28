@@ -373,10 +373,7 @@ function planSessions(t, sessions) {
 const planFails = (code, status = 502) => new PlanSessionError(status, code, 'Plan failed. PRIVATE PROMPT hey');
 const retryLogs = records => records.filter(record => record.operation === 'chat.model-retry');
 
-for (const [name, failure] of [
-  ['a timed out', hang],
-  ['a failed', planFails('plan_unavailable')],
-])
+for (const [name, failure] of [['a failed', planFails('plan_unavailable')]])
   test(`${name} plan step is retried once on a fresh session of the same plan before any fallback`, async t => {
     const records = logs(t);
     const opened = planSessions(t, [[failure], [{ kind: 'answer', words: ['Hello from ', 'the plan'] }]]);
@@ -394,17 +391,17 @@ for (const [name, failure] of [
     assert.ok(!JSON.stringify(records).includes('PRIVATE PROMPT'), 'no prompt content is logged');
   });
 
-test('a plan step that fails again after its retry answers on the fallback with the reason', async t => {
+test('a timed out plan step answers on the fallback without waiting for the same plan again', async t => {
   const records = logs(t);
-  const opened = planSessions(t, [[hang], [hang]]);
+  const opened = planSessions(t, [[hang]]);
   const { calls, meter } = harness(t, {
     azure: () => Response.json(nativeReply('azure', { text: 'Hello from the fallback' })),
   });
   const answer = await inferWithTools(planRoute, messages, noTools, meter, false, null, { fallback: planFallback });
   assert.deepEqual(answer, { text: 'Hello from the fallback', fallback: 'grok-fallback', fallbackReason: 'timeout' });
-  assert.equal(opened.length, 2);
+  assert.equal(opened.length, 1);
   assert.equal(calls[0], 'azure');
-  assert.equal(retryLogs(records)[0].outcome, 'failed');
+  assert.equal(retryLogs(records).length, 0);
   const [decision] = fallbackLogs(records);
   assert.equal(decision.model_fallback, 'used');
   assert.equal(decision['fallback.reason'], 'timeout');
