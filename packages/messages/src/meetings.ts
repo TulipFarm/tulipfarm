@@ -19,18 +19,20 @@ const windowSchema = z
   .object({ date: z.iso.date(), from: clock.nullable(), to: clock.nullable() })
   .refine(({ from, to }) => !from || !to || from < to);
 export type MeetingWindow = z.infer<typeof windowSchema>;
+const windowsSchema = z
+  .array(z.unknown())
+  .catch([])
+  .transform(windows =>
+    windows
+      .flatMap(value => {
+        const parsed = windowSchema.safeParse(value);
+        return parsed.success ? [parsed.data] : [];
+      })
+      .slice(0, 5),
+  );
 export const meetingRequestSchema = z.object({
-  windows: z
-    .array(z.unknown())
-    .catch([])
-    .transform(windows =>
-      windows
-        .flatMap(value => {
-          const parsed = windowSchema.safeParse(value);
-          return parsed.success ? [parsed.data] : [];
-        })
-        .slice(0, 5),
-    ),
+  windows: windowsSchema,
+  otherWindows: windowsSchema,
   minutes: z.number().int().min(5).max(240).catch(defaultMinutes),
   timeZone: timeZoneSchema.nullable().catch(null),
 });
@@ -70,9 +72,13 @@ export const overlaps = (time: Period, periods: Period[]) =>
 function usableWindows(request: MeetingRequest, timeZone: string, now: Date) {
   const today = dateOf(now.getTime(), request.timeZone ?? timeZone);
   const last = dayAfter(today, daysAhead);
-  const near = request.windows.filter(({ date }) => date <= last);
-  if (request.windows.length && !near.length) return null;
-  return near.filter(({ date }) => date >= today).sort((left, right) => left.date.localeCompare(right.date));
+  const named = [...request.windows, ...request.otherWindows];
+  if (named.length && named.every(({ date }) => date > last)) return null;
+  const usable = (windows: MeetingWindow[]) =>
+    windows
+      .filter(({ date }) => date >= today && date <= last)
+      .sort((left, right) => left.date.localeCompare(right.date));
+  return { first: usable(request.windows), other: usable(request.otherWindows) };
 }
 
 function searchDates(windows: MeetingWindow[], timeZone: string, now: Date) {
@@ -84,11 +90,11 @@ function searchDates(windows: MeetingWindow[], timeZone: string, now: Date) {
 export function searchRange(request: MeetingRequest, timeZone: string, now: Date) {
   const windows = usableWindows(request, timeZone, now);
   if (!windows) return null;
-  const last = searchDates(windows, timeZone, now).at(-1) ?? dateOf(now.getTime(), timeZone);
-  const furthest = windows.at(-1);
+  const named = [...windows.first, ...windows.other];
+  const last = searchDates(named, timeZone, now).at(-1) ?? dateOf(now.getTime(), timeZone);
   const end = Math.max(
     instant(dayAfter(last, 1), 0, timeZone),
-    furthest ? instant(dayAfter(furthest.date, 1), 0, request.timeZone ?? timeZone) : 0,
+    ...named.map(({ date }) => instant(dayAfter(date, 1), 0, request.timeZone ?? timeZone)),
   );
   return { from: now, to: new Date(end) };
 }
@@ -141,31 +147,34 @@ export function freeTimes(input: {
   };
   const timesOf = (starts: number[]) => starts.map(start => ({ start, end: start + length }));
 
-  const asked = new Set<number>();
-  for (const { date, from, to } of windows) {
-    const start = instant(date, from ? minuteOf(from) : 0, askedIn);
-    if (from && free(start)) asked.add(start);
-    if (from && !to) continue;
-    const end = to ? instant(date, minuteOf(to), askedIn) : instant(dayAfter(date, 1), 0, askedIn);
-    for (const day of new Set([dateOf(start, timeZone), dateOf(end, timeZone)]))
-      for (const slot of slotsOn(day)) if (slot >= start && slot + length <= end) asked.add(slot);
-  }
-  if (asked.size) {
-    const byDay = new Map<string, number[]>();
-    for (const start of [...asked].sort((left, right) => left - right)) {
-      const date = dateOf(start, timeZone);
-      byDay.set(date, [...(byDay.get(date) ?? []), start]);
+  for (const choice of [windows.first, windows.other]) {
+    const asked = new Set<number>();
+    for (const { date, from, to } of choice) {
+      const start = instant(date, from ? minuteOf(from) : 0, askedIn);
+      if (from && free(start)) asked.add(start);
+      if (from && !to) continue;
+      const end = to ? instant(date, minuteOf(to), askedIn) : instant(dayAfter(date, 1), 0, askedIn);
+      for (const day of new Set([dateOf(start, timeZone), dateOf(end, timeZone)]))
+        for (const slot of slotsOn(day)) if (slot >= start && slot + length <= end) asked.add(slot);
     }
-    return pick(
-      [...byDay.values()].map(starts => {
-        const spread = [starts[0], starts[Math.floor((starts.length - 1) / 2)], starts.at(-1)];
-        return timesOf([...new Set(spread.filter(start => start !== undefined))]);
-      }),
-    );
+    if (asked.size) {
+      const byDay = new Map<string, number[]>();
+      for (const start of [...asked].sort((left, right) => left - right)) {
+        const date = dateOf(start, timeZone);
+        byDay.set(date, [...(byDay.get(date) ?? []), start]);
+      }
+      return pick(
+        [...byDay.values()].map(starts => {
+          const spread = [starts[0], starts[Math.floor((starts.length - 1) / 2)], starts.at(-1)];
+          return timesOf([...new Set(spread.filter(start => start !== undefined))]);
+        }),
+      );
+    }
   }
-  const wanted = windows[0]?.from;
+  const named = [...windows.first, ...windows.other];
+  const wanted = named[0]?.from;
   return pick(
-    searchDates(windows, timeZone, now).map(date => {
+    searchDates(named, timeZone, now).map(date => {
       const near = instant(date, wanted ? minuteOf(wanted) : 0, wanted ? askedIn : timeZone);
       return timesOf(slotsOn(date).sort((left, right) => Math.abs(left - near) - Math.abs(right - near)));
     }),

@@ -39,7 +39,11 @@ const model = values.model;
 function meetingProblems(expected: NonNullable<MessageCase['meeting']>, found: MessageDecision['meeting']) {
   if (!found) return ['meeting missed'];
   const days = found.windows.map(({ date }) => date);
+  const otherDays = found.otherWindows.map(({ date }) => date);
+  const wantedOthers = expected.otherDays ?? [];
   return [
+    (wantedOthers.length ? wantedOthers.some(day => !otherDays.includes(day)) : otherDays.length > 0) &&
+      `meeting other days ${otherDays.join()}`,
     days.join() !== expected.days.join() && `meeting days ${days.join()}`,
     expected.from && found.windows.some(({ from }) => from !== expected.from) && 'meeting hours',
     expected.minutes && found.minutes !== expected.minutes && `meeting minutes ${found.minutes}`,

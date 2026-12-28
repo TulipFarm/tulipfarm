@@ -16,6 +16,7 @@ A person can let the assistant check new messages in a connected app. It prepare
 - The reply is stored in TulipFarm, not in the app's drafts. The proposal to send is created on approval, from the exact text the person saw, so its short expiry does not limit how long a reply can wait.
 - Just before sending, the server reads the conversation again. It sends nothing when the person has already answered or a newer message arrived.
 - When a message asks to meet, code reads the busy times in the person's main calendar and picks free times in their meeting hours. The reply may offer only those times. Event names and guests are never read. If the calendar can't be read, the reply offers no time.
+- The times come from the days the sender asks for first. Days the sender accepts only as a fallback are used when the first choice has no free time, and the rest of the week when neither has one.
 - On approval, the offered times are checked again. If one is taken, or the calendar can't be read, nothing is sent until the person approves again.
 - A send whose result is unknown is never repeated.
 - The rules live in `@tulipfarm/messages`. Each app supplies an adapter that reads, checks and sends.

@@ -55,6 +55,40 @@ scenario('a meeting request gets calculated times, and any other message never r
   assert.equal((await f.inbox()).find(entry => nameOf(entry) === 'question').meeting, undefined);
 });
 
+scenario('the first choice is offered alone, and a fallback day only when the first choice is full', async f => {
+  const wanted = [{ date: dateIn(3), from: '14:00', to: '16:00' }];
+  const otherWindows = [1, 2, 4].map(days => ({ date: dateIn(days), from: '09:00', to: '09:30' }));
+  const change = { meeting: { ...meeting(wanted), otherWindows } };
+  const item = await ready(f, 'call', change);
+  assert.deepEqual(
+    item.meeting.times.map(time => time.start),
+    [at(3, '14:00'), at(3, '14:30'), at(3, '15:30')],
+  );
+  assert.equal(f.drafted.at(-1).input.meeting.freeTimes.length, 3);
+  f.calendar(free([at(3, '14:00'), at(3, '16:00')]));
+  f.mail('full');
+  f.decide('full', change);
+  await f.cycle();
+  const full = (await f.inbox()).find(entry => nameOf(entry) === 'full');
+  assert.deepEqual(
+    full.meeting.times.map(time => time.start),
+    [at(1, '09:00'), at(2, '09:00'), at(4, '09:00')],
+  );
+});
+
+scenario('a request saved before fallback days existed still gets its times', async f => {
+  const item = await ready(f, 'unsure', { confidence: 0.5 });
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_message_items')} SET meeting=meeting #- '{request,otherWindows}' WHERE id=$1`,
+    [item.id],
+  );
+  await f.draft(item);
+  await f.cycle();
+  const [drafted] = await f.inbox();
+  assert.equal(drafted.meeting.state, 'free');
+  assert.deepEqual(drafted.meeting.times, [{ start: at(2, '14:00'), end: at(2, '14:30'), taken: false }]);
+});
+
 scenario('a failed or missing calendar never counts as free and never costs the reply', async f => {
   const broken = {
     error: async () => Response.json({ calendars: { primary: { errors: [{ reason: 'notFound' }], busy: [] } } }),
