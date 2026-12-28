@@ -106,6 +106,10 @@ export const changingTools = new Set<ToolName>([
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build',
   'apps.code.run',
+  'apps.data.create',
+  'apps.data.share',
+  'apps.data.approve',
+  'apps.data.revoke',
 ]);
 export const suggestedTools: readonly ToolName[] = [
   'tables.list',

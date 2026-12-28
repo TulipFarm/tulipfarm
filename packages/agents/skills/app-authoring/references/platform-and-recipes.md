@@ -31,11 +31,15 @@ Choose `command` for pure static/client-side apps (landing pages, calculators, s
 
 Public apps never access workspace tables directly from the browser. A `server` app reads or mutates workspace table rows **only** through explicitly approved data views, and **only while answering a visitor's HTTP request**:
 
-You can't create, share or approve a data view. When the app needs one, name the table, the fields, the row rules and the actions it needs, and tell the user to open the app's page (Apps, then the app) and use its **Data access** section:
+Set up the view yourself, before you build the app, so the brief for `apps.code.run` can carry the view ID and field IDs:
 
-1. An editor of the app selects **Create data view**, then **Share with this app**. They need Manage schema on the table, plus each row action the view allows.
-2. A workspace admin selects **Approve** there. Editors who aren't admins can't approve. In Auto permission mode, a view that a workspace admin shares is approved at once, so there is no second step.
-3. An editor or a workspace admin can select **Stop sharing** at any time, which ends the app's access at once.
+1. Read the table's field IDs with `schema.inspect`. Pick only the fields visitors need, and add a row rule whenever some rows must stay private, such as Status equal to Published on a blog.
+2. Call `apps.data.create`. This gives the app no access. The person needs edit access to the app, Manage schema on the table, and each row action the view allows.
+3. Call `apps.data.share`. In Auto permission mode, a workspace admin's share is approved at once. Otherwise a workspace admin approves it with `apps.data.approve`, or with **Approve** in **Data access** on the app's page.
+4. When sharing or approving returns `waiting-approval`, nothing changed. Ask the person, naming the app, the table, the fields, which rows and what the app may do with them. Ask about one data view at a time. Before an approval, also say that the app's code sees every visitor's data and could mix it up between visitors. Call the same tool again only after they say yes.
+5. When the result is `forbidden`, say which access is missing and who can help. If `access` is `waiting-for-admin`, say a workspace admin must approve it.
+
+`apps.data.revoke` stops sharing and ends the app's access at once. A view can't be edited: create and share a new one, point the app at its ID, then stop sharing the old one. `apps.data.list` shows each view and whether the app has access; an admin can call it without an app to find every view that waits for approval.
 
 - **Endpoint:** `POST ${process.env.TULIPFARM_API_URL}/v1/app-data/views/<viewId>/<operation>`
 - **Required headers:**
@@ -49,7 +53,7 @@ You can't create, share or approve a data view. When the app needs one, name the
     - Update: `{ "parameters": { ... }, "kind": "update", "recordId": "<uuid>", "expectedToken": "<record.token>", "values": { ... } }`
     - Delete: `{ "parameters": { ... }, "kind": "delete", "recordId": "<uuid>", "expectedToken": "<record.token>" }`
 - **Error & blocker handling:**
-  - Inspect `apps.status` for available views, fields, parameters, and `blockers`. Views with blockers cannot serve traffic until they are shared and approved in **Data access** — render a clear, friendly fallback state rather than crashing.
+  - Inspect `apps.status` for available views, fields, parameters, and `blockers`. Views with blockers cannot serve traffic until they are shared and approved — render a clear, friendly fallback state rather than crashing.
   - Handle `401` (visitor request closed) and `403` (view does not allow the operation) gracefully with plain end-user messages; never leak raw stack traces or internal IDs to visitors.
 
 ## 3. Private workspace app API

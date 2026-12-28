@@ -515,11 +515,15 @@ const requestHints: [RegExp, string][] = [
   [appRequestPattern, 'apps.preview.build'],
 ];
 
+const appDataTools = ['apps.data.list', 'apps.data.create', 'apps.data.share', 'apps.data.approve', 'apps.data.revoke'];
+const appDataPattern = /\bdata (?:views?|access)\b/iu;
+
 export function requestedTools(texts: readonly string[], files: readonly string[] = texts) {
   return [
     ...new Set([
       ...([...texts, ...files].some(importSource) ? tableImportTools : []),
       ...(touchesMultipleAssets(texts) ? ['plans.create'] : []),
+      ...(texts.some(text => appDataPattern.test(text)) ? ['apps.list', ...appDataTools] : []),
       ...requestHints.filter(([words]) => texts.some(text => words.test(text))).map(([, tool]) => tool),
     ]),
   ];

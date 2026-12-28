@@ -637,6 +637,7 @@ export const readOnlyTools: ReadonlySet<ToolName> = new Set([
   'apps.builds',
   'apps.files.list',
   'apps.files.read',
+  'apps.data.list',
 ]);
 export function readOnlyCall(call: { tool: string; method?: unknown }) {
   return (

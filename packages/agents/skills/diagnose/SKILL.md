@@ -2,7 +2,7 @@
 name: diagnose
 title: Diagnose workspace issues
 description: Diagnose failing or misbehaving Workflows, Agents, Integrations, Knowledge syncs, Tables, Skills, and Apps using live workspace evidence, and prepare safe reviewable fixes.
-tools: workflows.list workflows.read workflows.runs workflows.run workflows.providers workflows.retry workflows.cancel agents.list agents.read agents.runs agents.run agents.context integrations.list integrations.connect secrets.list knowledge.list knowledge.sources knowledge.retrieve tables.list schema.context skills.list skills.read apps.list apps.status apps.builds apps.files.list apps.files.read members.find present.choice
+tools: workflows.list workflows.read workflows.runs workflows.run workflows.providers workflows.retry workflows.cancel agents.list agents.read agents.runs agents.run agents.context integrations.list integrations.connect secrets.list knowledge.list knowledge.sources knowledge.retrieve tables.list schema.context skills.list skills.read apps.list apps.status apps.builds apps.files.list apps.files.read apps.data.list apps.data.share apps.data.approve members.find present.choice
 ---
 
 # Diagnose Workspace Issues

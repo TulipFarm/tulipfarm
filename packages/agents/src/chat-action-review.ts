@@ -234,19 +234,15 @@ export function showsExactMessage(shown: string, text: string, recipients: reado
   return new RegExp(`(?:^|\\n|["“:] ?)${escaped}(?=$|\\n|["”])`, 'u').test(reply);
 }
 
-export async function chatConfirmedShownMessage(
-  tx: AgentTransaction,
-  actor: HumanActor,
-  origin: ChatOrigin,
-  message: { tool: string; text: string; recipients: readonly string[] },
-) {
+async function answeredReply(tx: AgentTransaction, actor: HumanActor, origin: ChatOrigin) {
   const name = (s: string) => relation(tx, s);
-  const row = (
-    await tx.client.query<{ answer: string; shown: string }>(
+  return (
+    await tx.client.query<{ answer: string; shown: string; turnId: string }>(
       `SELECT (SELECT COALESCE(string_agg(p.text,' ' ORDER BY p.ordinal),'') FROM ${name('tf_conversation_parts')} p
            WHERE p.message_id=m.id AND p.kind='text') AS answer,
          (SELECT COALESCE(string_agg(p.text,E'\\n' ORDER BY p.ordinal),'') FROM ${name('tf_conversation_parts')} p
-           WHERE p.message_id=previous.id AND p.kind='text') AS shown
+           WHERE p.message_id=previous.id AND p.kind='text') AS shown,
+         asked.id AS "turnId"
        FROM ${name('tf_conversation_turns')} t
        JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=t.conversation_id
        JOIN LATERAL (SELECT id,author_kind FROM ${name('tf_conversation_messages')} p
@@ -254,12 +250,52 @@ export async function chatConfirmedShownMessage(
          ON previous.author_kind='assistant'
        JOIN ${name('tf_conversation_turns')} asked ON asked.response_message_id=previous.id
        WHERE t.id=$1 AND t.conversation_id=$2 AND t.status='processing'
-         AND m.author_kind='human' AND m.membership_id=$3
-         AND EXISTS (SELECT 1 FROM ${name('tf_conversation_tool_calls')} c WHERE c.turn_id=asked.id AND c.tool=$4)`,
-      [origin.turnId, origin.conversationId, actor.membershipId, message.tool],
+         AND m.author_kind='human' AND m.membership_id=$3`,
+      [origin.turnId, origin.conversationId, actor.membershipId],
     )
   ).rows[0];
-  return !!row && chatActionConfirmation(row.answer) && showsExactMessage(row.shown, message.text, message.recipients);
+}
+
+export async function chatConfirmedShownMessage(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  origin: ChatOrigin,
+  message: { tool: string; text: string; recipients: readonly string[] },
+) {
+  const reply = await answeredReply(tx, actor, origin);
+  if (
+    !reply ||
+    !chatActionConfirmation(reply.answer) ||
+    !showsExactMessage(reply.shown, message.text, message.recipients)
+  )
+    return false;
+  const { rowCount } = await tx.client.query(
+    `SELECT 1 FROM ${relation(tx, 'tf_conversation_tool_calls')} WHERE turn_id=$1 AND tool=$2 LIMIT 1`,
+    [reply.turnId, message.tool],
+  );
+  return !!rowCount;
+}
+
+function namesTable(shown: string, table: string) {
+  const label = shownText(table).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return !!label && new RegExp(`(?<![\\p{L}\\p{N}])${label}(?![\\p{L}\\p{N}])`, 'iu').test(shownText(shown));
+}
+
+export async function chatConfirmedDataView(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  origin: ChatOrigin,
+  asked: { tool: string; viewId: string; table: string },
+) {
+  const reply = await answeredReply(tx, actor, origin);
+  if (!reply || !chatActionConfirmation(reply.answer) || !namesTable(reply.shown, asked.table)) return false;
+  const { rows } = await tx.client.query<{ viewId: string }>(
+    `SELECT DISTINCT call->>'viewId' AS "viewId" FROM ${relation(tx, 'tf_conversation_execution_steps')}
+     WHERE turn_id=$1 AND call->>'tool' IN ('apps.data.share','apps.data.approve')
+       AND output->'result'->>'status'='waiting-approval' AND (call->>'tool'=$2 OR call->>'viewId'<>$3)`,
+    [reply.turnId, asked.tool, asked.viewId],
+  );
+  return rows.length === 1 && rows[0]!.viewId === asked.viewId;
 }
 
 export async function chatApproval(

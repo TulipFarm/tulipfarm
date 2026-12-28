@@ -57,7 +57,7 @@ export type DataViewEntry = DataView & {
   table: { label: string; fields: TableField[] } | null;
 };
 
-async function maySharePermissions(
+export async function mayShareDataView(
   tx: TableTransaction,
   sharer: HumanActor,
   view: Pick<DataView, 'tableId' | 'actions'>,
@@ -138,7 +138,7 @@ export async function createDataView(
       [draft.appId],
     )
   ).rowCount;
-  if (!app || !(await maySharePermissions(tx, creator, draft))) throw new AccessDenied();
+  if (!app || !(await mayShareDataView(tx, creator, draft))) throw new AccessDenied();
   const definition = await shareableDefinition(tx, draft.tableId);
   if (!definition) throw new AccessDenied();
   const unresolved = unresolvedDataViewField(draft, definition);
@@ -176,7 +176,7 @@ export async function shareDataView(tx: TableTransaction, sharer: HumanActor, in
   ).rowCount;
   if (!app) throw new AccessDenied();
   await requireShareable(tx, view);
-  if (!(await maySharePermissions(tx, sharer, view))) throw new AccessDenied();
+  if (!(await mayShareDataView(tx, sharer, view))) throw new AccessDenied();
   await tx.client.query(
     `INSERT INTO ${table(tx, 'tf_app_data_view_grants')} (view_id,shared_by) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
     [viewId, sharer.membershipId],
@@ -216,6 +216,16 @@ const entryRowSchema = z.object({
   approved_by: z.uuid().nullable(),
   approved_at: z.date().nullable(),
 });
+
+export async function dataViewsAwaitingApproval(tx: TableTransaction, limit: number) {
+  const { rows } = await tx.client.query<{ id: string; appId: string; title: string }>(
+    `SELECT v.id, a.id AS "appId", a.title FROM ${table(tx, 'tf_app_data_view_grants')} g
+     JOIN ${table(tx, 'tf_app_data_views')} v ON v.id=g.view_id JOIN ${table(tx, 'tf_apps')} a ON a.id=v.app_id
+     WHERE g.approved_by IS NULL AND a.archived_at IS NULL ORDER BY g.shared_at, v.id LIMIT $1`,
+    [limit],
+  );
+  return rows;
+}
 
 export async function listDataViews(tx: TableTransaction, appId: string, viewId?: string): Promise<DataViewEntry[]> {
   const { rows } = await tx.client.query(

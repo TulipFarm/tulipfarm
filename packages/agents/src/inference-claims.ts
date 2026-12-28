@@ -440,11 +440,11 @@ export function unbackedWriteClaim(candidate: string, wrote: boolean, fileClaims
 export const buildTool = 'apps.preview.build';
 const appBuildTools = new Set([buildTool, 'apps.code.run'].map(nativeToolName));
 const appTools = {
-  public: `apps.code.run, apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,
+  public: `apps.code.run, apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete, ${buildTool} and the apps.data tools`,
   private: `apps.code.run, apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,
 } satisfies Record<AppKind, string>;
 export const appChatPrompt = {
-  public: `This chat edits one app. Tool results from earlier turns may not be shown here, so check the app itself before answering about it: apps.status for the draft, its files and its newest build, apps.files.list for one folder's files and apps.files.read for a file's current contents. Prefer apps.code.run to build or make changes in the coding harness; use apps.files.write, apps.files.delete and ${buildTool} only for small single-file edits. Never ask the person to paste or upload this app's files, and never say you cannot read, edit or build it.`,
+  public: `This chat edits one app. Tool results from earlier turns may not be shown here, so check the app itself before answering about it: apps.status for the draft, its files and its newest build, apps.files.list for one folder's files and apps.files.read for a file's current contents. Prefer apps.code.run to build or make changes in the coding harness; use apps.files.write, apps.files.delete and ${buildTool} only for small single-file edits. Give the app access to workspace table rows with apps.data.create and apps.data.share. Never ask the person to paste or upload this app's files, and never say you cannot read, edit or build it.`,
   private: `This chat edits one private app. Tool results from earlier turns may not be shown here, so check the app itself before answering about it: apps.status for the draft, its files and its newest build, apps.files.list for one folder's files and apps.files.read for a file's current contents. Prefer apps.code.run to build or make changes in the coding harness; use apps.files.write, apps.files.delete and ${buildTool} only for small single-file edits. Never ask the person to paste or upload this app's files, and never say you cannot read, edit or build it.`,
 } satisfies Record<AppKind, string>;
 const toolsDenied =
