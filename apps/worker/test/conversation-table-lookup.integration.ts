@@ -17,6 +17,7 @@ import {
 test('chat finds a table by the name the person used, never by an ID they would have to give', async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const w = f.workspace,
     ops = randomUUID(),
     sales = randomUUID();

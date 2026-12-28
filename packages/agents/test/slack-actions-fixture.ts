@@ -20,6 +20,7 @@ export async function outboundFixture({ channelName, prepareActors, images = fal
         }
       : undefined,
   );
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const installationId = randomUUID(),
     agentId = randomUUID(),
     teamId = randomUUID(),

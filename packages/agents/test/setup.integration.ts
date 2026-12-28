@@ -55,6 +55,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
   });
   const table = name => `"${w.names.schema}".${name}`;
+  await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const member = randomUUID(),
     user = randomUUID(),
     agentId = randomUUID();

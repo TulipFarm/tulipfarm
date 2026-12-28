@@ -36,7 +36,7 @@ export {
 export type { WorkspaceId } from './names.ts';
 export type { SqlClient } from './transactions.ts';
 
-export const commonCompatibility = Object.freeze({ minimum: 1, maximum: 203 });
+export const commonCompatibility = Object.freeze({ minimum: 1, maximum: 204 });
 
 export const runtimeCredentialSchema = z.object({
   workspaceId: workspaceIdSchema,

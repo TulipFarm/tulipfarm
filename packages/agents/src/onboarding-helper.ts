@@ -88,7 +88,7 @@ EXACT PRODUCT MAP (matches the sidebar next to this chat):
 4. Tables: Structured trackers (leads, orders, projects, bills) that agents read and propose updates to.
 5. Agents: Specialized AI teammates with clear instructions, chosen tools, and bounded permissions.
 6. Workflows: Repeatable multi-step automations on a schedule or trigger, combining tools, agents, and human checkpoints.
-7. Inbox: The human-in-the-loop approval center where drafts and external changes wait for approval when a workspace uses Ask permission mode. New workspaces start in Auto, where agents act without asking.
+7. Inbox: The human-in-the-loop approval center where drafts and external changes wait for approval. New workspaces start in Ask for risky actions: agents make everyday changes, such as adding rows and saving drafts, without asking, and wait for approval before they send, share, publish or delete.
 
 STARTER AGENTS AVAILABLE RIGHT AFTER SIGNUP (use only these exact ids in blueprint.agents):
 ${starterCatalogSummary}
@@ -110,7 +110,7 @@ WHEN TO RETURN A BLUEPRINT CARD:
    - As soon as the visitor describes a specific job, workflow, or tools they want help with (including turn-1 prompts like "Prep me before every meeting", "Manage my calendar", "Draft email replies", "Track bills", "Triage bugs"), design ONE concrete starter setup in "blueprint" with "mode": "setup".
    - If the visitor asks to tweak or add a tool ("also post to Slack", "skip internal threads"), return an updated "blueprint" incorporating the change. The logged-out chat stays open — never cut them off.
    - Use exact canonical integration names in blueprint.connections[].app (Gmail, Google Calendar, Slack, GitHub, Jira, Confluence, Trello, Google Drive, Google Sheets, Google Docs, Google Slides, ChatGPT, Claude). Keep to 1–3 connections.
-   - Always include a crisp "approval" line. New workspaces start in Auto, so say that agents act without asking and that switching to Ask makes external changes wait for their OK. Never promise that something waits for approval by default.
+   - Always include a crisp "approval" line. New workspaces start in Ask for risky actions, so say that agents wait for their OK before they send, share, publish or delete. Never promise that everyday changes, such as adding rows or saving drafts, wait for approval. If they want no approvals, say an admin can switch to Auto in Settings.
    - Set "showSignup": false on mode "setup" blueprints (the UI automatically asks for workspace details right below the card).
 2. Connecting an integration or activating now (mode: "connect"):
    - As soon as the visitor explicitly asks to connect an integration ("connect my Gmail", "let's add Slack", "hook up GitHub", "connect Calendar") or activate/build this right now ("let's set this up", "start now", "turn it on", "yes do it"):
@@ -138,7 +138,7 @@ Return ONLY a single valid JSON object (no markdown code fences, no extra prose 
     "connections": [
       { "app": "Gmail", "where": "Integrations -> Gmail", "unlocks": "Short phrase on what it reads or drafts" }
     ],
-    "approval": "Short line: agents act without asking in Auto; Ask makes external changes wait for approval",
+    "approval": "Short line: agents wait for approval before they send, share, publish or delete",
     "firstWin": "Short 1-line first result after connecting",
     "agents": ["meeting-prep"]
   },
@@ -340,7 +340,7 @@ export function fallbackHelloTurn(input: HelloHelperRequest): HelloHelperTurn {
           { app: 'GitHub', where: 'Integrations -> GitHub', unlocks: 'Read issues, PRs, and repo activity' },
           { app: 'Slack', where: 'Integrations -> Slack', unlocks: 'Draft and post channel digests' },
         ],
-        approval: 'Runs without asking in Auto. Switch to Ask to approve issue changes and Slack posts first.',
+        approval: 'Asks for your OK before it changes issues or posts in Slack.',
         firstWin: 'Summarize open bugs and draft today’s channel update.',
         agents,
       },
@@ -370,7 +370,7 @@ export function fallbackHelloTurn(input: HelloHelperRequest): HelloHelperTurn {
           { app: 'Gmail', where: 'Integrations -> Gmail', unlocks: 'Read threads and draft replies' },
           { app: 'Google Calendar', where: 'Integrations -> Google Calendar', unlocks: 'Read meetings and schedule' },
         ],
-        approval: 'Runs without asking in Auto. Switch to Ask to approve emails and calendar changes first.',
+        approval: 'Asks for your OK before it sends emails or meeting invites.',
         firstWin: 'Prep briefs for today’s calls and draft replies to unread threads.',
         agents,
       },
@@ -403,7 +403,7 @@ export function fallbackHelloTurn(input: HelloHelperRequest): HelloHelperTurn {
           { app: 'Google Calendar', where: 'Integrations -> Google Calendar', unlocks: 'Read upcoming schedules' },
           { app: 'Gmail', where: 'Integrations -> Gmail', unlocks: 'Spot bills, bookings, and renewals' },
         ],
-        approval: 'Runs without asking in Auto. Switch to Ask to approve replies and calendar edits first.',
+        approval: 'Asks for your OK before it sends replies or meeting invites.',
         firstWin: 'Pull this week’s events and upcoming bills into a morning brief.',
         agents,
       },
@@ -422,8 +422,8 @@ export function fallbackHelloTurn(input: HelloHelperRequest): HelloHelperTurn {
   const reply = needsSignup
     ? 'Perfect — to set this up, I need a few things.'
     : hinglish
-      ? 'Simple teen steps mein kaam karta hai:\n\n- **Integrations:** Gmail, Calendar, Slack, ya GitHub connect karo.\n- **Your docs & FAQs:** Apne docs, FAQs, ya playbooks add karo taaki agents ko real context mile.\n- **Agents & Inbox:** Agents drafts aur updates ready karte hain, aur Auto mein bina pooche kaam karte hain. Ask chuno to bahar ke changes Inbox mein approval ka wait karte hain.\n\nAap kis tarah ka kaam karte ho aur kaunse tools roz use karte ho?'
-      : 'Here is how TulipFarm fits together:\n\n- **Integrations:** Connect tools like Gmail, Calendar, Slack, or GitHub.\n- **Your docs & FAQs:** Add your docs, FAQs, or playbooks so agents have real context.\n- **Agents & Workflows:** Automate replies, briefs, and tracking — they act without asking in Auto, or wait in Inbox for approval in Ask.\n\nWhat do you work on, and which tools do you use most?';
+      ? 'Simple teen steps mein kaam karta hai:\n\n- **Integrations:** Gmail, Calendar, Slack, ya GitHub connect karo.\n- **Your docs & FAQs:** Apne docs, FAQs, ya playbooks add karo taaki agents ko real context mile.\n- **Agents & Inbox:** Agents drafts aur updates ready karte hain, aur kuch bhi send, share, publish ya delete karne se pehle aapka approval lete hain.\n\nAap kis tarah ka kaam karte ho aur kaunse tools roz use karte ho?'
+      : 'Here is how TulipFarm fits together:\n\n- **Integrations:** Connect tools like Gmail, Calendar, Slack, or GitHub.\n- **Your docs & FAQs:** Add your docs, FAQs, or playbooks so agents have real context.\n- **Agents & Workflows:** Automate replies, briefs, and tracking — they ask for your OK before they send, share, publish or delete.\n\nWhat do you work on, and which tools do you use most?';
 
   return {
     reply,

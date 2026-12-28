@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
+import { applyCommonMigrations, inTransaction } from '@tulipfarm/workspace-storage/provisioning';
+import { lockRolloutTarget } from '../../workspace-storage/src/migrations.ts';
 import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import {
   isAutoMode,
@@ -96,3 +98,19 @@ test(
     );
   },
 );
+
+test('new workspaces ask for risky actions, and existing ones keep Auto', { timeout: 60000 }, async t => {
+  const db = await fixture();
+  t.after(() => db.close());
+  const mode = async w =>
+    (await db.platform.query(`SELECT mode, revision FROM "${w.names.schema}".tf_action_review WHERE id=1`)).rows[0];
+  const change = db.baseline.findIndex(({ name }) => name === '0204_risk_review_default.sql');
+
+  const existing = await db.create(db.baseline.slice(0, change));
+  assert.deepEqual(await mode(existing), { mode: 'auto', revision: 0 });
+  await inTransaction(db.platform, tx => lockRolloutTarget(tx, db.baseline, true));
+  await inTransaction(db.platform, tx => applyCommonMigrations(tx, existing.id, db.baseline));
+  assert.deepEqual(await mode(existing), { mode: 'auto', revision: 0 });
+
+  assert.deepEqual(await mode(await db.create()), { mode: 'risk', revision: 0 });
+});
