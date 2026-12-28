@@ -14,7 +14,7 @@ import { SearchField } from '@tulipfarm/sprout/search-field';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { AgentTasksSample, StatePanel } from '@tulipfarm/sprout/state-panel';
 import { ReadFeedback, ReadError } from '@/components/read-feedback';
-import { duration } from '@/features/task-board/live';
+import { duration } from '@/lib/elapsed';
 import { untitledTask } from '@tulipfarm/agents/task-contracts';
 import { ExecutionStageBar, executionPhaseFromRun, GroupedExecutionSteps } from '@/features/tasks/execution-steps';
 import {

@@ -106,6 +106,7 @@ export function keepReplyLease(input: {
       return controller.signal.aborted ? controller.signal.reason : undefined;
     },
     signal: controller.signal,
+    stop: lose,
     renewed(startedAt: number) {
       if (startedAt <= renewedAt) return;
       renewedAt = startedAt;

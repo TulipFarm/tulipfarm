@@ -4,6 +4,9 @@ export interface SearchSessions {
   eligiblePublications(
     values: [membershipId: string, userId: string, kinds: string[], sources: string[], documents: string[]],
   ): Promise<RepositoryResult>;
+  lapsedPublications?(
+    values: [membershipId: string, userId: string, kinds: string[], sources: string[], documents: string[]],
+  ): Promise<RepositoryResult>;
   readLive(values: [id: string, membershipId: string, userId: string]): Promise<RepositoryResult>;
   lockOwner(values: [membershipId: string]): Promise<RepositoryResult>;
   pruneExpired(): Promise<RepositoryResult>;

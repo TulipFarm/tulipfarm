@@ -1,12 +1,16 @@
+import { useState } from 'react';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
+import { duration, useNow } from '@/lib/elapsed';
 import { Bud } from './bud';
 
 export function ReplyProgress({
   agentId,
   label,
+  stepKey,
 }: {
   agentId?: string | null | undefined;
   label?: string | null | undefined;
+  stepKey?: string | null | undefined;
 }) {
   return (
     <div
@@ -23,6 +27,18 @@ export function ReplyProgress({
         {agentId ? <MonsterAvatar agentId={agentId} size={24} /> : <Bud size={24} />}
       </span>
       {label || 'Thinking'}
+      {stepKey && <StepTime key={stepKey} />}
     </div>
+  );
+}
+
+function StepTime() {
+  const [start] = useState(() => Date.now());
+  const elapsed = useNow(true) - start;
+  if (elapsed < 10_000) return null;
+  return (
+    <span data-slot="reply-progress-time" className="tabular-nums" aria-hidden="true">
+      {duration(elapsed)}
+    </span>
   );
 }

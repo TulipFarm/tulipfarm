@@ -165,7 +165,7 @@ export async function openRecovery(
        JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision
        CROSS JOIN jsonb_array_elements(d.definition->'steps') e
        WHERE s.run_id=r.id AND s.status='waiting' AND e->>'id'=s.step_id
-         AND (e->>'kind' IN ('slack-message','agent','coding') OR (s.output ? 'operationId' AND s.output->>'state' IS DISTINCT FROM 'unsent'))
+         AND (e->>'kind' IN ('slack-message','agent','coding') OR (e->>'kind'='code' AND s.output ? 'accepted') OR (s.output ? 'operationId' AND s.output->>'state' IS DISTINCT FROM 'unsent'))
      ) THEN 'unsafe' ELSE 'failed' END WHERE r.id=$1`,
     [input.runId],
   );

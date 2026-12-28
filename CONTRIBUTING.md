@@ -45,7 +45,11 @@ until the CLA is signed.
 6. If you changed product code, fill in the `Docs:` line in the description. Say
    what people will notice, or write `Docs: none, <reason>`. We use these lines to
    update the [docs](https://tulipfarm.ai/docs/) after each release.
-7. If your change makes a README or an `AGENTS.md` wrong, fix it in the same pull
+7. If you changed a prompt, a tool description, the model catalog or the agent
+   loop, run the evals and fill in the `Evals:` line.
+   [packages/evals](packages/evals/README.md) says how. If you can't run them,
+   write `Evals: none, a maintainer needs to run them`.
+8. If your change makes a README or an `AGENTS.md` wrong, fix it in the same pull
    request.
 
 ## Focused checks while you work

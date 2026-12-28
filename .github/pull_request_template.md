@@ -12,3 +12,17 @@ If nobody will notice, say why:
 -->
 
 Docs:
+
+## Evals
+
+<!--
+Changes to prompts, tool descriptions, models or the agent loop need the line below.
+Run the evals (packages/evals/README.md), then give the scores:
+  Evals: shared set 98% before, 98% after on both models
+If no model will behave differently, say why:
+  Evals: none, only moves a constant
+Can't run them? Say so, and a maintainer will:
+  Evals: none, a maintainer needs to run them
+-->
+
+Evals:

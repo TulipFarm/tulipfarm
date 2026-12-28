@@ -13,6 +13,7 @@ import {
   RemoteSourceChecksDeferred,
   requireProtectedSource,
   SourceAuthorizationUnavailable,
+  withinSourceTransaction,
   type AuthorizationTransaction,
   type HumanActor,
   type SourceDependency,
@@ -473,7 +474,15 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
                 proof,
                 bindings,
                 operation =>
-                  accounts.withCredential(workspaceId, actor, source.accountId, operation, source.generation),
+                  accounts.withCredential(
+                    workspaceId,
+                    actor,
+                    source.accountId,
+                    operation,
+                    source.generation,
+                    undefined,
+                    true,
+                  ),
                 { attempts: 0, deadline },
               );
               rememberRemoteSourceCheck(remoteKey);
@@ -513,7 +522,7 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
         };
         let result: Awaited<ReturnType<typeof operation>>;
         try {
-          result = await operation(guarded);
+          result = await withinSourceTransaction(() => operation(guarded));
         } catch (error) {
           if (deferred) throw new RemoteSourceChecksDeferred();
           throw error;

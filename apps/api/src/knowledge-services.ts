@@ -7,6 +7,7 @@ import {
   createDefaultKnowledge,
   createGitHubKnowledge,
   createGoogleKnowledge,
+  createKnowledgeAccessRenewal,
   createKnowledgeKeepFeed,
   createKnowledgeKeepIndex,
   createKnowledgeRetention,
@@ -17,6 +18,7 @@ import {
   type AtlassianCorpusProvider,
   type DefaultKnowledge,
   type GitHubCorpusProvider,
+  type KnowledgeAccessRenewal,
   type KnowledgeKeepDependencies,
   type LocalKnowledgeOptions,
   type SlackCorpusProvider,
@@ -50,6 +52,7 @@ export type KnowledgeServiceDependencies = {
   githubCorpus?: GitHubCorpusProvider;
   atlassianCorpus?: AtlassianCorpusProvider;
   defaultKnowledge?: ReturnType<typeof defaultKnowledgeStarter>;
+  renewal?: KnowledgeAccessRenewal;
   keepClient?: KnowledgeKeepDependencies['client'];
 };
 
@@ -112,6 +115,8 @@ export function createKnowledgeServices(dependencies: KnowledgeServiceDependenci
     engines: { google, slack, github, atlassian },
   });
   dependencies.defaultKnowledge?.attach(defaults);
+  const renewal = dependencies.renewal ?? createKnowledgeAccessRenewal({ runtime: dependencies.runtime });
+  renewal.attach({ google, slack, github, atlassian });
   const keepClient = dependencies.keepClient ? { client: dependencies.keepClient } : {};
   const search = createKnowledgeSearch({
     runtime: dependencies.runtime,
@@ -120,6 +125,7 @@ export function createKnowledgeServices(dependencies: KnowledgeServiceDependenci
     github,
     atlassian,
     index: createKnowledgeKeepIndex(keepClient),
+    renewal,
   });
   const githubEvents = githubKnowledgeEventsFromEnvironment(dependencies.pool, dependencies.env ?? process.env);
   const keep = createKnowledgeKeepFeed({ runtime: dependencies.runtime, ...keepClient });
@@ -131,11 +137,12 @@ export function createKnowledgeServices(dependencies: KnowledgeServiceDependenci
   return {
     service,
     conversations,
-    google,
-    slack,
-    github,
-    atlassian,
+    google: renewal.renewingReads(google),
+    slack: renewal.renewingReads(slack),
+    github: renewal.renewingReads(github),
+    atlassian: renewal.renewingReads(atlassian),
     defaults,
+    renewal,
     search,
     githubEvents,
     keep,

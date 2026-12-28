@@ -10,6 +10,11 @@ import type { DriverTranscript, EvalDriver } from './runner.ts';
 type ModelInput = Parameters<AgentModel>[0];
 type Decision = ReturnType<typeof parseModelDecision>;
 
+export interface AgentPromptParts {
+  [part: string]: unknown;
+  results: readonly { call: EvalToolCall; status: string; result: unknown }[];
+}
+
 export interface AgentDriverOptions {
   definition: z.infer<typeof agentDefinitionSchema>;
   scope: z.infer<typeof scopeSchema>;
@@ -19,6 +24,8 @@ export interface AgentDriverOptions {
   price(model: string, usage: InferenceResult['usage']): number;
   isRead(call: EvalToolCall): boolean;
   live(call: EvalToolCall): Promise<unknown>;
+  liveWrites?: ReadonlySet<string>;
+  serializePrompt?(parts: AgentPromptParts): string;
   maxSteps?: number;
 }
 
@@ -41,12 +48,14 @@ const callsOf = (decision: Decision): EvalToolCall[] =>
 
 export function createAgentDriver(options: AgentDriverOptions): EvalDriver {
   const maxSteps = options.maxSteps ?? 12;
+  const serializePrompt = options.serializePrompt ?? (parts => JSON.stringify(parts).slice(0, 32000));
   return async ({ evalCase, model, meter, signal }): Promise<DriverTranscript> => {
     const effects = createEffects({
       isRead: options.isRead,
       live: options.live,
       pinnedReads: evalCase.pinnedReads,
       effectOverrides: evalCase.effectOverrides,
+      ...(options.liveWrites ? { liveWrites: options.liveWrites } : {}),
     });
     const history = historyOf(evalCase);
     const results: { call: EvalToolCall; status: string; result: unknown }[] = [];
@@ -59,7 +68,7 @@ export function createAgentDriver(options: AgentDriverOptions): EvalDriver {
     for (let step = 0; step < maxSteps; step++) {
       signal?.throwIfAborted();
       const input: ModelInput = {
-        prompt: JSON.stringify({
+        prompt: serializePrompt({
           instructions: options.instructions,
           ...(rejected.length
             ? {
@@ -75,7 +84,7 @@ export function createAgentDriver(options: AgentDriverOptions): EvalDriver {
           references: [],
           files: [],
           destinations: [],
-        }).slice(0, 32000),
+        }),
         definition: options.definition,
         scope: options.scope,
         ...(options.procedures ? { procedures: options.procedures } : {}),

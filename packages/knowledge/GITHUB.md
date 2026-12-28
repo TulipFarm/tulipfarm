@@ -405,7 +405,9 @@ stops with `rate-limited`. The engine then keeps the cursor, leaves the source
 `syncing` with failure `rate-limited`, and schedules the next attempt at
 `retry-after` or `x-ratelimit-reset` (60 seconds when unknown). Readers refresh up to
 20 repositories per request. Owner work items renew at most five stale owner checks
-each. Search makes no GitHub requests.
+each. Otherwise, an
+expired proof is checked again
+[when a document is used](GOOGLE.md#checking-access-when-a-document-is-used).
 
 ### Dispatch
 

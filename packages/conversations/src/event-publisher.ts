@@ -119,6 +119,9 @@ export type ReplyTextPublisher = {
   close(): Promise<void>;
 };
 
+const heartbeatInterval = 10_000;
+const heartbeatLimit = 30;
+
 export function createReplyTextPublisher(
   runtime: ConversationRuntime,
   fence: ReplyFence,
@@ -136,6 +139,7 @@ export function createReplyTextPublisher(
   let closed = false;
   let progressed: Promise<void> = Promise.resolve();
   let progressSeq = 0;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
   const subagentCards = new Map<string, { seq: number; cards: readonly SubagentCard[] | null }>();
   let subagentTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -327,22 +331,38 @@ export function createReplyTextPublisher(
     },
     progress({ step, round, status, tool, toolRounds }) {
       if (closed) return;
-      const payload: ConversationNotification = {
-        kind: 'progress',
-        ...address,
-        turnId: fence.turnId,
-        generation: fence.generation,
-        epoch: fence.epoch,
-        step,
-        round,
-        ...(status ? { status, toolRounds: toolRounds ?? 0, seq: progressSeq++ } : {}),
-        ...(status === 'tool' && tool ? { tool: tool.slice(0, 64) } : {}),
+      const send = () => {
+        const payload: ConversationNotification = {
+          kind: 'progress',
+          ...address,
+          turnId: fence.turnId,
+          generation: fence.generation,
+          epoch: fence.epoch,
+          step,
+          round,
+          ...(status ? { status, toolRounds: toolRounds ?? 0, seq: progressSeq++ } : {}),
+          ...(status === 'tool' && tool ? { tool: tool.slice(0, 64) } : {}),
+        };
+        progressed = progressed.then(() => publishConversationNotification(payload)).catch(() => {});
       };
-      progressed = progressed.then(() => publishConversationNotification(payload)).catch(() => {});
+      if (heartbeat) clearInterval(heartbeat);
+      heartbeat = null;
+      send();
+      if (!status || status === 'done') return;
+      let beats = 0;
+      heartbeat = setInterval(() => {
+        send();
+        if (++beats < heartbeatLimit || !heartbeat) return;
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }, heartbeatInterval);
+      heartbeat.unref?.();
     },
     async close() {
       if (closed) return;
       closed = true;
+      if (heartbeat) clearInterval(heartbeat);
+      heartbeat = null;
       if (timer) clearTimeout(timer);
       timer = null;
       if (layoutTimer) clearTimeout(layoutTimer);

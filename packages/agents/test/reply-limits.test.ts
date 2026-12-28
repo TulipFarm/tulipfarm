@@ -91,7 +91,7 @@ test('a reply that keeps arriving outlives the silence limit', async t => {
   assert.equal(bodies.length, 1);
 });
 
-test('a reply that goes silent is a timeout: retried once, then answered by the fallback, never called malformed', async t => {
+test('a reply that goes silent is a timeout: answered by the fallback at once, never called malformed', async t => {
   const fallbackBodies = [];
   const { route, bodies } = await provider(
     t,
@@ -110,7 +110,7 @@ test('a reply that goes silent is a timeout: retried once, then answered by the 
   });
   assert.equal(reply.text, 'Hello from the fallback');
   assert.equal(reply.fallbackReason, 'timeout');
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 1);
   assert.equal(fallbackBodies.length, 1);
   assert.doesNotMatch(JSON.stringify([bodies, fallbackBodies]), /empty or malformed/);
 });

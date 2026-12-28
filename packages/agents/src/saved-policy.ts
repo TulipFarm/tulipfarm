@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   currentMember,
+  deferRemoteSourceChecks,
   type HumanActor,
   lockAndResolvePrincipal,
   requireAgentGrant,
@@ -28,11 +29,13 @@ export function withHuman<T>(
   mode: 'read' | 'write',
   operation: (transaction: AgentTransaction & { commonVersion: number }, actor: HumanActor) => Promise<T>,
 ) {
-  return runtime.transaction(workspaceId, savedAgentCompatibility, async transaction => {
-    const actor = await lockAndResolvePrincipal(transaction, user, mode);
-    await currentMember(transaction, actor);
-    return operation(transaction, actor);
-  });
+  const run = () =>
+    runtime.transaction(workspaceId, savedAgentCompatibility, async transaction => {
+      const actor = await lockAndResolvePrincipal(transaction, user, mode);
+      await currentMember(transaction, actor);
+      return operation(transaction, actor);
+    });
+  return mode === 'write' || runtime.transactionBound ? run() : deferRemoteSourceChecks(run);
 }
 export async function requireAgentCreation(transaction: AgentTransaction, actor: HumanActor, teamId: string | null) {
   await currentMember(transaction, actor);

@@ -916,6 +916,7 @@ export function ConversationDetail({
     layoutJson,
     activity,
     status,
+    stepKey,
     stalledTurn,
     slowTurn,
   } = useCurrentReply({
@@ -1048,7 +1049,9 @@ export function ConversationDetail({
             </MessageContent>
           </Message>
         )}
-        {working && !answerText && <ReplyProgress agentId={agent?.id ?? data?.chat.agentId} label={activityLabel} />}
+        {working && !answerText && (
+          <ReplyProgress agentId={agent?.id ?? data?.chat.agentId} label={activityLabel} stepKey={stepKey} />
+        )}
         {working && !answerText && slowTurn && (
           <div className="flex flex-wrap items-center gap-3">
             <p role="status" className="text-sm text-muted-foreground">

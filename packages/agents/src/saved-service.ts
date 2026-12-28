@@ -8,6 +8,7 @@ import {
   requireTeamAssignment,
   requireTeamMember,
   uuidSchema,
+  withRemoteSourceCheckMemo,
   type HumanActor,
 } from '@tulipfarm/access';
 import {
@@ -93,11 +94,17 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         input,
         async (after, limit) => {
           const rows = await transaction.client.query(
-            `SELECT a.id, a.display_name AS name,${about ? ` left(d.definition->>'instructions', 240) AS about, team.name AS "owningTeam",` : ''} a.owning_team_id AS "owningTeamId", a.saved_revision AS "savedRevision", s.definition_revision AS "definitionRevision"${preferences.columns} FROM ${relation(transaction, 'tf_agents')} a JOIN ${relation(transaction, 'tf_agent_saved_revisions')} s ON s.agent_id = a.id AND s.soul_revision = a.saved_revision${about ? ` JOIN ${relation(transaction, 'tf_agent_definitions')} d ON d.agent_id = s.agent_id AND d.revision = s.definition_revision LEFT JOIN ${relation(transaction, 'tf_teams')} team ON team.id = a.owning_team_id` : ''} ${preferences.join} WHERE ${predicate} AND ($3::uuid IS NULL OR a.id > $3) AND strpos(lower(a.display_name),lower($5))>0 ORDER BY a.id LIMIT $4`,
+            `SELECT a.id, a.display_name AS name,${about ? ` left(d.definition->>'instructions', 240) AS about, team.name AS "owningTeam", a.id IN (SELECT a.agent_id FROM ${relation(transaction, 'tf_agent_activations')} a WHERE a.revoked_at IS NULL AND ${currentActivation(transaction)}) AS active,` : ''} a.owning_team_id AS "owningTeamId", a.saved_revision AS "savedRevision", s.definition_revision AS "definitionRevision"${preferences.columns} FROM ${relation(transaction, 'tf_agents')} a JOIN ${relation(transaction, 'tf_agent_saved_revisions')} s ON s.agent_id = a.id AND s.soul_revision = a.saved_revision${about ? ` JOIN ${relation(transaction, 'tf_agent_definitions')} d ON d.agent_id = s.agent_id AND d.revision = s.definition_revision LEFT JOIN ${relation(transaction, 'tf_teams')} team ON team.id = a.owning_team_id` : ''} ${preferences.join} WHERE ${predicate} AND ($3::uuid IS NULL OR a.id > $3) AND strpos(lower(a.display_name),lower($5))>0 ORDER BY a.id LIMIT $4`,
             ['read', actor.membershipId, after ?? null, limit, input.search],
           );
           return z
-            .array(listedAgentSchema.extend({ about: z.string().optional(), owningTeam: z.string().nullish() }))
+            .array(
+              listedAgentSchema.extend({
+                about: z.string().optional(),
+                owningTeam: z.string().nullish(),
+                active: z.boolean().optional(),
+              }),
+            )
             .parse(rows.rows);
         },
         item => requireAgentPermission(transaction, actor, item.id, 'read', { archived: input.archived }),
@@ -593,10 +600,10 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
     return operation(actor);
   }
   return {
-    list,
+    list: (...input: Parameters<typeof list>) => withRemoteSourceCheckMemo(() => list(...input)),
     recent,
-    detail,
-    home,
+    detail: (...input: Parameters<typeof detail>) => withRemoteSourceCheckMemo(() => detail(...input)),
+    home: (...input: Parameters<typeof home>) => withRemoteSourceCheckMemo(() => home(...input)),
     context,
     sharingCandidates,
     policy,

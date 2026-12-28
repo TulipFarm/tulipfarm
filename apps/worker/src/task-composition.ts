@@ -7,6 +7,7 @@ import {
   taskGoogleFilesReader,
 } from '@tulipfarm/agents/task-runtime';
 import { fetchPublicFile } from '@tulipfarm/agents/web-fetch';
+import { workerKnowledgeRenewal } from './knowledge-renewal-composition.ts';
 import { googleOperations } from './google-composition.ts';
 import { taskFileRecognition } from './turn-files-composition.ts';
 import { createTaskProgress, type TaskProgress } from '@tulipfarm/agents/task-progress';
@@ -53,7 +54,7 @@ export function createTaskComposition(
   skillClient?: SkillClient,
   workspaceName?: (workspaceId: string) => Promise<string | undefined>,
 ) {
-  const runtime = withKnowledgeSourceAuthorization(storage);
+  const runtime = withKnowledgeSourceAuthorization(storage, workerKnowledgeRenewal(storage));
   const environment = modelEnvironment();
   const model = environment?.continuity(createMemoryRouteHealth, bundles, memberPlanAccess(runtime)) ?? null;
   const attachments = objects ? createAttachments(runtime, objects) : null;

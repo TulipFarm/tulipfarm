@@ -93,6 +93,7 @@ test('Google corpus persists through real restricted PostgreSQL and enforces rea
       },
       read: async (_w, _u, _b, _s, id) => {
         if (readGate) await readGate();
+        if (files.get(id).fault) throw files.get(id).fault;
         const o = observation(id);
         return {
           ...o,
@@ -583,6 +584,87 @@ test('Google corpus persists through real restricted PostgreSQL and enforces rea
       assert.equal(complete.failure, null);
       assert.equal(complete.cursor.phase, 'sweep', 'an unlimited mailbox still lists 100 messages in one pass');
     });
+    await t.test(
+      'a file that fails unexpectedly does not stop the files after it; a lost connection does',
+      async () => {
+        const other = await db.create(stream);
+        const owned = createWorkspaceRuntime({
+          replicaCount: 1,
+          reservedConnections: 2,
+          databaseConnectionBudget: 30,
+          resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(other) }),
+        });
+        const driveBinding = { ...binding, requiredScopes: ['https://www.googleapis.com/auth/drive.readonly'] };
+        const relation = name => qualified(other.names.schema, name);
+        try {
+          await db.platform.query(
+            `INSERT INTO ${relation('tf_google_integrations')} (id,user_id,membership_id,generation,status,account_id,email,scopes,credential) VALUES ($1,$2,$3,$4,'connected',$5,'fixture@example.test',$6,'{}')`,
+            [
+              driveBinding.integrationId,
+              other.userId,
+              other.membershipId,
+              driveBinding.generation,
+              driveBinding.accountId,
+              driveBinding.requiredScopes,
+            ],
+          );
+          files.clear();
+          omit = false;
+          files.set('broken', { text: 'x', version: '1', fault: new TypeError('unexpected file shape') });
+          files.set('later', { text: 'orchid price list', version: '1' });
+          const drive = createGoogleKnowledge({
+            runtime: owned,
+            provider: {
+              ...provider,
+              inspectSelection: async (_w, _u, chosen) => ({
+                binding: driveBinding,
+                selection: chosen,
+                title: 'Selected folder',
+              }),
+            },
+          });
+          const { sourceId } = await drive.configure(other.id, other.userId, {
+            commandId: randomUUID(),
+            selection,
+            memberIds: [],
+          });
+          const pass = async () => {
+            await db.platform.query(`UPDATE ${relation('tf_knowledge_google_sources')} SET next_attempt_at=now()`);
+            const [work] = await drive.due(other.id);
+            assert.ok(work);
+            await drive.process(work);
+            const items = await db.platform.query(
+              `SELECT i.native_id,i.failure,d.lexical_publication_id IS NOT NULL AS published FROM ${relation('tf_knowledge_google_items')} i LEFT JOIN ${relation('tf_knowledge_documents')} d ON d.id=i.document_id WHERE i.source_id=$1 ORDER BY i.native_id`,
+              [sourceId],
+            );
+            const state = await db.platform.query(
+              `SELECT cursor,failure FROM ${relation('tf_knowledge_google_sources')} WHERE source_id=$1`,
+              [sourceId],
+            );
+            return { items: items.rows, ...state.rows[0] };
+          };
+          const isolated = await pass();
+          assert.deepEqual(isolated.items, [
+            { native_id: 'broken', failure: 'provider', published: false },
+            { native_id: 'later', failure: null, published: true },
+          ]);
+          assert.equal(isolated.failure, null);
+          assert.equal(isolated.cursor.phase, 'sweep');
+          assert.equal((await pass()).failure, null);
+
+          files.set('broken', {
+            text: 'x',
+            version: '2',
+            fault: Object.assign(new Error('connection lost'), { code: 'ECONNRESET' }),
+          });
+          const stopped = await pass();
+          assert.equal(stopped.failure, 'provider');
+          assert.equal(stopped.cursor.phase, 'listing');
+        } finally {
+          await owned.close();
+        }
+      },
+    );
   } finally {
     await runtime?.close();
     await db.close();

@@ -77,7 +77,10 @@ export const resultSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type SnippetResult = z.infer<typeof resultSchema>;
-export type SnippetClient = { submit(job: SnippetJob): Promise<SnippetResult> };
+export type SnippetClient = {
+  submit(job: SnippetJob, attempt?: { started: boolean; starting?: () => Promise<void> }): Promise<SnippetResult>;
+  release?(job: Pick<SnippetJob, 'runId' | 'revision' | 'stepId'>): Promise<void>;
+};
 export class SnippetBusy extends Error {
   constructor() {
     super('sandbox-busy');

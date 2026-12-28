@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { escapeIdentifier, type Client } from 'pg';
 import { z } from 'zod';
-import { recordAuthorizationLock } from '@tulipfarm/observability';
+import { recordAuthorizationLock, recordAuthorizationLockHold } from '@tulipfarm/observability';
 import {
   actorSchema,
   assetPermissionSchema,
@@ -17,9 +17,12 @@ import {
   forgetInTransaction,
   knownInTransaction,
   memoizeInTransaction,
+  onTransactionEnd,
   pipelined,
   relationInstalled,
   rememberInTransaction,
+  sharedLookup,
+  transactionCaller,
 } from '@tulipfarm/workspace-storage/transaction-reads';
 export * from './agent-permissions.ts';
 export * from './contracts.ts';
@@ -93,6 +96,7 @@ export class WorkspaceMembershipDenied extends AccessDenied {
 }
 
 export class SourceAuthorizationUnavailable extends AccessDenied {}
+export class KnowledgeAuthorizationUnavailable extends SourceAuthorizationUnavailable {}
 export class SkillUnavailable extends AccessDenied {
   readonly code = 'skill-unavailable';
 }
@@ -185,8 +189,24 @@ async function takeAuthorizationLock(
   if ((await retryLockWait(transaction, mode, budgetMs, take)).taken.rowCount !== 1) throw new AccessDenied();
 }
 
+const lockHolds = new WeakMap<object, { mode: 'read' | 'write' }>();
+
 function heldLock(transaction: AuthorizationTransaction, mode: 'read' | 'write') {
-  rememberInTransaction(transaction.client, `authorization:${mode}`, true);
+  const { client } = transaction;
+  rememberInTransaction(client, `authorization:${mode}`, true);
+  const known = lockHolds.get(client);
+  if (known) {
+    if (mode === 'write') known.mode = mode;
+    return;
+  }
+  const hold = { mode };
+  const since = performance.now();
+  const holder = new Error('authorization lock holder');
+  const watched = onTransactionEnd(client, () => {
+    lockHolds.delete(client);
+    recordAuthorizationLockHold(hold.mode, performance.now() - since, holder, transactionCaller(client));
+  });
+  if (watched) lockHolds.set(client, hold);
 }
 
 function membersStable(transaction: AuthorizationTransaction) {
@@ -359,8 +379,10 @@ export async function lockAndResolvePrincipal<A>(
 
 export async function currentMember(transaction: AuthorizationTransaction, actor: HumanActor) {
   const read = async () => {
-    const result = await transaction.client.query(
+    const result = await sharedLookup(
+      transaction.client,
       `SELECT id, user_id, role FROM ${table(transaction, 'tf_memberships')} WHERE id = $1 AND user_id = $2 AND removed_at IS NULL`,
+      ['uuid', 'text'],
       [actor.membershipId, actor.userId],
     );
     const member = membershipSchema.optional().parse(result.rows[0]);
@@ -461,11 +483,13 @@ export async function canAccessAsset(
     if (
       installed &&
       (
-        await transaction.client.query(
+        await sharedLookup(
+          transaction.client,
           `SELECT 1 FROM ${table(transaction, 'tf_system_package_installations')} i,
         LATERAL jsonb_array_elements(i.nodes) node
        WHERE node->>'kind'='table' AND node->>'resourceId'=$1
          AND node->>'state'<>'completed' LIMIT 1`,
+          ['text'],
           [assetId],
         )
       ).rowCount
@@ -501,21 +525,24 @@ async function canMemberAccess(
     const predicate = await humanTableGrantPredicate(transaction, {
       membershipId: '$1',
       assetId: '$2',
-      permissions: '$3::text[]',
+      permissions: 'ARRAY[$3::text]',
     });
-    const result = await transaction.client.query(`SELECT 1 WHERE ${predicate}`, [
-      actor.membershipId,
-      assetId,
-      [permission],
-    ]);
+    const result = await sharedLookup(
+      transaction.client,
+      `SELECT 1 WHERE ${predicate}`,
+      ['uuid', 'uuid', 'text'],
+      [actor.membershipId, assetId, permission],
+    );
     return result.rowCount === 1;
   }
   const target = grantTarget(permission);
   const person = target.people
     ? `SELECT 1 FROM ${table(transaction, target.people)} p WHERE p.membership_id = $1 AND p.${target.column} = $2 AND p.permission = $3 UNION ALL `
     : '';
-  const result = await transaction.client.query(
+  const result = await sharedLookup(
+    transaction.client,
     `${person}SELECT 1 FROM ${table(transaction, 'tf_member_teams')} mt JOIN ${table(transaction, target.name)} g ON g.team_id = mt.team_id WHERE mt.membership_id = $1 AND g.${target.column} = $2 AND g.permission = $3 LIMIT 1`,
+    ['uuid', 'uuid', 'text'],
     [actor.membershipId, assetId, target.permission],
   );
   return Boolean(result.rowCount);

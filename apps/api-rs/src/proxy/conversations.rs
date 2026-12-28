@@ -134,7 +134,7 @@ pub(super) async fn respond(
         },
         ConversationRoute::Messages => match collection
             .store
-            .history_page(&user, workspace, chat, before, &collection.verifier)
+            .history_page(&user, workspace, chat, before, collection)
             .await
         {
             Ok(body) => body.into_response(),

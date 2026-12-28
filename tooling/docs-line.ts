@@ -1,9 +1,8 @@
 const internalPackages = /^(apps\/dev-seed|packages\/(evals|typescript-config))\//;
 const testFile = /(^|\/)(tests?|__tests__|fixtures)\/|\.(test|integration|browser)\.[a-z]+$/;
 const manifest = /(^|\/)(package\.json|Cargo\.toml|tsconfig[^/]*\.json|LATEST)$/;
-const docsPrefix = /^\s*(?:[-*]\s+)?(?:\*\*)?docs:(?:\*\*)?(?:\s+|$)/i;
 const paragraphEnd = /^\s*$|^\s*(#{1,6}\s|[-*]\s|```|~~~)/;
-const bareNone = /^(none|no|nothing|n\/a)\W*$/i;
+export const bareNone = /^(none|no|nothing|n\/a)\W*$/i;
 
 export function isProductFile(file: string): boolean {
   if (!/^(apps|packages|crates|self-host)\//.test(file)) return false;
@@ -11,7 +10,10 @@ export function isProductFile(file: string): boolean {
   return !file.endsWith('.md') || file.includes('/skills/');
 }
 
-export function docsLines(body: string): string[] {
+export const docsLines = (body: string) => labelledLines('docs', body);
+
+export function labelledLines(label: 'docs' | 'evals', body: string): string[] {
+  const prefix = new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?${label}:(?:\\*\\*)?(?:\\s+|$)`, 'i');
   const lines = body
     .replace(/\r\n?/g, '\n')
     .replace(/<!--[\s\S]*?(-->|$)/g, '')
@@ -19,9 +21,9 @@ export function docsLines(body: string): string[] {
     .split('\n');
   const found: string[] = [];
   for (let index = 0; index < lines.length; index++) {
-    if (!docsPrefix.test(lines[index])) continue;
-    const text = [lines[index].replace(docsPrefix, '').trim()];
-    while (index + 1 < lines.length && !paragraphEnd.test(lines[index + 1]) && !docsPrefix.test(lines[index + 1]))
+    if (!prefix.test(lines[index])) continue;
+    const text = [lines[index].replace(prefix, '').trim()];
+    while (index + 1 < lines.length && !paragraphEnd.test(lines[index + 1]) && !prefix.test(lines[index + 1]))
       text.push(lines[++index].trim());
     const joined = text.filter(Boolean).join(' ');
     if (joined) found.push(joined);
@@ -55,9 +57,8 @@ async function github<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-if (import.meta.main) {
-  const number = process.argv[2];
-  if (!/^\d+$/.test(number ?? '')) throw new Error('Usage: node tooling/docs-line.ts <pull request number>');
+export async function readPullRequest(number: string | undefined) {
+  if (!/^\d+$/.test(number ?? '')) throw new Error('Give a pull request number');
   const { body } = await github<{ body: string | null }>(`pulls/${number}`);
   const files: string[] = [];
   for (let page = 1; ; page++) {
@@ -65,6 +66,11 @@ if (import.meta.main) {
     files.push(...batch.map(file => file.filename));
     if (batch.length < 100) break;
   }
+  return { body, files };
+}
+
+if (import.meta.main) {
+  const { body, files } = await readPullRequest(process.argv[2]);
   const problem = docsLineProblem(files, body);
   if (problem) {
     process.stderr.write(`${problem}\n`);

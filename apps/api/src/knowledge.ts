@@ -71,7 +71,7 @@ export function registerKnowledge(
     auth: Parameters<typeof authenticateRoutes>[1];
     service: ReturnType<typeof createLocalKnowledge>;
     search?: ReturnType<typeof createKnowledgeSearch>;
-    citations?: Pick<KnowledgeAgentTools, 'read'>;
+    citations?: Pick<KnowledgeAgentTools, 'readCitation'>;
     sourceFailures?: ReturnType<typeof createKnowledgeSourceFailures>;
     documentAdapter?: (
       workspaceId: string,
@@ -406,7 +406,7 @@ export function registerKnowledge(
       async request => {
         const { workspaceId, citationId } = citationParams.parse(request.params);
         if (!dependencies.citations) throw new StorageUnavailableError('disabled');
-        const output = await dependencies.citations.read(workspaceId, user(request), citationId, {
+        const output = await dependencies.citations.readCitation(workspaceId, user(request), citationId, {
           deadlineAt: deadlines.get(request),
           signal: cancellations.get(request)?.signal,
         });

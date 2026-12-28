@@ -57,11 +57,33 @@ folders, and 20,000 retained item identities per workspace. Reaching a limit
 reports failure and preserves existing data. Native originals and parser outputs
 share the existing knowledge retention quotas.
 
-Search makes no Google requests. Explicit reader refresh checks at most 20 exact
-documents with that reader's own integration and a durable cursor. Each owner work
-item also performs bounded proof renewal. Large sources can consequently have
-unavailable coverage until enough refresh work completes. No throughput or
-five-minute whole-corpus refresh capacity qualification is claimed.
+An item that fails with an unexpected error is recorded as failed and logged, and
+the pass continues. Storage, account and rate-limit errors still stop the pass.
+
+Explicit reader refresh checks at most 20 exact documents with that reader's own
+integration and a durable cursor. Each owner work item also performs bounded proof
+renewal. Neither has to keep every proof live, because an expired proof is checked
+again [when a document is used](#checking-access-when-a-document-is-used).
+
+## Checking access when a document is used
+
+This applies to Google, Slack, GitHub and Atlassian sources. Search also matches
+documents whose proof has expired. Before a search result, a passage, a download, a
+reply or a saved answer uses one, the reader's own integration checks that document
+with the provider. A document with no earlier proof, or whose access was denied, isn't
+checked again this way; `refresh` and sync do that.
+
+- Access confirmed: the proof is renewed and the document is used.
+- Access gone: the document is left out, and answers that used it are hidden.
+- Provider unavailable: search returns partial coverage with `accessUnchecked`, and
+  the agent is told the search was incomplete. Passages and downloads return 503, not 404. A saved answer says its sources couldn't be checked and shows again once a
+  check succeeds. The error is logged as `knowledge.<provider>.access`.
+
+Provider calls never run inside a transaction. Readers waiting on the same member and
+document share one check. A failed check isn't repeated for 20 seconds, or for as long
+as a rate limit asks. `src/internal/access-renewal.ts` holds the limits. The Rust
+history route uses the same code through `POST /v1/internal/knowledge-access`, which
+only accepts the internal adapter key.
 
 Proof expiry is derived from the provider observation time, never from a local
 cache read. SQL rechecks selected membership, live reader and manager account

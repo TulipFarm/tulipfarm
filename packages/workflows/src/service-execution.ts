@@ -66,7 +66,7 @@ const snippetStepSeconds = 300;
 const snippetUnreachableSeconds = 240;
 const busySnippetSchema = z.object({ waitingForSandbox: z.literal(true) });
 const acceptedSnippetSchema = z.object({ accepted: z.literal(true) });
-type CodeWork = { kind: 'code'; job: SnippetJob };
+type CodeWork = { kind: 'code'; job: SnippetJob; started: boolean };
 type AgentWork = {
   kind: 'agent';
   workflowId: string;
@@ -487,7 +487,7 @@ export function createWorkflowExecution(deps: {
               );
             return { kind: 'wait', seconds: 2 };
           }
-          return { kind: 'code', job };
+          return { kind: 'code', job, started: accepted };
         }
         if (step.kind === 'coding') {
           const fail = (error: WorkflowFailureCode, message?: string | null) => failStep(error, message);
@@ -941,8 +941,50 @@ export function createWorkflowExecution(deps: {
       'write',
     );
   }
+  async function recordCodeStart({ workspaceId, runId, stepId }: SnippetJob) {
+    const recorded = await transaction(
+      workspaceId,
+      async tx => {
+        const active = await tx.client.query(
+          `SELECT 1 FROM ${table(tx, 'tf_workflow_runs')} WHERE id=$1 AND status IN ('queued','running','waiting') FOR UPDATE`,
+          [runId],
+        );
+        if (!active.rowCount) return false;
+        const updated = await tx.client.query(
+          `UPDATE ${table(tx, 'tf_workflow_steps')} SET output='{"accepted":true}'::jsonb,due_at=CASE WHEN output ? 'waitingForSandbox' THEN clock_timestamp()+interval '5 minutes' ELSE due_at END WHERE run_id=$1 AND step_id=$2 AND status='waiting' AND (output IS NULL OR output ? 'waitingForSandbox')`,
+          [runId, stepId],
+        );
+        return (updated.rowCount ?? 0) > 0;
+      },
+      'write',
+    );
+    if (!recorded) throw new Error('snippet-start-refused');
+  }
+  async function releaseEndedCode(value: unknown) {
+    const { release } = options.snippets ?? {};
+    if (!release) return;
+    const { workspaceId, runId } = workSchema.parse(value);
+    const steps = await transaction(
+      workspaceId,
+      async tx =>
+        (
+          await tx.client.query(
+            `SELECT r.revision,s.step_id FROM ${table(tx, 'tf_workflow_runs')} r
+             JOIN ${table(tx, 'tf_workflow_steps')} s ON s.run_id=r.id AND s.status<>'completed'
+             JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision
+             CROSS JOIN jsonb_array_elements(d.definition->'steps') e
+             WHERE r.id=$1 AND r.status NOT IN ('queued','running','waiting') AND e->>'id'=s.step_id AND e->>'kind'='code'`,
+            [runId],
+          )
+        ).rows,
+      'read',
+    );
+    for (const step of steps)
+      await release({ runId, revision: idSchema.parse(step.revision), stepId: z.string().parse(step.step_id) });
+  }
   async function advance(value: unknown): Promise<Progress> {
     const progress = await advanceTransaction(value);
+    if (progress.kind === 'done') await releaseEndedCode(value);
     if (progress.kind === 'slack') {
       const result = await options.slackActions!.workflow(
         progress.workspaceId,
@@ -1083,7 +1125,12 @@ export function createWorkflowExecution(deps: {
     if (progress.kind !== 'code') return progress;
     let result: SnippetResult | { kind: 'busy' | 'refused' | 'unreachable' };
     try {
-      result = resultSchema.parse(await options.snippets?.submit(progress.job));
+      result = resultSchema.parse(
+        await options.snippets?.submit(progress.job, {
+          started: progress.started,
+          starting: () => recordCodeStart(progress.job),
+        }),
+      );
     } catch (error) {
       const refused = error instanceof SnippetRefused;
       const kind = refused ? 'refused' : error instanceof SnippetBusy ? 'busy' : 'unreachable';
@@ -1096,6 +1143,7 @@ export function createWorkflowExecution(deps: {
       result = { kind };
     }
     const next = await advanceTransaction(value, { job: progress.job, result });
+    if (next.kind !== 'wait') await options.snippets?.release?.(progress.job);
     return isProgress(next) ? next : { kind: 'continue' };
   }
   async function codingJob(workspaceId: string, runId: string, stepId: string, jobId: string) {

@@ -26,6 +26,7 @@
     "test": "node --test test/*.test.ts",
     "test:integration": "node --test test/*.integration.ts",
     "eval": "node suites/run.ts",
+    "eval:status": "node suites/affected.ts",
     "eval:messages": "node suites/message-decisions/run.ts"
   },
   "dependencies": {
@@ -39,6 +40,7 @@
   },
   "devDependencies": {
     "@tulipfarm/conversations": "workspace:*",
+    "@tulipfarm/tables": "workspace:*",
     "@tulipfarm/typescript-config": "workspace:*",
     "@tulipfarm/workspaces": "workspace:*",
     "@types/node": "26.6.3"

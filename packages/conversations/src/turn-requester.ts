@@ -1,5 +1,6 @@
 import { AccessDenied, humanActorSchema, type HumanActor, type AuthorizationTransaction } from '@tulipfarm/access';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { relationReadable } from '@tulipfarm/workspace-storage/transaction-reads';
 
 export async function turnRequester(
   tx: AuthorizationTransaction,
@@ -26,15 +27,7 @@ export async function standaloneTurn(
   turnId: string,
 ): Promise<boolean> {
   const followUps = qualified(tx.schema, 'tf_follow_ups');
-  if (
-    !(
-      await tx.client.query(
-        `SELECT CASE WHEN to_regclass($1) IS NULL THEN false ELSE has_table_privilege($1, 'SELECT') END AS readable`,
-        [followUps],
-      )
-    ).rows[0]?.readable
-  )
-    return false;
+  if (!(await relationReadable(tx.client, followUps))) return false;
   return Boolean(
     (
       await tx.client.query(

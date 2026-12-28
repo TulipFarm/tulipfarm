@@ -24,6 +24,7 @@ import {
   type ToolInferenceContext,
 } from '@tulipfarm/agents/inference';
 import { asDefaultAddressedTurns } from '@tulipfarm/agents/assistant-address';
+import { workerKnowledgeRenewal } from './knowledge-renewal-composition.ts';
 import { chatTurnFiles } from './turn-files-composition.ts';
 import type { AttachmentBytes } from '@tulipfarm/conversations/attachments';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
@@ -105,6 +106,7 @@ import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
 import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
 import { autoLoadBrowserLogins, saveBackBrowserLogins, savePersonalBrowserProfile } from './browser-logins.ts';
 import { beginReplySession } from './reply-session.ts';
+import { replyHandover, workerStopping } from './reply-handover.ts';
 import { heartbeating } from './app-activities.ts';
 import {
   memberPlans,
@@ -233,6 +235,7 @@ export function meteredReply(
     toolCallLimit,
     priorCalls = 0,
     priorToolCalls = [],
+    resumable = false,
     priorFileResults = [],
     previousTarget,
     priorToolResults = [],
@@ -370,13 +373,12 @@ export function meteredReply(
               references,
             )
         : undefined;
-    const turnMode =
+    const [turnMode, person, name] = await Promise.all([
       !externalContext && !project && requester
-        ? await getConversationTurnMode(runtime, fence.workspaceId, requester, fence.conversationId).catch(
+        ? getConversationTurnMode(runtime, fence.workspaceId, requester, fence.conversationId).catch(
             () => 'normal' as const,
           )
-        : ('normal' as const);
-    const [person, name] = await Promise.all([
+        : ('normal' as const),
       requester && !externalContext
         ? runtime
             .transaction(fence.workspaceId, commonCompatibility, tx => readPersonFacts(tx, requester.membershipId))
@@ -596,6 +598,7 @@ export function meteredReply(
             return loaded;
           })
       : undefined;
+    const handover = replyHandover(session, resumable);
     try {
       const learned =
         agent && requester && !project && !externalContext && latestUser?.text
@@ -614,141 +617,142 @@ export function meteredReply(
       const reply = respondToConversation(
         { ...validatedRoute, maxOutputTokens: chat.price.maxOutputTokens },
         context,
-        async (call, sources, activity, narration) => {
-          session.toolRan(call.tool);
-          await session.beforeTool();
-          const step = slackReplyProgress.getStore();
-          const id = randomUUID();
-          const title = activity ?? call.tool;
-          void step?.step({ id, title, status: 'in_progress' });
-          if (decisions?.gateToolCall && isGatedSideEffectTool(call.tool, call)) {
-            const untrustedSourcesPresent = hasThirdPartyUntrustedSources(sources, requester?.membershipId);
-            const gate = await decisions.gateToolCall({
-              userRequest: latestUser?.text ?? '',
-              earlierTurns: textTurns.slice(0, -1),
-              toolName: call.tool,
-              args: call,
-              untrustedSourcesPresent,
-              signal: session.leaseSignal,
-            });
-            if (gate.outcome === 'block') {
-              void step?.step({ id, title, status: 'error' });
-              return {
-                result: {
-                  error: gate.reason ?? 'Tool call blocked by workspace safety gate.',
-                  gateOutcome: gate.outcome,
-                },
-                sources: [],
-              };
-            }
-          }
-          const ran = executeTool(
-            call.tool,
-            isExternalTool(call.tool),
-            async context => {
-              if (isMcpCall(call)) {
-                const output = await observeTool(
-                  call.tool,
-                  externalContext ? 'slack' : 'chat',
-                  async () => {
-                    if (!mcp) throw new Error('mcp-unavailable');
-                    return mcp(context.runtime).execute(
-                      {
-                        workspaceId: context.workspaceId,
-                        actor: context.actor,
-                        origin: {
-                          kind: 'private-chat',
-                          conversationId: context.origin.conversationId,
-                          turnId: context.origin.turnId,
-                          stepId: context.callId,
-                        },
-                      },
-                      context.callId,
-                      call,
-                    );
+        (call, sources, activity, narration) =>
+          handover.tool(async () => {
+            session.toolRan(call.tool);
+            await session.beforeTool();
+            const step = slackReplyProgress.getStore();
+            const id = randomUUID();
+            const title = activity ?? call.tool;
+            void step?.step({ id, title, status: 'in_progress' });
+            if (decisions?.gateToolCall && isGatedSideEffectTool(call.tool, call)) {
+              const untrustedSourcesPresent = hasThirdPartyUntrustedSources(sources, requester?.membershipId);
+              const gate = await decisions.gateToolCall({
+                userRequest: latestUser?.text ?? '',
+                earlierTurns: textTurns.slice(0, -1),
+                toolName: call.tool,
+                args: call,
+                untrustedSourcesPresent,
+                signal: session.leaseSignal,
+              });
+              if (gate.outcome === 'block') {
+                void step?.step({ id, title, status: 'error' });
+                return {
+                  result: {
+                    error: gate.reason ?? 'Tool call blocked by workspace safety gate.',
+                    gateOutcome: gate.outcome,
                   },
-                  output => toolObservation(output.result, call.tool),
-                );
-                if (call.tool === 'mcp.describe' && output.result.kind === 'catalog' && output.result.tools.length)
-                  describedHandles = output.result.tools.map(tool => tool.handle);
-                return { ...output, receiptId: context.callId };
+                  sources: [],
+                };
               }
-              const invoke = () =>
-                createChatTools(context.runtime, {
-                  ...chatToolOptions(context.runtime, call.tool),
-                  privateBud: {
-                    eligible: request => catalogEligibility(modelEnvironment())(request),
-                    link: async (workspaceId, kind, id) => {
-                      const slug = await workspaceSlug?.(workspaceId);
-                      if (!slug) return undefined;
-                      const path = `/${encodeURIComponent(slug)}/${kind}/${encodeURIComponent(id)}`;
-                      if (!externalContext) return path;
-                      return webOrigin ? new URL(path, webOrigin).href : undefined;
-                    },
-                  },
-                  subagents:
-                    call.tool === 'agents.delegate'
-                      ? createSubagentDelegation({
-                          runtime: context.runtime,
-                          route: { ...validatedRoute, maxOutputTokens: chat.price.maxOutputTokens },
-                          fallback: fallback
-                            ? { ...fallback.route, maxOutputTokens: fallback.price.maxOutputTokens }
-                            : undefined,
-                          family: chat.price.familyId,
-                          meter: session.creditMeter,
-                          tools: createChatTools(context.runtime, chatToolOptions(context.runtime)),
-                          offered: new Set(
-                            discoverToolNames({ kind: 'chat', earlierMessages, personalGitHub: !externalContext }),
-                          ),
-                          pool: subagentPool,
-                          resultBytes: resultCapBytes(replyContext.context.window) - 1024,
-                          sequence: delegations++,
-                          publish: project ? undefined : (id, cards) => publisher.subagents(id, cards),
-                          stops: subagentStops,
-                          wakeTask,
-                        })
-                      : undefined,
-                }).invokeWithSources(
-                  {
-                    ...context,
-                    tableChangeChecked: true,
-                    origin: { ...context.origin, sources: mergeSources([...context.origin.sources, ...sources]) },
-                  },
-                  call,
-                );
-              const withSources = await context.runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
-                mcpSourceRunner(tx, [...context.origin.sources, ...sources]),
-              );
-              return { ...(await withSources(invoke)), receiptId: context.callId };
-            },
-            sources,
-            call,
-            activity,
-            narration,
-            () => waitForToolTable(runtime, fence.workspaceId, fence.conversationId, call, session.leaseSignal),
-          );
-          void ran.then(
-            () => step?.step({ id, title, status: 'complete' }),
-            () => step?.step({ id, title, status: 'error' }),
-          );
-          const output = await ran;
-          if (decisions?.checkToolOutput && isExternalReadTool(call.tool)) {
-            const isEnvelope =
-              output !== null && typeof output === 'object' && 'result' in output && 'sources' in output;
-            const innerOutput = isEnvelope ? (output as { result: unknown }).result : output;
-            const taint = await decisions.checkToolOutput({
-              toolName: call.tool,
-              output: innerOutput,
-              signal: session.leaseSignal,
-            });
-            if (taint.tainted && taint.warning) {
-              return isEnvelope
-                ? { ...output, result: { warning: taint.warning, untrusted: true, data: innerOutput } }
-                : { warning: taint.warning, untrusted: true, data: output };
             }
-          }
-          return output;
-        },
+            const ran = executeTool(
+              call.tool,
+              isExternalTool(call.tool),
+              async context => {
+                if (isMcpCall(call)) {
+                  const output = await observeTool(
+                    call.tool,
+                    externalContext ? 'slack' : 'chat',
+                    async () => {
+                      if (!mcp) throw new Error('mcp-unavailable');
+                      return mcp(context.runtime).execute(
+                        {
+                          workspaceId: context.workspaceId,
+                          actor: context.actor,
+                          origin: {
+                            kind: 'private-chat',
+                            conversationId: context.origin.conversationId,
+                            turnId: context.origin.turnId,
+                            stepId: context.callId,
+                          },
+                        },
+                        context.callId,
+                        call,
+                      );
+                    },
+                    output => toolObservation(output.result, call.tool),
+                  );
+                  if (call.tool === 'mcp.describe' && output.result.kind === 'catalog' && output.result.tools.length)
+                    describedHandles = output.result.tools.map(tool => tool.handle);
+                  return { ...output, receiptId: context.callId };
+                }
+                const invoke = () =>
+                  createChatTools(context.runtime, {
+                    ...chatToolOptions(context.runtime, call.tool),
+                    privateBud: {
+                      eligible: request => catalogEligibility(modelEnvironment())(request),
+                      link: async (workspaceId, kind, id) => {
+                        const slug = await workspaceSlug?.(workspaceId);
+                        if (!slug) return undefined;
+                        const path = `/${encodeURIComponent(slug)}/${kind}/${encodeURIComponent(id)}`;
+                        if (!externalContext) return path;
+                        return webOrigin ? new URL(path, webOrigin).href : undefined;
+                      },
+                    },
+                    subagents:
+                      call.tool === 'agents.delegate'
+                        ? createSubagentDelegation({
+                            runtime: context.runtime,
+                            route: { ...validatedRoute, maxOutputTokens: chat.price.maxOutputTokens },
+                            fallback: fallback
+                              ? { ...fallback.route, maxOutputTokens: fallback.price.maxOutputTokens }
+                              : undefined,
+                            family: chat.price.familyId,
+                            meter: session.creditMeter,
+                            tools: createChatTools(context.runtime, chatToolOptions(context.runtime)),
+                            offered: new Set(
+                              discoverToolNames({ kind: 'chat', earlierMessages, personalGitHub: !externalContext }),
+                            ),
+                            pool: subagentPool,
+                            resultBytes: resultCapBytes(replyContext.context.window) - 1024,
+                            sequence: delegations++,
+                            publish: project ? undefined : (id, cards) => publisher.subagents(id, cards),
+                            stops: subagentStops,
+                            wakeTask,
+                          })
+                        : undefined,
+                  }).invokeWithSources(
+                    {
+                      ...context,
+                      tableChangeChecked: true,
+                      origin: { ...context.origin, sources: mergeSources([...context.origin.sources, ...sources]) },
+                    },
+                    call,
+                  );
+                const withSources = await context.runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
+                  mcpSourceRunner(tx, [...context.origin.sources, ...sources]),
+                );
+                return { ...(await withSources(invoke)), receiptId: context.callId };
+              },
+              sources,
+              call,
+              activity,
+              narration,
+              () => waitForToolTable(runtime, fence.workspaceId, fence.conversationId, call, session.leaseSignal),
+            );
+            void ran.then(
+              () => step?.step({ id, title, status: 'complete' }),
+              () => step?.step({ id, title, status: 'error' }),
+            );
+            const output = await ran;
+            if (decisions?.checkToolOutput && isExternalReadTool(call.tool)) {
+              const isEnvelope =
+                output !== null && typeof output === 'object' && 'result' in output && 'sources' in output;
+              const innerOutput = isEnvelope ? (output as { result: unknown }).result : output;
+              const taint = await decisions.checkToolOutput({
+                toolName: call.tool,
+                output: innerOutput,
+                signal: session.leaseSignal,
+              });
+              if (taint.tainted && taint.warning) {
+                return isEnvelope
+                  ? { ...output, result: { warning: taint.warning, untrusted: true, data: innerOutput } }
+                  : { warning: taint.warning, untrusted: true, data: output };
+              }
+            }
+            return output;
+          }),
         session.meter,
         session.authorizeSources,
         false,
@@ -875,6 +879,7 @@ export function meteredReply(
       if (!answer.fallback) await plans?.answered();
       return answer.fallbackReason && plans?.own() ? { ...answer, fallbackOwnPlan: true as const } : answer;
     } finally {
+      handover.close();
       session.close();
       await observeChatDetail('publisher-close', () => publisher.close());
       if (browser && requester) {
@@ -923,7 +928,9 @@ export function createConversationActivities(
   startNextReply?: (workspaceId: string, conversationId: string) => Promise<void>,
   workspaceName?: (workspaceId: string) => Promise<string | undefined>,
 ) {
-  const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
+  const runtime = withFileSources(
+    withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage), workerKnowledgeRenewal(storage)),
+  );
   const slack = slackActionsFromEnvironment()?.(runtime);
   const secretServices = secretsServices(storage);
   const secrets = {
@@ -942,12 +949,12 @@ export function createConversationActivities(
   const turnFiles = objects ? chatTurnFiles(runtime, objects) : undefined;
   const coding = codingRuns?.(runtime);
   const generateTitle = conversationTitleActivity(storage);
-  const run = <T>(
+  const run = async <T>(
     work: unknown,
     process: (executor: ReturnType<typeof createConversationExecutor>, work: ReplyWork) => Promise<T>,
-  ) =>
-    withChatMeasurements(async () => {
-      const parsed = replyWorkSchema.parse(work);
+  ) => {
+    const parsed = replyWorkSchema.parse(work);
+    return withChatMeasurements(async () => {
       if (mcp) await observeChatStage('recovery', () => mcp(runtime).recover(parsed.workspaceId));
       const execution = mcp ?? null;
       const inventory = compactor ? undefined : conversationInventoryReads(runtime);
@@ -1062,9 +1069,11 @@ export function createConversationActivities(
           });
         }
       return result;
-    });
+    }, parsed.turnId);
+  };
   const startNext = async (work: ReplyWork, outcome: string) => {
-    if (!startNextReply || (outcome !== 'completed' && outcome !== 'failed')) return;
+    if (!startNextReply || (outcome === 'retry' ? !workerStopping() : outcome !== 'completed' && outcome !== 'failed'))
+      return;
     try {
       await startNextReply(work.workspaceId, work.conversationId);
     } catch (error) {

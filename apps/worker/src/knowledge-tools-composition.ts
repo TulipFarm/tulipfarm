@@ -1,14 +1,12 @@
 import {
+  createKnowledgeAccessRenewal,
   createKnowledgeAgentTools,
   createKnowledgeKeepIndex,
   createKnowledgeSearch,
   type KnowledgeKeepDependencies,
 } from '@tulipfarm/knowledge';
 import type { KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
-import { createWorkerGoogleKnowledge } from './knowledge-google-composition.ts';
-import { createWorkerSlackKnowledge } from './knowledge-slack-composition.ts';
-import { createWorkerGitHubKnowledge } from './knowledge-github-composition.ts';
-import { createWorkerAtlassianKnowledge } from './knowledge-atlassian-composition.ts';
+import { workerKnowledgeAdapters } from './knowledge-renewal-composition.ts';
 
 type SearchOptions = Parameters<typeof createKnowledgeSearch>[0];
 
@@ -17,14 +15,13 @@ export function createKnowledgeTools(dependencies: {
   env?: NodeJS.ProcessEnv;
   keepClient?: KnowledgeKeepDependencies['client'];
 }): KnowledgeToolsFactory {
-  const env = dependencies.env ?? process.env;
-  const adapters = {
-    google: createWorkerGoogleKnowledge({ runtime: dependencies.runtime }),
-    slack: createWorkerSlackKnowledge({ runtime: dependencies.runtime, env }),
-    github: createWorkerGitHubKnowledge({ runtime: dependencies.runtime, env }),
-    atlassian: createWorkerAtlassianKnowledge({ runtime: dependencies.runtime, env }),
-  };
+  const adapters = workerKnowledgeAdapters(dependencies.runtime, dependencies.env);
+  const renewal = createKnowledgeAccessRenewal({ runtime: dependencies.runtime, providers: () => adapters });
   const index = createKnowledgeKeepIndex(dependencies.keepClient ? { client: dependencies.keepClient } : {});
   return runtime =>
-    createKnowledgeAgentTools({ runtime, search: createKnowledgeSearch({ runtime, ...adapters, index }) });
+    createKnowledgeAgentTools({
+      runtime,
+      search: createKnowledgeSearch({ runtime, ...adapters, index, renewal }),
+      renewal,
+    });
 }

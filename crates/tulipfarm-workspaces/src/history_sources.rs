@@ -23,6 +23,7 @@ const REVOKED: &str = "This reply is unavailable because its selected GitHub acc
 const CHANGED: &str = "This reply is unavailable because a GitHub source it used changed. Make a new request to use current GitHub data.";
 pub(crate) const MCP: &str = "This reply is hidden because an app or source it used was removed or you can no longer access it.";
 const KNOWLEDGE: &str = "This reply is unavailable because a knowledge source it cited changed or your access to it ended. Search knowledge again to make a new request.";
+const UNCHECKED: &str = "This reply can't be shown right now because your access to a knowledge source it used couldn't be checked. Reload this chat to try again.";
 const REMOVED: &str = "This reply is unavailable because a Knowledge source it used was removed or replaced by you. Make a new request to use current Knowledge.";
 
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +67,19 @@ impl Decision {
 
 pub trait Authority: Sync {
     fn check(&self, request: &GitHubCheck) -> impl Future<Output = Decision> + Send;
+    fn renew(
+        &self,
+        request: &KnowledgeRenewal,
+    ) -> impl Future<Output = Option<HashSet<Uuid>>> + Send;
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeRenewal {
+    pub workspace_id: Uuid,
+    pub user_id: String,
+    pub membership_id: Uuid,
+    pub document_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1583,12 +1597,44 @@ const CONCURRENT_SOURCES: usize = 6;
 pub(crate) struct Checks {
     outcomes: HashMap<GitHubCheck, Decision>,
     pending: Vec<GitHubCheck>,
+    renewal: Option<KnowledgeRenewal>,
+    renewed: HashMap<Uuid, bool>,
     unavailable: Option<&'static str>,
     sources: usize,
     deadline: Option<tokio::time::Instant>,
 }
 
+const MAX_RENEWALS: usize = 200;
+const RENEWAL_LIMIT: Duration = Duration::from_secs(6);
+
 impl Checks {
+    fn queue_renewal(
+        &mut self,
+        workspace: Uuid,
+        actor: &HumanActor,
+        document: Uuid,
+    ) -> &'static str {
+        match self.renewed.get(&document) {
+            Some(true) => return KNOWLEDGE,
+            Some(false) => return UNCHECKED,
+            None => {}
+        }
+        let queued = self.renewal.as_ref().map_or(0, |r| r.document_ids.len());
+        if self.renewed.len() + queued >= MAX_RENEWALS {
+            return UNCHECKED;
+        }
+        let renewal = self.renewal.get_or_insert_with(|| KnowledgeRenewal {
+            workspace_id: workspace,
+            user_id: actor.user_id.clone(),
+            membership_id: actor.membership_id,
+            document_ids: Vec::new(),
+        });
+        if !renewal.document_ids.contains(&document) {
+            renewal.document_ids.push(document);
+        }
+        UNCHECKED
+    }
+
     fn decision(&mut self, key: GitHubCheck) -> Decision {
         if let Some(answer) = self.outcomes.get(&key) {
             if self.unavailable.is_none() || *answer == Decision::RateLimited {
@@ -1618,7 +1664,7 @@ impl Checks {
         {
             return Err(HistoryError::Unavailable("sources-deadline"));
         }
-        Ok(self.pending.is_empty())
+        Ok(self.pending.is_empty() && self.renewal.is_none())
     }
 
     pub(crate) async fn resolve(
@@ -1628,7 +1674,38 @@ impl Checks {
         let deadline = *self
             .deadline
             .get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(10));
-        let mut checks = futures_util::stream::iter(std::mem::take(&mut self.pending))
+        let renewal = self.renewal.take();
+        let renew = async {
+            let Some(request) = &renewal else {
+                return HashMap::new();
+            };
+            let unavailable = tokio::time::timeout(RENEWAL_LIMIT, authority.renew(request))
+                .await
+                .ok()
+                .flatten();
+            request
+                .document_ids
+                .iter()
+                .map(|id| {
+                    let checked = unavailable.as_ref().is_some_and(|ids| !ids.contains(id));
+                    (*id, checked)
+                })
+                .collect::<HashMap<_, _>>()
+        };
+        let pending = std::mem::take(&mut self.pending);
+        let (renewed, outcomes) = tokio::join!(renew, Self::github(pending, authority, deadline));
+        self.renewed.extend(renewed);
+        self.outcomes.extend(outcomes?);
+        Ok(self)
+    }
+
+    async fn github(
+        pending: Vec<GitHubCheck>,
+        authority: &impl Authority,
+        deadline: tokio::time::Instant,
+    ) -> Result<HashMap<GitHubCheck, Decision>, HistoryError> {
+        let mut outcomes = HashMap::new();
+        let mut checks = futures_util::stream::iter(pending)
             .map(|key| async move {
                 let decision = authority.check(&key).await;
                 (key, decision)
@@ -1642,10 +1719,10 @@ impl Checks {
             if decision == Decision::RateLimited {
                 limited = decision.reason();
             }
-            self.outcomes.insert(key, decision);
+            outcomes.insert(key, decision);
         }
         drop(checks);
-        Ok(self)
+        Ok(outcomes)
     }
 }
 
@@ -2207,9 +2284,10 @@ impl Policy {
             if let Some(reason) = reason {
                 let priority = |text: &str| match text {
                     GOOGLE => 1,
-                    KNOWLEDGE | REMOVED => 2,
-                    REVOKED | CHANGED => 3,
-                    _ => 4,
+                    UNCHECKED => 2,
+                    KNOWLEDGE | REMOVED => 3,
+                    REVOKED | CHANGED => 4,
+                    _ => 5,
                 };
                 if denial.is_none_or(|old| priority(reason) > priority(old)) {
                     denial = Some(reason)
@@ -2825,6 +2903,7 @@ impl Policy {
         let mut active = HashSet::new();
         let mut leaves = Vec::new();
         let mut total = 1;
+        let mut lapsed = None;
         while let Some(visit) = stack.pop() {
             let raw = match visit {
                 Visit::Leave(id) => {
@@ -2862,7 +2941,17 @@ impl Policy {
                 return Ok(Some(REMOVED));
             }
             let Some(Value::Array(children)) = row.try_get::<_, Option<Value>>(1)? else {
-                return Ok(Some(KNOWLEDGE));
+                if !row.try_get::<_, bool>(2)? {
+                    return Ok(Some(KNOWLEDGE));
+                }
+                let reason =
+                    self.checks
+                        .queue_renewal(self.workspace, &self.actor, doc.document_id);
+                if reason == KNOWLEDGE {
+                    return Ok(Some(KNOWLEDGE));
+                }
+                lapsed = Some(reason);
+                continue;
             };
             self.load(w, children.iter()).await?;
             total += children.len();
@@ -2877,7 +2966,7 @@ impl Policy {
         for source in leaves {
             denied |= self.source(w, source, Context::Dependency).await?.is_some();
         }
-        Ok(denied.then_some(KNOWLEDGE))
+        Ok(if denied { Some(KNOWLEDGE) } else { lapsed })
     }
 
     async fn current_revision(
@@ -2908,7 +2997,11 @@ impl Policy {
                        SELECT FROM {} f WHERE f.id::text=kr.original->>'fileId'
                          AND f.sha256=kr.original->>'sha256' AND f.size::text=kr.original->>'bytes'
                          AND {}($3,$5,f.id)))
-                 ) END
+                 ) END,
+                 (d.tombstoned_at IS NULL AND d.observed_revision_id=$4 AND d.lexical_publication_id=$7
+                   AND s.access_epoch=$8 AND s.state NOT IN ('removed','disconnected')
+                   AND EXISTS(SELECT FROM {} a WHERE a.document_id=d.id AND a.membership_id=$3
+                     AND a.access_epoch=s.access_epoch AND a.expires_at<=clock_timestamp())) IS TRUE
                  FROM {} d JOIN {} s ON s.id=d.source_id WHERE d.id=$1 AND s.id=$2",
                 w.table("tf_table_knowledge_sources"),
                 w.table("tf_knowledge_revisions"),
@@ -2920,6 +3013,7 @@ impl Policy {
                 w.table("tf_conversation_turns"),
                 w.table("tf_files"),
                 w.table("tf_table_file_allowed"),
+                w.table("tf_knowledge_access_proofs"),
                 w.table("tf_knowledge_documents"),
                 w.table("tf_knowledge_sources")
             ),

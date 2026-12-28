@@ -7,8 +7,13 @@ import {
   currentMember,
   denyMcpEgress,
   type HumanActor,
+  KnowledgeAuthorizationUnavailable,
+  SourceAuthorizationUnavailable,
   lockAndResolvePrincipal,
   protectedSourceClosure,
+  remoteSourceCheck,
+  remoteSourceCheckDeadline,
+  remoteSourceCheckKey,
   requireNoMcpDerived,
   requirePersonalMemorySource,
   requireProtectedSource,
@@ -26,7 +31,7 @@ import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-read
 
 type Transaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };
 type Dependency = Extract<SourceDependency, { kind: 'knowledge-document' }>;
-type ExternalAuthority = Pick<KnowledgeOptions, 'requireExternalSource' | 'requireExternalProof'>;
+type ExternalAuthority = Pick<KnowledgeOptions, 'requireExternalSource' | 'requireExternalProof' | 'renewal'>;
 type Checks = {
   source: { input: { value: ExternalSource | undefined; writing: boolean }; value: ExternalSource };
   dependencies: {
@@ -90,12 +95,50 @@ export async function requireTaskRun(tx: AuthorizationTransaction, actor: HumanA
   if (!bound.rowCount) throw new AccessDenied();
 }
 
+export async function hasLapsedProof(tx: AuthorizationTransaction, actor: HumanActor, documentId: string) {
+  const table = (name: string) => qualified(tx.schema, `tf_knowledge_${name}`);
+  const lapsed = await tx.client.query(
+    `SELECT 1 FROM ${table('access_proofs')} a JOIN ${table('documents')} d ON d.id=a.document_id
+      JOIN ${table('sources')} s ON s.id=d.source_id AND s.access_epoch=a.access_epoch
+      WHERE a.document_id=$1 AND a.membership_id=$2 AND a.expires_at<=clock_timestamp()`,
+    [documentId, actor.membershipId],
+  );
+  return !!lapsed.rowCount;
+}
+
 export function createKnowledgeAuthorizer(
   tx: Transaction,
   actor: HumanActor,
   external: ExternalAuthority = {},
 ): Authorizer<Checks> {
-  const { requireExternalSource, requireExternalProof } = external;
+  const { requireExternalSource, requireExternalProof, renewal } = external;
+  async function requireLiveProof(doc: KnowledgeDocument, origin: ExternalSource) {
+    if (requireExternalProof) await requireExternalProof(tx, actor, doc.id);
+    const proof = await tx.client.query(
+      `SELECT 1 FROM ${qualified(tx.schema, 'tf_knowledge_access_proofs')}
+      WHERE document_id=$1 AND membership_id=$2 AND access_epoch=$3
+        AND acl_checked_at<=clock_timestamp() AND membership_checked_at<=clock_timestamp()
+        AND expires_at>clock_timestamp()`,
+      [doc.id, actor.membershipId, origin.access_epoch],
+    );
+    if (!proof.rowCount) throw new KnowledgeError('permission-expired');
+  }
+  async function deferLapsedProof(doc: KnowledgeDocument, origin: ExternalSource) {
+    if (!renewal) return false;
+    if (!(await hasLapsedProof(tx, actor, doc.id))) return false;
+    const { workspaceId } = tx;
+    try {
+      const check = remoteSourceCheck(
+        remoteSourceCheckKey(['knowledge-access', workspaceId, actor.membershipId, doc.id, origin.access_epoch]),
+        () => renewal.require({ workspaceId, actor, documentId: doc.id, deadlineAt: remoteSourceCheckDeadline() }),
+        { concurrent: true },
+      );
+      return check === 'deferred';
+    } catch (error) {
+      if (error instanceof SourceAuthorizationUnavailable) throw new KnowledgeAuthorizationUnavailable();
+      throw error;
+    }
+  }
   const handlers: { [Check in keyof Checks]: (input: Checks[Check]['input']) => Promise<Checks[Check]['value']> } = {
     async source({ value, writing }) {
       if (!value || ['removed', 'disconnected'].includes(value.state)) throw new AccessDenied();
@@ -150,15 +193,12 @@ export function createKnowledgeAuthorizer(
         await requireConversationRevision(tx, actor, doc.observed_revision_id);
         return;
       }
-      if (requireExternalProof) await requireExternalProof(tx, actor, doc.id);
-      const proof = await tx.client.query(
-        `SELECT 1 FROM ${qualified(tx.schema, 'tf_knowledge_access_proofs')}
-      WHERE document_id=$1 AND membership_id=$2 AND access_epoch=$3
-        AND acl_checked_at<=clock_timestamp() AND membership_checked_at<=clock_timestamp()
-        AND expires_at>clock_timestamp()`,
-        [doc.id, actor.membershipId, origin.access_epoch],
-      );
-      if (!proof.rowCount) throw new KnowledgeError('permission-expired');
+      try {
+        await requireLiveProof(doc, origin);
+      } catch (error) {
+        if (!(error instanceof KnowledgeError) || error.code !== 'permission-expired') throw error;
+        if (!(await deferLapsedProof(doc, origin))) throw error;
+      }
     },
     async tenant(tenantId) {
       if (tenantId !== tx.workspaceId) throw new AccessDenied();
@@ -201,7 +241,7 @@ export function bindKnowledgeAuthorization<X extends Transaction>(
     try {
       await eligible(bound, actor, dependency);
     } catch (error) {
-      if (error instanceof KnowledgeError) throw new AccessDenied();
+      if (error instanceof KnowledgeError) throw Object.assign(new AccessDenied(), { cause: error });
       throw error;
     }
   };

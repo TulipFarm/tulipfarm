@@ -10,8 +10,11 @@ import { createWorkflows } from '../src/service.ts';
 import { activate } from './commands.fixture.ts';
 
 let db, w, runtime, service, sql;
-let sandbox: 'ok' | 'busy' | 'refuse' | 'unreachable' | 'pending' | 'broken' = 'ok';
+let sandbox: 'ok' | 'busy' | 'refuse' | 'unreachable' | 'pending' | 'broken' | 'crash' | 'lost' = 'ok';
+let beforeStart: (runId: string) => Promise<void> = async () => {};
 const ran: unknown[] = [];
+const attempts: boolean[] = [];
+const released: string[] = [];
 
 before(async () => {
   db = await fixture();
@@ -28,7 +31,16 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     (await db.platform.query(text.replaceAll('@', `"${w.names.schema}".`), values)).rows;
   service = createWorkflows(runtime, {
     snippets: {
-      submit: async job => {
+      release: async job => void released.push(`${job.runId}/${job.revision}/${job.stepId}`),
+      submit: async (job, attempt) => {
+        attempts.push(attempt.started);
+        if (sandbox === 'lost') return { kind: 'failed', error: 'interrupted' };
+        if (sandbox === 'crash') {
+          await beforeStart(job.runId);
+          await attempt.starting();
+          ran.push(job.input);
+          throw new Error('worker lost');
+        }
         if (sandbox === 'refuse') throw new SnippetRefused('sandbox-400');
         if (sandbox === 'busy') throw new SnippetBusy();
         if (sandbox === 'unreachable') throw new Error('offline');
@@ -328,6 +340,76 @@ test('a run with an unconfirmed Slack send is never repeated and is listed to ch
     [risky],
   );
   assert.equal((await recovery(id)).outcome, 'released');
+  await off(id);
+});
+
+test('code that started is never repeated, whatever became of its machine', async () => {
+  const { id } = await create();
+  sandbox = 'crash';
+  ran.length = attempts.length = released.length = 0;
+  const risky = await signal(id, { n: 1 });
+  assert.equal(await finish(risky), 'wait');
+  const [step] = await sql('SELECT output FROM @tf_workflow_steps WHERE run_id=$1', [risky]);
+  assert.deepEqual(step.output, { accepted: true });
+  assert.deepEqual(released, []);
+  sandbox = 'lost';
+  assert.equal(await finish(risky), 'done');
+  assert.deepEqual(attempts, [false, true]);
+  assert.equal((await run(risky)).error, 'snippet-interrupted');
+  assert.equal((await run(risky)).recovery_state, 'unsafe');
+  sandbox = 'ok';
+  await dueNow(id);
+  assert.deepEqual(await sweep(), []);
+  assert.deepEqual(ran, [{ n: 1 }]);
+  assert.deepEqual(
+    (await current(id)).recovery.check.map(item => item.runId),
+    [risky],
+  );
+  await off(id);
+});
+
+test('code starts for one worker only, and not after the run was cancelled', async () => {
+  const { id, revision } = await create();
+  sandbox = 'crash';
+  ran.length = released.length = 0;
+  const twice = await signal(id, { n: 1 });
+  beforeStart = async runId => {
+    beforeStart = async () => {};
+    await service.advance({ workspaceId: w.id, runId });
+  };
+  assert.equal(await finish(twice), 'wait');
+  assert.deepEqual(ran, [{ n: 1 }]);
+  await service.cancel(w.id, w.userId, id, twice);
+  assert.equal(await finish(twice), 'done');
+  assert.deepEqual(released, [`${twice}/${revision}/code`]);
+  ran.length = released.length = 0;
+  const cancelled = await signal(id, { n: 2 });
+  beforeStart = async runId => service.cancel(w.id, w.userId, id, runId);
+  assert.equal(await finish(cancelled), 'done');
+  beforeStart = async () => {};
+  assert.deepEqual(ran, []);
+  assert.deepEqual([...new Set(released)], [`${cancelled}/${revision}/code`]);
+  await off(id);
+});
+
+test('a start after a wait for a sandbox gets the normal time limit', async () => {
+  const { id } = await create();
+  const due = async (runId: string) =>
+    (
+      await sql(
+        'SELECT EXTRACT(EPOCH FROM due_at-clock_timestamp())/60 AS minutes FROM @tf_workflow_steps WHERE run_id=$1',
+        [runId],
+      )
+    )[0].minutes;
+  sandbox = 'busy';
+  const waited = await signal(id);
+  assert.equal(await finish(waited), 'wait');
+  assert.ok((await due(waited)) > 29);
+  sandbox = 'crash';
+  assert.equal(await finish(waited), 'wait');
+  const minutes = await due(waited);
+  assert.ok(minutes > 4 && minutes <= 5);
+  await service.cancel(w.id, w.userId, id, waited);
   await off(id);
 });
 

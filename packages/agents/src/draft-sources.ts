@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
 import {
   AccessDenied,
   SourceAuthorizationUnavailable,
@@ -119,42 +120,62 @@ async function checkDraftSources(
     ? chatReviewClosure(tx, actor, sources, { draftingChatId })
     : reviewSourceClosure(tx, sources, { draftingChatId }));
   const closure = latestTables ? await currentTableRevisions(tx, review.sources) : review.sources;
+  const together: (() => Promise<void>)[] = [];
+  const settle = async () => {
+    for (const checks = together.splice(0); checks.length;) await pipelinedAll(tx.client, checks.splice(0, 25));
+  };
   for (const source of savedDefinition ? await savedDefinitionSources(tx, closure) : closure) {
     const key = canonicalJson(source);
     if (visited.has(key)) continue;
     const incidental = !publicOnly && review.incidental.has(JSON.stringify(source));
     if (incidental && source.kind === 'private-conversation') continue;
     visited.add(key);
-    if (incidental && source.kind === 'agent-definition') {
-      await requirePersonalDefinitionSources(tx, [{ ...source, revision: 'all-saved-revisions' }], actor);
-      continue;
-    }
-    if (ownMemory && source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
-    else if (slackTurn && source.kind === 'shared-slack-turn') await slackTurn(source.eventId);
-    else if (privateConversation && source.kind === 'private-conversation') await privateConversation(source);
-    else if (ownTaskFiles && (source.kind === 'tulipfarm-file' || source.kind === 'library-file'))
-      await requireOwnTaskFile(tx, actor, source, runId);
+    const check = async () => {
+      if (incidental && source.kind === 'agent-definition') {
+        await requirePersonalDefinitionSources(tx, [{ ...source, revision: 'all-saved-revisions' }], actor);
+        return;
+      }
+      if (ownMemory && source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
+      else if (slackTurn && source.kind === 'shared-slack-turn') await slackTurn(source.eventId);
+      else if (privateConversation && source.kind === 'private-conversation') await privateConversation(source);
+      else if (ownTaskFiles && (source.kind === 'tulipfarm-file' || source.kind === 'library-file'))
+        await requireOwnTaskFile(tx, actor, source, runId);
+      else {
+        const ownChatRead = ownMemory && source.kind === 'github-personal' && source.origin !== 'task';
+        await requireProtectedSource(
+          tx,
+          actor,
+          source,
+          ownChatRead ? undefined : runId,
+          publicOnly,
+          readOnly || savedDefinition,
+        );
+      }
+      if (source.kind === 'agent-definition') {
+        if (
+          !archivedTargets?.has(source.agentId) &&
+          sources.some(input => input.kind === 'agent-definition' && input.agentId === source.agentId)
+        )
+          await requireAgentPermission(tx, actor, source.agentId, 'read');
+        else await requirePersonalDefinitionSources(tx, [{ ...source, revision: 'all-saved-revisions' }], actor);
+      }
+    };
+    if (databaseSources.has(source.kind)) together.push(check);
     else {
-      const ownChatRead = ownMemory && source.kind === 'github-personal' && source.origin !== 'task';
-      await requireProtectedSource(
-        tx,
-        actor,
-        source,
-        ownChatRead ? undefined : runId,
-        publicOnly,
-        readOnly || savedDefinition,
-      );
-    }
-    if (source.kind === 'agent-definition') {
-      if (
-        !archivedTargets?.has(source.agentId) &&
-        sources.some(input => input.kind === 'agent-definition' && input.agentId === source.agentId)
-      )
-        await requireAgentPermission(tx, actor, source.agentId, 'read');
-      else await requirePersonalDefinitionSources(tx, [{ ...source, revision: 'all-saved-revisions' }], actor);
+      await settle();
+      await check();
     }
   }
+  await settle();
 }
+
+const databaseSources = new Set<SourceDependency['kind']>([
+  'table',
+  'table-rows',
+  'table-schema',
+  'agent-definition',
+  'workspace-skill',
+]);
 
 async function requireOwnTaskFile(
   tx: AgentTransaction,

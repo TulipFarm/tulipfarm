@@ -861,6 +861,14 @@ test(
       retried.length = 0;
       await defaults.manage(ws.id, owner.userId, intentId, { action: 'retry' });
       assert.deepEqual(retried, [ids[2]]);
+
+      await db.platform.query(
+        `UPDATE ${table('slack_sources')} SET sync_state='failed',failure='not-linked',next_attempt_at=clock_timestamp() WHERE source_id=ANY($1::uuid[])`,
+        [[ids[0], ids[3]]],
+      );
+      const due = (await slack.due(ws.id)).map(w => w.sourceId);
+      assert.ok(due.includes(ids[0]), 'a failed source is due again once its owner can read it');
+      assert.ok(!due.includes(ids[3]), 'a source bound to another account still waits');
     } finally {
       await env.close();
     }

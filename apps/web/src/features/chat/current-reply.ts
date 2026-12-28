@@ -64,7 +64,7 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
   const answerText = shown || layoutJson ? '' : previewText;
   const activity = thinkingOf(running, tools.length > 0, progress);
   const queuedKey = turn?.status === 'queued' ? `${turn.id}:${turn.generation}` : null;
-  const processingKey =
+  const stepKey =
     turn?.status === 'processing'
       ? [
           turn.id,
@@ -73,10 +73,9 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
           progress?.status,
           progress?.toolRounds,
           tools.map(tool => tool.activityStatus ?? tool.status).join(','),
-          previewText.length,
-          layoutJson.length,
         ].join(':')
       : null;
+  const processingKey = stepKey && [stepKey, progress?.seq, previewText.length, layoutJson.length].join(':');
   return {
     pending,
     draftSent: (!!pending && !unconfirmed) || (command.kind === 'sending' && command.command.kind === 'send'),
@@ -95,6 +94,7 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
     activity,
     status: progress?.status,
     queuedKey,
+    stepKey,
     processingKey,
   };
 }

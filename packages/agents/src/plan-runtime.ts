@@ -1240,8 +1240,14 @@ export function createPlanRuntime(
         if (open.rows.length !== 1) throw new AccessDenied();
         const attempt = z.object({ id: uuidSchema, task: z.string(), sequence: z.number().int() }).parse(open.rows[0]);
         if (attempt.id !== command.attemptId) {
-          if (attempt.task !== plan.planning.verificationTask || command.report.outcome !== 'passed')
-            throw new AccessDenied();
+          const mismatch = () =>
+            new PlanGraphError(
+              'attempt-mismatch',
+              attempt.task,
+              undefined,
+              `This attempt ID is not your open claim. Your open claim is task ${attempt.task} with attempt ID ${attempt.id}. If this report is about that task, call plans.report again with that attempt ID and the same receipts. Otherwise finish and report that task first. Do not repeat the work itself.`,
+            );
+          if (attempt.task !== plan.planning.verificationTask || command.report.outcome !== 'passed') throw mismatch();
           const evidenceIds = [
             ...new Set(
               [...command.report.checks, ...command.report.requirements].flatMap(check =>
@@ -1249,14 +1255,14 @@ export function createPlanRuntime(
               ),
             ),
           ];
-          if (!evidenceIds.length) throw new AccessDenied();
+          if (!evidenceIds.length) throw mismatch();
           const bound = await tx.client.query(
             `SELECT call_id FROM ${relation(tx, 'tf_conversation_execution_steps')}
              WHERE turn_id=$1 AND plan_attempt_id=$2 AND call_id=ANY($3::uuid[])
                AND NOT EXISTS (SELECT 1 FROM ${attempts} WHERE id=$4)`,
             [origin.turnId, attempt.id, evidenceIds, command.attemptId],
           );
-          if (bound.rows.length !== evidenceIds.length) throw new AccessDenied();
+          if (bound.rows.length !== evidenceIds.length) throw mismatch();
         }
         const before = applyPlanningPrerequisites((await loadTasks(tx, plan.id)).map(toNode), plan.planning);
         const nodes = before.map(node => ({ ...node })),

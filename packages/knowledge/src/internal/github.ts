@@ -51,7 +51,9 @@ import {
   type KnowledgeRuntime as Runtime,
   type KnowledgeTx as Tx,
   unlinkedFailures,
+  itemFault,
 } from './provider-common.ts';
+import { settleKnowledgeAccess } from './access-renewal.ts';
 
 const markSchema = z.strictObject({
   head: z
@@ -1019,6 +1021,15 @@ export function createGitHubKnowledge({
       false,
     );
   }
+  async function renewAccess(
+    workspaceId: string,
+    actor: HumanActor,
+    sourceId: string,
+    target: { documentId: string; key: string },
+  ) {
+    denyMcpEgress();
+    return settleKnowledgeAccess(() => check(workspaceId, actor, sourceId, target.key, false), denial);
+  }
   async function renew(workspaceId: string, userId: string, sourceId: string, limit: number, staleOnly: boolean) {
     const captured = await memberRead(workspaceId, userId, async (tx, actor) => {
       await store.source(tx, actor, sourceId);
@@ -1441,7 +1452,8 @@ export function createGitHubKnowledge({
         if (current?.source_revision === read.sourceRevision && current.lexical_publication_id) return;
       }
       const bytes = Buffer.from(read.markdown);
-      if (read.title.length > 512) throw new GitHubCorpusError('too-large');
+      if (read.title.length > 512 || bytes.byteLength > githubCorpusLimits.markdownBytes)
+        throw new GitHubCorpusError('too-large');
       const revisionId = identity(`${documentId}:${read.sourceRevision}`);
       await fenced(work, token, async (tx, _s, human) => {
         const prior = z
@@ -1590,13 +1602,18 @@ export function createGitHubKnowledge({
           : error instanceof KnowledgeError || error instanceof GitHubCorpusError
             ? error.code
             : 'provider',
-        error instanceof KnowledgeParseError ? error.diagnostics : undefined,
+        error instanceof KnowledgeParseError ? error.diagnostics : itemFault(error) ? { error } : undefined,
       );
       if (
         denial(error) ||
         error instanceof AccessDenied ||
         (error instanceof GitHubCorpusError && !skippable.includes(error.code) && !isolatable(error)) ||
-        !(error instanceof KnowledgeParseError || error instanceof KnowledgeError || error instanceof GitHubCorpusError)
+        !(
+          error instanceof KnowledgeParseError ||
+          error instanceof KnowledgeError ||
+          error instanceof GitHubCorpusError ||
+          itemFault(error)
+        )
       )
         throw error;
     }
@@ -2279,6 +2296,7 @@ export function createGitHubKnowledge({
     evidence,
     original,
     refresh,
+    renewAccess,
     status,
     authority,
   };

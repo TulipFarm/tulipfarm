@@ -21,6 +21,12 @@ from Slack's own **Install App** page creates a token TulipFarm never receives.
 | App Home                        | Turn on **Home Tab**, and **Messages Tab** for direct messages. Without the Home tab, or without `app_home_opened`, Slack shows its own "work in progress" page instead of TulipFarm's welcome.                                     |
 | Agents & AI Apps                | Turn on for the agent view, streamed progress and thread titles. It needs the `assistant:write` scope.                                                                                                                              |
 
+Optional: `eventToken` in `SLACK_CONFIGURATION` is an app-level token (`xapp-`)
+with the `authorizations:read` scope. With it, TulipFarm asks Slack who can see
+an event and drops, without storing, the ones the app itself can't see. Set it
+before subscribing to any event on behalf of users; without it, a member's own
+direct messages would be treated as messages to TulipFarm.
+
 Event subscriptions and App Home settings take effect when saved; they don't
 need a reconnect unless Slack also asks for new scopes.
 

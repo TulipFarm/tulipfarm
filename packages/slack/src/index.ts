@@ -1,5 +1,6 @@
 export { createSlackInstallations, type SlackRuntime } from './installations.ts';
 export { createSlackInbox } from './inbox.ts';
+export { createSlackEventAudience } from './event-audience.ts';
 export { createSlackLinkPrompts, slackPromptWorkSchema, type SlackPromptWork } from './link-prompts.ts';
 export { createSlackMemberLinking } from './member-linking.ts';
 export { slackLinkFailure, slackOAuthErrorCode } from './link-diagnostics.ts';

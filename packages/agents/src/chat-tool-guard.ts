@@ -6,6 +6,7 @@ import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { createApiCallGuard } from './api-call-guard.ts';
 import { frameworkCallSchema, readOnlyCall, type FrameworkCall } from './tools.ts';
 
+const repeatedReadBytes = 1024 * 1024;
 const repeatableTools = new Set<string>(['tables.import.file']);
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
 const rerunAfterWrite = new Set<string>(['apps.preview.build']);
@@ -69,6 +70,21 @@ export function createChatToolGuard(
     else skipped.splice(skip, 1);
   }
   const reads = new Set<string>();
+  const answered = new Set<string>();
+  let repeatedBytes = 0;
+  const readAgain = (call: { tool: string }, output: string) => {
+    const key = fingerprint(call);
+    if (!answered.has(key)) {
+      answered.add(key);
+      return false;
+    }
+    repeatedBytes += Buffer.byteLength(output);
+    return repeatedBytes > repeatedReadBytes;
+  };
+  const forgetReads = () => {
+    answered.clear();
+    repeatedBytes = 0;
+  };
   const api = createApiCallGuard(priorCalls, priorResults);
   const writeFailures = new Map<string, number>();
   const failedWrite = (call: { tool: string; method?: unknown }, output: string) => {
@@ -85,7 +101,10 @@ export function createChatToolGuard(
     const parsed = z.object({ tool: z.string() }).passthrough().safeParse(call);
     if (beforeRetry || !parsed.success || parsed.data.tool === 'api.request') continue;
     const text = outputText(output);
-    if (!skippedOutput(text) && !failedWrite(parsed.data, text)) settledWrite(parsed.data, text);
+    if (skippedOutput(text) || failedWrite(parsed.data, text)) continue;
+    settledWrite(parsed.data, text);
+    if (repeatable(parsed.data)) readAgain(parsed.data, text);
+    else forgetReads();
   }
   let idleRounds = 0;
   return {
@@ -147,10 +166,12 @@ export function createChatToolGuard(
           unclaimed.clear();
         }
         reads.clear();
+        forgetReads();
         idleRounds = 0;
       } else {
         const key = fingerprint([call, output]);
-        if (!reads.has(key)) idleRounds = 0;
+        const wasteful = readAgain(call, output);
+        if (!wasteful && !reads.has(key)) idleRounds = 0;
         reads.add(key);
       }
     },

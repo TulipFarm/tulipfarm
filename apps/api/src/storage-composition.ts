@@ -105,6 +105,8 @@ import { registerFiles } from './files.ts';
 import { registerKnowledgeRoutes } from './knowledge-composition.ts';
 import { createStorageServices, registerStorageSweeps } from './storage-services.ts';
 import { createAgentEvals, registerAgentEvals } from './agent-evals.ts';
+import type { KnowledgeAccessRenewal } from '@tulipfarm/knowledge';
+import { registerKnowledgeAccess } from './knowledge-access.ts';
 import { registerAgentLessons } from './agent-lessons.ts';
 import { createAgentLessons } from '@tulipfarm/agents/agent-lessons-service';
 
@@ -118,6 +120,7 @@ export function registerStorageComposition(
   configuredAgentSetup?: AgentSetupOptions,
   defaultKnowledge?: ReturnType<typeof defaultKnowledgeStarter>,
   ensureDevPlans?: (workspaceId: string, userId: string) => Promise<void>,
+  renewal?: KnowledgeAccessRenewal,
 ) {
   if (!runtime) {
     registerWorkspaceMcp(app, dependencies.auth, null);
@@ -131,6 +134,7 @@ export function registerStorageComposition(
     modelFamilyEligibility,
     agentSetup: configuredAgentSetup,
     defaultKnowledge,
+    renewal,
   };
   const services = createStorageServices(app, sweepDependencies);
   registerStorageSweeps(app, sweepDependencies, services);
@@ -218,6 +222,7 @@ export function registerStorageComposition(
     },
     services.knowledge,
   );
+  registerKnowledgeAccess(app, runtime, services.knowledge.renewal);
   registerSystemPackages(app, {
     auth: dependencies.auth,
     service: services.systemPackages,

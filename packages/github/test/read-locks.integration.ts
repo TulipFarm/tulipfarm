@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
+import { AccessDenied, lockAuthorization, withRemoteSourceCheckMemo } from '@tulipfarm/access';
 import { GitHubCredentialRejected, githubCompatibility } from '@tulipfarm/github';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { createGitHubCorpusProvider } from '@tulipfarm/github/corpus';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { autoPolicyWrite } from '../../agents/dist/chat-action-review.js';
 import { createAuthoringDrafts } from '../../agents/dist/drafts.js';
+import { createSavedAgentService } from '../../agents/dist/saved-service.js';
+import { createChatTools } from '../../agents/dist/tools.js';
 import { createConversations } from '../../conversations/dist/index.js';
 import { connect } from '../../workspace-storage/test/integration/fixture.ts';
 import { githubFixture } from './fixture.ts';
@@ -612,7 +614,92 @@ test('draft operations with a personal GitHub source leave the chat and workspac
     assert.ok(await whileChecking(() => automatic(applied)));
     assert.equal(await saved(applied), 1);
 
+    const stream = { kind: 'text', turnId: sent.turnId, generation: 1, epoch: 1 };
+    const turn = (
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_conversation_turns')} SET streamed=jsonb_build_object('generation',generation,'epoch',attempt_epoch,'sources',$2::jsonb) WHERE id=$1 RETURNING generation,attempt_epoch`,
+        [sent.turnId, JSON.stringify(sources)],
+      )
+    ).rows[0];
+    Object.assign(stream, { generation: turn.generation, epoch: turn.attempt_epoch });
+    const chats = createConversations(authorized);
+    const streamed = () => chats.canReadStream(f.one.id, actor.userId, conversationId, stream);
+    assert.equal(await whileChecking(streamed), true);
+
+    const agentId = randomUUID();
+    const teamId = randomUUID();
+    const commandId = randomUUID();
+    const soul = 'c'.repeat(40);
+    const definitionRevision = 'd'.repeat(64);
+    const definition = agent.input.definition;
+    const seed = (query, values) => f.db.platform.query(query, values);
+    await seed(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Readers')`, [teamId]);
+    await seed(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id,role) VALUES ($1,$2,'manager')`, [
+      actor.membershipId,
+      teamId,
+    ]);
+    await seed(
+      `INSERT INTO ${f.table('tf_agent_commands')} (id,agent_id,membership_id,user_id,request_id,input) VALUES ($1,$2,$3,$4,$1,'{}')`,
+      [commandId, agentId, actor.membershipId, actor.userId],
+    );
+    await seed(
+      `INSERT INTO ${f.table('tf_soul_revisions')} (revision,parent_revision,agent_command_id,bundle_key,bundle_sha256) VALUES ($1,$2,$3,'fixture',$4)`,
+      [soul, '0'.repeat(40), commandId, digest],
+    );
+    await seed(`INSERT INTO ${f.table('tf_agents')} (id,enabled,owning_team_id,display_name) VALUES ($1,true,$2,$3)`, [
+      agentId,
+      teamId,
+      definition.name,
+    ]);
+    await seed(`INSERT INTO ${f.table('tf_agent_definitions')} (agent_id,revision,definition) VALUES ($1,$2,$3)`, [
+      agentId,
+      definitionRevision,
+      definition,
+    ]);
+    await seed(
+      `INSERT INTO ${f.table('tf_agent_saved_revisions')} (agent_id,soul_revision,definition_revision,projection) VALUES ($1,$2,$3,$4)`,
+      [
+        agentId,
+        soul,
+        definitionRevision,
+        {
+          workspaceId: f.one.id,
+          commit: soul,
+          kind: 'agent',
+          id: agentId,
+          path: 'agent.json',
+          bucket: 'fixture',
+          key: 'fixture',
+          sha256: definitionRevision,
+        },
+      ],
+    );
+    await seed(`UPDATE ${f.table('tf_agents')} SET saved_revision=$2 WHERE id=$1`, [agentId, soul]);
+    await seed(`INSERT INTO ${f.table('tf_agent_grants')} (agent_id,team_id,permission) VALUES ($1,$2,'read')`, [
+      agentId,
+      teamId,
+    ]);
+    const agents = createSavedAgentService(authorized, async () => ({ formatVersion: 1, id: agentId, ...definition }));
+    const home = () => agents.home(f.one.id, actor.userId, agentId);
+    const listed = async () => (await agents.list(f.one.id, actor.userId)).agents.map(item => item.id);
+    assert.equal((await whileChecking(home)).id, agentId);
+    assert.deepEqual(await whileChecking(listed), [agentId]);
+    const tool = await whileChecking(() =>
+      withRemoteSourceCheckMemo(() =>
+        createChatTools(authorized).invokeWithSources(
+          { workspaceId: f.one.id, actor, callId: randomUUID(), origin, runtime: authorized },
+          { tool: 'agents.list', limit: 10 },
+        ),
+      ),
+    );
+    const cited = tool.sources.map(source => JSON.stringify(source));
+    assert.ok(cited.length);
+    assert.equal(new Set(cited).size, cited.length, 'a retried tool read cites each source once');
+
     globalThis.fetch = async () => Response.json({ message: 'Not Found' }, { status: 404 });
+    assert.equal(await streamed(), false, 'a stream stops showing details once GitHub access ends');
+    await assert.rejects(home(), AccessDenied);
+    assert.deepEqual(await listed(), []);
     for (const [sequence, write] of [
       [4, callId => drafts.propose(f.one.id, actor, callId, origin, agent)],
       [5, automatic],

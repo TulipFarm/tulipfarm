@@ -316,7 +316,15 @@ export async function resultSources(
           revision: (await activeGeneration(tx, tableId)).revision,
         })),
       );
-      return [{ kind: 'table-rows', tableId: call.tableId, revision: call.expectedAppliedRevision }, ...linked];
+      const listed = agentQueryRecordListSchema.safeParse(result);
+      const others = (listed.data?.otherTables?.tables ?? [])
+        .filter(item => !targets.includes(item.tableId))
+        .map(item => ({ kind: 'table-rows' as const, tableId: item.tableId, revision: item.appliedRevision }));
+      return [
+        { kind: 'table-rows', tableId: call.tableId, revision: call.expectedAppliedRevision },
+        ...linked,
+        ...others,
+      ];
     }
     case 'rows.get':
     case 'rows.create':

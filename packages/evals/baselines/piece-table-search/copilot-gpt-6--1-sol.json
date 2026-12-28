@@ -1,0 +1,17 @@
+{
+  "suite": "piece-table-search",
+  "model": "copilot-gpt-6--1-sol",
+  "score": 100,
+  "runs": 6,
+  "recordedAt": "2026-12-27",
+  "cases": {
+    "search-move-and-task": {
+      "passed": 3,
+      "total": 3
+    },
+    "search-person-email": {
+      "passed": 3,
+      "total": 3
+    }
+  }
+}

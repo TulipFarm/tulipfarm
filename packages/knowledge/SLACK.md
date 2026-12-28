@@ -92,8 +92,10 @@ available conversations get an exact `conversations.replies` read. Only
 `thread_not_found`, a missing root, or a root outside the window tombstones a
 document. A partial or failed listing, or an unavailable conversation, never does.
 
-Search makes no Slack requests. Readers refresh up to 20 conversations per request.
-Owner work items renew at most five stale owner checks each.
+Readers refresh up to 20 conversations per request. Owner work items renew at most
+five stale owner checks each. Otherwise, an
+expired proof is checked again
+[when a document is used](GOOGLE.md#checking-access-when-a-document-is-used).
 
 ## Reader-first rollout
 

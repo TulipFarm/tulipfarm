@@ -1,5 +1,5 @@
 import { permissionModeSql, type PermissionMode } from '@tulipfarm/workspace-storage/action-review';
-import { AccessDenied, lockAuthorization, withCheckedSources } from '@tulipfarm/access';
+import { AccessDenied, deferRemoteSourceChecks, lockAuthorization, withCheckedSources } from '@tulipfarm/access';
 import { matchedInventorySources, readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
 import type { SlackActionsFactory } from '@tulipfarm/agents/slack-actions';
@@ -457,7 +457,7 @@ export async function beginReplySession(input: {
   const preread = input.inventory && input.inventoryRead ? await input.inventoryRead.catch(() => null) : null;
   const readsInventory = input.inventory && preread === null;
   const leaseStartedAt = Date.now();
-  const started = await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
+  const start = async (tx: Tx & { commonVersion: number }) => {
     await lockAuthorization(tx, 'read');
     const slackActor = await requireCurrentConversationSources(tx, fence.conversationId, fence.turnId);
     await renewConversationReplyLease(tx, fence);
@@ -501,7 +501,10 @@ export async function beginReplySession(input: {
       );
     const opened = await openHold(tx, 0, chat, minimum, bytes);
     return { destinations, read, matchedSources, mcp, authorized, recorded, opened, permissionMode };
-  });
+  };
+  const started = await deferRemoteSourceChecks(() =>
+    runtime.transaction(fence.workspaceId, commonCompatibility, start),
+  );
   inventoryRead = started.read;
   inventory = started.read?.inventory;
   inventorySources = started.matchedSources;
@@ -632,6 +635,7 @@ export async function beginReplySession(input: {
       if (added) inventorySources = resolveInventorySources(inventoryRead);
     },
     leaseSignal: lease.signal,
+    stop: (reason: unknown) => lease.stop(reason),
     whileLeased: <T>(reply: Promise<T>) => lease.guard(reply),
     permissionMode: started.permissionMode,
     readWorkspaceInventory: input.inventory ? async () => inventory : undefined,
@@ -653,28 +657,29 @@ export async function beginReplySession(input: {
       const tools = [...ranTools];
       const step = lastStep + 1;
       const startedAt = Date.now();
+      const renew = async (tx: Tx & { commonVersion: number }) => {
+        const refreshInventory =
+          input.inventory && tools.some(tool => inventoryTools.some(prefix => tool.startsWith(prefix)));
+        await lockAuthorization(tx, 'read');
+        const slackActor = await requireCurrentConversationSources(tx, fence.conversationId, fence.turnId);
+        await renewConversationReplyLease(tx, fence);
+        const mcp = tools.some(tool => tool.startsWith('mcp.')) ? await readCatalog(tx) : undefined;
+        const nextCatalogSources = mcp ? mergeSources([...catalogSources, ...mcp.sources]) : catalogSources;
+        const { read, nextInventorySources, context, authorized } = await withCheckedSources(tx, async () => {
+          const read = refreshInventory ? await readInventory(tx, slackActor) : undefined;
+          const nextInventorySources = read ? resolveInventorySources(read) : inventorySources;
+          const context = mergeSources([...nextCatalogSources, ...nextInventorySources]);
+          const authorized = await authorize(tx, slackActor, [...sources, ...context], nextInventorySources);
+          return { read, nextInventorySources, context, authorized };
+        });
+        const recorded = await recordModelSources(tx, step, mergeSources([...input.retainedSources, ...context]));
+        const flushed = await flushPlanTime(tx);
+        await settleHold(tx, hold);
+        const opened = await openHold(tx, step, chat, minimum, lastInputBytes);
+        return { read, nextInventorySources, mcp, nextCatalogSources, authorized, recorded, flushed, opened };
+      };
       const result = await observeChatDetail('checkpoint', () =>
-        runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
-          const refreshInventory =
-            input.inventory && tools.some(tool => inventoryTools.some(prefix => tool.startsWith(prefix)));
-          await lockAuthorization(tx, 'read');
-          const slackActor = await requireCurrentConversationSources(tx, fence.conversationId, fence.turnId);
-          await renewConversationReplyLease(tx, fence);
-          const mcp = tools.some(tool => tool.startsWith('mcp.')) ? await readCatalog(tx) : undefined;
-          const nextCatalogSources = mcp ? mergeSources([...catalogSources, ...mcp.sources]) : catalogSources;
-          const { read, nextInventorySources, context, authorized } = await withCheckedSources(tx, async () => {
-            const read = refreshInventory ? await readInventory(tx, slackActor) : undefined;
-            const nextInventorySources = read ? resolveInventorySources(read) : inventorySources;
-            const context = mergeSources([...nextCatalogSources, ...nextInventorySources]);
-            const authorized = await authorize(tx, slackActor, [...sources, ...context], nextInventorySources);
-            return { read, nextInventorySources, context, authorized };
-          });
-          const recorded = await recordModelSources(tx, step, mergeSources([...input.retainedSources, ...context]));
-          const flushed = await flushPlanTime(tx);
-          await settleHold(tx, hold);
-          const opened = await openHold(tx, step, chat, minimum, lastInputBytes);
-          return { read, nextInventorySources, mcp, nextCatalogSources, authorized, recorded, flushed, opened };
-        }),
+        deferRemoteSourceChecks(() => runtime.transaction(fence.workspaceId, commonCompatibility, renew)),
       );
       lease.renewed(startedAt);
       ranTools.clear();
@@ -692,7 +697,7 @@ export async function beginReplySession(input: {
     async authorizeSources(sources: readonly SourceDependency[]) {
       const all = [...sources, ...contextSources()];
       if (keyOf(all) === authorizedKey) return;
-      const result = await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
+      const allow = async (tx: Tx & { commonVersion: number }) => {
         await lockAuthorization(tx);
         const slackActor = await requireCurrentConversationSources(tx, fence.conversationId, fence.turnId);
         const authorized = await authorize(tx, slackActor, all, inventorySources);
@@ -702,7 +707,10 @@ export async function beginReplySession(input: {
           mergeSources([...input.retainedSources, ...contextSources()]),
         );
         return { authorized, recorded };
-      });
+      };
+      const result = await deferRemoteSourceChecks(() =>
+        runtime.transaction(fence.workspaceId, commonCompatibility, allow),
+      );
       authorizedKey = result.authorized;
       modelSourcesKey = result.recorded;
     },
