@@ -246,6 +246,7 @@ const spanAttributes = new Set([
   'authorization_lock.outcome',
   'authorization_lock.retries',
   'authorization_lock.waited_ms',
+  'authorization_lock.held_ms',
   'attempt',
   'provider',
   'status_class',
@@ -301,6 +302,8 @@ const logOnlyAttributes = new Set([
   'completion.reason',
   'layout.reason',
   'error.site',
+  'authorization_lock.holder',
+  'authorization_lock.caller',
   'task.id',
   'workspace.id',
   'conversation.id',
@@ -326,7 +329,7 @@ const logOnlyAttributes = new Set([
   'harness.stage',
   'harness.exit_code',
 ]);
-const errorSitePattern = /^[\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}( < [\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}){0,7}$/;
+const errorSitePattern = /^[\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}( < [\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}){0,31}$/;
 const rowIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const dependencyEndpoints = [
@@ -389,7 +392,8 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key === 'layout.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
     if (key === 'harness.name' || key === 'harness.stage') return safeFailureCode(value);
     if (key === 'harness.exit_code') return typeof value === 'number' && Number.isSafeInteger(value);
-    if (key === 'error.site') return typeof value === 'string' && errorSitePattern.test(value);
+    if (key === 'error.site' || key === 'authorization_lock.holder' || key === 'authorization_lock.caller')
+      return typeof value === 'string' && errorSitePattern.test(value);
     if (key === 'table') return typeof value === 'string' && /^(tf_[a-z0-9_]{1,60}|custom|other)$/.test(value);
     if (key === 'workspace.version') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (key.startsWith('table.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -918,6 +922,7 @@ type Event =
   | 'call_failed'
   | 'reply_marker_stripped'
   | 'authorization_lock_failed'
+  | 'authorization_lock_held'
   | 'task_status_changed';
 type Level = 'debug' | 'info' | 'warn' | 'error';
 const severity = {
@@ -928,7 +933,7 @@ const severity = {
 };
 const backgroundContext = new AsyncLocalStorage<{ job: string; entryPoint: 'scheduler'; run_id: string }>();
 
-export function errorSite(error: unknown): string | undefined {
+export function errorSite(error: unknown, depth = 8): string | undefined {
   if (!(error instanceof Error) || !error.stack) return undefined;
   const frames = [];
   for (const line of error.stack.split('\n').slice(1)) {
@@ -939,7 +944,7 @@ export function errorSite(error: unknown): string | undefined {
       .slice(-1)[0]!
       .replace(/\.[cm]?[jt]s$/, '');
     frames.push(`${(match[1] ?? 'anonymous').slice(-80)}@${file.slice(0, 80)}:${match[3]}`);
-    if (frames.length === 8) break;
+    if (frames.length === depth) break;
   }
   const site = frames.join(' < ');
   return errorSitePattern.test(site) ? site : undefined;
@@ -1165,6 +1170,21 @@ export function recordAuthorizationLock(
     };
     trace.getActiveSpan()?.setAttributes(attributes);
     if (outcome === 'failed') log('warn', 'dependency', 'authorization_lock_failed', attributes);
+  } catch {}
+}
+
+const longLockHoldMs = 2_000;
+
+export function recordAuthorizationLockHold(mode: 'read' | 'write', heldMs: number, holder: Error, caller?: Error) {
+  if (heldMs < longLockHoldMs) return;
+  try {
+    const attributes = { 'authorization_lock.mode': mode, 'authorization_lock.held_ms': Math.round(heldMs) };
+    trace.getActiveSpan()?.setAttributes(attributes);
+    log('warn', 'dependency', 'authorization_lock_held', {
+      ...attributes,
+      'authorization_lock.holder': errorSite(holder),
+      'authorization_lock.caller': errorSite(caller, 32),
+    });
   } catch {}
 }
 

@@ -8,7 +8,8 @@ import {
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
 import { fixture, connect } from '../../workspace-storage/test/integration/fixture.ts';
-import { inTransaction } from '../../workspace-storage/src/provisioning.ts';
+import { inTransaction } from '@tulipfarm/workspace-storage/provisioning';
+import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { closeTransactionMemos, openTransactionMemos } from '@tulipfarm/workspace-storage/transaction-reads';
 import {
   AuthorizationLockUpgradeError,
@@ -373,6 +374,93 @@ test('concurrent transactions holding read authorization locks fail fast instead
   } finally {
     await first.end();
     await second.end();
+    await setup.close();
+  }
+});
+
+function captureHolds(t) {
+  const lines = [];
+  const write = process.stdout.write;
+  t.mock.method(process.stdout, 'write', (line, ...rest) => {
+    if (typeof line !== 'string' || !line.includes('"authorization_lock_held"'))
+      return write.call(process.stdout, line, ...rest);
+    lines.push(JSON.parse(line));
+    return true;
+  });
+  return lines;
+}
+
+const holdFor = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+test('a lock held too long names the code that held it, once, whether it commits or rolls back', async t => {
+  const locks = await lockFixture();
+  const holds = captureHolds(t);
+  try {
+    async function slowOwner(client, fail) {
+      await lockAuthorization({ client, schema: locks.schema }, 'write');
+      await lockAuthorization({ client, schema: locks.schema }, 'read');
+      await holdFor(2100);
+      if (fail) throw new Error('fixture failure');
+    }
+    await inTransaction(locks.holder, client => slowOwner(client, false));
+    assert.equal(holds.length, 1);
+    await assert.rejects(
+      inTransaction(locks.holder, client => slowOwner(client, true)),
+      /fixture failure/,
+    );
+    assert.equal(holds.length, 2);
+    for (const line of holds) {
+      assert.equal(line.level, 'warn');
+      assert.equal(line['authorization_lock.mode'], 'write');
+      assert.ok(line['authorization_lock.held_ms'] >= 2000 && line['authorization_lock.held_ms'] < 5000);
+      assert.match(line['authorization_lock.holder'], /slowOwner@authorization-lock\.integration:\d+/);
+      assert.equal(JSON.stringify(line).includes(locks.schema), false);
+    }
+    await inTransaction(locks.holder, async client => {
+      await holdFor(2100);
+      await lockAuthorization({ client, schema: locks.schema }, 'write');
+    });
+    await inTransaction(locks.holder, () => holdFor(2100));
+    assert.equal(holds.length, 2, 'time before the lock, and later work without it, does not count');
+  } finally {
+    await locks.close();
+  }
+});
+
+test('a workspace request that holds its member lock too long names the request behind shared wrappers', async t => {
+  const setup = await fixture();
+  const workspace = await setup.create();
+  const runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: setup.login(workspace) }),
+  });
+  const holds = captureHolds(t);
+  try {
+    async function sharedWrapper(fail) {
+      return runtime.transaction(workspace.id, { minimum: 1, maximum: commonCompatibility.maximum }, async tx => {
+        await lockAndResolveHuman(tx, workspace.userId);
+        await holdFor(2100);
+        if (fail) throw new Error('fixture failure');
+      });
+    }
+    async function savingRequest() {
+      await sharedWrapper(false);
+    }
+    async function failingRequest() {
+      await sharedWrapper(true);
+    }
+    await savingRequest();
+    await assert.rejects(failingRequest(), /fixture failure/);
+    assert.deepEqual(
+      holds.map(line => line['authorization_lock.mode']),
+      ['read', 'read'],
+    );
+    assert.match(holds[0]['authorization_lock.caller'], /savingRequest@authorization-lock\.integration:\d+/);
+    assert.match(holds[1]['authorization_lock.caller'], /failingRequest@authorization-lock\.integration:\d+/);
+  } finally {
+    await runtime.close();
     await setup.close();
   }
 });
