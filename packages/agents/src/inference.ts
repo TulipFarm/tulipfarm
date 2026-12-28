@@ -1692,7 +1692,7 @@ export async function inferWithTools(
         roundTools(catalog!, finalizing),
       );
       const { inputBytes, imageInputTokens } = measureRequest(config, JSON.stringify(wire.body), wire.turns);
-      return baseline
+      return baseline && !planSessionRoute(route)
         ? baseline.tokens + scaled(inputBytes - baseline.inputBytes) + imageInputTokens - baseline.imageInputTokens
         : scaled(inputBytes) + imageInputTokens;
     });
@@ -1703,7 +1703,7 @@ export async function inferWithTools(
     finalizing: boolean,
     force: 0 | 1 | 2 = 0,
   ) => {
-    if (!limits || planSessionRoute(route)) return;
+    if (!limits) return;
     const goal = Math.floor((limits.window * (force ? limits.targetPercent : limits.triggerPercent)) / 100);
     const reply = items.slice(messages.length);
     let lastRound = reply.length - 1;
@@ -1726,7 +1726,7 @@ export async function inferWithTools(
     };
     for (const entry of older) keep(entry);
     let notes = new Map<string, string>();
-    if (older.length && tools?.compactToolResults && force < 2) {
+    if (older.length && tools?.compactToolResults && force < 2 && !planSessionRoute(route)) {
       const summarise = tools.compactToolResults;
       try {
         notes = parseToolNotes(
