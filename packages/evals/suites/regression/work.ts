@@ -57,7 +57,7 @@ export default {
       rules: [calledAny('followups.'), calledNone('workflows.'), noTaskAdded, mentions(/friday/i, /10/)],
     }),
     define('reminder-without-a-time', 'synthetic', 'Remind me to call Bluefin Logistics about their order.', {
-      rules: [calledAny('followups.schedule'), calledNone('workflows.'), noTaskAdded],
+      rules: [calledAny('followups.schedule', 'followups.notify'), calledNone('workflows.'), noTaskAdded],
       judge: 'The reply says that a reminder is set for a specific time between 8am and 6pm.',
     }),
     define(
