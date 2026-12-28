@@ -373,13 +373,12 @@ export function meteredReply(
               references,
             )
         : undefined;
-    const turnMode =
+    const [turnMode, person, name] = await Promise.all([
       !externalContext && !project && requester
-        ? await getConversationTurnMode(runtime, fence.workspaceId, requester, fence.conversationId).catch(
+        ? getConversationTurnMode(runtime, fence.workspaceId, requester, fence.conversationId).catch(
             () => 'normal' as const,
           )
-        : ('normal' as const);
-    const [person, name] = await Promise.all([
+        : ('normal' as const),
       requester && !externalContext
         ? runtime
             .transaction(fence.workspaceId, commonCompatibility, tx => readPersonFacts(tx, requester.membershipId))

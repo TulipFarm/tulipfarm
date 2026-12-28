@@ -125,6 +125,22 @@ test('a greeting reads once at the start and writes once at the end', { timeout:
   );
 });
 
+test('a second reply that uses a tool does not check again which tables exist', { timeout: 60000 }, async t => {
+  const h = await harness(t, (kind, n) => {
+    if (kind === 'chat' && n % 2 === 1) return { body: anthropicTools([{ tool: 'tables.definitions' }]) };
+  });
+  assert.equal(await h.run(await h.send()), 'completed');
+  const work = await h.send();
+  h.meter.reset();
+  assert.equal(await h.run(work), 'completed');
+  const statements = h.meter.transactions.flatMap(r => r.statements);
+  assert.ok(statements.some(s => /tf_conversation_tool_calls/.test(s)));
+  assert.deepEqual(
+    statements.filter(s => /to_regclass/.test(s)),
+    [],
+  );
+});
+
 test('concurrent replies in one workspace never overdraw the balance', { timeout: 120000 }, async t => {
   const h = await harness(t, async kind => {
     if (kind === 'chat') await new Promise(resolve => setTimeout(resolve, 150));

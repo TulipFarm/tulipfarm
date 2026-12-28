@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pipelined, pipelinedAll, sharedLookup } from '../../src/transaction-reads.ts';
+import { randomUUID } from 'node:crypto';
+import {
+  pipelined,
+  pipelinedAll,
+  relationInstalled,
+  relationReadable,
+  sharedLookup,
+} from '../../src/transaction-reads.ts';
 import { Client } from 'pg';
 
 async function client(t) {
@@ -132,4 +139,37 @@ test('outside a pipelined batch a shared lookup is one plain query', async t => 
   const result = await sharedLookup(db, grantSql, grantTypes, [items[0]!, people[0]!, 'read']);
   assert.equal(result.rowCount, 1);
   assert.equal(sent(), 1);
+});
+
+test('a table added while the process runs is noticed, then never looked up again', async t => {
+  const { db } = await client(t);
+  const [first, second] = [randomUUID(), randomUUID()].map(id => `ws_${id.replaceAll('-', '')}`);
+  await db.query(`CREATE SCHEMA ${first}; CREATE SCHEMA ${second}`);
+  const lookups = [];
+  const query = db.query;
+  t.mock.method(db, 'query', function (text, ...rest) {
+    if (String(text).includes('to_regclass')) lookups.push(rest[0][0]);
+    return query.call(this, text, ...rest);
+  });
+  const table = `"${first}"."tf_later"`;
+  for (const check of [relationInstalled, relationReadable]) assert.equal(await check(db, table), false);
+  await db.query(`CREATE TABLE ${table} (id int)`);
+  for (const check of [relationInstalled, relationReadable]) assert.equal(await check(db, table), true);
+  assert.equal(lookups.length, 4);
+  for (const check of [relationInstalled, relationReadable]) assert.equal(await check(db, table), true);
+  assert.equal(lookups.length, 4);
+  assert.equal(await relationInstalled(db, `"${second}"."tf_later"`), false);
+  assert.equal(lookups.length, 5);
+});
+
+test('a table that exists but may not be read is not remembered as readable', async t => {
+  const { db } = await client(t);
+  const id = randomUUID().replaceAll('-', '');
+  const table = `"ws_${id}"."tf_private"`;
+  await db.query(`CREATE SCHEMA ws_${id}; CREATE TABLE ${table} (id int); CREATE ROLE reader_${id};
+    GRANT USAGE ON SCHEMA ws_${id} TO reader_${id}; SET LOCAL ROLE reader_${id}`);
+  assert.equal(await relationInstalled(db, table), true);
+  assert.equal(await relationReadable(db, table), false);
+  await db.query(`RESET ROLE; GRANT SELECT ON ${table} TO reader_${id}; SET LOCAL ROLE reader_${id}`);
+  assert.equal(await relationReadable(db, table), true);
 });
