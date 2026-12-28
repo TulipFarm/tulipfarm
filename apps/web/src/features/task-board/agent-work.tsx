@@ -11,7 +11,8 @@ import { GitHubTaskSourceCard } from '@/features/chat/github-investigation-card'
 import { taskCredits, type TaskSummary } from '@/features/tasks/api';
 import { ExecutionStageBar, executionPhaseFromCard, GroupedExecutionSteps } from '@/features/tasks/execution-steps';
 import type { TaskCard } from './api';
-import { currentStep, duration, sentence } from './live';
+import { duration } from '@/lib/elapsed';
+import { currentStep, sentence } from './live';
 
 export const stateLabels = {
   queued: 'Queued',

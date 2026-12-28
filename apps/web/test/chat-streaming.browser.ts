@@ -573,6 +573,38 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
     );
 
     await scenario(
+      'a long step that keeps reporting shows its time, and only silence brings the slow notice',
+      async ({ page, state, turnId, history, open }) => {
+        await page.clock.install();
+        history[0].turn.status = 'processing';
+        const beat = seq =>
+          `event: progress\ndata: ${JSON.stringify({ turnId, generation: 0, epoch: 1, step: 1, round: 1, status: 'tool', tool: 'tables.list', toolRounds: 0, seq })}\n\n`;
+        history[0].tools = [{ id: randomUUID(), tool: 'tables.list', status: 'running' }];
+        state.events = { status: 200, body: `retry: 60000\n\n${beat(0)}` };
+        await open();
+        const indicator = page.locator('[data-slot="reply-progress"]');
+        await indicator.getByText('Listing business tables').waitFor();
+        const time = indicator.locator('[data-slot="reply-progress-time"]');
+        const slow = page.getByText('This step is taking longer than usual. The reply continues, or you can stop it.', {
+          exact: true,
+        });
+        assert.equal(await time.count(), 0, 'a short step shows no time');
+        for (let seq = 1; seq <= 6; seq++) {
+          await page.clock.runFor(10_000);
+          state.events.send(beat(seq));
+          await delay(100);
+          await page.clock.runFor(1);
+          assert.equal(await slow.count(), 0, `no slow notice after ${seq * 10} seconds of reports`);
+        }
+        assert.match(await time.innerText(), /^1m \d+s$/, 'reports do not restart the step time');
+        await screenshot(page, 'long-step-reporting');
+        await page.clock.runFor(20_001);
+        await slow.waitFor();
+        await screenshot(page, 'long-step-silent');
+      },
+    );
+
+    await scenario(
       'unconfirmed completion keeps the answer and Stop, bounds checks, and recovers with Retry',
       async ({ page, state, turnId, complete, open }) => {
         await page.clock.install();
