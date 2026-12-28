@@ -228,7 +228,9 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
   let officialSkillsPoller: ReturnType<typeof startOfficialSkillsCachePoller> | undefined;
   try {
     email = emailEnabled && role !== 'knowledge' ? await createEmailDeliveryComposition() : undefined;
-    resources = isolatedStorageEnabled() ? createTableAuthoringComposition() : undefined;
+    resources = isolatedStorageEnabled()
+      ? createTableAuthoringComposition((workspaceId, planId) => planDispatch?.wake(workspaceId, planId))
+      : undefined;
     if (role === 'knowledge' && !resources) throw new Error('The knowledge worker requires isolated workspace storage');
     if (resources) registerFlagSubjectResolver(resources.flagContext);
     const coreResources = role === 'knowledge' ? undefined : resources;
@@ -527,6 +529,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
             runtime: guarded,
             discover: coreResources.readyTaskWorkspaces,
             wakePlan: planDispatch.wake,
+            startReply: (workspaceId, chatId) => replyDispatch?.next(workspaceId, chatId) ?? Promise.resolve(),
             wakeTask: (workspaceId, taskId) => taskDispatch?.wake(workspaceId, taskId) ?? Promise.resolve(),
             knowledge: createKnowledgeTools({ runtime: coreResources.runtime }),
             files: chatObjects ? createFiles(guarded, chatObjects) : undefined,

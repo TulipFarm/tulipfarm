@@ -210,7 +210,7 @@ export async function wakePlanWait(tx: AgentTransaction, plan: { id: string; cha
     [plan.chatId, plan.id],
   );
 }
-export type PlanChat = { chatId: string } | { google: string } | { atlassian: string };
+export type PlanChat = { chatId: string } | { table: string } | { google: string } | { atlassian: string };
 export async function activeChatPlans(
   runtime: AgentStorage,
   workspaceId: string,
@@ -229,7 +229,9 @@ export async function activeChatPlans(
                 `SELECT plan.id FROM ${relation(tx, 'tf_agent_plans')} plan WHERE plan.conversation_id=${
                   'chatId' in chat
                     ? '$1'
-                    : `(SELECT c.conversation_id FROM ${relation(tx, 'google' in chat ? 'tf_google_proposals' : 'tf_atlassian_proposals')} p
+                    : 'table' in chat
+                      ? `(SELECT conversation_id FROM ${relation(tx, 'tf_table_proposals')} WHERE id=$1)`
+                      : `(SELECT c.conversation_id FROM ${relation(tx, 'google' in chat ? 'tf_google_proposals' : 'tf_atlassian_proposals')} p
                         JOIN ${relation(tx, 'tf_conversation_tool_calls')} c ON c.id=p.command_id WHERE p.id=$1)`
                 } AND plan.lifecycle='active' AND NOT ($2 AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_turns')} t
                   WHERE t.conversation_id=plan.conversation_id AND t.status IN ('queued','processing','waiting','reconciling')))

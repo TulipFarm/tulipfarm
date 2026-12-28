@@ -1353,6 +1353,7 @@ export function createPlanRuntime(
       workspaceId: string,
       planId: string,
       wakeTask?: (workspaceId: string, taskId: string) => Promise<unknown>,
+      startReply?: (workspaceId: string, chatId: string) => Promise<unknown>,
     ): Promise<PlanProgress> {
       const watched = await runtime.transaction(uuidSchema.parse(workspaceId), planCompatibility, async tx => ({
         plan: await loadPlan(tx, planId, false),
@@ -1384,6 +1385,7 @@ export function createPlanRuntime(
         }
       });
       const advanced = await advance(workspaceId, planId, observations);
+      await startReply?.(workspaceId, watched.plan.chatId);
       for (const attemptId of advanced.starts) {
         if (!tasks) break;
         const work = await runtime.transaction(uuidSchema.parse(workspaceId), planCompatibility, async tx => {

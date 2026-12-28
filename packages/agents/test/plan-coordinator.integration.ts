@@ -934,7 +934,7 @@ test('a live reply releases approved archive steps and keeps undecided or declin
       runtime.transaction(w.id, coordinator.compatibility, tx => coordinatorAdmission(tx, fence, input));
     const lifecycle = value =>
       query(`UPDATE ${table('tf_agent_plans')} SET lifecycle=$2 WHERE id=$1`, [plan.id, value]);
-    const step = () => coordinator.step(w.id, plan.id);
+    const step = (wakeReply = undefined) => coordinator.step(w.id, plan.id, undefined, wakeReply);
     const turn = async () =>
       (
         await query(
@@ -969,6 +969,7 @@ test('a live reply releases approved archive steps and keeps undecided or declin
       runtime.transaction(w.id, coordinator.compatibility, tx => wakePlanWait(tx, { id: plan.id, chatId }));
     return {
       planId: plan.id,
+      chatId,
       turn,
       wakeable,
       wait,
@@ -1223,6 +1224,42 @@ test('a live reply releases approved archive steps and keeps undecided or declin
     );
     await run.step();
     assert.equal((await run.turn()).status, 'queued');
+  });
+
+  await t.test('a step that queues a reply starts that reply', async () => {
+    const run = await waitingPlan(['one']);
+    const [one] = await run.propose('one');
+    await query(`UPDATE ${table('tf_conversation_turns')} SET status='cancelled',lease_until=NULL WHERE id=$1`, [
+      run.turnId,
+    ]);
+    await run.decide(one, true);
+    const started = [];
+    await run.step(async (workspaceId, chatId) => {
+      const queued = await query(
+        `SELECT 1 FROM ${table('tf_conversation_turns')} WHERE conversation_id=$1 AND status='queued'`,
+        [chatId],
+      );
+      started.push({ workspaceId, chatId, queued: queued.rowCount });
+    });
+    assert.deepEqual(await run.states(), { one: 'ready', verify: 'pending' });
+    assert.deepEqual(started, [{ workspaceId: w.id, chatId: run.chatId, queued: 1 }]);
+  });
+
+  await t.test('a table change finds the active plan in its chat', async () => {
+    const run = await waitingPlan(['one']);
+    const other = await waitingPlan(['one']);
+    const proposalId = randomUUID();
+    const digest = 'a'.repeat(64);
+    await query(
+      `INSERT INTO ${table('tf_table_proposals')} (id,conversation_id,turn_id,membership_id,user_id,input_digest,digest,manifest,expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$6,'{"plans":[]}',clock_timestamp()+interval '1 hour')`,
+      [proposalId, run.chatId, run.turnId, w.membershipId, w.userId, digest],
+    );
+    assert.deepEqual(await activeChatPlans(runtime, w.id, { table: proposalId }), [run.planId]);
+    assert.deepEqual(await activeChatPlans(runtime, w.id, { table: randomUUID() }), []);
+    await run.lifecycle('paused');
+    assert.deepEqual(await activeChatPlans(runtime, w.id, { table: proposalId }), []);
+    assert.deepEqual(await other.wakeable(false), [other.planId]);
   });
 
   await t.test('a finished reply leaves its active plan ready to wake', async () => {
