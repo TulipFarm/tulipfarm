@@ -12,6 +12,7 @@ import {
   remoteSourceCheckKey,
   RemoteSourceChecksDeferred,
   withRemoteSourceCheckBudget,
+  withinSourceTransaction,
   withRemoteSourceCheckMemo,
   withoutRemoteSourceChecks,
 } from '../src/remote-checks.ts';
@@ -360,4 +361,20 @@ test('without remote checks, known answers are reused and unknown ones start no 
     error => error === denied,
   );
   assert.equal(log.includes('check unknown'), false);
+});
+
+test('work bound to an open source transaction checks inline and leaves deferring to the transaction owner', async () => {
+  const check = async () => {};
+  const nested = () => withinSourceTransaction(() => deferRemoteSourceChecks(bound));
+  const bound = async () => remoteSourceCheck('a', check);
+  assert.equal(await nested(), 'inline');
+  let rounds = 0;
+  const result = await deferRemoteSourceChecks(async () => {
+    rounds++;
+    const mode = await nested();
+    if (mode === 'deferred') throw new RemoteSourceChecksDeferred();
+    return mode;
+  });
+  assert.equal(result, 'verified');
+  assert.equal(rounds, 2);
 });

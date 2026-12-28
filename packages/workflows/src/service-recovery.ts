@@ -229,12 +229,48 @@ export function createWorkflowRecovery(deps: {
     });
   }
 
-  async function sweep(tx: WorkflowTransaction, workspaceId: string, woken: Set<string>, isolated: Isolated) {
+  function sweepQueries(tx: WorkflowTransaction) {
+    const runs = table(tx, 'tf_workflow_runs'),
+      recoveries = table(tx, 'tf_workflow_recoveries');
+    return {
+      expired: `FROM ${runs} WHERE recovery_state='held' AND status='queued' AND created_at<clock_timestamp()-interval '${recoveryLimits.days} days'`,
+      attempts: `FROM ${recoveries} v WHERE v.ended_at IS NULL AND v.next_attempt_at<=clock_timestamp() AND NOT ${pausedSweep(tx, 'v.workflow_id')} AND (v.next_attempt_at<clock_timestamp()-interval '1 hour' OR NOT EXISTS (SELECT 1 FROM ${runs} r WHERE r.id=v.probe_run_id AND r.status IN ('queued','running','waiting')))`,
+      notices: `FROM ${recoveries} v WHERE v.ended_at IS NULL AND NOT v.trial AND v.notified_at IS NULL AND v.started_at<clock_timestamp()-interval '1 hour' AND NOT ${pausedSweep(tx, 'v.workflow_id')}`,
+      drains: `FROM ${table(tx, 'tf_workflows')} w JOIN (SELECT r.workflow_id,min(COALESCE(r.resumed_from_at,r.created_at)) AS first FROM ${runs} r WHERE ${awaitingRecovery('r')} GROUP BY r.workflow_id) p ON p.workflow_id=w.id WHERE w.enabled AND NOT ${recovering(tx, 'w.id')} AND NOT ${pausedSweep(tx, 'w.id')} AND (SELECT count(*) FROM ${runs} l WHERE l.workflow_id=w.id AND l.status IN ('queued','running','waiting') AND l.recovery_state IS DISTINCT FROM 'held' AND l.sponsorship_id IS NOT NULL)<${workflowLimits.workflow + workflowLimits.parked}`,
+    };
+  }
+
+  async function due(tx: WorkflowTransaction) {
+    if (!recoveryInstalled(tx)) return false;
+    const { expired, attempts, notices, drains } = sweepQueries(tx);
+    const row = (
+      await tx.client.query(
+        `SELECT EXISTS (SELECT 1 ${expired}) OR EXISTS (SELECT 1 ${attempts}) OR EXISTS (SELECT 1 ${notices}) OR EXISTS (SELECT 1 ${drains}) AS due`,
+      )
+    ).rows[0];
+    return row?.due === true;
+  }
+
+  async function observe(tx: WorkflowTransaction, workspaceId: string) {
+    if (!recoveryInstalled(tx)) return;
+    const open = z
+      .array(z.object({ code: z.string(), workflows: z.number(), oldest: z.number() }))
+      .parse(
+        (
+          await tx.client.query(
+            `SELECT error_code AS code,count(*)::integer AS workflows,EXTRACT(EPOCH FROM clock_timestamp()-min(started_at))::float8 AS oldest FROM ${table(tx, 'tf_workflow_recoveries')} WHERE ended_at IS NULL AND NOT trial GROUP BY error_code`,
+          )
+        ).rows,
+      );
+    afterCommit(tx.client, () => observeWorkflowRecoveries(workspaceId, open));
+  }
+
+  async function sweep(tx: WorkflowTransaction, woken: Set<string>, isolated: Isolated) {
     if (!recoveryInstalled(tx)) return;
     const runs = table(tx, 'tf_workflow_runs'),
       recoveries = table(tx, 'tf_workflow_recoveries');
-    const ids = async (query: string, values: unknown[] = []) =>
-      (await tx.client.query(query, values)).rows.map(row => idSchema.parse(row.id));
+    const { attempts, notices, drains } = sweepQueries(tx);
+    const ids = async (query: string) => (await tx.client.query(query)).rows.map(row => idSchema.parse(row.id));
     const work = (
       await tx.client.query(
         `SELECT EXISTS (SELECT 1 FROM ${recoveries} WHERE ended_at IS NULL) AS open,EXISTS (SELECT 1 FROM ${runs} WHERE recovery_state IN ('held','failed')) AS pending`,
@@ -246,33 +282,17 @@ export function createWorkflowRecovery(deps: {
       );
     if (work?.open === true) {
       for (const id of await ids(
-        `SELECT v.workflow_id AS id FROM ${recoveries} v WHERE v.ended_at IS NULL AND v.next_attempt_at<=clock_timestamp() AND NOT ${pausedSweep(tx, 'v.workflow_id')} AND (v.next_attempt_at<clock_timestamp()-interval '1 hour' OR NOT EXISTS (SELECT 1 FROM ${runs} r WHERE r.id=v.probe_run_id AND r.status IN ('queued','running','waiting'))) ORDER BY v.next_attempt_at,v.workflow_id LIMIT ${sweepBatch}`,
+        `SELECT v.workflow_id AS id ${attempts} ORDER BY v.next_attempt_at,v.workflow_id LIMIT ${sweepBatch}`,
       ))
         await isolated(tx, id, () => attempt(tx, id, woken));
       for (const id of await ids(
-        `SELECT v.workflow_id AS id FROM ${recoveries} v WHERE v.ended_at IS NULL AND NOT v.trial AND v.notified_at IS NULL AND v.started_at<clock_timestamp()-interval '1 hour' AND NOT ${pausedSweep(tx, 'v.workflow_id')} ORDER BY v.started_at,v.workflow_id LIMIT ${sweepBatch}`,
+        `SELECT v.workflow_id AS id ${notices} ORDER BY v.started_at,v.workflow_id LIMIT ${sweepBatch}`,
       ))
         await isolated(tx, id, () => notify(tx, id));
     }
     if (work?.pending === true)
-      for (const id of await ids(
-        `SELECT w.id FROM ${table(tx, 'tf_workflows')} w JOIN (SELECT r.workflow_id,min(COALESCE(r.resumed_from_at,r.created_at)) AS first FROM ${runs} r WHERE ${awaitingRecovery('r')} GROUP BY r.workflow_id) p ON p.workflow_id=w.id WHERE w.enabled AND NOT ${recovering(tx, 'w.id')} AND NOT ${pausedSweep(tx, 'w.id')} AND (SELECT count(*) FROM ${runs} l WHERE l.workflow_id=w.id AND l.status IN ('queued','running','waiting') AND l.recovery_state IS DISTINCT FROM 'held' AND l.sponsorship_id IS NOT NULL)<$1 ORDER BY p.first,w.id LIMIT ${sweepBatch}`,
-        [workflowLimits.workflow + workflowLimits.parked],
-      ))
+      for (const id of await ids(`SELECT w.id ${drains} ORDER BY p.first,w.id LIMIT ${sweepBatch}`))
         await isolated(tx, id, () => drain(tx, id, woken));
-    const open =
-      work?.open === true
-        ? z
-            .array(z.object({ code: z.string(), workflows: z.number(), oldest: z.number() }))
-            .parse(
-              (
-                await tx.client.query(
-                  `SELECT error_code AS code,count(*)::integer AS workflows,EXTRACT(EPOCH FROM clock_timestamp()-min(started_at))::float8 AS oldest FROM ${recoveries} WHERE ended_at IS NULL AND NOT trial GROUP BY error_code`,
-                )
-              ).rows,
-            )
-        : [];
-    afterCommit(tx.client, () => observeWorkflowRecoveries(workspaceId, open));
   }
-  return { sweep };
+  return { due, observe, sweep };
 }
