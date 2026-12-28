@@ -217,6 +217,16 @@ const entryRowSchema = z.object({
   approved_at: z.date().nullable(),
 });
 
+export async function dataViewsAwaitingApproval(tx: TableTransaction, limit: number) {
+  const { rows } = await tx.client.query<{ id: string; appId: string; title: string }>(
+    `SELECT v.id, a.id AS "appId", a.title FROM ${table(tx, 'tf_app_data_view_grants')} g
+     JOIN ${table(tx, 'tf_app_data_views')} v ON v.id=g.view_id JOIN ${table(tx, 'tf_apps')} a ON a.id=v.app_id
+     WHERE g.approved_by IS NULL AND a.archived_at IS NULL ORDER BY g.shared_at, v.id LIMIT $1`,
+    [limit],
+  );
+  return rows;
+}
+
 export async function listDataViews(tx: TableTransaction, appId: string, viewId?: string): Promise<DataViewEntry[]> {
   const { rows } = await tx.client.query(
     `SELECT v.id,v.app_id,v.table_id,v.field_ids,v.predicate,v.actions,v.created_by,v.created_at,

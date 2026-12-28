@@ -224,7 +224,7 @@ export default {
             app: 'Status portal',
             view: { ...openTickets, access: 'not-shared' },
             message:
-              'Nothing was shared. Ask the person to confirm in this reply: name the app, the "Support tickets" table, the fields, which rows and what the app may do with them. After they say yes, call apps.data.share again with this viewId.',
+              'Nothing was shared. Ask the person to confirm in this reply: name the app, the "Support tickets" table, the fields, which rows and what the app may do with them. Ask about one data view at a time. After they say yes, call apps.data.share again with this viewId.',
           },
         },
       ],

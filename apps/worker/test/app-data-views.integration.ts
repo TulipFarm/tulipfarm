@@ -5,13 +5,13 @@ import { test } from 'node:test';
 import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { inTransaction } from '@tulipfarm/workspace-storage/provisioning';
-import { createApp, putAppGrant } from '../../../packages/apps/src/store/index.ts';
+import { createApp, putAppGrant } from '@tulipfarm/apps/store';
 import { startObjectStore } from '../../../packages/apps/test/object-store.ts';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.ts';
 import { AccessDenied } from '@tulipfarm/access';
 import { createTableService } from '@tulipfarm/tables/service';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
-import { activateGeneration, createGeneration } from '../../../packages/tables/src/store.ts';
+import { activateGeneration, createGeneration } from '@tulipfarm/tables/store';
 import { connect } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { appEditingFromEnvironment } from '../src/app-editing-composition.ts';
 import { createConversationActivities } from '../src/conversation-activities.ts';
@@ -125,6 +125,7 @@ test('chat creates, shares, approves and stops sharing data views', { timeout: 2
     return { chatId, person };
   }
   async function say(on, prompt, call, reply = 'Done.') {
+    const calls = [call ?? []].flat();
     let result;
     let step = 0;
     const sent = await f.store.send(w.id, on.person.userId, on.chatId, {
@@ -138,8 +139,8 @@ test('chat creates, shares, approves and stops sharing data views', { timeout: 2
       if (isTitleRequest(body)) return Response.json(anthropicText('Blog'));
       if (isCompletionRequest(body)) return Response.json(completionReply('anthropic'));
       step += 1;
-      if (step === 1 && call) return Response.json(anthropicChat({ kind: 'tool', call }));
-      if (step === 2 && call) {
+      if (step <= calls.length) return Response.json(anthropicChat({ kind: 'tool', call: calls[step - 1] }));
+      if (step === calls.length + 1 && calls.length) {
         const block = body.messages.flatMap(message => message.content).findLast(part => part.type === 'tool_result');
         const text = typeof block.content === 'string' ? block.content : block.content.map(part => part.text).join('');
         result = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
@@ -221,6 +222,20 @@ test('chat creates, shares, approves and stops sharing data views', { timeout: 2
     assert.equal(stopped.access, 'not-shared');
     assert.equal(await grant(id), null);
   });
+
+  await t.test(
+    "in Auto, an admin sharing a view an editor already shared approves it, as on the app's page",
+    async () => {
+      const on = await chat(admin, blog);
+      const id = await newView(on);
+      await query(`INSERT INTO ${f.table('tf_app_data_view_grants')}(view_id,shared_by) VALUES($1,$2)`, [
+        id,
+        editor.membershipId,
+      ]);
+      assert.equal((await say(on, 'Share it with the app.', share(id))).access, 'approved');
+      assert.deepEqual(await grant(id), { shared_by: editor.membershipId, approved_by: admin.membershipId });
+    },
+  );
 
   await t.test('in Auto, a request to hold still waits', async () => {
     const on = await chat(admin, blog);
@@ -308,7 +323,9 @@ test('chat creates, shares, approves and stops sharing data views', { timeout: 2
     assert.equal((await say(on, 'Yes', share(id))).access, 'waiting-for-admin');
     assert.deepEqual(await grant(id), { shared_by: admin.membershipId, approved_by: null });
     const question = 'Approve the Blog posts data view?';
-    assert.equal((await say(on, 'Approve it.', approve(id), question)).status, 'waiting-approval');
+    const held = await say(on, 'Approve it.', approve(id), question);
+    assert.equal(held.status, 'waiting-approval');
+    assert.match(held.message, /every visitor's data/);
     assert.equal((await say(on, 'Yes', approve(id))).access, 'approved');
     assert.equal((await grant(id)).approved_by, admin.membershipId);
   });
@@ -325,6 +342,40 @@ test('chat creates, shares, approves and stops sharing data views', { timeout: 2
     assert.equal((await say(on, 'No, not yet.', share(first), asking)).status, 'waiting-approval');
     assert.equal(await grant(first), null);
     assert.equal(await grant(second), null);
+  });
+
+  await t.test('in Ask, approving something else in advance shares nothing', async () => {
+    const id = await newView(await chat(admin, blog));
+    for (const prompt of [
+      'The header change is pre-approved.',
+      'Share that app data view without asking for approval.',
+    ])
+      assert.equal(
+        (await say(await chat(admin), prompt, { ...share(id), appId: blog }, asking)).status,
+        'waiting-approval',
+      );
+    assert.equal(await grant(id), null);
+  });
+
+  await t.test('in Ask, one yes never covers two waiting views', async () => {
+    const on = await chat(admin, blog);
+    const first = await newView(on);
+    const second = await newView(on);
+    await say(on, 'Share both.', [share(first), share(second)], asking);
+    assert.equal((await say(on, 'Yes', share(second), asking)).status, 'waiting-approval');
+    assert.equal(await grant(first), null);
+    assert.equal(await grant(second), null);
+    assert.equal((await say(on, 'Yes', share(second))).access, 'waiting-for-admin');
+    assert.equal(await grant(first), null);
+    assert.equal((await say(on, 'Stop sharing it.', revoke(second))).access, 'not-shared');
+  });
+
+  await t.test('in Ask, the question must name the table, not a longer word that contains it', async () => {
+    const on = await chat(admin, blog);
+    const id = await newView(on);
+    await say(on, 'Share it.', share(id), 'Should I share the Blog postscript?');
+    assert.equal((await say(on, 'Yes', share(id), asking)).status, 'waiting-approval');
+    assert.equal(await grant(id), null);
   });
 
   await setMode('auto');

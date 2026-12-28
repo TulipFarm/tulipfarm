@@ -36,7 +36,7 @@ Set up the view yourself, before you build the app, so the brief for `apps.code.
 1. Read the table's field IDs with `schema.inspect`. Pick only the fields visitors need, and add a row rule whenever some rows must stay private, such as Status equal to Published on a blog.
 2. Call `apps.data.create`. This gives the app no access. The person needs edit access to the app, Manage schema on the table, and each row action the view allows.
 3. Call `apps.data.share`. In Auto permission mode, a workspace admin's share is approved at once. Otherwise a workspace admin approves it with `apps.data.approve`, or with **Approve** in **Data access** on the app's page.
-4. When sharing or approving returns `waiting-approval`, nothing changed. Ask the person, naming the app, the table, the fields, which rows and what the app may do with them. Call the same tool again only after they say yes.
+4. When sharing or approving returns `waiting-approval`, nothing changed. Ask the person, naming the app, the table, the fields, which rows and what the app may do with them. Ask about one data view at a time. Before an approval, also say that the app's code sees every visitor's data and could mix it up between visitors. Call the same tool again only after they say yes.
 5. When the result is `forbidden`, say which access is missing and who can help. If `access` is `waiting-for-admin`, say a workspace admin must approve it.
 
 `apps.data.revoke` stops sharing and ends the app's access at once. A view can't be edited: create and share a new one, point the app at its ID, then stop sharing the old one. `apps.data.list` shows each view and whether the app has access; an admin can call it without an app to find every view that waits for approval.

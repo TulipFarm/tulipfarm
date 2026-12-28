@@ -1,4 +1,3 @@
-import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
 import { AccessDenied, currentMember } from '@tulipfarm/access';
 import { derivedAppId, type AppFailure, type AppId, type MembershipId } from '@tulipfarm/apps';
@@ -6,6 +5,7 @@ import { appRole, readApp } from '@tulipfarm/apps/store';
 import {
   approveDataView,
   createDataView,
+  dataViewsAwaitingApproval,
   listDataViews,
   mayShareDataView,
   revokeDataView,
@@ -15,7 +15,7 @@ import {
 import { dataViewDraftSchema } from '@tulipfarm/tables/data-views';
 import { TableValidationError, type TableField } from '@tulipfarm/tables/definition';
 import type { AppChat } from './app-tools.ts';
-import { chatApproval, chatConfirmedDataView } from './chat-action-review.ts';
+import { chatApproval, chatConfirmedDataView, isAutoWorkspace } from './chat-action-review.ts';
 import { withHuman } from './saved-policy.ts';
 import type { AgentStorage, AgentTransaction } from './store.ts';
 
@@ -154,18 +154,12 @@ export function createAppDataTools(
       }
       if ((await currentMember(tx, chat.actor)).role !== 'admin')
         return fail('forbidden', 'Pass the appId of an app this person can edit, from apps.list.');
-      const name = (relation: string) => `${escapeIdentifier(tx.schema)}.${escapeIdentifier(relation)}`;
-      const { rows } = await tx.client.query<{ id: string; appId: AppId; title: string }>(
-        `SELECT v.id, a.id AS "appId", a.title FROM ${name('tf_app_data_view_grants')} g
-         JOIN ${name('tf_app_data_views')} v ON v.id=g.view_id JOIN ${name('tf_apps')} a ON a.id=v.app_id
-         WHERE g.approved_by IS NULL AND a.archived_at IS NULL ORDER BY g.shared_at, v.id LIMIT $1`,
-        [waitingViews + 1],
-      );
+      const rows = await dataViewsAwaitingApproval(tables(tx, chat), waitingViews + 1);
       const views = [];
       for (const row of rows.slice(0, waitingViews))
         views.push({
           app: { id: row.appId, title: row.title },
-          ...dataAccess(await entry(tx, chat, row.appId, row.id)),
+          ...dataAccess(await entry(tx, chat, row.appId as AppId, row.id)),
         });
       return { waitingForAdmin: true, views, ...(rows.length > waitingViews ? { truncated: true } : {}) };
     });
@@ -203,10 +197,11 @@ export function createAppDataTools(
       if (!sharing && !view.sharedBy) return fail('approval-required', 'Share this data view before approving it.');
       return { title, view, table: view.table.label };
     });
-    if (sharing ? before.view.sharedBy : before.view.approvedBy) return dataAccess(before.view);
+    const auto = await isAutoWorkspace(runtime, chat.workspaceId, chat.actor);
+    if (before.view.approvedBy || (sharing && before.view.sharedBy && !auto)) return dataAccess(before.view);
     const origin = { conversationId: chat.conversationId, turnId };
     const approved =
-      (await chatApproval(runtime, chat.workspaceId, chat.actor, origin, 'high')) !== null ||
+      (auto && (await chatApproval(runtime, chat.workspaceId, chat.actor, origin, 'high')) !== null) ||
       (await within(chat, 'read', tx =>
         chatConfirmedDataView(tx, chat.actor, origin, { tool: call.tool, viewId: call.viewId, table: before.table }),
       ));
@@ -215,7 +210,7 @@ export function createAppDataTools(
         status: 'waiting-approval',
         app: before.title,
         view: dataAccess(before.view),
-        message: `Nothing was ${sharing ? 'shared' : 'approved'}. Ask the person to confirm in this reply: name the app, the "${before.table}" table, the fields, which rows and what the app may do with them. After they say yes, call ${call.tool} again with this viewId.`,
+        message: `Nothing was ${sharing ? 'shared' : 'approved'}. Ask the person to confirm in this reply: name the app, the "${before.table}" table, the fields, which rows and what the app may do with them.${sharing ? '' : " Say that the app's code sees every visitor's data and could mix it up between visitors."} Ask about one data view at a time. After they say yes, call ${call.tool} again with this viewId.`,
       };
     return within(chat, 'read', async tx => {
       const { appId } = await target(tx, chat, call.appId, need);
