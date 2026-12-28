@@ -189,36 +189,58 @@ export function createProviderKnowledgeCore<
       options.states.length === 1 ? `s.state='${options.states[0]}'` : `s.state IN ('active','paused')`;
     return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async raw => {
       const tx = store.bind(raw);
-      const pending = `FROM ${knowledgeTable(tx, sourcesTable)} g JOIN ${knowledgeTable(tx, 'sources')} s ON s.id=g.source_id
-        WHERE ${stateFilter} AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp()
-        AND (s.state='paused' OR g.failure IS NULL OR g.failure<>ALL($1::text[])
-          OR EXISTS (SELECT 1 FROM ${knowledgeTable(tx, readersTable)} r WHERE r.source_id=g.source_id AND r.membership_id=s.owner_membership_id))`;
-      const check = z.object({ expired: z.boolean(), ready: z.boolean() }).parse(
-        (
-          await tx.client.query(
-            `SELECT
+      const due = `FROM ${knowledgeTable(tx, sourcesTable)} g JOIN ${knowledgeTable(tx, 'sources')} s ON s.id=g.source_id
+        WHERE ${stateFilter} AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp()`;
+      const linked = `(s.state='paused' OR g.failure IS NULL OR g.failure<>ALL($1::text[]))`;
+      const check = z
+        .object({
+          expired: z.boolean(),
+          ready: z.boolean(),
+          unlinked: z.array(z.object({ source: uuidSchema, owner: uuidSchema })),
+        })
+        .parse(
+          (
+            await tx.client.query(
+              `SELECT
                 EXISTS (SELECT 1 FROM ${knowledgeTable(tx, sourcesTable)} WHERE lease_until<=clock_timestamp()) AS expired,
-                EXISTS (SELECT 1 ${pending}) AS ready`,
-            [unlinkedFailures],
-          )
-        ).rows[0],
-      );
-      if (!check.expired && !check.ready) return [];
+                EXISTS (SELECT 1 ${due} AND ${linked}) AS ready,
+                (SELECT COALESCE(jsonb_agg(jsonb_build_object('source',g.source_id,'owner',s.owner_membership_id)),'[]')
+                  ${due} AND NOT ${linked} AND s.owner_membership_id IS NOT NULL) AS unlinked`,
+              [unlinkedFailures],
+            )
+          ).rows[0],
+        );
+      const owners = new Map(check.unlinked.map(row => [row.source, row.owner]));
+      const relinked = owners.size
+        ? z
+            .array(z.object({ source_id: uuidSchema, membership_id: uuidSchema }))
+            .parse(
+              (
+                await tx.client.query(
+                  `SELECT DISTINCT source_id,membership_id FROM ${knowledgeTable(tx, readersTable)}
+                    WHERE source_id=ANY($1::uuid[]) AND membership_id=ANY($2::uuid[])`,
+                  [[...owners.keys()], [...new Set(owners.values())]],
+                )
+              ).rows,
+            )
+            .filter(row => owners.get(row.source_id) === row.membership_id)
+            .map(row => row.source_id)
+        : [];
+      if (!check.expired && !check.ready && !relinked.length) return [];
       await lockAuthorization(tx, options.mode);
       if (check.expired)
         await tx.client.query(
           `UPDATE ${knowledgeTable(tx, sourcesTable)} SET generation=generation+1,lease_token=NULL,lease_until=NULL WHERE lease_until<=clock_timestamp()`,
         );
-      const rows = z
-        .array(z.object({ source_id: uuidSchema, generation: z.number() }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT g.source_id,g.generation ${pending} ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
-              [unlinkedFailures],
-            )
-          ).rows,
-        );
+      const rows = z.array(z.object({ source_id: uuidSchema, generation: z.number() })).parse(
+        (
+          await tx.client.query(
+            `SELECT g.source_id,g.generation ${due} AND (${linked} OR g.source_id=ANY($2::uuid[]))
+                ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
+            [unlinkedFailures, relinked],
+          )
+        ).rows,
+      );
       return rows.map(row => ({ workspaceId, sourceId: row.source_id, generation: row.generation }));
     });
   }
