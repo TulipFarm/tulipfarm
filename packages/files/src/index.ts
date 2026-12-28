@@ -1614,6 +1614,16 @@ export function createFiles(
             (await tx.client.query(`${subtree(tx)} SELECT id FROM subtree WHERE deleting_at IS NOT NULL`, [id])).rows,
           )
           .map(row => row.id);
+        if (await installed(tx, 'tf_agent_plan_documents')) {
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_agent_plans')} SET document_file_id = NULL, document_file_detached = true WHERE document_file_id = ANY($1::uuid[])`,
+            [ids],
+          );
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_agent_plan_documents')} SET pdf_file_id = NULL, pdf_file_version = NULL WHERE pdf_file_id = ANY($1::uuid[])`,
+            [ids],
+          );
+        }
         await tx.client.query(`DELETE FROM ${table(tx, 'tf_file_grants')} WHERE item_id = ANY($1::uuid[])`, [ids]);
         await tx.client.query(`DELETE FROM ${table(tx, 'tf_file_copy_sources')} WHERE file_id = ANY($1::uuid[])`, [
           ids,
