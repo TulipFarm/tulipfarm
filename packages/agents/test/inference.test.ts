@@ -3233,6 +3233,7 @@ test('each prompt mode composes its own sections from one stable base', () => {
     '# Trust',
     '# Doing the work',
     '# When to act and when to ask',
+    '# What you saw and what you remember',
     '# Approvals',
     '# Failures and limits',
     '# Reporting',
