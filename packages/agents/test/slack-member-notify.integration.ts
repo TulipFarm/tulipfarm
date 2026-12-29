@@ -15,7 +15,6 @@ import { toolOutcomeStatus } from '../../conversations/src/tool-activity.ts';
 
 async function notifyFixture() {
   const f = await conversationFixture();
-  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const installationId = randomUUID();
   const cipher = slackCredentialCipher({ activeKeyId: 'fixture', keys: { fixture: 'ab'.repeat(32) } });
   const calls = [];

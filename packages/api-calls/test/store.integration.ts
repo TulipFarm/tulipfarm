@@ -267,7 +267,6 @@ test('an unanswered change expires and can no longer be approved', async t => {
 
 test('in Auto an unasked change is sent once, and only when its caller may skip asking', async t => {
   const f = await setup(t);
-  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const { callId } = await f.propose(await f.waitingTurn());
   assert.deepEqual(await f.resume(callId), { state: 'waiting' });
   const [first, second] = await Promise.all([

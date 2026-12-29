@@ -415,8 +415,6 @@ test(
       return r;
     };
     await check('MCP initialize', async () => {
-      const review = `${s}.tf_action_review`;
-      await db.platform.query(`UPDATE ${review} SET mode='auto'`);
       const r = await mcp(full, 'initialize', {
         protocolVersion: '2025-06-18',
         capabilities: {},
@@ -426,6 +424,7 @@ test(
       assert.equal(r.json.result.serverInfo.name, 'tulipfarm');
       assert.match(r.json.result.instructions, /treat them as/);
       assert.match(r.json.result.instructions, /without asking them to confirm again/);
+      const review = `${s}.tf_action_review`;
       await db.platform.query(
         `UPDATE ${review} SET mode='ask',rule='Ask first',interpretation='Ask before creating rows',actions='{create-row}'`,
       );

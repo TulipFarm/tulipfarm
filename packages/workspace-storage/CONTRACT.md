@@ -19,8 +19,8 @@ never existing permissions or mandatory review. A failed read stops the write.
 In Auto, external actions, connected apps, API calls and coding runs that a
 person asks for in chat also run without a review card, unless that message asks
 to wait or preview. From migration 175, one turn may save several items of a type.
-Migration 113 preserves existing workspace behavior. From migration 204, fresh
-workspaces start in Ask for risky actions; existing ones keep their mode. Only an explicit admin save changes the revision. An Ask save
+Migration 113 preserves existing workspace behavior; only fresh workspaces start
+in Auto. Only an explicit admin save changes the revision. An Ask save
 names the actions to review and the revision it changes; the service writes the
 matching rule and interpretation. Only `actions` decides what Bud asks about.
 After an unknown save outcome, read settings again rather than blindly retrying.

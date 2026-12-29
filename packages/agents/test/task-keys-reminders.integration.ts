@@ -351,7 +351,6 @@ test(
   { timeout: 60000 },
   async t => {
     const { workspace: ws, s, query, runtime, tables, tableId, teammate, create, work } = await harness(t);
-    await query(`UPDATE ${s}.tf_action_review SET mode='auto' WHERE id=1`);
     const [{ user_id: teammateUser }] = await query(`SELECT user_id FROM ${s}.tf_memberships WHERE id=$1`, [teammate]);
     const [viewer, viewerUser] = [randomUUID(), randomUUID()];
     await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [viewer, viewerUser]);

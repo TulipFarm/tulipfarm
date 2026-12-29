@@ -177,7 +177,6 @@ for (const mode of ['ask', 'auto'])
       if (mode === 'ask')
         await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
         interpretation='Ask before creating tables', actions=ARRAY['create-table'] WHERE id=1`);
-      else await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='auto' WHERE id=1`);
       const user = randomUUID(),
         member = randomUUID(),
         owner = { kind: 'human', userId: user, membershipId: member };

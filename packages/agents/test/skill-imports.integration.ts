@@ -92,7 +92,6 @@ test('Auto installs a reviewed import by itself and stops only for a found risk 
     await imports.process(w.id, id);
     return imports.read(w.id, actor, id);
   };
-  await mode('auto');
   const installed = await run();
   assert.equal(installed.status, 'installed');
   assert.equal(installed.receipts[0].enabled, true);

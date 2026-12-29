@@ -84,8 +84,6 @@ Two separate checks protect your tables:
 - **Field rules check format, not business meaning.** They stop a malformed value from saving.
 - **Approvals check judgment.** A correctly formatted value can still be wrong for the business, so hold the actions that matter for a person's OK.
 
-New workspaces start in **Ask for risky actions**: everyday changes, such as adding or updating a row, usually run without asking. Agents wait for a person before they send, share, publish or delete. An admin can choose **Auto** to stop asking, or **Ask for permissions** to pick which changes wait.
-
 Tasks are shared work recorded as rows, with short keys like `TUL-042`. Assigning a task to an agent starts a run, which moves through `queued`, `working`, `waiting for a person`, `done` or `failed`.
 
 ## Example: a lead review loop

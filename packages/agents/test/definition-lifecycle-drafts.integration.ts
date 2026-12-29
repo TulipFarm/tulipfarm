@@ -31,7 +31,6 @@ async function setup(t) {
   await db.platform.query(`SET search_path TO app; DROP TABLE IF EXISTS app.accounts;
 ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
   const w = await db.create(await workspaceTableMigrations());
-  await db.platform.query(`UPDATE "${w.names.schema}".tf_action_review SET mode='auto' WHERE id=1`);
   runtime = createWorkspaceRuntime({
     replicaCount: 1,
     reservedConnections: 2,
