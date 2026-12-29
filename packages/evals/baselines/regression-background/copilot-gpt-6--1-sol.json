@@ -3,7 +3,7 @@
   "model": "copilot-gpt-6--1-sol",
   "score": 100,
   "runs": 18,
-  "recordedAt": "2026-12-28",
+  "recordedAt": "2026-12-29",
   "cases": {
     "title-names-the-topic": {
       "passed": 3,
@@ -30,5 +30,5 @@
       "total": 3
     }
   },
-  "source": "06837598dbf4e6b1"
+  "source": "86d9ee882bc2a88a"
 }
