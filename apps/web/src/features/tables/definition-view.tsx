@@ -48,6 +48,8 @@ const labelKinds = new Set<TableField['kind']>([
   'multi-select',
 ]);
 
+export const untitledRow = 'Untitled row';
+
 export function rowLabel(
   definition: TableDefinition,
   values: TableValues,
@@ -59,7 +61,7 @@ export function rowLabel(
       .filter(field => labelKinds.has(field.kind) && values[field.id] != null)
       .slice(0, 2)
       .map(field => formatTableValue(values[field.id], definition, field.id))
-      .join(' · ') || 'Untitled row'
+      .join(' · ') || untitledRow
   );
 }
 
@@ -77,7 +79,7 @@ export function rowTitle(
     if (text) return text;
   }
   const fallback = rowLabel(definition, record.values, systemKind);
-  if (fallback !== 'Untitled row') return fallback;
+  if (fallback !== untitledRow) return fallback;
   return `Row ${record.id.slice(0, 8)}`;
 }
 

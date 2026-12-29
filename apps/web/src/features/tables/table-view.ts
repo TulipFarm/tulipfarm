@@ -376,13 +376,9 @@ const countNodes = (node: QueryNode): number =>
   node.kind === 'rule' ? 1 : node.nodes.reduce((total, child) => total + countNodes(child), 0);
 export type FilterChips = { kind: 'chips'; rules: QueryRule[] } | { kind: 'advanced'; conditions: number };
 export function filterChips(definition: Definition, where: string): FilterChips {
-  let node: QueryNode | null;
-  try {
-    node = parseRsql(definition, where);
-  } catch (error) {
-    if (error instanceof TableQueryError) return { kind: 'advanced', conditions: 1 };
-    throw error;
-  }
+  const parsed = parsedWhere(definition, where);
+  if (!parsed) return { kind: 'advanced', conditions: 1 };
+  const { node } = parsed;
   const nodes = topNodes(node);
   return nodes.every(item => item.kind === 'rule')
     ? { kind: 'chips', rules: nodes as QueryRule[] }
@@ -403,16 +399,17 @@ export const boardField = (definition: Definition, id: string | undefined) => {
 };
 export const timelineFields = (definition: Definition) =>
   definition.fields.filter(field => field.kind === 'date' || field.kind === 'timestamp');
+export const timelineStart = (definition: Definition, id: string | undefined) => {
+  const fields = timelineFields(definition);
+  return fields.find(field => field.id === id) ?? fields[0];
+};
 
-export function columnWhere(definition: Definition, where: string, fieldId: string, optionId: string | null): string {
-  const rule = printRsql(definition, {
-    kind: 'rule',
-    fieldId,
-    op: optionId ? 'eq' : 'empty',
-    values: optionId ? [optionId] : [],
-  });
-  return where ? `(${where}) and ${rule}` : rule;
+function withRule(definition: Definition, where: string, rule: QueryRule): string {
+  const printed = printRsql(definition, rule);
+  return where ? `(${where}) and ${printed}` : printed;
 }
+export const columnWhere = (definition: Definition, where: string, fieldId: string, optionId: string | null) =>
+  withRule(definition, where, optionRule(fieldId, optionId));
 const optionRule = (fieldId: string, optionId: string | null): QueryRule => ({
   kind: 'rule',
   fieldId,
@@ -438,6 +435,49 @@ export function toggleOptionWhere(definition: Definition, where: string, fieldId
   const others = chips.rules.filter(item => !(item.fieldId === fieldId && (item.op === 'eq' || item.op === 'empty')));
   return rulesWhere(definition, [...others, rule]);
 }
+function parsedWhere(definition: Definition, where: string) {
+  try {
+    return { node: parseRsql(definition, where) };
+  } catch (error) {
+    if (error instanceof TableQueryError) return null;
+    throw error;
+  }
+}
+export function withoutEmptyRule(definition: Definition, where: string, fieldId: string): string {
+  const parsed = parsedWhere(definition, where);
+  if (!parsed) return where;
+  const nodes = topNodes(parsed.node);
+  const kept = nodes.filter(node => node.kind !== 'rule' || !sameRule(node, optionRule(fieldId, null)));
+  if (kept.length === nodes.length) return where;
+  return printRsql(
+    definition,
+    kept.length ? validateWhere(definition, kept.length === 1 ? kept[0]! : { kind: 'all', nodes: kept }) : null,
+  );
+}
+export const timelineRequest = (
+  definition: Definition,
+  view: TableView,
+  startId: string,
+  after?: string,
+): TableQueryRequest =>
+  viewRequest(
+    {
+      ...view,
+      where: withRule(definition, view.where, { kind: 'rule', fieldId: startId, op: 'not-empty', values: [] }),
+      sort: [{ fieldId: startId, direction: 'asc' }],
+      groupBy: [],
+      metrics: [],
+    },
+    after,
+  );
+export const undatedCountRequest = (definition: Definition, view: TableView, startId: string): TableQueryRequest =>
+  viewRequest({
+    ...view,
+    where: columnWhere(definition, view.where, startId, null),
+    groupBy: [],
+    metrics: [{ fn: 'count' }],
+  });
+
 export const boardCountRequest = (view: TableView, fieldId: string): TableQueryRequest => ({
   rsql: view.where,
   options: {

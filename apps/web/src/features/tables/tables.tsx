@@ -46,7 +46,7 @@ import { InlineCell } from './inline-cell';
 import { fileIdsOf, ReferenceRetry, TableValueView, useFileNames, type TableWorkspace } from './references';
 import { TableMore, UnarchiveTable, useWideTableHeader } from './table-more';
 import { tableApi, type RowPermissions, type TableDataRow, type TableDefinition, type TableApi } from './api';
-import { rowTotal } from './row-query';
+import { addTotals, rowTotal } from './row-query';
 import { rowLabel, rowTitle } from './definition-view';
 import { workspaceMemberFields } from '@tulipfarm/tables/workspace-members';
 import { RowThreadPanel } from './row-thread';
@@ -64,6 +64,11 @@ import {
   tableView,
   viewRequest,
   viewSearch,
+  columnWhere,
+  timelineRequest,
+  timelineStart,
+  undatedCountRequest,
+  withoutEmptyRule,
   type Layout,
   type TableRowsSearch,
   type TableView,
@@ -268,7 +273,9 @@ export function Records({
     () => ({ id: tableId, revision: applied.revision, definition: applied.definition, systemKind }),
     [tableId, applied.revision, applied.definition, systemKind],
   );
-  const view = tableView(search, queryDefinition(table.definition));
+  const fields = queryDefinition(table.definition);
+  const view = tableView(search, fields);
+  const timeline = timelineStart(fields, search.start);
   const layoutPanel = useId();
   const [layout, setLayout] = useState<Layout>(
     () =>
@@ -286,26 +293,37 @@ export function Records({
   const changeLayout = (next: Layout) => {
     setLayout(next);
     storeLayout(tableId, next);
-    changeSearch({ view: next });
+    const where = next === 'timeline' && timeline ? withoutEmptyRule(fields, view.where, timeline.id) : view.where;
+    changeSearch({ ...(where === view.where ? {} : viewSearch({ ...view, where })), view: next });
   };
   const shown = layout === 'table' ? view : { ...view, groupBy: [], metrics: [] };
   const groupProblem = layout === 'table' ? groupLink(search) : null;
   const filtered = narrowed(view);
   const summary = summarized(shown);
   const fetched = { ...shown, select: undefined };
-  const queryScope = JSON.stringify([applied.revision, fetched, limit]);
+  const start = layout === 'timeline' ? timeline : undefined;
+  const queryScope = JSON.stringify([applied.revision, fetched, limit, start?.id]);
   const pages = useCursorPages(queryScope, initialAfter);
-  const request = viewRequest(fetched, pages.after);
+  const request = start ? timelineRequest(fields, fetched, start.id, pages.after) : viewRequest(fetched, pages.after);
   const read = useTableQueryResult(
     api,
     table,
     'options' in request ? { ...request, options: { ...request.options, limit } } : request,
   );
+  const undatedRead = useTableQueryResult(
+    api,
+    table,
+    start ? undatedCountRequest(fields, fetched, start.id) : request,
+    !!start,
+  );
+  const undatedCount = start && undatedRead.state.kind === 'ready' ? undatedRead.state.data : null;
+  const undated = undatedCount?.mode === 'summary' ? String(undatedCount.groups[0]?.values[0] ?? 0) : null;
+  const undatedOnly = !!start && undated !== '0';
   const data = read.state.kind === 'ready' ? read.state.data : null;
   const result = data && data.mode !== 'invalid' ? data : null;
   const last = useRef<{ revision: string; view: string; result: TableQueryResult } | null>(null);
   if (last.current?.revision !== applied.revision || read.state.kind === 'unavailable') last.current = null;
-  if (result) last.current = { revision: applied.revision, view: JSON.stringify(shown), result };
+  if (result) last.current = { revision: applied.revision, view: JSON.stringify([shown, start?.id]), result };
   const rows = result?.mode === 'rows' ? result.records.map(dataRow) : [];
   const selectionScope = JSON.stringify([queryScope, pages.after, layout, rows.map(row => [row.id, row.token])]);
   const [checked, setChecked] = useState<{ scope: string; ids: string[] }>({ scope: selectionScope, ids: [] });
@@ -461,7 +479,13 @@ export function Records({
       </section>
     );
   const firstUse =
-    result?.mode === 'rows' && !result.records.length && !pages.after && !filtered && !summary && !groupProblem;
+    result?.mode === 'rows' &&
+    !result.records.length &&
+    !pages.after &&
+    !filtered &&
+    !summary &&
+    !groupProblem &&
+    !undatedOnly;
   const addRow = (size: 'sm' | 'md' = 'md') => (
     <Button
       size={size}
@@ -496,8 +520,12 @@ export function Records({
   const total = groupProblem
     ? ''
     : result?.mode === 'rows'
-      ? result.total && !pages.after && !firstUse
-        ? rowTotal(result.total, filtered, systemKind === 'workspace-members' ? ['member', 'members'] : undefined)
+      ? result.total && !pages.after && !firstUse && (!start || undated)
+        ? rowTotal(
+            undated ? addTotals(result.total, undated) : result.total,
+            filtered,
+            systemKind === 'workspace-members' ? ['member', 'members'] : undefined,
+          )
         : ''
       : result?.mode === 'summary' && result.groupCount
         ? `${result.groupCount} ${result.groupCount === '1' ? 'group' : 'groups'}${filtered ? ' from matching rows' : ''}`
@@ -779,7 +807,7 @@ export function Records({
           )}
         </StatePanel>
       )
-    ) : current.records.length === 0 ? (
+    ) : current.records.length === 0 && (pages.after || !undatedOnly) ? (
       pages.after ? (
         <StatePanel
           kind="empty"
@@ -855,6 +883,27 @@ export function Records({
         startId={search.start}
         endId={search.end}
         change={changeSearch}
+        undated={undated}
+        retryUndated={
+          undatedRead.state.kind === 'error' || (undatedRead.state.kind === 'ready' && undatedRead.state.error)
+            ? () => void undatedRead.refresh()
+            : undefined
+        }
+        showUndated={() => {
+          if (!start) return;
+          pages.first();
+          setLayout('table');
+          storeLayout(tableId, 'table');
+          changeSearch({
+            ...viewSearch({
+              ...view,
+              where: columnWhere(fields, view.where, start.id, null),
+              groupBy: [],
+              metrics: [],
+            }),
+            view: 'table',
+          });
+        }}
       />
     ) : layout === 'list' ? (
       <ListView
