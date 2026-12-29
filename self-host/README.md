@@ -361,17 +361,33 @@ Compose, run `pnpm db workspace-rollout --env local` with
 
 ### Upgrade a CLI install
 
-The launcher and the application update separately. `tulipfarm --version`
-reports only the launcher. The application runs from the TulipFarm images tagged
-`latest` that Docker has already downloaded, and `tulipfarm web` downloads an
-image only when it is missing, so a newly installed CLI can keep starting the
-images you already have. To download the current images and recreate the
-containers, run:
+TulipFarm publishes a new application release every day that `main` has changes,
+numbered by UTC date: `2026.1.31.1` is the first release of 31 January 2026. Each
+release is a set of images plus the Compose, Caddy and SearXNG files that match
+them. The first `tulipfarm web` installs the latest release, and later runs keep
+it. To move to the latest release, run:
 
 ```sh
 tulipfarm upgrade
 tulipfarm status   # Health: healthy (200)
 ```
+
+`upgrade` replaces `compose.yaml`, `Caddyfile` and `searxng/settings.yml` in
+`~/.tulipfarm`, so do not keep your own changes in them. If the download fails,
+your current release stays in place.
+
+To stay on one release, add `TULIPFARM_IMAGE_TAG=2026.1.31.1` to
+`~/.tulipfarm/.env` and run `tulipfarm upgrade`. Remove the line to follow the
+latest release again. Going back to an older release is not supported once a newer
+one has migrated your database.
+
+The launcher updates separately, and `tulipfarm --version` reports only the
+launcher. Launchers older than 0.1.6 pull the latest images but keep the files
+they were built with, so rerun the install command at the top of
+this page first.
+
+Docker keeps the images of earlier releases. After an upgrade,
+`docker image prune -a` removes every image on the machine that no container uses.
 
 `upgrade` keeps your data volumes and settings. An install started with
 `--build-from-source` is rebuilt from your checkout instead of downloaded. After

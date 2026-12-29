@@ -22,7 +22,7 @@ const DEFAULT_RELEASE_BASE = 'https://github.com/TulipFarm/tulipfarm/releases/do
 export function packageVersion(): string {
   const pkgPath = join(PACKAGE_ROOT, 'package.json');
   const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
-  return parsed.version ?? '0.1.5';
+  return parsed.version ?? '0.1.6';
 }
 
 export function rustTargetTriple(platform: NodeJS.Platform, arch: string): string | null {

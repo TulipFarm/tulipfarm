@@ -117,7 +117,13 @@ runners for every pull request and push to `main`. Each group is a `test:<group>
 script in `package.json`. Every tested workspace belongs to exactly one group, and
 `tooling/test-groups.test.mjs` fails the lint job when a workspace or a CI job is
 missing. [`.github/workflows/images.yml`](.github/workflows/images.yml)
-builds the container images for GHCR; it stays disabled until the first release.
+builds the container images for GHCR and publishes the matching self-host files to
+the `self-host-releases` branch, where the CLI reads them.
+[`.github/workflows/daily-release.yml`](.github/workflows/daily-release.yml) runs
+it every day at 21:00 UTC for the newest `main` commit that passed CI and
+Migrations, tagged `release/YYYY.M.D.N`. It skips the day when nothing is new. Run
+it by hand for an extra release. The CLI is released separately, from a
+`cli-vX.Y.Z` tag.
 [`.github/workflows/sprout-upgrade.yml`](.github/workflows/sprout-upgrade.yml)
 upgrades `@tulipfarm/sprout` when Sprout publishes a release: Copilot migrates
 the code from the changelog and source diff, following

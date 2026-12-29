@@ -4,13 +4,15 @@ use std::path::Path;
 
 use crate::discovery::{discover_host_credentials, read_github_copilot_token};
 use crate::docker::{
-    build_compose_args, check_docker, is_service_running, open_browser, wait_for_health,
+    build_compose_args, build_compose_file_args, check_docker, is_service_running, open_browser,
+    wait_for_health,
 };
 use crate::env_file::build_local_model_catalog;
 use crate::home::{
     COMPOSE_PROFILES, DEFAULT_LOCAL_PORT, locate_source_repo_root, materialize_home, prepare_env,
     read_existing_env, read_launcher_config, resolve_tulipfarm_home, unknown_profiles,
 };
+use crate::release::{has_release_files, resolve_release_files};
 use crate::types::{
     CliMode, CliRuntime, CommandFlags, DetectedLocalServer, DiscoveryReport, ExecStdio,
     LauncherConfig,
@@ -470,6 +472,21 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
     }
 
     let pending = tulipfarm_home.join(".initial-pull-pending");
+    let release = if build_from_source
+        || first_run
+        || pending.exists()
+        || !has_release_files(&tulipfarm_home)
+    {
+        match resolve_release_files(runtime, &existing_env, config.repo_root.as_deref()).await {
+            Ok(release) => Some(release),
+            Err(err) => {
+                runtime.output.err(&err);
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
     if first_run
         && !build_from_source
         && let Err(err) = fs::create_dir_all(&tulipfarm_home).and_then(|()| fs::write(&pending, []))
@@ -480,7 +497,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
         return 1;
     }
     let initial_pull = !build_from_source && pending.exists();
-    if let Err(err) = materialize_home(&tulipfarm_home, &config, &env_entries) {
+    if let Err(err) = materialize_home(&tulipfarm_home, &config, &env_entries, release.as_ref()) {
         runtime.output.err(&format!(
             "Failed to write TulipFarm home at {}: {err}",
             tulipfarm_home.display()
@@ -758,7 +775,7 @@ pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> 
         ..config
     };
 
-    if let Err(err) = materialize_home(&tulipfarm_home, &next_config, &env_entries) {
+    if let Err(err) = materialize_home(&tulipfarm_home, &next_config, &env_entries, None) {
         runtime.output.err(&format!(
             "Failed to write TulipFarm home at {}: {err}",
             tulipfarm_home.display()
@@ -797,6 +814,15 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
         return 1;
     };
     let existing_env = read_existing_env(&tulipfarm_home);
+    let build_from_source = config.build_from_source.unwrap_or(false);
+    let checkout = config.repo_root.as_deref().filter(|_| build_from_source);
+    let release = match resolve_release_files(runtime, &existing_env, checkout).await {
+        Ok(release) => release,
+        Err(err) => {
+            runtime.output.err(&err);
+            return 1;
+        }
+    };
     let mut env_entries = prepare_env(&existing_env);
     connect_public_web(&mut env_entries, &config, None);
     if has_profile(&config, "temporal") {
@@ -804,7 +830,7 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
             resolve_temporal_ui_port(runtime, &tulipfarm_home, Some(&config), &existing_env).await;
         env_entries.insert("TEMPORAL_UI_PORT".to_string(), Some(temporal_ui_port));
     }
-    if let Err(err) = materialize_home(&tulipfarm_home, &config, &env_entries) {
+    if let Err(err) = materialize_home(&tulipfarm_home, &config, &env_entries, None) {
         runtime.output.err(&format!(
             "Failed to write TulipFarm home at {}: {err}",
             tulipfarm_home.display()
@@ -812,16 +838,31 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
         return 1;
     }
 
-    let build_from_source = config.build_from_source.unwrap_or(false);
     if !build_from_source {
-        let pull_args = build_compose_args(&tulipfarm_home, &config, &["pull"]);
+        let staged = match release.stage_compose(&tulipfarm_home) {
+            Ok(staged) => staged,
+            Err(err) => {
+                runtime
+                    .output
+                    .err(&format!("Failed to write the new release files: {err}"));
+                return 1;
+            }
+        };
+        let pull_args = build_compose_file_args(&tulipfarm_home, staged, &config, &["pull"]);
         let pull = runtime
             .exec
             .exec("docker", &pull_args, ExecStdio::Inherit)
             .await;
+        let _ = fs::remove_file(tulipfarm_home.join(staged));
         if pull.code != 0 {
             return pull.code;
         }
+    }
+    if let Err(err) = release.install(&tulipfarm_home) {
+        runtime
+            .output
+            .err(&format!("Failed to write the new release files: {err}"));
+        return 1;
     }
     let up_sub: &[&str] = if build_from_source {
         &["up", "-d", "--build"]
