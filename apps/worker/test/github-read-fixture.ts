@@ -14,6 +14,7 @@ import {
 } from './native-chat-fixture.ts';
 
 export async function githubChatFixture(options) {
+  let compactor;
   const f = await githubFixture(options);
   await f.db.platform.query(
     `UPDATE ${f.table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
@@ -65,10 +66,18 @@ export async function githubChatFixture(options) {
     };
   }
   async function processReply(chatId, turnId) {
-    return createConversationActivities(f.runtime, undefined, {
-      attachments: bytes,
-      snapshots: bytes,
-    }).processConversationReply({
+    return createConversationActivities(
+      f.runtime,
+      undefined,
+      {
+        attachments: bytes,
+        snapshots: bytes,
+      },
+      undefined,
+      undefined,
+      undefined,
+      compactor,
+    ).processConversationReply({
       workspaceId: f.one.id,
       conversationId: chatId,
       turnId,
@@ -97,6 +106,9 @@ export async function githubChatFixture(options) {
     modelRequests,
     setProvider(value) {
       provider = value;
+    },
+    setCompactor(value) {
+      compactor = value;
     },
     async close() {
       globalThis.fetch = originalFetch;

@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { lockAuthorization, remoteSourceCheckLimits } from '@tulipfarm/access';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
+import { conversationCompactor } from '../src/conversation-compactor.ts';
+import { conversationModel } from '../src/conversation-model.ts';
 import { githubChatFixture } from './github-read-fixture.ts';
 
 const chatText = 'Confidential chat plan';
@@ -75,7 +77,7 @@ async function fixture(t) {
   const free = () =>
     Promise.race([change().then(() => true), new Promise(resolve => setTimeout(resolve, 1500, false))]);
   const seen = () => JSON.stringify(f.modelRequests);
-  return { ...f, accountId, chatId, change, free, seen };
+  return { ...f, accountId, agentId: agent.agentId, chatId, change, free, seen };
 }
 
 test('no reply step holds the workspace lock during a GitHub check', { timeout: 60000 }, async t => {
@@ -171,4 +173,81 @@ test('an account disconnected during a checkpoint check stops the next model cal
   assert.ok(disconnected);
   assert.equal(f.modelRequests.filter(request => JSON.stringify(request).includes(chatText)).length, 1);
   assert.notEqual(status, 'completed');
+});
+
+const answering = (repository, answer) => async (url, init) =>
+  repositoryOf(url) === repository ? answer(init) : Response.json({ id: 1, name: repositoryOf(url) });
+const saysUnchecked = f => f.seen().includes('Access to some agents could not be checked');
+
+test('one unreachable repository leaves its agent out and every other chat answers', { timeout: 90000 }, async t => {
+  const f = await fixture(t);
+  const ask = async chatId => {
+    f.modelRequests.length = 0;
+    f.decide([], 'Hello');
+    return (await f.send(chatId, 'What does Private assistant do?')).status;
+  };
+  assert.equal(await ask(await f.chat()), 'completed');
+  assert.ok(f.seen().includes(f.agentId));
+  assert.ok(!saysUnchecked(f));
+
+  f.setProvider(answering('agent-repo', () => new Response('{}', { status: 503 })));
+  assert.equal(await ask(await f.chat()), 'completed');
+  assert.ok(!f.seen().includes(f.agentId));
+  assert.ok(saysUnchecked(f));
+  assert.equal(await ask(f.chatId), 'completed');
+  assert.ok(f.seen().includes(chatText));
+  assert.ok(!f.seen().includes(f.agentId));
+
+  f.setProvider(answering('agent-repo', () => new Response('{}', { status: 404 })));
+  assert.equal(await ask(await f.chat()), 'completed');
+  assert.ok(!f.seen().includes(f.agentId));
+  assert.ok(!saysUnchecked(f), 'lost access is not reported as unchecked');
+
+  f.setProvider(answering('agent-repo', () => Response.json({ id: 1, name: 'agent-repo' })));
+  assert.equal(await ask(await f.chat()), 'completed');
+  assert.ok(f.seen().includes(f.agentId));
+});
+
+test('a reply that reads the workspace itself checks its own sources first', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  f.setCompactor(conversationCompactor(f.runtime, family => conversationModel(family)));
+  f.setProvider(answering('agent-repo', () => new Response('{}', { status: 503 })));
+  f.decide([], 'Hello');
+  assert.equal((await f.send(f.chatId, 'What does Private assistant do?')).status, 'completed');
+  assert.ok(f.seen().includes(chatText));
+  assert.ok(saysUnchecked(f));
+  assert.ok(!f.seen().includes(f.agentId));
+});
+
+test('listing tables mid-reply keeps the content the chat already uses', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  f.setProvider(answering('agent-repo', () => new Response('{}', { status: 503 })));
+  f.decide([{ tool: 'tables.list' }], 'Done');
+  assert.equal((await f.send(f.chatId, 'What does Private assistant do?')).status, 'completed');
+  assert.ok(f.seen().includes(chatText));
+  assert.ok(!f.seen().includes(f.agentId));
+});
+
+test('content from an unreachable repository still never reaches the model', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  f.setProvider(answering('chat-repo', () => new Response('{}', { status: 503 })));
+  f.decide([], 'Done');
+  await f.send(f.chatId, 'Summarize.');
+  assert.ok(!f.seen().includes(chatText));
+});
+
+test('a repository that never answers does not stop a chat', { timeout: 120000 }, async t => {
+  const f = await fixture(t);
+  f.setProvider(
+    answering(
+      'agent-repo',
+      ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+    ),
+  );
+  f.decide([], 'Hello');
+  const started = Date.now();
+  assert.equal((await f.send(await f.chat(), 'What does Private assistant do?')).status, 'completed');
+  t.diagnostic(`answered in ${Date.now() - started} ms`);
+  assert.ok(saysUnchecked(f));
+  assert.ok(!f.seen().includes(f.agentId));
 });

@@ -41,7 +41,7 @@ import { requireOwnDefinitionSources } from './draft-sources.ts';
 import { ownerSentTurn, ownerStartedRun } from './owner-started.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { personalDefinitionSources, requirePersonalDefinitionSources } from './personal-definition-sources.ts';
-import { visiblePage } from './visible-page.ts';
+import { visiblePage, type OnUnchecked } from './visible-page.ts';
 import { canManageSkill, definitionGrantPredicate, requireSkillGrant, requireTeamAssignment } from '@tulipfarm/access';
 import { skillSharingSchema } from './workspace-skill-contracts.ts';
 import { hasLearning, pinnedLearning } from './learning-rollout.ts';
@@ -467,7 +467,7 @@ export function createWorkspaceSkills(storage: AgentStorage) {
       };
     });
   }
-  async function list(workspaceId: string, user: string | HumanActor, value: unknown = {}) {
+  async function list(workspaceId: string, user: string | HumanActor, value: unknown = {}, onUnchecked?: OnUnchecked) {
     const query = workspaceSkillQuerySchema.parse(value);
     return transaction(workspaceId, user, false, async (tx, actor) => {
       const manages = definitionGrantPredicate(tx, 'skill', 's.id', '$1', "'manage'");
@@ -498,6 +498,7 @@ export function createWorkspaceSkills(storage: AgentStorage) {
           ),
         row => requireSavedSkillSources(tx, row.id, row.revision, actor, { ownMemory: true }),
         tx.client,
+        onUnchecked,
       );
       return { workspace: page.items, nextCursor: page.nextCursor };
     });

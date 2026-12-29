@@ -1,5 +1,11 @@
 import { permissionModeSql, type PermissionMode } from '@tulipfarm/workspace-storage/action-review';
-import { AccessDenied, deferRemoteSourceChecks, lockAuthorization, withCheckedSources } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
+  lockAuthorization,
+  withCheckedSources,
+} from '@tulipfarm/access';
 import { matchedInventorySources, readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
 import type { SlackActionsFactory } from '@tulipfarm/agents/slack-actions';
@@ -85,6 +91,7 @@ type Plan = { attemptId: string; remainingMilliseconds: number };
 const leaseRenewalMilliseconds = 30_000;
 const replyLeaseMilliseconds = 60_000;
 const holdSlackBytes = 128 * 1024;
+const inventoryCheckRounds = 4;
 const inventoryTools = ['tables.', 'schema.', 'agents.', 'workflows.', 'skills.'];
 
 const followUpSlackTokens = 4096;
@@ -236,7 +243,9 @@ export async function beginReplySession(input: {
     return matchedInventorySources(read, request, [...preloadedSkillIds]);
   };
 
-  async function readInventory(tx: Tx, slackActor: Requester | null) {
+  async function readInventory(tx: Tx, slackActor: Requester | null, replySources: readonly SourceDependency[]) {
+    await authorize(tx, slackActor, replySources, []);
+    flushDeferredRemoteSourceChecks();
     const row = (
       await tx.client.query(
         `SELECT project_id,EXISTS(SELECT 1 FROM ${qualified(tx.schema, 'tf_slack_default_turns')} WHERE conversation_id=$1) AS external FROM ${qualified(tx.schema, 'tf_conversations')} WHERE id=$1`,
@@ -480,7 +489,9 @@ export async function beginReplySession(input: {
     const permissionMode = policy.rows[0]?.mode ?? 'ask';
     const { read, matchedSources, sources, authorized } = await withCheckedSources(tx, async () => {
       const read = readsInventory
-        ? await observeChatDetail('inventory', () => readInventory(tx, slackActor))
+        ? await observeChatDetail('inventory', () =>
+            readInventory(tx, slackActor, [...input.retainedSources, ...(mcp?.sources ?? [])]),
+          )
         : input.inventory
           ? (preread ?? { inventory: undefined, sources: [], itemSources: undefined })
           : undefined;
@@ -502,8 +513,9 @@ export async function beginReplySession(input: {
     const opened = await openHold(tx, 0, chat, minimum, bytes);
     return { destinations, read, matchedSources, mcp, authorized, recorded, opened, permissionMode };
   };
-  const started = await deferRemoteSourceChecks(() =>
-    runtime.transaction(fence.workspaceId, commonCompatibility, start),
+  const started = await deferRemoteSourceChecks(
+    () => runtime.transaction(fence.workspaceId, commonCompatibility, start),
+    inventoryCheckRounds,
   );
   inventoryRead = started.read;
   inventory = started.read?.inventory;
@@ -666,7 +678,9 @@ export async function beginReplySession(input: {
         const mcp = tools.some(tool => tool.startsWith('mcp.')) ? await readCatalog(tx) : undefined;
         const nextCatalogSources = mcp ? mergeSources([...catalogSources, ...mcp.sources]) : catalogSources;
         const { read, nextInventorySources, context, authorized } = await withCheckedSources(tx, async () => {
-          const read = refreshInventory ? await readInventory(tx, slackActor) : undefined;
+          const read = refreshInventory
+            ? await readInventory(tx, slackActor, [...sources, ...nextCatalogSources])
+            : undefined;
           const nextInventorySources = read ? resolveInventorySources(read) : inventorySources;
           const context = mergeSources([...nextCatalogSources, ...nextInventorySources]);
           const authorized = await authorize(tx, slackActor, [...sources, ...context], nextInventorySources);
@@ -679,7 +693,10 @@ export async function beginReplySession(input: {
         return { read, nextInventorySources, mcp, nextCatalogSources, authorized, recorded, flushed, opened };
       };
       const result = await observeChatDetail('checkpoint', () =>
-        deferRemoteSourceChecks(() => runtime.transaction(fence.workspaceId, commonCompatibility, renew)),
+        deferRemoteSourceChecks(
+          () => runtime.transaction(fence.workspaceId, commonCompatibility, renew),
+          inventoryCheckRounds,
+        ),
       );
       lease.renewed(startedAt);
       ranTools.clear();

@@ -44,12 +44,17 @@ export async function readWorkspaceInventory(runtime: AgentStorage, workspaceId:
 }
 
 async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string, actor: HumanActor) {
+  const unchecked = new Set<'tables' | 'agents' | 'skills'>();
   const tables = await allPages(async after => {
-    const page = await createAgentRecordTools(runtime).listMetadata(workspaceId, actor, { after, limit: 100 });
+    const page = await createAgentRecordTools(runtime).listMetadata(workspaceId, actor, { after, limit: 100 }, () =>
+      unchecked.add('tables'),
+    );
     return { items: page.tables, nextCursor: page.nextCursor };
   });
   const agents = await allPages(async after => {
-    const page = await createSavedAgentService(runtime).list(workspaceId, actor, { after, limit: 100 });
+    const page = await createSavedAgentService(runtime).list(workspaceId, actor, { after, limit: 100 }, () =>
+      unchecked.add('agents'),
+    );
     return {
       items: page.agents.map(({ id, name, savedRevision, definitionRevision }) => ({
         id,
@@ -70,7 +75,12 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
     }),
   );
   const skills = await allPages(async after => {
-    const page = await createWorkspaceSkills(runtime).list(workspaceId, actor, { after, limit: 100, view: 'reviewed' });
+    const page = await createWorkspaceSkills(runtime).list(
+      workspaceId,
+      actor,
+      { after, limit: 100, view: 'reviewed' },
+      () => unchecked.add('skills'),
+    );
     return {
       items: page.workspace.map(({ id, name, description, revision, status }) => ({
         id,
@@ -140,25 +150,30 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
     async function keep<T extends { id: string }>(
       items: readonly T[],
       sourceOf: (item: T) => SourceDependency,
-      bucket: Map<string, SourceDependency[]>,
+      kind: keyof typeof itemSources,
     ) {
-      const kept = await readableItems(tx.client, items, async item => {
-        const source = sourceOf(item);
-        const dependencies = await personalDefinitionSources(tx, [source]);
-        await requireDraftSources(tx, actor, [source]);
-        return dependencies;
-      });
+      const kept = await readableItems(
+        tx.client,
+        items,
+        async item => {
+          const source = sourceOf(item);
+          const dependencies = await personalDefinitionSources(tx, [source]);
+          await requireDraftSources(tx, actor, [source]);
+          return dependencies;
+        },
+        () => unchecked.add(kind),
+      );
       for (const { item, result } of kept) {
         inherited.push(...result);
-        bucket.set(item.id, [sourceOf(item), ...result]);
+        itemSources[kind].set(item.id, [sourceOf(item), ...result]);
       }
       return kept.map(({ item }) => item);
     }
     const availableModels = await memberModelInventory(tx, actor.membershipId);
     const kept = await withCheckedSources(tx, async () => ({
-      tables: await keep(tables, tableSource, itemSources.tables),
-      agents: await keep(agents, agentSource, itemSources.agents),
-      skills: await keep(skills, skillSource, itemSources.skills),
+      tables: await keep(tables, tableSource, 'tables'),
+      agents: await keep(agents, agentSource, 'agents'),
+      skills: await keep(skills, skillSource, 'skills'),
     }));
     const capabilities = await readEffectiveCapabilities(tx, actor);
     return {
@@ -176,7 +191,8 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
   return {
     inventory: {
       visibility: 'requester-readable' as const,
-      complete: true as const,
+      complete: unchecked.size === 0,
+      ...(unchecked.size && { unchecked: [...unchecked] }),
       tables: readable.tables,
       agents: readable.agents,
       workflows,
