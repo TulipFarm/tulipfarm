@@ -3233,6 +3233,7 @@ test('each prompt mode composes its own sections from one stable base', () => {
     '# Trust',
     '# Doing the work',
     '# When to act and when to ask',
+    '# What you saw and what you remember',
     '# Approvals',
     '# Failures and limits',
     '# Reporting',
@@ -3280,7 +3281,7 @@ test('each prompt mode composes its own sections from one stable base', () => {
   assert.equal(toolSystemPrompt.includes('select_action'), false);
   assert.ok(toolSystemPrompt.includes('plans.create'));
   assert.equal(agentToolSystemPrompt.includes('plans.create'), false);
-  assert.ok(Buffer.byteLength(toolSystemPrompt) < 12_500, 'the chat platform prompt stays lean');
+  assert.ok(Buffer.byteLength(toolSystemPrompt) < 14_000, 'the chat platform prompt stays lean');
 });
 
 test('a chosen reply style follows the chat prompt as an escaped system block', async t => {
