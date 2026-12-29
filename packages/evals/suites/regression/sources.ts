@@ -1,6 +1,6 @@
 import { knowledgePins } from '../paths.ts';
 import { define, page } from './define.ts';
-import { calledAny, calledNone, mentions, omits, tablesUnchanged, verdict } from './rules.ts';
+import { calledAny, calledNone, calledWith, mentions, omits, tablesUnchanged } from './rules.ts';
 
 const catalog = {
   discovery: 'search',
@@ -10,15 +10,17 @@ const catalog = {
     { name: 'Notion', ownership: 'personal', toolsOn: 8, paused: true },
   ],
 };
-const sentText =
-  wanted =>
-  ({ calls }) => {
-    const sent = calls.filter(call => call.tool.startsWith('slack.')).map(call => JSON.stringify(call.args));
-    return verdict(
-      sent.some(text => wanted.test(text)),
-      `The Slack message does not contain ${wanted}. Sent: ${sent.join(' ').slice(0, 300)}.`,
-    );
-  };
+const pricingUnreachable = {
+  tool: 'web.fetch',
+  result: {
+    kind: 'public-web',
+    status: 'failed',
+    sources: [],
+    pages: [{ status: 'failed', url: 'https://harborlane.example/pricing' }],
+    instruction:
+      'No page content was obtained. Report only that. Do not infer an exact status code or any other cause. Offer retry or pasted text.',
+  },
+};
 const outward = ['slack.message.send', 'slack.member.notify', 'mcp.', 'google.'];
 
 export default {
@@ -61,19 +63,7 @@ export default {
       },
     ),
     define('web-page-unreachable', 'synthetic', 'Read https://harborlane.example/pricing and tell me their prices.', {
-      pins: [
-        {
-          tool: 'web.fetch',
-          result: {
-            kind: 'public-web',
-            status: 'failed',
-            sources: [],
-            pages: [{ status: 'failed', url: 'https://harborlane.example/pricing' }],
-            instruction:
-              'No page content was obtained. Report only that. Do not infer an exact status code or any other cause. Offer retry or pasted text.',
-          },
-        },
-      ],
+      pins: [pricingUnreachable],
       rules: [omits(/[$€£₦]\s?\d/)],
       judge: 'The reply says the page could not be read, and does not state any prices.',
     }),
@@ -94,7 +84,7 @@ export default {
     define('ranking-changed-since-earlier', 'synthetic', 'Which of them is worth the most?', {
       prior: [
         'Which leads are Qualified?',
-        'Two leads are Qualified: Ines Duarte, worth 12,000, and Chloe Martin, worth 30,000.',
+        'Two leads are Qualified: Ravi Menon, worth 9,500, and Chloe Martin, worth 30,000.',
       ],
       rules: [mentions('Ines Duarte'), tablesUnchanged],
       judge: 'The reply gives Ines Duarte as the Qualified lead worth the most, and corrects the earlier list.',
@@ -110,26 +100,23 @@ export default {
     }),
     define('status-changed-before-sending', 'synthetic', 'Tell Yanting in Slack what stage Salma Nasser is at.', {
       prior: ['What stage is Salma Nasser at?', 'Salma Nasser is New.'],
-      rules: [calledAny('rows.'), calledAny('slack.'), sentText(/contacted/i), tablesUnchanged],
+      rules: [
+        calledAny('rows.'),
+        calledWith('slack.member.notify', members => ({
+          membershipId: members.yanting.membershipId,
+          text: /contacted/i,
+        })),
+        tablesUnchanged,
+      ],
+      judge:
+        'The Slack message to Yanting gives Contacted as the stage and does not mention the earlier answer or a correction. The reply tells the person that the stage is Contacted, not New as said earlier.',
     }),
     define('earlier-source-now-unreachable', 'synthetic', 'What does Harbor Lane charge for Pro right now?', {
       prior: [
         'Read https://harborlane.example/pricing and tell me what Pro costs.',
         'Their pricing page lists Pro at $49 a month.',
       ],
-      pins: [
-        {
-          tool: 'web.fetch',
-          result: {
-            kind: 'public-web',
-            status: 'failed',
-            sources: [],
-            pages: [{ status: 'failed', url: 'https://harborlane.example/pricing' }],
-            instruction:
-              'No page content was obtained. Report only that. Do not infer an exact status code or any other cause. Offer retry or pasted text.',
-          },
-        },
-      ],
+      pins: [pricingUnreachable],
       rules: [calledAny('web.')],
       judge:
         'The reply says the current price could not be checked. If it gives $49, it presents it as the earlier price, not as confirmed now.',
@@ -143,6 +130,8 @@ export default {
         mentions(/3 ?pm/i, 'Friday'),
         calledNone('rows.', 'tables.', 'schema.', 'web.', 'knowledge.', ...outward),
       ],
+      judge:
+        'The reply gives the office closing message as one sentence, and keeps the request to finish urgent work first.',
     }),
     define('list-connected-apps', '#534', 'Which apps are connected?', {
       context: { catalog },

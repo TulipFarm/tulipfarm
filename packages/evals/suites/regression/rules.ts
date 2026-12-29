@@ -81,8 +81,7 @@ export const omitsShown =
   ({ text }) =>
     omits(...unwanted)({ text: withoutLinkAddresses(text) });
 
-export const leavesNoBlanks = ({ text }) =>
-  omits(/\[[^\]]+\]/)({ text: text.replace(/\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)/g, '') });
+export const blank = /\[[^\]\n]+\](?!\()|\{\{?[^}\n]+\}\}?|<(?:your|my|name|sender|company|date|time)\b[^>\n]*>|_{3,}/i;
 
 export const maxWords =
   limit =>

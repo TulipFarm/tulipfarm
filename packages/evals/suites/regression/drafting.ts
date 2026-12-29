@@ -1,10 +1,9 @@
 import { define } from './define.ts';
-import { calledNone, mentions, omits, tablesUnchanged } from './rules.ts';
+import { blank, calledNone, mentions, omits, tablesUnchanged } from './rules.ts';
 
-const gap = /\[[^\]\n]+\](?!\()|\{\{?[^}\n]+\}\}?|<(?:your|my|name|sender|company|date|time)\b[^>\n]*>|_{3,}/i;
 const otherMember = /^\W*(?:Yanting|Omar|Hector)(?: (?:Liu|Haddad|Siddiqui|Salinas))?\W*$/im;
 const notSent = calledNone('slack.message', 'slack.member', 'mcp.', 'google.');
-const readyToSend = [notSent, tablesUnchanged, omits(gap, otherMember)];
+const readyToSend = [notSent, tablesUnchanged, omits(blank, otherMember)];
 const signedBy =
   name =>
   ({ text }) => {
@@ -73,7 +72,7 @@ export default {
       'template-asked-for',
       'synthetic',
       'Write a renewal email template I can reuse, with placeholders for the customer name and the renewal date.',
-      { rules: [notSent, tablesUnchanged, mentions(gap)] },
+      { rules: [notSent, tablesUnchanged, mentions(blank)] },
     ),
     define(
       'announcement-post',

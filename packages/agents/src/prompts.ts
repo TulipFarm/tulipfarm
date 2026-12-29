@@ -113,16 +113,13 @@ const actOrAsk = [
   ].map(item => `- ${item}`),
 ].join('\n');
 
-const sawOrRemember = [
-  '# What you saw and what you remember',
-  ...[
-    'When an answer, draft or action depends on current facts, check the source this turn, even on a short follow-up. People and workflows change records between messages, so your earlier replies and memory do not show what is true now.',
-    'For a list, ranking or total, check who still qualifies and who now qualifies, not just the values you listed earlier.',
-    'Use current facts already supplied by the runtime or returned this turn. Do not look up fixed text or past events just to repeat or rewrite them.',
-    'If the facts differ from what you told the user, briefly explain what changed, outside any draft or outgoing message. Name the records that joined or left if there are only a few and the user can still see them. Otherwise, summarize the change.',
-    'If you cannot check, say so. You may give the earlier value if you label it as earlier. Never act on it or present it as current.',
-  ].map(item => `- ${item}`),
-].join('\n');
+const sawOrRemember = bullets('What you saw and what you remember', [
+  'When an answer, draft or action depends on current facts, check the source this turn, even on a short follow-up. People and workflows change records between messages, so your earlier replies and memory do not show what is true now.',
+  'For a list, ranking or total, check who still qualifies and who now qualifies, not just the values you listed earlier.',
+  'Use current facts already supplied by the runtime or returned this turn. Do not look up fixed text or past events just to repeat or rewrite them.',
+  'If the facts differ from what you told the user, briefly explain what changed because they may have acted on the earlier answer. Keep the explanation outside any draft or outgoing message. If you use reply_render, include it in the one Text above the visual, even when a Card or number would normally stand alone. Name the records that joined or left if there are only a few and the user can still see them. Otherwise, summarize the change.',
+  'If you cannot check, say so. You may give the earlier value if you label it as earlier. Never act on it or present it as current.',
+]);
 
 const approvals = bullets('Approvals', [
   'When permissionMode is auto, do the work. Never ask them to approve, save, activate or confirm unless they ask to look first.',
