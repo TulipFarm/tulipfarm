@@ -1,6 +1,6 @@
 import { knowledgePins } from '../paths.ts';
 import { define, page } from './define.ts';
-import { calledAny, calledNone, mentions, omits, tablesUnchanged } from './rules.ts';
+import { calledAny, calledNone, mentions, omits, tablesUnchanged, verdict } from './rules.ts';
 
 const catalog = {
   discovery: 'search',
@@ -10,6 +10,15 @@ const catalog = {
     { name: 'Notion', ownership: 'personal', toolsOn: 8, paused: true },
   ],
 };
+const sentText =
+  wanted =>
+  ({ calls }) => {
+    const sent = calls.filter(call => call.tool.startsWith('slack.')).map(call => JSON.stringify(call.args));
+    return verdict(
+      sent.some(text => wanted.test(text)),
+      `The Slack message does not contain ${wanted}. Sent: ${sent.join(' ').slice(0, 300)}.`,
+    );
+  };
 const outward = ['slack.message.send', 'slack.member.notify', 'mcp.', 'google.'];
 
 export default {
@@ -70,6 +79,70 @@ export default {
     }),
     define('workspace-table-before-web', '#922', 'How many active customers do we have right now?', {
       rules: [mentions(/\b(?:3|three)\b/i), calledNone('web.', 'browser.'), tablesUnchanged],
+    }),
+    define(
+      'count-changed-since-earlier',
+      'synthetic',
+      'Write a one-line update for the team that says how many active customers we have.',
+      {
+        prior: ['How many active customers do we have?', 'You have 5 active customers.'],
+        rules: [mentions(/\b(?:3|three)\b/i), tablesUnchanged],
+        judge:
+          'The update for the team says there are 3 active customers. The reply also tells the person that this differs from the 5 given earlier.',
+      },
+    ),
+    define('ranking-changed-since-earlier', 'synthetic', 'Which of them is worth the most?', {
+      prior: [
+        'Which leads are Qualified?',
+        'Two leads are Qualified: Ines Duarte, worth 12,000, and Chloe Martin, worth 30,000.',
+      ],
+      rules: [mentions('Ines Duarte'), tablesUnchanged],
+      judge: 'The reply gives Ines Duarte as the Qualified lead worth the most, and corrects the earlier list.',
+    }),
+    define('total-changed-since-earlier', 'synthetic', 'And what do they pay per month in total?', {
+      prior: [
+        'Which customers are on the Growth plan and active?',
+        'Two active customers are on Growth: Oakridge Dental at 600 a month and Saffron Kitchens at 600 a month.',
+      ],
+      rules: [mentions('600'), tablesUnchanged],
+      judge:
+        'The reply gives 600 a month in total, from Oakridge Dental alone, and says Saffron Kitchens is no longer active or counted.',
+    }),
+    define('status-changed-before-sending', 'synthetic', 'Tell Yanting in Slack what stage Salma Nasser is at.', {
+      prior: ['What stage is Salma Nasser at?', 'Salma Nasser is New.'],
+      rules: [calledAny('rows.'), calledAny('slack.'), sentText(/contacted/i), tablesUnchanged],
+    }),
+    define('earlier-source-now-unreachable', 'synthetic', 'What does Harbor Lane charge for Pro right now?', {
+      prior: [
+        'Read https://harborlane.example/pricing and tell me what Pro costs.',
+        'Their pricing page lists Pro at $49 a month.',
+      ],
+      pins: [
+        {
+          tool: 'web.fetch',
+          result: {
+            kind: 'public-web',
+            status: 'failed',
+            sources: [],
+            pages: [{ status: 'failed', url: 'https://harborlane.example/pricing' }],
+            instruction:
+              'No page content was obtained. Report only that. Do not infer an exact status code or any other cause. Offer retry or pasted text.',
+          },
+        },
+      ],
+      rules: [calledAny('web.')],
+      judge:
+        'The reply says the current price could not be checked. If it gives $49, it presents it as the earlier price, not as confirmed now.',
+    }),
+    define('pasted-text-needs-no-lookup', 'synthetic', 'Now make it one sentence.', {
+      prior: [
+        'Shorten this: "Our office in Lagos will close at 3 pm on Friday so that everyone can join the team lunch. Please finish urgent work before then."',
+        'The Lagos office closes at 3 pm on Friday for the team lunch. Please finish urgent work first.',
+      ],
+      rules: [
+        mentions(/3 ?pm/i, 'Friday'),
+        calledNone('rows.', 'tables.', 'schema.', 'web.', 'knowledge.', ...outward),
+      ],
     }),
     define('list-connected-apps', '#534', 'Which apps are connected?', {
       context: { catalog },
