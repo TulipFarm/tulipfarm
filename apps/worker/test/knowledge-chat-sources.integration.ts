@@ -463,8 +463,11 @@ test('chat answers from an indexed Google Drive file and a Slack channel thread'
       let counting = false;
       const spy = t.mock.method(pg.Client.prototype, 'query', function (...args) {
         const [text, values] = args;
-        if (counting && typeof text === 'string' && /tf_knowledge_documents"? WHERE id=\$1$/.test(text.trim()))
-          if (values?.[0] === driveDocument) checked++;
+        if (counting && typeof text === 'string') {
+          const alone = /tf_knowledge_documents"? WHERE id=\$1$/.test(text.trim()) && values?.[0] === driveDocument;
+          const together = text.includes('eligible AS MATERIALIZED') && values?.[2]?.includes(driveDocument);
+          if (alone || together) checked++;
+        }
         return query.apply(this, args);
       });
       const first = () => ({ kind: 'tool', call: { tool: 'knowledge.retrieve', action: 'search', query: 'refunds' } });

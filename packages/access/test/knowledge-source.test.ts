@@ -141,6 +141,35 @@ test('shared transitive dependencies are not mistaken for cycles', async () => {
   assert.deepEqual(await protectedSourceClosure(tx, [root]), [root, left, right, leaf]);
 });
 
+test('documents read together keep their own sources and one missing document denies them all', async () => {
+  const roots = [knowledge(), knowledge(), knowledge()];
+  const children = new Map(roots.map(root => [root.documentId, knowledge()]));
+  let reading = 0;
+  let together = 0;
+  const read = (missing?: string) =>
+    transaction({
+      knowledgeSourceDependencies: async source => {
+        together = Math.max(together, ++reading);
+        await new Promise(resolve => setImmediate(resolve));
+        reading--;
+        if (source.documentId === missing) throw new AccessDenied();
+        const child = children.get(source.documentId);
+        return child ? [child] : [];
+      },
+    });
+  for (const closure of [protectedSourceClosure, mcpSourceClosure]) {
+    together = 0;
+    await closure(read(), roots);
+    assert.equal(together, roots.length);
+    for (const missing of [roots[0], roots[2], children.get(roots[1].documentId)])
+      await assert.rejects(closure(read(missing.documentId), roots), AccessDenied);
+  }
+  assert.deepEqual(await protectedSourceClosure(read(), roots), [
+    ...roots,
+    ...roots.map(root => children.get(root.documentId)),
+  ]);
+});
+
 test('a chat snapshot retains its explicit Knowledge and MCP dependencies without reading later chat turns', async () => {
   const source = knowledge();
   const snapshot = { kind: 'private-conversation', conversationId: randomUUID(), snapshot: true };

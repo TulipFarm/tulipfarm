@@ -11,6 +11,7 @@ import {
   requirePersonalGitHubSource,
   type AuthorizationTransaction,
   type HumanActor,
+  type KnowledgeDocumentDependency,
 } from './index.ts';
 import {
   currentTableRevisions,
@@ -20,7 +21,7 @@ import {
   type SourceReview,
 } from './mcp-provenance.ts';
 import { sharedLookup } from '@tulipfarm/workspace-storage/transaction-reads';
-import { checkersOf, checkOnce } from './checked-sources.ts';
+import { checkersOf, checkOnce, markChecked, wasChecked } from './checked-sources.ts';
 import { requireMcpSource, requireMcpTaskRun, requirePrivateTaskSource } from './mcp-source.ts';
 import type { SourceDependency } from './source-dependencies.ts';
 import { requireAgentGrant, requireSkillGrant } from './agent-permissions.ts';
@@ -190,6 +191,40 @@ export async function chatReviewClosure(
   return { sources: closure, incidental: review.incidental };
 }
 
+function protectedKey(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  source: SourceDependency,
+  runId?: string,
+  publicOnly = false,
+  readOnly = false,
+) {
+  return [
+    'protected',
+    actor.membershipId,
+    source,
+    runId ?? null,
+    publicOnly,
+    readOnly || !!tx.readOnly,
+    checkersOf(tx),
+  ];
+}
+
+export async function approvedKnowledgeSources(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  sources: readonly SourceDependency[],
+): Promise<ReadonlySet<SourceDependency>> {
+  const approve = tx.requireKnowledgeSource?.approved;
+  const unchecked = sources.filter(
+    source => source.kind === 'knowledge-document' && !wasChecked(tx, protectedKey(tx, actor, source)),
+  ) as KnowledgeDocumentDependency[];
+  if (!approve || !unchecked.length) return new Set();
+  const approved = await approve(actor, unchecked);
+  for (const source of approved) markChecked(tx, protectedKey(tx, actor, source));
+  return new Set(approved);
+}
+
 export async function requireProtectedSource(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -198,10 +233,8 @@ export async function requireProtectedSource(
   publicOnly = false,
   readOnly = false,
 ) {
-  return checkOnce(
-    tx,
-    ['protected', actor.membershipId, source, runId ?? null, publicOnly, readOnly || !!tx.readOnly, checkersOf(tx)],
-    () => checkProtectedSource(tx, actor, source, runId, publicOnly, readOnly),
+  return checkOnce(tx, protectedKey(tx, actor, source, runId, publicOnly, readOnly), () =>
+    checkProtectedSource(tx, actor, source, runId, publicOnly, readOnly),
   );
 }
 

@@ -1,16 +1,24 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { pipelined } from '@tulipfarm/workspace-storage/transaction-reads';
 import { approvedSearchDocuments } from '../dist/authorization/approval.js';
 import { sqlExternalAuthority } from '../dist/authorization/external.js';
 import { createKnowledgeStore } from '../dist/internal/store.js';
-import { AccessDenied } from '@tulipfarm/access';
+import { AccessDenied, approvedKnowledgeSources, withCheckedSources } from '@tulipfarm/access';
 import { KnowledgeError } from '../dist/internal/contracts.js';
 
 const store = createKnowledgeStore({
   runtime: { transaction: () => assert.fail('the comparison runs in its own transaction') },
   ...sqlExternalAuthority(),
 });
+
+const { requireExternalSource, requireExternalProof } = sqlExternalAuthority();
+const runtime = { transaction: () => assert.fail('the comparison runs in its own transaction') };
+const narrowerStores = [
+  createKnowledgeStore({ runtime }),
+  createKnowledgeStore({ runtime, requireExternalSource, requireExternalProof }),
+];
 
 export async function compareSearchAccess(db, workspace, readers, { family, revokeLogin }) {
   const client = db.platform;
@@ -42,6 +50,12 @@ export async function compareSearchAccess(db, workspace, readers, { family, revo
   async function decide(actor, documents) {
     const dependencies = documents.map(document => document.dependency);
     const approved = await approvedSearchDocuments(tx, actor, dependencies);
+    const chat = await approvedKnowledgeSources(store.bind(tx), actor, dependencies);
+    assert.deepEqual(
+      [...chat].map(source => source.documentId).sort(),
+      [...approved].sort(),
+      'a chat reuses exactly what a search approves',
+    );
     const eligible = new Set();
     for (const dependency of dependencies)
       try {
@@ -138,6 +152,57 @@ export async function compareSearchAccess(db, workspace, readers, { family, revo
       assert.deepEqual([...approved], [], `${name} is not approved`);
       assert.deepEqual([...eligible], [], `${name} is not eligible`);
     }
+    const bound = store.bind(tx);
+    const current = own.map(document => document.dependency);
+    const readable = await approvedKnowledgeSources(bound, actor, current);
+    const outdated = [...readable].flatMap(source => [
+      { ...source, revisionId: randomUUID() },
+      { ...source, accessEpoch: 999 },
+      { ...source, publicationId: randomUUID() },
+      { ...source, workspaceId: randomUUID() },
+    ]);
+    assert.deepEqual(
+      await approvedKnowledgeSources(bound, actor, [...outdated, ...current, ...outdated]),
+      readable,
+      'a current source never vouches for an outdated copy of the same document',
+    );
+    const sourcesOf = dependency => bound.knowledgeSourceDependencies(dependency);
+    const separately = [];
+    for (const source of readable) separately.push(await sourcesOf(source));
+    assert.deepEqual(
+      (await pipelined(tx.client, () => [...readable].map(sourcesOf))).map(result => result.value),
+      separately,
+      'documents read together return their own sources',
+    );
+    assert.deepEqual(
+      (await pipelined(tx.client, () => [...readable, ...outdated].map(sourcesOf))).map(result => result.status),
+      [
+        ...[...readable].map(() => 'fulfilled'),
+        ...outdated.map(source => (source.accessEpoch === 999 ? 'fulfilled' : 'rejected')),
+      ],
+      'an outdated copy is still refused when read with current ones',
+    );
+    for (const narrower of narrowerStores)
+      assert.equal(
+        (await approvedKnowledgeSources(narrower.bind(tx), actor, current)).size,
+        0,
+        'a store with its own provider checks never uses the shared one',
+      );
+    const denied = {
+      ...bound,
+      requireKnowledgeSource: async () => {
+        throw new AccessDenied();
+      },
+    };
+    assert.equal(
+      (await approvedKnowledgeSources(denied, actor, current)).size,
+      0,
+      'a transaction with its own check never uses the shared one',
+    );
+    await withCheckedSources(tx, async () => {
+      assert.deepEqual(await approvedKnowledgeSources(bound, actor, current), readable);
+      assert.equal((await approvedKnowledgeSources(denied, actor, current)).size, 0);
+    });
     for (const stranger of [
       { ...actor, userId: randomUUID() },
       { ...actor, membershipId: randomUUID() },

@@ -7,6 +7,7 @@ import type { Clock, EgressPolicy } from '../ports/runtime.ts';
 import type { RetrievalRepository } from '../ports/retrieval-repository.ts';
 import { knowledgeLocationOf, knowledgeSearchFiltersSchema } from '../contracts/knowledge.ts';
 import {
+  knowledgeRetrievalDocumentSchema,
   knowledgeRetrieveInputSchema,
   knowledgeRetrieveResultSchema,
   knowledgeRetrievalLimits as limits,
@@ -29,6 +30,8 @@ const seedSchema = z.object({
   indexed_at: z.date(),
   source_revision: z.string().nullable(),
   synced_at: z.date().nullable(),
+  title: z.string().optional(),
+  provider: knowledgeRetrievalDocumentSchema.shape.source.optional(),
 });
 type Seed = z.infer<typeof seedSchema>;
 const passageSchema = z.object({
@@ -74,6 +77,11 @@ export type RetrievalEngineOptions<Context, Source extends { kind: string }> = {
   search: Search;
   repository(context: Context): RetrievalRepository;
   humanActorSchema: z.ZodType<HumanActor>;
+  approve?(
+    context: Context,
+    actor: HumanActor,
+    dependencies: readonly KnowledgeDependency[],
+  ): Promise<ReadonlySet<string>>;
   task(context: Context, actor: HumanActor, runId: string): Promise<AccessDecision<void>>;
   errors: AccessErrors & {
     StorageUnavailableError: abstract new (...input: never[]) => Error & { code: string };
@@ -87,6 +95,7 @@ export function createRetrievalEngine<Context, Source extends { kind: string }>(
   search,
   repository,
   humanActorSchema,
+  approve,
   task,
   errors,
   egressPolicy: knowledgeEgressPolicy,
@@ -99,6 +108,11 @@ export function createRetrievalEngine<Context, Source extends { kind: string }>(
       (error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable)) ||
       (error instanceof KnowledgeError && ['superseded', 'permission-expired', 'adapter-required'].includes(error.code))
     );
+  }
+
+  async function described(tx: Context, human: HumanActor, source: Dependency) {
+    const { revision, origin } = await store.eligible(tx, human, source);
+    return { title: revision.title, provider: origin.provider };
   }
 
   async function collect(
@@ -176,21 +190,30 @@ export function createRetrievalEngine<Context, Source extends { kind: string }>(
           );
         const chosen: { seed: Seed; source: Dependency; document: KnowledgeRetrievalDocument }[] = [];
         let withheld = rows.length < ids.length;
-        const seen = new Set<string>();
-        for (const seed of rows) {
-          if (seen.has(seed.document_id) || chosen.length >= maximumDocuments) continue;
-          seen.add(seed.document_id);
+        const seeds = rows.filter(
+          (seed, position) => rows.findIndex(row => row.document_id === seed.document_id) === position,
+        );
+        const approved = await approve?.(
+          tx,
+          human,
+          seeds.map(seed => dependency(workspaceId, seed)),
+        );
+        for (const seed of seeds) {
+          if (chosen.length >= maximumDocuments) break;
           const source = dependency(workspaceId, seed);
           try {
-            const { revision, origin } = await store.eligible(tx, human, source);
+            const { title, provider } =
+              approved?.has(seed.document_id) && seed.title !== undefined && seed.provider
+                ? { title: seed.title, provider: seed.provider }
+                : await described(tx, human, source);
             chosen.push({
               seed,
               source,
               document: {
                 documentId: seed.document_id,
                 publicationId: seed.publication_id,
-                title: revision.title,
-                source: origin.provider,
+                title,
+                source: provider,
                 completeness: 'partial',
                 omitted: true,
                 indexedAt: seed.indexed_at.toISOString(),
@@ -237,6 +260,11 @@ export function createRetrievalEngine<Context, Source extends { kind: string }>(
           );
           for (const item of chosen) item.document.coverageGaps = gapped.has(item.seed.publication_id);
         }
+        const stillApproved = await approve?.(
+          tx,
+          human,
+          chosen.map(item => item.source),
+        );
         const sources: Dependency[] = [];
         for (const item of chosen) {
           let remaining = perDocument;
@@ -263,7 +291,7 @@ export function createRetrievalEngine<Context, Source extends { kind: string }>(
             (a, b) => Number(a.citationId.split(':')[1]) - Number(b.citationId.split(':')[1]),
           );
           try {
-            await store.eligible(tx, human, item.source);
+            if (!stillApproved?.has(item.source.documentId)) await store.eligible(tx, human, item.source);
             branch.documents.push(item.document);
             sources.push(item.source);
           } catch (error) {

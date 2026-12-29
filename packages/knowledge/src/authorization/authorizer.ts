@@ -8,6 +8,7 @@ import {
   denyMcpEgress,
   type HumanActor,
   KnowledgeAuthorizationUnavailable,
+  type KnowledgeSourceCheck,
   SourceAuthorizationUnavailable,
   lockAndResolvePrincipal,
   protectedSourceClosure,
@@ -26,8 +27,9 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { requireAccess, type AccessDecision, type Authorizer } from '@tulipfarm/memory-core/ports/authorizer';
 import { KnowledgeError, originalSchema } from '../internal/contracts.ts';
 import type { ExternalSource, KnowledgeDocument, KnowledgeOptions } from '../internal/store.ts';
+import type { approvedDependencies } from './approval.ts';
 import { requireConversationReader, requireConversationRevision } from './conversation.ts';
-import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
+import { relationInstalled, sharedLookup } from '@tulipfarm/workspace-storage/transaction-reads';
 
 type Transaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };
 type Dependency = Extract<SourceDependency, { kind: 'knowledge-document' }>;
@@ -217,24 +219,27 @@ export function createKnowledgeAuthorizer(
 export function bindKnowledgeAuthorization<X extends Transaction>(
   tx: X,
   eligible: (tx: Transaction, actor: HumanActor, dependency: Dependency) => Promise<unknown>,
+  approve?: typeof approvedDependencies,
 ): X {
   const bound: X = { ...tx };
   bound.knowledgeSourceDependencies = async dependency => {
     if (dependency.workspaceId !== tx.workspaceId) throw new AccessDenied();
     const table = (name: string) => qualified(tx.schema, `tf_knowledge_${name}`);
     const row = (
-      await tx.client.query(
+      await sharedLookup(
+        tx.client,
         `SELECT r.sources FROM ${table('revisions')} r
         JOIN ${table('documents')} d ON d.id=r.document_id
         JOIN ${table('publications')} p ON p.document_id=d.id AND p.revision_id=r.id
         WHERE r.id=$1 AND d.id=$2 AND d.source_id=$3 AND p.id=$4`,
+        ['uuid', 'uuid', 'uuid', 'uuid'],
         [dependency.revisionId, dependency.documentId, dependency.sourceId, dependency.publicationId],
       )
     ).rows[0];
     if (!row) throw new AccessDenied();
     return sourceDependenciesSchema.parse(row.sources);
   };
-  bound.requireKnowledgeSource = async (actor, dependency, context) => {
+  const requireKnowledgeSource: KnowledgeSourceCheck = async (actor, dependency, context) => {
     const authorizer = createKnowledgeAuthorizer(bound, actor);
     requireAccess(await authorizer.decide('member', undefined));
     if (context.runId) requireAccess(await authorizer.decide('task', context.runId));
@@ -245,6 +250,8 @@ export function bindKnowledgeAuthorization<X extends Transaction>(
       throw error;
     }
   };
+  if (approve) requireKnowledgeSource.approved = (actor, sources) => approve(tx, actor, sources);
+  bound.requireKnowledgeSource = requireKnowledgeSource;
   return bound;
 }
 
