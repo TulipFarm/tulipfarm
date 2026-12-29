@@ -728,6 +728,88 @@ test('a supported reply that still has work left is not accepted', async t => {
   assert.equal(replies.length, 0);
 });
 
+const moveRequest = [{ role: 'user', text: 'Tell Sam on Slack that the supplier call has moved.' }];
+const onlySam = { ...directory, scope: 'filtered', teamCount: 0, teams: [] };
+
+test('a rewrite about something other than people does not force the complete lookup', async t => {
+  const question = 'What time is the supplier call now?';
+  const replies = [
+    nativeReply('azure', { calls: [use('members.find', { query: 'Sam' })] }),
+    nativeReply('azure', { text: 'I will message Sam next.' }),
+    checked('matches-grounded', 'continue'),
+    nativeReply('azure', { text: question }),
+    checked('matches-grounded', 'waiting'),
+  ];
+  const queries = [];
+  t.mock.method(globalThis, 'fetch', async () => {
+    assert.ok(replies.length, 'one rewrite is enough');
+    return Response.json(replies.shift());
+  });
+  const result = await inferWithTools(nativeRoutes.azure, moveRequest, async call => {
+    queries.push(call.query);
+    return onlySam;
+  });
+  assert.equal(result.text, question);
+  assert.deepEqual(queries, ['Sam']);
+  assert.equal(replies.length, 0);
+});
+
+test('repeated rewrites with supported people stop without the complete lookup or a member list', async t => {
+  let checks = 0;
+  const queries = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    if (isCompletionRequest(JSON.parse(init.body))) {
+      assert.ok(++checks <= 3, 'rewrites are bounded');
+      return Response.json(checked('matches-grounded', 'continue'));
+    }
+    return Response.json(
+      nativeReply(
+        'azure',
+        queries.length ? { text: 'I will message Sam next.' } : { calls: [use('members.find', { query: 'Sam' })] },
+      ),
+    );
+  });
+  const result = await inferWithTools(nativeRoutes.azure, moveRequest, async call => {
+    queries.push(call.query);
+    return onlySam;
+  });
+  assert.equal(checks, 3);
+  assert.deepEqual(queries, ['Sam']);
+  assert.doesNotMatch(result.text, /sam@example\.com|Workspace teams/);
+});
+
+for (const [verdict, text] of [
+  ['unsupported', 'Alex manages Operations.'],
+  ['lookup-required', 'Alex manages Operations.'],
+  ['grounded', 'Sam is a member.'],
+  ['matches-grounded', 'The workspace has 1 member: Sam.'],
+])
+  test(`a ${verdict} rewrite with unproven people still needs the complete lookup`, async t => {
+    const replies = [
+      nativeReply('azure', { calls: [use('members.find', { query: 'Sam' })] }),
+      nativeReply('azure', { text }),
+      checked(verdict, 'continue'),
+      nativeReply('azure', { calls: [use('members.find')] }),
+      nativeReply('azure', { text: 'Sam manages Operations.' }),
+      checked('grounded'),
+    ];
+    const queries = [];
+    t.mock.method(globalThis, 'fetch', async () => {
+      assert.ok(replies.length, 'one complete lookup is enough');
+      return Response.json(replies.shift());
+    });
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: 'Who manages the team Sam is in?' }],
+      async call => {
+        queries.push(call.query);
+        return call.query ? onlySam : directory;
+      },
+    );
+    assert.equal(result.text, 'Sam manages Operations.');
+    assert.deepEqual(queries, ['Sam', undefined]);
+  });
+
 test('a blocked reply that claims complete support after a filtered lookup triggers the complete lookup', async t => {
   const replies = [
     nativeReply('azure', { calls: [use('members.find', { query: 'Sam' })] }),

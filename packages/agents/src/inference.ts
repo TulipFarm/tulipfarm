@@ -3068,7 +3068,6 @@ async function replyWithTools(
         directoryLookup = true;
       }
       const directoryGrounded =
-        checked.status !== 'continue' &&
         !directoryLeak &&
         ((checked.workspaceDirectory === 'grounded' && !!directory) ||
           (checked.workspaceDirectory === 'matches-grounded' &&

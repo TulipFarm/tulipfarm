@@ -9,6 +9,7 @@ import { toolNameSchema } from './tool-capabilities.ts';
 import { nativeChatTools, nativeToolName, toolSearchName, type NativeTool } from './native-tools.ts';
 import type { WorkspaceInventory } from './workspace-inventory.ts';
 import { isWorkTool } from './non-work-tools.ts';
+import { changeOfPlansRule } from './prompts.ts';
 import { cutBytes, stubCharacters } from './reply-context.ts';
 import type { AppKind } from '@tulipfarm/apps';
 import { toolActivityLabels } from '@tulipfarm/conversations/tool-activity';
@@ -241,7 +242,7 @@ Compare the latest human request, with any clarification, to the results of tool
 
 Status:
 - completed: a sufficient answer, or an action result supported by receipts.
-- waiting: the reply asks for an approval, or for input without which the work cannot go on and no safe default exists; name the specific missing input in reason.
+- waiting: the reply asks for an approval, or for input without which the work cannot go on and no safe default exists; name the specific missing input in reason. The assistant follows this rule for messages, so a question it calls for is waiting even if the message could go out without the answer: "${changeOfPlansRule}"
 - refused: the reply refuses.
 - blocked: the reply accurately says what is unfinished and what stops it, or the budget is used up. The blocker must match the actual failure.
 - continue: the reply only promises, narrates or plans work that is still possible, or claims an outcome no receipt supports.

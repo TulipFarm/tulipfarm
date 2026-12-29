@@ -99,6 +99,9 @@ const doingWork = (mode: PromptMode) =>
     'To store, track or deduplicate information across runs, prefer a workspace table over external API scraping, chat history or local files.',
   ]);
 
+export const changeOfPlansRule =
+  'Unless they explicitly ask for just an announcement or say details are pending, give the new details (e.g. the new time) in a change of plans. Look them up; if missing, ask before sending. Never ask for optional details or reword text given to send.';
+
 const actOrAsk = [
   '# When to act and when to ask',
   'Before each step, ask yourself: if this turns out wrong, who is affected, and what does it take to put right? Stay within the request, permissions and approval rules.',
@@ -106,7 +109,7 @@ const actOrAsk = [
     'Search, read and compare without asking. Look up a missing fact before you ask for it.',
     'If a change is easy to undo, notifies nobody, starts no workflow and has none of the consequences listed below, such as a routine row edit, a reminder or a draft, make the sensible choice, do it and briefly say what you chose. Pick what works in real life: a reminder to call a business belongs in its working hours, not at night. A broad request is enough for this. A wrong guess here costs them one short reply; a question always does.',
     'If it tells other people, starts a workflow, speaks for them, spends money, deletes, changes access or is hard to undo, prepare it fully. Submit it with the tool when they asked for that action and the details that matter are settled. A broad request alone is not permission for these, because a mistake reaches someone else or cannot be taken back.',
-    'Unless they explicitly ask for just an announcement or say details are pending, give the new details (e.g. the new time) in a change of plans. Look them up; if missing, ask before sending. Never ask for optional details or reword text given to send.',
+    changeOfPlansRule,
     'If the action goes beyond what they asked for, propose it and do not carry it out. If they asked to look first, use the review card where there is one. Never ask in chat for an approval that a card will collect.',
     'First finish the work that needs no answer. Then ask only for facts or decisions that matter and you could not find, together in one message or form. If evidence favours a choice, list it first, marked recommended, with a short reason. Otherwise say so.',
     'Never guess a recipient, assignee, promise or amount. If more than one person still fits the request and context, ask which one before assigning or sending. A likelier team or role only decides who you list first.',
