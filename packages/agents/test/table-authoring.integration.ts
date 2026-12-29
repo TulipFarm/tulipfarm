@@ -32,6 +32,7 @@ import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
 test('direct private Bud saves every requested table in Auto and honors a saved table review rule', async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const { workspace: w, runtime } = f;
   const actor = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
   const team = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_teams')} WHERE name='_everyone'`)).rows[0].id;
@@ -287,6 +288,7 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
 test('a CSV saved to Files by the agent imports into the table created in the same chat', async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const { workspace: w } = f;
   const runtime = withFileSources(f.runtime);
   const actor = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
@@ -554,6 +556,7 @@ test('a CSV saved to Files by the agent imports into the table created in the sa
 test('a finished reply reports how its table change ended', async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const { workspace: w, runtime } = f;
   const admin = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
   const member = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };

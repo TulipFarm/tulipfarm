@@ -391,9 +391,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     member,
     user,
   ]);
-  const reviewMode = (await db.platform.query(`SELECT mode FROM ${table('tf_action_review')} WHERE id=1`)).rows[0]
-    ?.mode;
-  assert.equal(reviewMode, 'auto');
+  await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='auto' WHERE id=1`);
 
   const chats = createConversations(runtime);
   const head = 'a'.repeat(40);

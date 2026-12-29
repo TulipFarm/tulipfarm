@@ -1372,6 +1372,7 @@ test('a workflow saved from a chat that read personal memory opens for its autho
 test('Auto mode auto-saves new workflows inactive even with activate: true and across clarifying turns', async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
   const { workspace: w, store, runtime } = f;
   const service = createWorkflows(runtime);
   const runTurn = async (chatId, text, ...calls) => {
@@ -1497,4 +1498,75 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   assert.equal(multiTurnUpdated.status, 'saved');
   assert.equal(multiTurnUpdated.decision, 'workspace-policy');
   assert.equal(multiTurnUpdated.enabled, true);
+});
+
+test('asking for risky actions remembers an earlier request to see the draft first', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const { workspace: w, store, runtime } = f;
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='risk' WHERE id=1`);
+  await f.db.platform.query(`UPDATE ${f.table('tf_soul_head')} SET revision=$1 WHERE id=1`, ['a'.repeat(40)]);
+  const workflow = { tool: 'workflows.draft', definition: JSON.stringify(weekdayReview), activate: true };
+  const agent = {
+    tool: 'agents.draft',
+    agent: 'new',
+    input: {
+      owningTeamId: null,
+      expectedSoulRevision: 'a'.repeat(40),
+      definition: { name: 'Weekday reviewer', instructions: 'Summarise open work.', tools: ['rows.list'] },
+    },
+  };
+  const afterMessages = async (texts, call, question) => {
+    const chatId = randomUUID();
+    await store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    let output;
+    for (const [index, text] of texts.entries()) {
+      const { turnId } = await store.send(w.id, w.userId, chatId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text }],
+      });
+      const executor = createConversationExecutor(runtime, async input => {
+        if (index < texts.length - 1) return { text: question, sources: [] };
+        output = (
+          await input.executeTool(
+            call.tool,
+            false,
+            context =>
+              createChatTools(context.runtime, {
+                privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` },
+              }).invokeWithSources(context, call),
+            [],
+            call,
+          )
+        ).result;
+        return { text: 'Done.', sources: [] };
+      });
+      assert.equal(
+        await executor.process({ workspaceId: w.id, conversationId: chatId, turnId, generation: 0 }),
+        'completed',
+      );
+    }
+    return output.status;
+  };
+  for (const [kind, call, saved, question, answer] of [
+    ['workflow', workflow, 'saved', 'What schedule should it use?', 'Weekdays at 9am.'],
+    ['agent', agent, 'saving', 'What should it be called?', 'Weekday reviewer.'],
+  ]) {
+    assert.equal(await afterMessages([`Create a weekday review ${kind}.`, answer], call, question), saved, kind);
+    assert.equal(
+      await afterMessages([`Create a weekday review ${kind}, but show me the draft first.`, answer], call, question),
+      'review-required',
+      kind,
+    );
+    assert.equal(
+      await afterMessages(
+        [`Create a weekday review ${kind}, but show me the draft first.`, `${answer} Skip the draft, just save it.`],
+        call,
+        question,
+      ),
+      saved,
+      kind,
+    );
+  }
 });

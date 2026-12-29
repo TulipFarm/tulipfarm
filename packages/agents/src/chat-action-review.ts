@@ -851,7 +851,8 @@ const asksForReview = async (
 ) =>
   mode === 'auto' || isPlanContinuation(turn.text)
     ? draftAskedFirst(tx, conversationId, actor, turn)
-    : explicitPreviewOptOut.test(turn.text);
+    : explicitPreviewOptOut.test(turn.text) ||
+      (mode === 'risk' && (await draftAskedFirst(tx, conversationId, actor, turn)));
 
 export const isAutoWorkspace = (runtime: AgentStorage, workspaceId: string, actor: HumanActor) =>
   withHuman(runtime, workspaceId, actor, 'read', tx => isAutoMode(tx));
@@ -959,7 +960,8 @@ export async function policyWrite(
     if (
       !row &&
       (!auto && action === 'create-agent' && !options?.agent && !isPlanContinuation(turn.text)
-        ? agentSaveReview(turn.text)
+        ? agentSaveReview(turn.text) ||
+          (policy.mode === 'risk' && (await draftAskedFirst(tx, origin.conversationId, actor, turn)))
         : await asksForReview(tx, policy.mode, origin.conversationId, actor, turn))
     ) {
       logPolicyFallback(action, 'explicit-review-request');
