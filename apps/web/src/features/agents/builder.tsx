@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import type { AgentSetupReceipt, SaveAgentSetupDraft, PublishAgentSetup } from '@tulipfarm/agents/setup-contracts';
 import { tableAccessProblem } from '@tulipfarm/agents/setup-contracts';
 import { Button } from '@tulipfarm/sprout/button';
@@ -45,6 +45,12 @@ const resultText: Record<AgentSetupReceipt['status'], string> = {
   conflict: 'Something changed before this setup could be applied. Your draft is kept.',
   failed: 'Setup did not finish. Your draft is kept.',
 };
+
+const setupCheckTimeoutMs = 5000;
+const setupRecheckMs = 3000;
+const setupRecheckLimitMs = 10 * 60_000;
+const setupSlowMs = 30_000;
+const setupSlowCheckMs = 5000;
 
 export function AgentBuilder({
   api,
@@ -116,17 +122,41 @@ export function AgentBuilder({
     },
   );
   const needsPoll = !!commandId && (!latest || latest.status === 'preparing');
+  const [slowCommand, setSlowCommand] = useState<string | null>(null);
+  const slow = needsPoll && slowCommand === commandId;
   const status = useFeatureRead({
     key: ['agents', 'setup-command', id, commandId],
     enabled: needsPoll && !concealed,
     load: (signal: AbortSignal) => {
       if (!commandId) throw new Error('No setup command selected');
-      return api.setupCommand(commandId, signal);
+      return api.setupCommand(commandId, AbortSignal.any([signal, AbortSignal.timeout(setupCheckTimeoutMs)]));
     },
     pollWhile: (receipt: AgentSetupReceipt) => receipt.status === 'preparing',
-    interval: 1000,
+    interval: slow ? setupSlowCheckMs : 1000,
     maxChecks: 60,
   });
+  const { check } = status;
+  const checksDenied = status.state.kind === 'unavailable';
+  const rechecking = needsPoll && !concealed && !checksDenied;
+  useEffect(() => {
+    if (!rechecking) return;
+    const timer = setTimeout(() => setSlowCommand(commandId), setupSlowMs);
+    return () => clearTimeout(timer);
+  }, [rechecking, commandId]);
+  const recheck = useRef(check);
+  recheck.current = check;
+  useEffect(() => {
+    if (!rechecking) return;
+    const started = Date.now();
+    const timer = setInterval(
+      () => {
+        if (Date.now() - started >= setupRecheckLimitMs) clearInterval(timer);
+        else if (document.visibilityState !== 'hidden') void recheck.current();
+      },
+      slow ? setupSlowCheckMs : setupRecheckMs,
+    );
+    return () => clearInterval(timer);
+  }, [rechecking, commandId, slow]);
   const receipt = needsPoll && status.state.kind === 'ready' ? status.state.data : latest;
   useEffect(() => {
     if (receipt?.status === 'saved' || receipt?.status === 'active') {
@@ -147,7 +177,8 @@ export function AgentBuilder({
         });
     }
   }, [receipt, onSettled, navigate, slug, id]);
-  const sending = write.state.kind === 'sending' || (!!commandId && (!receipt || receipt.status === 'preparing'));
+  const sending =
+    write.state.kind === 'sending' || (needsPoll && !checksDenied && (!receipt || receipt.status === 'preparing'));
   const uncertain =
     write.state.kind === 'uncertain' ||
     (needsPoll && (status.state.kind === 'error' || status.state.kind === 'unavailable'));
@@ -374,12 +405,33 @@ export function AgentBuilder({
                     </span>
                   </div>
                 )}
+                {slow && (
+                  <div className="grid justify-items-start gap-2 text-sm">
+                    <p>
+                      Setup is taking longer than usual. Your agent may already exist, so open it before you create
+                      another.
+                    </p>
+                    <Button
+                      variant="outline"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/$workspaceSlug/agents/$agentId"
+                          params={{ workspaceSlug: slug, agentId: id }}
+                          ignoreBlocker
+                        />
+                      }
+                    >
+                      Open agent
+                    </Button>
+                  </div>
+                )}
                 {!sending && needsPoll && (
                   <AgentRead state={status.state} refresh={status.refresh}>
                     {() => null}
                   </AgentRead>
                 )}
-                {!sending && receipt && receipt.status !== 'failed' && !receipt.error && (
+                {!sending && terminal && receipt.status !== 'failed' && !receipt.error && (
                   <p role="status" className="text-sm">
                     {resultText[receipt.status]}
                   </p>
