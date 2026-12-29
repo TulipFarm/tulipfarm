@@ -413,6 +413,33 @@ const filterLabelsSchema = z.object({
   match: z.enum(['is', 'is-not', 'lt', 'lte', 'gt', 'gte', 'is-empty', 'is-not-empty']),
   value: z.string().nullable(),
 });
+export const decisionReceiptSchema = z.strictObject({
+  kind: z.literal('decision-receipt'),
+  input: z.strictObject({
+    of: z.enum(authoringProposalSchema.options.map(option => option.shape.kind.value)),
+    change: z.enum([
+      'create',
+      'update',
+      'delete',
+      'activate',
+      'disable',
+      'archive',
+      'restore',
+      'retry',
+      'start',
+      'cancel',
+      'rename',
+      'move',
+      'trash',
+      'share',
+      'add',
+      'remove',
+      'edit',
+      'forget',
+    ]),
+  }),
+});
+export type DecisionReceipt = z.infer<typeof decisionReceiptSchema>;
 export const draftViewSchema = z.object({
   id: z.uuid(),
   digest: draftDecisionSchema.shape.digest,
@@ -426,6 +453,7 @@ export const draftViewSchema = z.object({
         entry: z.enum(['note', 'file']),
       }),
     }),
+    decisionReceiptSchema,
   ]),
   status: z.enum(['pending', 'stale', 'preparing', 'saved', 'active', 'failed', 'dismissed', 'continued']),
   outcome: draftOutcomeSchema.nullable(),

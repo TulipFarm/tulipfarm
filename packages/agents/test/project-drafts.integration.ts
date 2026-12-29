@@ -131,6 +131,49 @@ test('closing a source-denied draft still locks the chat before recording an una
   );
 });
 
+test('decided project cards keep their final state after a source they used is no longer readable', async t => {
+  const { db, w, chatId, drafts, tool, approve, table } = await setup(t);
+  const loseSource = draftId =>
+    db.platform.query(`UPDATE ${table('tf_chat_authoring_drafts')} SET sources=$2 WHERE id=$1`, [
+      draftId,
+      JSON.stringify([{ kind: 'private-conversation', conversationId: randomUUID() }]),
+    ]);
+  const changes = [];
+  const create = await tool({ tool: 'projects.draft', name: 'Launch', instructions: 'Keep replies short.' });
+  const created = await approve(create);
+  const projectId = created.outcome.projectId;
+  changes.push(['create', create, created]);
+  for (const [change, edit] of [
+    ['update', { name: 'Launch 2' }],
+    ['archive', { archived: true }],
+    ['restore', { archived: false }],
+  ]) {
+    const { revision } = await tool({ tool: 'projects.read', projectId });
+    const proposed = await tool({ tool: 'projects.draft', projectId, revision, ...edit });
+    changes.push([change, proposed, await approve(proposed)]);
+  }
+  for (const [change, proposed, before] of changes) {
+    await loseSource(proposed.draftId);
+    const card = await drafts.read(w.id, w.userId, chatId, proposed.draftId);
+    assert.equal(card.status, 'saved');
+    assert.deepEqual(card.outcome, before.outcome);
+    assert.deepEqual(card.proposal, { kind: 'decision-receipt', input: { of: 'project', change } });
+    assert.doesNotMatch(JSON.stringify(card), /Launch|Keep replies short/);
+  }
+
+  const declined = await tool({ tool: 'projects.draft', name: 'Not needed', instructions: 'Keep replies short.' });
+  await drafts.decide(w.id, w.userId, chatId, declined.draftId, {
+    commandId: randomUUID(),
+    digest: declined.digest,
+    decision: 'dismiss',
+  });
+  await loseSource(declined.draftId);
+  const dismissed = await drafts.read(w.id, w.userId, chatId, declined.draftId);
+  assert.equal(dismissed.status, 'dismissed');
+  assert.deepEqual(dismissed.outcome, { kind: 'dismissed' });
+  assert.deepEqual(dismissed.proposal, { kind: 'decision-receipt', input: { of: 'project', change: 'create' } });
+});
+
 test('chat creates, edits, archives and restores a project only after the human approves each card', async t => {
   const { db, w, runtime, chatId, drafts, tool, approve, table } = await setup(t);
   const projects = createProjectMembership(runtime);
