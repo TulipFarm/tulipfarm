@@ -183,6 +183,16 @@ where
         let res = (self.f)(url);
         Box::pin(async move { res })
     }
+
+    fn post<'a>(
+        &'a self,
+        url: &'a str,
+        json: String,
+        _timeout_ms: u64,
+    ) -> BoxFuture<'a, Option<HttpResponse>> {
+        let res = (self.f)(&format!("POST {url} {json}"));
+        Box::pin(async move { res })
+    }
 }
 
 struct FnPortProber<F>
@@ -712,6 +722,12 @@ impl Stack {
                         if no_release(url).is_some() {
                             return release.lock().ok().and_then(|r| r.clone());
                         }
+                        if url.starts_with("POST ") {
+                            if let Ok(mut log) = calls.lock() {
+                                log.push(url.to_string());
+                            }
+                            return None;
+                        }
                         if url.ends_with("/v1/health")
                             && let Ok(mut log) = calls.lock()
                         {
@@ -1123,6 +1139,82 @@ async fn upgrade_stops_when_images_cannot_be_pulled() -> Result<(), std::io::Err
     }
     assert_eq!(stack.env(), env);
     assert_eq!(fs::read_to_string(stack.dir.join("config.json"))?, config);
+    Ok(())
+}
+
+fn usage_events(calls: &[String]) -> Vec<&String> {
+    calls.iter().filter(|c| c.starts_with("POST ")).collect()
+}
+
+#[tokio::test]
+async fn a_finished_install_or_upgrade_sends_one_event_and_ignores_failures()
+-> Result<(), std::io::Error> {
+    const URL: &str = "POST https://tulipfarm.ai/api/cli-events";
+    let mut stack = Stack::new()?;
+    stack.runtime.platform = Platform::Linux;
+    let start = ["web", "--yes", "--no-open"];
+
+    stack.fail_when(Some(" up -d"));
+    let (code, _, calls) = stack.run(&start).await;
+    assert_eq!((code, usage_events(&calls).len()), (7, 0));
+
+    stack.fail_when(None);
+    let (code, output, calls) = stack.run(&start).await;
+    assert_eq!(code, 0, "{output}");
+    assert!(output.contains("TULIPFARM_TELEMETRY=0"));
+    assert_eq!(
+        usage_events(&calls),
+        [&format!(r#"{URL} {{"event":"Install","os":"Linux"}}"#)]
+    );
+
+    let (code, output, calls) = stack.run(&start).await;
+    assert_eq!((code, usage_events(&calls).len()), (0, 0));
+    assert!(!output.contains("TULIPFARM_TELEMETRY"));
+
+    stack.fail_when(Some("workspace-rollout"));
+    let (_, _, calls) = stack.run(&["upgrade"]).await;
+    assert_eq!(usage_events(&calls).len(), 0);
+
+    stack.fail_when(None);
+    let (code, output, calls) = stack.run(&["upgrade"]).await;
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(
+        usage_events(&calls),
+        [&format!(r#"{URL} {{"event":"Upgrade","os":"Linux"}}"#)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_events_can_be_turned_off_in_the_shell_or_the_env_file() -> Result<(), std::io::Error>
+{
+    for (name, value, sent) in [
+        ("TULIPFARM_TELEMETRY", "0", 0),
+        ("TULIPFARM_TELEMETRY", "false", 0),
+        ("DO_NOT_TRACK", "1", 0),
+        ("DO_NOT_TRACK", "0", 1),
+    ] {
+        let mut stack = Stack::new()?;
+        stack.runtime.env.insert(name.into(), value.into());
+        let (code, output, calls) = stack.run(&["web", "--yes", "--no-open"]).await;
+        assert_eq!(
+            (code, usage_events(&calls).len()),
+            (0, sent),
+            "{name}={value}"
+        );
+        assert_eq!(output.contains("TULIPFARM_TELEMETRY=0"), sent == 1);
+
+        stack.runtime.env.clear();
+        let env_file = stack.dir.join(".env");
+        let saved = fs::read_to_string(&env_file)?;
+        fs::write(&env_file, format!("{saved}\n{name}={value}\n"))?;
+        let (code, _, calls) = stack.run(&["upgrade"]).await;
+        assert_eq!(
+            (code, usage_events(&calls).len()),
+            (0, sent),
+            "{name}={value}"
+        );
+    }
     Ok(())
 }
 

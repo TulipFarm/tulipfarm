@@ -491,7 +491,13 @@ The api, worker, and storage-worker can export OpenTelemetry traces, metrics, an
 logs over OTLP/HTTP (protobuf) to any backend: your own OpenTelemetry Collector,
 Grafana Cloud, Honeycomb, New Relic, SigNoz, Jaeger, or a Datadog Agent. Export is
 off unless `CLOUD_TELEMETRY_ENABLED=true`, and it runs only in the production
-images. Nothing is sent to TulipFarm.
+images. The running app sends nothing to TulipFarm.
+
+The `tulipfarm` CLI, from 0.1.7, sends TulipFarm one event when it finishes a new
+install and one after each successful `tulipfarm upgrade`: install or upgrade, the
+date and time, and the operating system. Nothing else is in it. To turn this off,
+set `TULIPFARM_TELEMETRY=0` or `DO_NOT_TRACK=1` in your shell or in
+`~/.tulipfarm/.env`. Running Docker Compose without the CLI sends nothing.
 
 Only reviewed data leaves the process: spans keep allowlisted attributes, drop
 events, and keep links without their attributes; logs carry allowlisted fields, and
