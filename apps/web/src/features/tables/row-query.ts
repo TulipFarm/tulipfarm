@@ -20,6 +20,9 @@ export function rowTotal(total: string, filtered: boolean, noun: readonly [strin
   return `${number} ${filtered ? 'matching ' : ''}${total === '1' ? noun[0] : noun[1]}`;
 }
 
+export const addTotals = (a: string, b: string) =>
+  `${Number.parseInt(a, 10) + Number.parseInt(b, 10)}${a.endsWith('+') || b.endsWith('+') ? '+' : ''}`;
+
 export function useUrlDraft(current: string, commit: (draft: string) => void) {
   const [draft, setDraft] = useState(current);
   const inFlight = useRef<string[]>([]);
