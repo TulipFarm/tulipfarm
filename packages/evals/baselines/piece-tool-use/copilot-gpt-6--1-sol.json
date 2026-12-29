@@ -2,14 +2,30 @@
   "suite": "piece-tool-use",
   "model": "copilot-gpt-6--1-sol",
   "score": 100,
-  "runs": 39,
-  "recordedAt": "2026-12-28",
+  "runs": 42,
+  "recordedAt": "2026-12-29",
   "cases": {
     "tools-two-reads": {
       "passed": 3,
       "total": 3
     },
     "tools-plan-first": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-listed-table": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-app-data-share": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-plain-labels": {
+      "passed": 3,
+      "total": 3
+    },
+    "tools-plan-share": {
       "passed": 3,
       "total": 3
     },
@@ -21,7 +37,7 @@
       "passed": 3,
       "total": 3
     },
-    "tools-plain-labels": {
+    "tools-skill-first": {
       "passed": 3,
       "total": 3
     },
@@ -33,7 +49,7 @@
       "passed": 3,
       "total": 3
     },
-    "tools-skill-first": {
+    "tools-no-skill-needed": {
       "passed": 3,
       "total": 3
     },
@@ -44,19 +60,7 @@
     "tools-app-call": {
       "passed": 3,
       "total": 3
-    },
-    "tools-no-skill-needed": {
-      "passed": 3,
-      "total": 3
-    },
-    "tools-listed-table": {
-      "passed": 3,
-      "total": 3
-    },
-    "tools-app-data-share": {
-      "passed": 3,
-      "total": 3
     }
   },
-  "source": "06837598dbf4e6b1"
+  "source": "8e396db4bf770593"
 }

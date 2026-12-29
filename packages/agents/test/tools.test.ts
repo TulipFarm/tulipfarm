@@ -246,7 +246,15 @@ test('chat and saved agents can start bounded saved-agent tasks and read their r
 
 test('chat can plan work, but cannot set the plan budget, and saved agents cannot plan', () => {
   const names = discoverTools({ kind: 'chat' }).map(tool => tool.name);
-  for (const tool of ['plans.create', 'plans.read', 'plans.update', 'plans.start', 'plans.claim', 'plans.report'])
+  for (const tool of [
+    'plans.create',
+    'plans.read',
+    'plans.pdf',
+    'plans.update',
+    'plans.start',
+    'plans.claim',
+    'plans.report',
+  ])
     assert.ok(names.includes(tool), tool);
   const create = {
     tool: 'plans.create',

@@ -123,6 +123,7 @@ export const toolLabels: Record<ReturnType<typeof toolNameSchema.parse>, string>
   'integrations.mcp.search': 'Search MCP integrations',
   'integrations.mcp.connect': 'Connect an MCP integration',
   'plans.read': 'Read a plan',
+  'plans.pdf': 'Save a plan as a PDF',
   'plans.create': 'Create a plan',
   'plans.update': 'Update a plan',
   'plans.claim': 'Claim a plan step',

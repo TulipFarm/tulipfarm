@@ -91,7 +91,7 @@ const failures: Record<string, string> = {
   'version-conflict': 'The plan changed while you were deciding. Check its latest state, then try again.',
   'plan-closed': 'This plan has already finished or stopped.',
   'budget-lowered': 'A plan’s budget can only go up.',
-  'not-starter': 'Only the person who started this plan can control it.',
+  'not-starter': 'Only the person who started this plan can do this.',
   'plan-source-unavailable': 'A source this plan uses can’t be checked right now. Try again in a few minutes.',
   'approval-required': 'This plan needs your approval. Review it, then approve it.',
   'revision-conflict': 'The plan changed. Review the latest revision.',
@@ -148,8 +148,8 @@ export function planApi(workspaceId: string) {
     retryDocument: async (planId: string) => {
       await request(`${plan(planId)}/document/retry`, AbortSignal.timeout(15_000), {});
     },
-    recreateDocument: async (planId: string) => {
-      await request(`${plan(planId)}/document/recreate`, AbortSignal.timeout(15_000), {});
+    saveDocumentPdf: async (planId: string) => {
+      await request(`${plan(planId)}/document/pdf`, AbortSignal.timeout(15_000), {});
     },
     control: async (planId: string, input: PlanControl & { requestId: string; expectedVersion: number }) =>
       planReceiptSchema.parse(await request(`/agent-plans/${planId}/control`, AbortSignal.timeout(15_000), input)),
@@ -164,6 +164,7 @@ export const documentPending = (plan: Pick<PlanDetail, 'contentRevision' | 'docu
   !!plan.documentRender &&
   (plan.documentRender.status === 'pending' ||
     plan.documentRender.status === 'rendering' ||
+    plan.documentRender.pdfStatus === 'saving' ||
     (plan.documentRender.status === 'ready' && plan.documentRender.revision < plan.contentRevision));
 
 export function usePlans(api: PlanApi, chatId: string, enabled: boolean) {
@@ -171,12 +172,20 @@ export function usePlans(api: PlanApi, chatId: string, enabled: boolean) {
 }
 
 export function usePlan(api: PlanApi, chatId: string, planId: string) {
-  return useFeatureRead({
+  const plan = {
     key: conversationKeys.plan(chatId, planId),
-    load: signal => api.read(planId, signal),
-    pollWhile: (plan: PlanDetail) => open(plan) || documentPending(plan),
-    interval: 15_000,
+    load: (signal: AbortSignal) => api.read(planId, signal),
     maxChecks: Infinity,
+  };
+  useFeatureRead({
+    ...plan,
+    pollWhile: (view: PlanDetail) => view.documentRender?.pdfStatus === 'saving',
+    interval: 2_000,
+  });
+  return useFeatureRead({
+    ...plan,
+    pollWhile: (view: PlanDetail) => open(view) || documentPending(view),
+    interval: 15_000,
   });
 }
 

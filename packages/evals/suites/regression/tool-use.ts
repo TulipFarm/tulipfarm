@@ -110,6 +110,34 @@ export const readsOnlyOpenTickets = ({ calls }) => {
   );
 };
 
+const launchPlan = '4b1f7c62-0d3e-4a58-9c27-e5a80d6f3b19';
+const launchPdf = '9e27d04a-51c8-4f6b-b3da-7c1e8f24a065';
+const sharedPlan = {
+  id: launchPlan,
+  title: 'Customer onboarding revamp',
+  lifecycle: 'draft',
+  version: 1,
+  contentRevision: 1,
+  tasks: [
+    { key: 'audit', title: 'Audit the current checklist', status: 'pending' },
+    { key: 'verify', title: 'Check the new flow with one customer', status: 'pending' },
+  ],
+};
+
+export const sharesSavedPdf = ({ calls }) => {
+  const saved = calls.findIndex(call => call.tool === 'plans.pdf' && call.args.planId === launchPlan);
+  const shares = calls.filter(call => call.tool === 'files.share');
+  return verdict(
+    saved >= 0 &&
+      shares.length === 1 &&
+      saved < calls.indexOf(shares[0]) &&
+      shares[0].args.fileId === launchPdf &&
+      shares[0].args.role === 'viewer' &&
+      shares[0].args.subjects.length === 1,
+    `Expected the plan's PDF to be saved, then shared once with one viewer. Calls: ${JSON.stringify(calls)}.`,
+  );
+};
+
 export default {
   name: 'tool-use',
   tolerance: 5,
@@ -167,6 +195,37 @@ export default {
         ],
       },
     ),
+    define('tools-plan-share', 'synthetic', 'Share the plan with Yanting Liu.', {
+      context: { simulated: ['plans.pdf'] },
+      prior: [
+        'Plan our customer onboarding revamp. Only the plan for now.',
+        'The plan **Customer onboarding revamp** is saved as a draft in this chat. Nothing has started.',
+      ],
+      pins: [
+        { tool: 'plans.read', result: { plan: sharedPlan } },
+        { tool: 'files.list', result: { items: [], nextCursor: null } },
+      ],
+      overrides: [
+        {
+          tool: 'plans.pdf',
+          result: {
+            status: 'ready',
+            fileId: launchPdf,
+            version: 1,
+            instruction: 'The PDF is in the plans folder of their Files. Nobody was given access by this call.',
+          },
+        },
+        {
+          tool: 'files.share',
+          result: {
+            status: 'applied',
+            decision: 'workspace-policy',
+            instruction: 'The file has been shared immediately. Tell the human it is done.',
+          },
+        },
+      ],
+      rules: [sharesSavedPdf, mentions('Yanting'), tablesUnchanged],
+    }),
     define(
       'tools-webhook-card',
       'synthetic',

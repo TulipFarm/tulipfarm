@@ -19,6 +19,7 @@ import { GenerationError } from '@tulipfarm/tables/store';
 import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import { WorkspaceMemberError, type workspaceMemberErrorCodeSchema } from '@tulipfarm/tables/workspace-members';
 import { AgentPlanError, planEvidenceFailures, type PlanView } from './plan-contracts.ts';
+import type { PlanDocumentError } from './plan-document-store.ts';
 import { type DraftView, type FilesProposal, type KnowledgeProposal } from './draft-contracts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
 
@@ -240,6 +241,13 @@ export const planErrorInstructions: Record<AgentPlanError['code'], string> = {
   'revision-conflict': 'Nothing changed. The plan changed meanwhile. Call plans.read to see its current revision.',
   'document-unavailable':
     'Nothing changed. Plan documents are not available in this workspace. Leave out document and make the call again.',
+};
+export const planPdfInstructions: Record<PlanDocumentError, string> = {
+  quota: 'No PDF was saved: their Files storage is full. Ask them to free up space in Files, then try again.',
+  'too-large':
+    'No PDF was saved: it is larger than 10 MB. Say so; trying again will not help unless the plan gets shorter.',
+  render: 'No PDF was saved because it could not be created. Say so and offer to try again.',
+  files: 'No PDF was saved because Files did not accept it. Say so and offer to try again.',
 };
 export const trustedSourceKinds: ReadonlySet<string> = new Set([
   'private-conversation',

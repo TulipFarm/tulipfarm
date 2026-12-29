@@ -105,7 +105,7 @@ export function createPlanDocumentComposition(options: {
         error: PlanDocumentError,
         html?: PlanDocumentRenderResult['html'],
       ) {
-        await store.fail(workspaceId, planId, at, error, html);
+        await store.fail(workspaceId, planId, at, error, html, options.objects && objects(workspaceId));
       },
       async publishPlanDocument(
         workspaceId: string,

@@ -541,7 +541,7 @@ test(
 );
 
 test(
-  'the document view keeps the newest page through renders and failures, and Share starts a chat message',
+  'the document view keeps the newest page through renders and failures, saves a PDF only when asked, and Share starts a chat message',
   { timeout: 180000 },
   async () => {
     const server = await vite();
@@ -560,7 +560,10 @@ test(
           pageRevision: 3,
           fileId,
           fileVersion: 2,
+          fileCurrent: true,
           fileDetached: false,
+          pdfStatus: 'idle',
+          pdfError: null,
           ...extra,
         };
       };
@@ -576,7 +579,7 @@ test(
       await context.route('**/v1/**', route => {
         const path = new URL(route.request().url()).pathname;
         const documentPage = path.match(new RegExp(`/agent-plans/${plan.id}/document/(\\d+)$`));
-        const documentAction = path.match(new RegExp(`/agent-plans/${plan.id}/document/(retry|recreate)$`));
+        const documentAction = path.match(new RegExp(`/agent-plans/${plan.id}/document/(retry|pdf)$`));
         let json;
         if (path === '/v1/user/visit') json = { firstSession: false };
         else if (path === '/v1/auth/get-session') json = session;
@@ -599,6 +602,7 @@ test(
           });
         } else if (documentAction && route.request().method() === 'POST') {
           actions.push(documentAction[1]);
+          if (documentAction[1] === 'pdf') render({ ...plan.documentRender, pdfStatus: 'saving', pdfError: null });
           return route.fulfill({ status: 202, json: { status: 'pending' } });
         } else if (path.endsWith(`/agent-plans/${plan.id}`)) json = planViewSchema.parse(plan);
         else if (path.endsWith('/messages')) json = messages;
@@ -612,6 +616,7 @@ test(
       const frame = canvas.locator('iframe');
       const pdf = canvas.locator(`a[href$="/files/${fileId}"]`);
       const share = canvas.getByRole('button', { name: /share/i });
+      const save = canvas.getByRole('button', { name: /^(Save|Update) PDF$|^Saving…$/ });
       const open = async () => {
         await page.goto(`${origin}/${workspace.slug}/chat/${chatId}`);
         await page
@@ -644,6 +649,7 @@ test(
       assert.match(framed, /<base target="_blank">/, 'links leave the sandboxed frame in a new tab');
       assert.equal(await pdf.getAttribute('target'), '_blank');
       assert.equal(await canvas.getByRole('alert').count(), 0);
+      assert.equal(await save.count(), 0, 'a PDF that matches the plan needs no save');
 
       render({ revision: 4, status: 'rendering' });
       plan.contentRevision = 4;
@@ -659,26 +665,51 @@ test(
       assert.deepEqual(actions, ['retry']);
       assert.deepEqual([...new Set(pages)], [3], 'only the newest ready page is ever requested');
 
-      render({ revision: 4, status: 'failed', error: 'too-large' });
+      plan.contentRevision = 3;
+      render({ fileId: null, fileVersion: null });
       await open();
-      await canvas
-        .getByRole('alert')
-        .getByText('The PDF for revision 4 is larger than 10 MB, so it wasn’t saved to Files.', { exact: false })
-        .waitFor();
-      assert.equal(
-        await canvas.getByRole('alert').getByRole('button').count(),
-        0,
-        'a revision too large to save offers no retry',
-      );
+      assert.equal(await shownRevision(), 'Revision 3', 'the page needs no PDF');
+      assert.equal(await pdf.count(), 0);
+      await share.waitFor();
+      assert.equal(await save.textContent(), 'Save PDF');
+      await save.click();
+      await canvas.getByRole('button', { name: 'Saving…' }).waitFor();
+      assert.equal(await save.isDisabled(), true);
+      assert.deepEqual(actions, ['retry', 'pdf']);
+      assert.equal(await shownRevision(), 'Revision 3', 'the page stays while its PDF is saved');
+      render();
+      await pdf.waitFor({ timeout: 8000 });
+      assert.equal(await save.count(), 0, 'a finished save shows up without reloading');
+
+      render({ fileCurrent: false });
+      await open();
+      await pdf.waitFor();
+      assert.equal(await save.textContent(), 'Update PDF');
+
+      render({ fileId: null, fileVersion: null, pdfStatus: 'failed', pdfError: 'too-large' });
+      await open();
+      await canvas.getByRole('alert').getByText('It’s larger than 10 MB. Shorten the plan, then try again.').waitFor();
+      assert.equal(await canvas.getByText('This document is out of date').count(), 0);
+      await save.click();
+      while (actions.length < 3) await delay(50);
+      assert.deepEqual(actions, ['retry', 'pdf', 'pdf']);
 
       render({ fileId: null, fileVersion: null, fileDetached: true });
-      plan.contentRevision = 3;
       await open();
+      await save.waitFor();
       assert.equal(await pdf.count(), 0, 'a removed PDF is not linked');
-      assert.equal(await share.count(), 0, 'nor offered for sharing');
-      await canvas.getByRole('alert').getByRole('button').click();
-      while (actions.length < 2) await delay(50);
-      assert.deepEqual(actions, ['retry', 'recreate']);
+      assert.equal(await save.textContent(), 'Save PDF');
+
+      plan.canControl = false;
+      render({ fileId: null, fileVersion: null });
+      await open();
+      assert.equal(await shownRevision(), 'Revision 3', 'people who can read the plan need no PDF');
+      assert.deepEqual([await save.count(), await share.count()], [0, 0]);
+
+      render({ fileCurrent: false });
+      await open();
+      await pdf.waitFor();
+      assert.equal(await save.count(), 0, 'only the starter updates the PDF');
 
       render();
       plan.canControl = false;

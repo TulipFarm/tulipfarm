@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises';
 import { invokeBoundedKnowledge } from './knowledge-retrieval.ts';
 import { z } from 'zod';
 import { type ToolRuntime } from '@tulipfarm/observability';
@@ -55,6 +56,7 @@ import { knowledgeToolsUnavailable } from './knowledge-tool-contracts.ts';
 import { createAgentPlans } from './plans.ts';
 import { createPlanRuntime } from './plan-runtime.ts';
 import { AgentPlanError, PlanGraphError } from './plan-contracts.ts';
+import { createPlanDocumentStore, type SavedPlanPdf } from './plan-document-store.ts';
 import { saveBrowserDownload, type BrowserFiles } from './browser-tools.ts';
 
 import {
@@ -69,6 +71,7 @@ import {
 } from './tools-catalog.ts';
 import {
   planErrorInstructions,
+  planPdfInstructions,
   planStateInstruction,
   privateChatResults,
   taskReminderInstructions,
@@ -439,6 +442,49 @@ export function createChatToolSubsystems(deps: {
       }
     );
   }
+  const planDocuments = createPlanDocumentStore(runtime);
+  async function savePlanPdf(
+    context: ChatToolInvokeContext,
+    planId: string,
+    inChat: (planId: string) => Promise<unknown>,
+  ) {
+    const { workspaceId, actor, signal } = context;
+    const until = Math.min(Date.now() + 60_000, (context.deadlineAt ?? Infinity) - 5_000);
+    try {
+      await inChat(planId);
+      const requested = await planDocuments.save(workspaceId, actor.userId, planId);
+      let state: SavedPlanPdf = requested.status === 'ready' ? requested : { status: 'saving' };
+      if (state.status === 'saving') await wakePlan?.(workspaceId, planId).catch(() => undefined);
+      while (state.status === 'saving' && Date.now() < until) {
+        await setTimeout(1000, undefined, { signal });
+        state = await planDocuments.saved(workspaceId, actor.userId, planId);
+      }
+      if (state.status === 'failed') return { error: state.error, instruction: planPdfInstructions[state.error] };
+      if (state.status === 'saving')
+        return {
+          status: 'saving',
+          instruction: 'The PDF is still being saved. Call plans.pdf again with the same planId to get its fileId.',
+        };
+      return {
+        status: 'ready',
+        fileId: state.fileId,
+        version: state.version,
+        instruction: state.current
+          ? 'The PDF is in the plans folder of their Files. Nobody was given access by this call.'
+          : 'The PDF is in the plans folder of their Files, but the plan changed while it was being saved. Call plans.pdf again before sharing it.',
+      };
+    } catch (error) {
+      if (!(error instanceof AgentPlanError)) throw error;
+      if (error.code === 'not-starter')
+        return {
+          error: error.code,
+          instruction: 'No PDF was saved. Only the person who started this plan can save it.',
+        };
+      if (error.code === 'document-unavailable')
+        return { error: error.code, instruction: 'No PDF was saved. Plan PDFs are not available in this workspace.' };
+      throw error;
+    }
+  }
   async function invokePlan(context: ChatToolInvokeContext, call: Extract<FrameworkCall, { tool: `plans.${string}` }>) {
     if (!context.origin) throw new AccessDenied();
     const { workspaceId, actor, callId, origin } = context;
@@ -513,6 +559,7 @@ export function createChatToolSubsystems(deps: {
           sources: [...chat, ...allowed.flatMap(item => item.sources)],
         };
       }
+      if (call.tool === 'plans.pdf') return { result: await savePlanPdf(context, call.planId, inChat), sources: chat };
       let receipt;
       if (call.tool === 'plans.claim' || call.tool === 'plans.report') {
         const { tool, ...command } = call;

@@ -44,7 +44,11 @@ export async function planDocument(
 ): Promise<void> {
   const prepared = await main.preparePlanDocument(workspaceId, planId, options.mode);
   if (!prepared) return;
-  const at: PlanDocumentTarget = { revision: prepared.revision, generation: prepared.generation };
+  const at: PlanDocumentTarget = {
+    revision: prepared.revision,
+    generation: prepared.generation,
+    ...(prepared.pdf === undefined ? {} : { pdf: prepared.pdf }),
+  };
   const render = proxyActivities<{ renderPlanDocument(job: PlanDocumentRenderJob): Promise<PlanDocumentRenderResult> }>(
     {
       taskQueue: options.renderQueue,

@@ -214,6 +214,7 @@ export function createInvokeWithSources(deps: {
     if (
       call.tool === 'plans.create' ||
       call.tool === 'plans.read' ||
+      call.tool === 'plans.pdf' ||
       call.tool === 'plans.update' ||
       call.tool === 'plans.claim' ||
       call.tool === 'plans.report' ||

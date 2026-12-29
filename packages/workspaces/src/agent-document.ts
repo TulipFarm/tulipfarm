@@ -146,6 +146,7 @@ export const agentToolNames = [
   'agents.status',
   'plans.create',
   'plans.read',
+  'plans.pdf',
   'plans.update',
   'plans.claim',
   'plans.report',

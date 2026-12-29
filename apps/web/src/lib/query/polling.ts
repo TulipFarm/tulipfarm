@@ -20,6 +20,7 @@ type Entry = {
   startedAt?: number | undefined;
   checking?: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
+  due: number;
 };
 
 export function createPolling(client: QueryClient, visible: () => boolean, online: () => boolean) {
@@ -59,29 +60,30 @@ export function createPolling(client: QueryClient, visible: () => boolean, onlin
       return;
     }
     if (!revalidate && poll.maxDuration !== undefined) entry.startedAt ??= Date.now();
-    if (entry.timer !== undefined) return;
-    entry.timer = setTimeout(
-      () => {
-        entry.timer = undefined;
-        const current = policy(entry);
-        if (!visible() || !online() || !current) return;
-        const revalidate = revalidations.has(entry.hash);
-        if (!revalidate && exhausted(entry, current)) {
-          notify();
-          return;
-        }
-        entry.checking = !revalidate;
-        if (!revalidate) entry.checks++;
+    const wait = revalidate ? delay(poll, entry.checks) : Math.min(delay(poll, entry.checks), remaining(entry, poll));
+    const due = Date.now() + wait;
+    if (entry.timer !== undefined && entry.due <= due) return;
+    clear(entry);
+    entry.due = due;
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined;
+      const current = policy(entry);
+      if (!visible() || !online() || !current) return;
+      const revalidate = revalidations.has(entry.hash);
+      if (!revalidate && exhausted(entry, current)) {
         notify();
-        void client
-          .refetchQueries({ queryKey: entry.key, exact: true, type: 'active' }, { cancelRefetch: false })
-          .finally(() => {
-            entry.checking = false;
-            schedule(entry);
-          });
-      },
-      revalidate ? delay(poll, entry.checks) : Math.min(delay(poll, entry.checks), remaining(entry, poll)),
-    );
+        return;
+      }
+      entry.checking = !revalidate;
+      if (!revalidate) entry.checks++;
+      notify();
+      void client
+        .refetchQueries({ queryKey: entry.key, exact: true, type: 'active' }, { cancelRefetch: false })
+        .finally(() => {
+          entry.checking = false;
+          schedule(entry);
+        });
+    }, wait);
   };
   const delayed = (entry: Entry) => {
     const poll = policy(entry);
@@ -103,7 +105,7 @@ export function createPolling(client: QueryClient, visible: () => boolean, onlin
       const hash = hashKey(key);
       let entry = entries.get(hash);
       if (!entry) {
-        entry = { key, hash, readers: new Set(), checks: 0, timer: undefined };
+        entry = { key, hash, readers: new Set(), checks: 0, timer: undefined, due: 0 };
         entries.set(hash, entry);
       }
       entry.readers.add(poll);

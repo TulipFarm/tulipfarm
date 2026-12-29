@@ -39,7 +39,7 @@ test('plan routes tell a source that cannot be checked now apart from a plan the
   }
 });
 
-test('a plan document page is sandboxed HTML for readers who may open it, and only the starter retries it', async t => {
+test('a plan document page is sandboxed HTML for readers who may open it, and only the starter retries it or saves its PDF', async t => {
   const html = Buffer.from('<!doctype html><title>Plan</title><p>Plan</p>');
   const stored = { key: randomUUID(), size: html.length, sha256: createHash('sha256').update(html).digest('hex') };
   let outcome;
@@ -70,12 +70,14 @@ test('a plan document page is sandboxed HTML for readers who may open it, and on
       url: `/workspaces/${workspaceId}/agent-plans/${planId}/document/2`,
       headers: { cookie: 'reader' },
     });
-  const retry = () =>
+  const act = action =>
     app.inject({
       method: 'POST',
-      url: `/workspaces/${workspaceId}/agent-plans/${planId}/document/retry`,
+      url: `/workspaces/${workspaceId}/agent-plans/${planId}/document/${action}`,
       headers: { cookie: 'reader', origin: 'http://localhost:5173' },
     });
+
+  const retry = () => act('retry');
 
   outcome = () => stored;
   let response = await page();
@@ -103,7 +105,7 @@ test('a plan document page is sandboxed HTML for readers who may open it, and on
     throw new AccessDenied();
   };
   response = await page();
-  assert.equal(response.statusCode, 404, 'a reader who cannot open the PDF gets no page');
+  assert.equal(response.statusCode, 404, 'a reader who cannot open the document gets no page');
   assert.equal(reads.length, 2);
 
   outcome = () => {
@@ -121,5 +123,19 @@ test('a plan document page is sandboxed HTML for readers who may open it, and on
   outcome = () => 'retry';
   response = await retry();
   assert.equal(response.statusCode, 202, response.body);
-  assert.deepEqual(starts, [[workspaceId, planId, 'retry']]);
+  assert.deepEqual(starts.splice(0), [[workspaceId, planId, 'retry']]);
+
+  outcome = () => {
+    throw new AgentPlanError('not-starter');
+  };
+  response = await act('pdf');
+  assert.equal(response.statusCode, 403, response.body);
+  outcome = () => ({ status: 'ready', fileId: randomUUID(), version: 1, current: true });
+  response = await act('pdf');
+  assert.deepEqual([response.statusCode, response.json()], [202, { status: 'ready' }]);
+  assert.deepEqual(starts, [], 'a PDF that is already current is not saved again');
+  outcome = () => ({ status: 'saving', requested: true });
+  response = await act('pdf');
+  assert.deepEqual([response.statusCode, response.json()], [202, { status: 'pending' }]);
+  assert.deepEqual(starts, [[workspaceId, planId, 'auto']]);
 });

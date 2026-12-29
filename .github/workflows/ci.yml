@@ -332,6 +332,7 @@ jobs:
             pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 test/integration/maintenance.test.ts test/integration/knowledge-learning.test.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/api-calls-task.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/table-approval.integration.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/plan-documents.integration.ts
             pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/activation-retry.test.ts
             pnpm --filter @tulipfarm/knowledge exec node --test --test-concurrency=1 test/github-access.integration.ts
             pnpm --filter @tulipfarm/knowledge exec node --test --test-concurrency=1 --test-name-pattern='clock ahead' test/slack-lock.integration.ts test/github-lock.integration.ts
