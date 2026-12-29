@@ -6,6 +6,7 @@ pub mod home;
 mod ollama;
 mod release;
 pub mod types;
+mod usage;
 
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
@@ -129,20 +130,34 @@ impl ReqwestHttpClient {
     }
 }
 
+async fn respond(request: reqwest::RequestBuilder, timeout_ms: u64) -> Option<HttpResponse> {
+    let resp = request
+        .timeout(Duration::from_millis(timeout_ms))
+        .send()
+        .await
+        .ok()?;
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap_or_default();
+    Some(HttpResponse { status, body })
+}
+
 impl HttpClient for ReqwestHttpClient {
     fn get<'a>(&'a self, url: &'a str, timeout_ms: u64) -> BoxFuture<'a, Option<HttpResponse>> {
-        Box::pin(async move {
-            let resp = self
-                .client
-                .get(url)
-                .timeout(Duration::from_millis(timeout_ms))
-                .send()
-                .await
-                .ok()?;
-            let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
-            Some(HttpResponse { status, body })
-        })
+        Box::pin(respond(self.client.get(url), timeout_ms))
+    }
+
+    fn post<'a>(
+        &'a self,
+        url: &'a str,
+        json: String,
+        timeout_ms: u64,
+    ) -> BoxFuture<'a, Option<HttpResponse>> {
+        let request = self
+            .client
+            .post(url)
+            .header("Content-Type", "application/json")
+            .body(json);
+        Box::pin(respond(request, timeout_ms))
     }
 }
 

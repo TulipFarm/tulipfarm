@@ -17,6 +17,7 @@ use crate::types::{
     CliMode, CliRuntime, CommandFlags, DetectedLocalServer, DiscoveryReport, ExecStdio,
     LauncherConfig,
 };
+use crate::usage::{self, UsageEvent};
 
 const WORKSPACE_ROLLOUT: [&str; 11] = [
     "run",
@@ -497,6 +498,11 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
         return 1;
     }
     let initial_pull = !build_from_source && pending.exists();
+    let usage_event = if first_run || initial_pull {
+        usage::announce(runtime, &existing_env, UsageEvent::Install)
+    } else {
+        None
+    };
     if let Err(err) = materialize_home(&tulipfarm_home, &config, &env_entries, release.as_ref()) {
         runtime.output.err(&format!(
             "Failed to write TulipFarm home at {}: {err}",
@@ -539,6 +545,9 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
             .output
             .err(&format!("Failed to complete initial setup: {err}"));
         return 1;
+    }
+    if let Some(event) = usage_event {
+        usage::send(runtime, event).await;
     }
     runtime.output.out("");
     runtime.output.out(&format!("TulipFarm is ready at {url}"));
@@ -823,6 +832,7 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
             return 1;
         }
     };
+    let usage_event = usage::announce(runtime, &existing_env, UsageEvent::Upgrade);
     let mut env_entries = prepare_env(&existing_env);
     connect_public_web(&mut env_entries, &config, None);
     if has_profile(&config, "temporal") {
@@ -898,6 +908,9 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
         return rollout.code;
     }
 
+    if let Some(event) = usage_event {
+        usage::send(runtime, event).await;
+    }
     runtime.output.out("TulipFarm upgraded successfully.");
     0
 }
