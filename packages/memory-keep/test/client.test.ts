@@ -275,6 +275,7 @@ test('knowledge ingest, search and forget_source send snake_case bodies and map 
       episodes: [{ id: '0', text: 'Vacation is 25 days.' }],
       metadata: { publicationId: 'p-1' },
       replace: true,
+      priority: 'bulk',
     }),
     { status: 'ok', value: { sourceId: 'doc-1', replaced: true, episodesAdded: 2, episodesUnchanged: 0 } },
   );
@@ -289,6 +290,7 @@ test('knowledge ingest, search and forget_source send snake_case bodies and map 
       episodes: [{ id: '0', text: 'Vacation is 25 days.' }],
       metadata: { publicationId: 'p-1' },
       replace: true,
+      priority: 'bulk',
     },
   });
   const found = await client.searchKnowledge({ scope, query: 'vacation', sourceIds: ['doc-1'], limit: 5 });

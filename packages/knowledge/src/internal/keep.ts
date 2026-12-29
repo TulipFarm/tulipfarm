@@ -408,6 +408,7 @@ export function createKnowledgeKeepFeed({
           kind: 'document',
           episodes: batch.episodes,
           metadata,
+          priority: 'bulk',
           ...(index === 0 && !resume ? { replace: true } : {}),
         });
         if (result.status === 'unavailable') throw new KnowledgeKeepUnavailable(failure(result));

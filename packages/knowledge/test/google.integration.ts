@@ -434,6 +434,45 @@ test('Google corpus persists through real restricted PostgreSQL and enforces rea
       );
       binding.accountId = originalAccount;
     });
+    await t.test('a source whose owner lost Google access waits for the owner instead of retrying', async () => {
+      const state = async () =>
+        (
+          await db.platform.query(
+            `SELECT g.sync_state,g.failure,s.access_epoch::int FROM ${table('google_sources')} g JOIN ${table('sources')} s ON s.id=g.source_id WHERE g.source_id=$1`,
+            [source.sourceId],
+          )
+        ).rows[0];
+      const connection = generation =>
+        db.platform.query(`UPDATE ${table('tf_google_integrations')} SET generation=$2 WHERE id=$1`, [
+          binding.integrationId,
+          generation,
+        ]);
+      const due = async () => (await google.due(ws.id)).filter(work => work.sourceId === source.sourceId);
+      await restart();
+      const { access_epoch: epoch } = await state();
+      await connection(3);
+      assert.deepEqual(await google.process((await due())[0]), { disposition: 'retry' });
+      assert.deepEqual(await state(), { sync_state: 'failed', failure: 'not-linked', access_epoch: epoch });
+      await restart();
+      assert.deepEqual(await due(), []);
+      await assert.rejects(google.refresh(ws.id, ws.userId, source.sourceId));
+
+      await connection(2);
+      assert.equal((await due()).length, 1, 'the same connection coming back resumes the source');
+      await google.process((await due())[0]);
+      assert.equal((await state()).failure, null);
+
+      await connection(3);
+      await restart();
+      await google.process((await due())[0]);
+      await restart();
+      assert.deepEqual(await due(), []);
+      binding.generation = 3;
+      await google.manage(ws.id, ws.userId, source.sourceId, { commandId: randomUUID(), action: 'retry' });
+      assert.equal((await due()).length, 1, 'a new connection resumes the source after Retry');
+      await google.process((await due())[0]);
+      assert.equal((await state()).failure, null);
+    });
     await t.test('Gmail immutable native bytes use provider Markdown through the P1 parser', async () => {
       binding.requiredScopes = ['https://www.googleapis.com/auth/gmail.readonly'];
       await db.platform.query(`UPDATE ${table('tf_google_integrations')} SET scopes=$2 WHERE id=$1`, [

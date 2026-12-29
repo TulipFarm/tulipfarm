@@ -1088,13 +1088,17 @@ export function createGoogleKnowledge({
     } catch (error) {
       if (stoppedBy(signal, error))
         return transaction(work.workspaceId, 'read', tx => requeueStoppedSource(tx, 'google', work, token));
-      if (!(error instanceof GoogleCorpusError || error instanceof KnowledgeError))
+      if (!(error instanceof GoogleCorpusError || error instanceof KnowledgeError || error instanceof AccessDenied))
         logSyncFailure('google', 'source', error);
       return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token) return { disposition: 'stale' };
         const failure =
-          error instanceof GoogleCorpusError ? error.code : error instanceof KnowledgeError ? error.code : 'provider';
+          error instanceof GoogleCorpusError || error instanceof KnowledgeError
+            ? error.code
+            : error instanceof AccessDenied
+              ? 'not-linked'
+              : 'provider';
         const invalidCursor = failure === 'invalid-cursor';
         const updated = await tx.client.query(
           `UPDATE ${table(tx, 'google_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1 AND generation=$6 AND lease_token=$7`,

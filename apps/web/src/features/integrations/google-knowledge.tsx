@@ -39,6 +39,7 @@ const statusLabels = {
 } as const;
 const sourceFailures: Record<string, string> = {
   ...stripProviderErrorPrefix(googleErrorMessages, /^google-/),
+  'not-linked': 'The source owner must reconnect their Google account, then retry this source.',
   'incomplete-search': 'Google returned incomplete coverage. The next sync retries without deleting anything.',
   'invalid-cursor': 'Google reset its listing. The next sync starts a full reconciliation without deleting anything.',
   transient: 'Google was temporarily unavailable. The next sync retries automatically.',

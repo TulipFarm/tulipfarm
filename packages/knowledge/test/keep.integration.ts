@@ -174,6 +174,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.equal(ingest.sourceId, doc.documentId);
       assert.equal(ingest.title, 'Supplier policy');
       assert.equal(ingest.collection, 'note');
+      assert.equal(ingest.priority, 'bulk', 'indexing a document must not hold up searches');
       assert.equal(ingest.replace, true);
       assert.deepEqual(ingest.metadata, {
         documentId: doc.documentId,
@@ -215,6 +216,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.ok(ingests.length > 1);
       assert.equal(ingests[0].replace, true);
       assert.ok(ingests.slice(1).every(call => call.replace === undefined));
+      assert.ok(ingests.every(call => call.priority === 'bulk'));
       for (const call of ingests) {
         assert.ok(call.episodes.length <= 32);
         assert.ok(Buffer.byteLength(JSON.stringify(call.episodes)) <= 160 * 1024);
