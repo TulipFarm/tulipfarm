@@ -8,7 +8,6 @@ import { CheckboxField, Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter } from '@tulipfarm/sprout/form';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { Textarea } from '@tulipfarm/sprout/textarea';
-import { useFeatureRead } from '@/lib/query';
 import { useTableWrite } from '@/features/tables/use-table-write';
 import { UnsavedChanges, WriteFeedback } from '@/features/tables/feedback';
 import { useAutoReview } from '@/features/settings/use-auto-review';
@@ -28,6 +27,7 @@ import { InstructionImprovement } from './instruction-improvement';
 import { AgentRead } from './feedback';
 import { agentDraftErrors } from './draft';
 import { useAgentChanges } from './queries';
+import { useSetupStatus } from './use-setup-status';
 import { setupErrorText, setupRetryable } from './setup-errors';
 import type { agentApi, AgentContext } from './api';
 
@@ -45,12 +45,6 @@ const resultText: Record<AgentSetupReceipt['status'], string> = {
   conflict: 'Something changed before this setup could be applied. Your draft is kept.',
   failed: 'Setup did not finish. Your draft is kept.',
 };
-
-const setupCheckTimeoutMs = 5000;
-const setupRecheckMs = 3000;
-const setupRecheckLimitMs = 10 * 60_000;
-const setupSlowMs = 30_000;
-const setupSlowCheckMs = 5000;
 
 export function AgentBuilder({
   api,
@@ -122,41 +116,7 @@ export function AgentBuilder({
     },
   );
   const needsPoll = !!commandId && (!latest || latest.status === 'preparing');
-  const [slowCommand, setSlowCommand] = useState<string | null>(null);
-  const slow = needsPoll && slowCommand === commandId;
-  const status = useFeatureRead({
-    key: ['agents', 'setup-command', id, commandId],
-    enabled: needsPoll && !concealed,
-    load: (signal: AbortSignal) => {
-      if (!commandId) throw new Error('No setup command selected');
-      return api.setupCommand(commandId, AbortSignal.any([signal, AbortSignal.timeout(setupCheckTimeoutMs)]));
-    },
-    pollWhile: (receipt: AgentSetupReceipt) => receipt.status === 'preparing',
-    interval: slow ? setupSlowCheckMs : 1000,
-    maxChecks: 60,
-  });
-  const { check } = status;
-  const checksDenied = status.state.kind === 'unavailable';
-  const rechecking = needsPoll && !concealed && !checksDenied;
-  useEffect(() => {
-    if (!rechecking) return;
-    const timer = setTimeout(() => setSlowCommand(commandId), setupSlowMs);
-    return () => clearTimeout(timer);
-  }, [rechecking, commandId]);
-  const recheck = useRef(check);
-  recheck.current = check;
-  useEffect(() => {
-    if (!rechecking) return;
-    const started = Date.now();
-    const timer = setInterval(
-      () => {
-        if (Date.now() - started >= setupRecheckLimitMs) clearInterval(timer);
-        else if (document.visibilityState !== 'hidden') void recheck.current();
-      },
-      slow ? setupSlowCheckMs : setupRecheckMs,
-    );
-    return () => clearInterval(timer);
-  }, [rechecking, commandId, slow]);
+  const status = useSetupStatus({ api, agentId: id, commandId, enabled: needsPoll && !concealed });
   const receipt = needsPoll && status.state.kind === 'ready' ? status.state.data : latest;
   useEffect(() => {
     if (receipt?.status === 'saved' || receipt?.status === 'active') {
@@ -177,8 +137,7 @@ export function AgentBuilder({
         });
     }
   }, [receipt, onSettled, navigate, slug, id]);
-  const sending =
-    write.state.kind === 'sending' || (needsPoll && !checksDenied && (!receipt || receipt.status === 'preparing'));
+  const sending = write.state.kind === 'sending' || status.waiting;
   const uncertain =
     write.state.kind === 'uncertain' ||
     (needsPoll && (status.state.kind === 'error' || status.state.kind === 'unavailable'));
@@ -405,7 +364,7 @@ export function AgentBuilder({
                     </span>
                   </div>
                 )}
-                {slow && (
+                {status.slow && (
                   <div className="grid justify-items-start gap-2 text-sm">
                     <p>
                       Setup is taking longer than usual. Your agent may already exist, so open it before you create
@@ -436,7 +395,7 @@ export function AgentBuilder({
                     {resultText[receipt.status]}
                   </p>
                 )}
-                {status.delayed && (
+                {status.stopped && (
                   <p role="status" className="text-sm">
                     Automatic status checks stopped. The save may still be running.
                   </p>
