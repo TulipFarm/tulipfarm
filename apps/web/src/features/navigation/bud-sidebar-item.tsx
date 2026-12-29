@@ -3,10 +3,19 @@ import { Link, useLocation } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@tulipfarm/sprout/hover-card';
 import { SidebarMenuButton } from '@tulipfarm/sprout/sidebar';
+import { cn } from 'cn';
 import { Bud } from '@/features/chat/bud';
 import { useAssistantName, useBud } from '@/features/chat/bud-context';
 
-export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: string; onNavigate?: () => void }) {
+export function BudSidebarItem({
+  workspaceSlug,
+  working = false,
+  onNavigate,
+}: {
+  workspaceSlug: string;
+  working?: boolean;
+  onNavigate?: () => void;
+}) {
   const assistantName = useAssistantName();
   const bud = useBud();
   const pathname = useLocation({ select: location => location.pathname });
@@ -36,7 +45,7 @@ export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: s
               delay={250}
               closeDelay={150}
               render={
-                <span className="ongoing-agent-avatar" aria-hidden="true">
+                <span className={cn('ongoing-agent-avatar', working && 'agent-working-ring')} aria-hidden="true">
                   <Bud size={32} />
                 </span>
               }
@@ -49,6 +58,7 @@ export function BudSidebarItem({ workspaceSlug, onNavigate }: { workspaceSlug: s
               />
               <span className="ongoing-agent-subname">Personal agent</span>
             </span>
+            {working && <span className="sr-only">Working</span>}
             {hasError ? (
               <span
                 className="ongoing-bud-badge"

@@ -132,6 +132,9 @@ export function useConversationList(
   const read = useFeatureRead({
     key: conversationKeys.list(archived, search, pages, projectId, agentId, scope),
     load: signal => api.list(signal, archived, search, pages, projectId, reuse, agentId, scope),
+    pollWhile: list => list.chats.some(chat => chat.working),
+    interval: 5000,
+    maxChecks: Infinity,
     enabled,
   });
   return {

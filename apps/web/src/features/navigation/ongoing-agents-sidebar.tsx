@@ -4,6 +4,7 @@ import { AddIcon, ChevronDownIcon, ChevronRightIcon, PinIcon, SearchIcon } from 
 import { Button } from '@tulipfarm/sprout/button';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { SidebarGroup, SidebarInput, SidebarMenuButton, useSidebar } from '@tulipfarm/sprout/sidebar';
+import { cn } from 'cn';
 import { Bud } from '@/features/chat/bud';
 import { useAssistantName } from '@/features/chat/bud-context';
 import { agentReads, useAgentApi } from '@/features/agents/queries';
@@ -233,6 +234,11 @@ export function OngoingAgentsSidebar({
     return map;
   }, [chats]);
 
+  const workingOwners = useMemo(
+    () => new Set(chats.filter(chat => chat.working && !chat.archived).map(chat => chat.agentId ?? null)),
+    [chats],
+  );
+
   const isUnread = (chat: Chat) =>
     Date.parse(chat.activityAt) > (readAt[chat.id] ?? 0) && activeRoute.chatId !== chat.id;
 
@@ -302,6 +308,7 @@ export function OngoingAgentsSidebar({
       >
         {(lastChat, state) => {
           const status = lastChat && deriveChatStatus(lastChat, isUnread(lastChat), triggers);
+          const working = workingOwners.has(agent.id) || !!lastChat?.working;
           const subtitle =
             lastChat?.title ??
             (state === 'loading'
@@ -338,7 +345,10 @@ export function OngoingAgentsSidebar({
                   <span className="ongoing-agent-inner">
                     <AgentHoverTrigger
                       render={
-                        <span className="ongoing-agent-avatar" aria-hidden="true">
+                        <span
+                          className={cn('ongoing-agent-avatar', working && 'agent-working-ring')}
+                          aria-hidden="true"
+                        >
                           <MonsterAvatar agentId={agent.id} size={32} />
                         </span>
                       }
@@ -358,6 +368,7 @@ export function OngoingAgentsSidebar({
                       />
                       <span className="ongoing-agent-subname">{subtitle}</span>
                     </span>
+                    {working && status?.kind !== 'working' && <span className="sr-only">Working</span>}
                     {lastChat && status && status.kind !== 'done' && (
                       <ChatStatusHoverCard status={status} chatTitle={lastChat.title} agentName={agent.name} />
                     )}
@@ -415,7 +426,11 @@ export function OngoingAgentsSidebar({
         </div>
       </div>
 
-      <BudSidebarItem workspaceSlug={workspaceSlug} onNavigate={() => setOpenMobile(false)} />
+      <BudSidebarItem
+        workspaceSlug={workspaceSlug}
+        working={workingOwners.has(null)}
+        onNavigate={() => setOpenMobile(false)}
+      />
 
       {agentsRead.state.kind === 'ready' && (
         <div className="ongoing-agents-tabs" role="tablist" aria-label="Agent list view">
@@ -523,7 +538,7 @@ export function OngoingAgentsSidebar({
                 const agentTriggers = owner.kind === 'agent' ? (triggersByAgent.get(owner.agentId) ?? []) : [];
                 const status = deriveChatStatus(chat, isUnread(chat), agentTriggers);
                 const avatar = (
-                  <span className="ongoing-agent-avatar" aria-hidden="true">
+                  <span className={cn('ongoing-agent-avatar', chat.working && 'agent-working-ring')} aria-hidden="true">
                     {owner.kind === 'agent' ? <MonsterAvatar agentId={owner.agentId} size={32} /> : <Bud size={32} />}
                   </span>
                 );
