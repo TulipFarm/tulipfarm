@@ -3,6 +3,7 @@ import { AccessDenied, type AuthorizationTransaction, type HumanActor } from '@t
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { KnowledgeError } from '../internal/contracts.ts';
 import type { ExternalSource } from '../internal/store.ts';
+import { approvedDependencies } from './approval.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 
 type Authority = {
@@ -21,8 +22,9 @@ async function installed(tx: AuthorizationTransaction, name: string) {
   return await relationInstalled(tx.client, qualified(tx.schema, name));
 }
 
-export function sqlExternalAuthority(): Authority {
+export function sqlExternalAuthority(): Authority & { approve: typeof approvedDependencies } {
   return {
+    approve: approvedDependencies,
     async requireExternalSource(tx, actor, source) {
       const family = externalFamilies[source.provider as keyof typeof externalFamilies];
       const name = family && `tf_knowledge_${family}_readers`;

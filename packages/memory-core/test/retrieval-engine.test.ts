@@ -16,7 +16,7 @@ class StorageUnavailableError extends Error {
 }
 const result = rows => ({ rows, rowCount: rows.length });
 
-function fixture() {
+function fixture(approve) {
   const tenant = randomUUID();
   const actor = { kind: 'human', membershipId: randomUUID(), userId: randomUUID() };
   const context = Symbol('retrieval transaction');
@@ -129,6 +129,16 @@ function fixture() {
       return repository;
     },
     humanActorSchema: z.object({ kind: z.literal('human'), membershipId: z.uuid(), userId: z.uuid() }),
+    ...(approve
+      ? {
+          approve: async (value, principal, dependencies) => {
+            assert.equal(value, context);
+            assert.deepEqual(principal, actor);
+            trace.push('approve');
+            return approve(dependencies, trace);
+          },
+        }
+      : {}),
     task: async (value, principal, runId) => {
       assert.equal(value, context);
       assert.deepEqual(principal, actor);
@@ -177,6 +187,52 @@ test('a revocation after passage lookup withholds all evidence and provenance', 
   assert.equal(output.result.branches[0].reason, 'source-unavailable');
   assert.deepEqual(output.result.branches[0].documents, []);
   assert.deepEqual(output.sources, []);
+});
+
+const everything = dependencies => new Set(dependencies.map(dependency => dependency.documentId));
+
+test('approved documents are checked together before and after their passages are read', async () => {
+  const f = fixture(everything);
+  Object.assign(f.seed, { title: 'Evidence', provider: 'note' });
+  const output = await f.call();
+  const plain = await fixture().call();
+  const comparable = value => ({
+    ...value.result.branches[0],
+    documents: value.result.branches[0].documents.map(({ title, source, completeness, passages }) => ({
+      title,
+      source,
+      completeness,
+      texts: passages.map(passage => passage.text),
+    })),
+  });
+  assert.deepEqual(comparable(output), comparable(plain));
+  assert.equal(f.state.eligibleCalls, 0);
+  assert.deepEqual(
+    f.trace.filter(step => typeof step === 'string'),
+    ['anchors', 'approve', 'passages', 'approve'],
+  );
+});
+
+test('access lost while passages are read withholds an approved document', async () => {
+  const f = fixture((dependencies, trace) => (trace.includes('passages') ? new Set() : everything(dependencies)));
+  Object.assign(f.seed, { title: 'Evidence', provider: 'note' });
+  f.state.revokeAfter = 0;
+  const output = await f.call();
+  assert.equal(f.state.eligibleCalls, 1);
+  assert.equal(output.result.branches[0].reason, 'source-unavailable');
+  assert.deepEqual(output.result.branches[0].documents, []);
+  assert.deepEqual(output.sources, []);
+});
+
+test('a document that is not approved gets the complete check', async () => {
+  const f = fixture(() => new Set());
+  Object.assign(f.seed, { title: 'Evidence', provider: 'note' });
+  assert.equal((await f.call()).result.branches[0].status, 'evidence');
+  assert.equal(f.state.eligibleCalls, 2);
+  f.state.eligibleCalls = 0;
+  f.state.revokeAfter = 0;
+  assert.equal((await f.call()).result.branches[0].status, 'unavailable');
+  assert.equal(f.state.eligibleCalls, 1);
 });
 
 test('query retrieval preserves egress admission and reports search coverage', async () => {

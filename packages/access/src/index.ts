@@ -48,11 +48,7 @@ export type AuthorizationTransaction = {
     source: Extract<SourceDependency, { kind: 'github-source' }>,
   ) => Promise<void>;
   requireGitHubSourceAccess?: GitHubSourceCheck;
-  requireKnowledgeSource?: (
-    actor: HumanActor,
-    source: Extract<SourceDependency, { kind: 'knowledge-document' }>,
-    context: { runId?: string; publicOnly: boolean },
-  ) => Promise<void>;
+  requireKnowledgeSource?: KnowledgeSourceCheck;
   requireTulipFarmFile?: (
     actor: HumanActor,
     reference: { fileId: string; item?: boolean; cited?: boolean },
@@ -69,6 +65,21 @@ export type AuthorizationTransaction = {
     source: Extract<SourceDependency, { kind: 'knowledge-document' }>,
   ) => Promise<SourceDependency[]>;
   readOnly?: boolean;
+};
+export type KnowledgeDocumentDependency = Extract<
+  import('./source-dependencies.ts').SourceDependency,
+  { kind: 'knowledge-document' }
+>;
+export type KnowledgeSourceCheck = {
+  (
+    actor: HumanActor,
+    source: KnowledgeDocumentDependency,
+    context: { runId?: string; publicOnly: boolean },
+  ): Promise<void>;
+  approved?: (
+    actor: HumanActor,
+    sources: readonly KnowledgeDocumentDependency[],
+  ) => Promise<readonly KnowledgeDocumentDependency[]>;
 };
 type GitHubSourceCheck = (
   actor: HumanActor,

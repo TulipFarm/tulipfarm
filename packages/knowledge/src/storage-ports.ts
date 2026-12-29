@@ -1,3 +1,4 @@
+import type { approvedDependencies } from './authorization/approval.ts';
 import {
   AccessDenied,
   SourceAuthorizationUnavailable,
@@ -55,6 +56,7 @@ export function knowledgeAuthorization(
   external: {
     requireExternalSource?: (tx: AuthorizationTransaction, actor: HumanActor, source: ExternalSource) => Promise<void>;
     requireExternalProof?: (tx: AuthorizationTransaction, actor: HumanActor, documentId: string) => Promise<void>;
+    approve?: typeof approvedDependencies;
     renewal?: Pick<KnowledgeAccessRenewal, 'require'>;
   } = {},
 ): KnowledgeAuthorization<KnowledgeTransaction, SourceDependency> {
@@ -62,7 +64,7 @@ export function knowledgeAuthorization(
     authority: (tx, actor) => createKnowledgeAuthorizer(tx, actor, external),
     admit: (tx, actor: Actor | string, mode) => admitKnowledgePrincipal(tx, actor, mode),
     document: authorizeKnowledgeDocument,
-    bind: bindKnowledgeAuthorization,
+    bind: (tx, eligible) => bindKnowledgeAuthorization(tx, eligible, external.approve),
     knowledgeDependency: dependency => (dependency.kind === 'knowledge-document' ? dependency : undefined),
   };
 }

@@ -23,6 +23,7 @@ import {
   type KnowledgeRuntime as Runtime,
   type KnowledgeTransaction,
 } from '../storage-ports.ts';
+import type { approvedDependencies } from '../authorization/approval.ts';
 import { proofInput, revisionInput } from './contracts.ts';
 import type { KnowledgeAccessRenewal } from './access-renewal.ts';
 export { requireTaskRun } from '../authorization/authorizer.ts';
@@ -31,6 +32,7 @@ export type KnowledgeOptions = {
   runtime: Runtime;
   requireExternalSource?: (tx: AuthorizationTransaction, actor: HumanActor, source: ExternalSource) => Promise<void>;
   requireExternalProof?: (tx: AuthorizationTransaction, actor: HumanActor, documentId: string) => Promise<void>;
+  approve?: typeof approvedDependencies;
   renewal?: Pick<KnowledgeAccessRenewal, 'require'>;
   refreshExternalProof?: (input: {
     workspaceId: string;
@@ -46,6 +48,7 @@ export function createKnowledgeStore({
   runtime,
   requireExternalSource,
   requireExternalProof,
+  approve,
   renewal,
   refreshExternalProof,
 }: KnowledgeOptions) {
@@ -64,6 +67,7 @@ export function createKnowledgeStore({
     authorization: knowledgeAuthorization({
       ...(requireExternalSource ? { requireExternalSource } : {}),
       ...(requireExternalProof ? { requireExternalProof } : {}),
+      ...(approve ? { approve } : {}),
       ...(renewal ? { renewal } : {}),
     }),
     errors: knowledgeAccessErrors,

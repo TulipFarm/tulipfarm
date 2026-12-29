@@ -1,6 +1,7 @@
 import {
   AccessDenied,
   SourceAuthorizationUnavailable,
+  approvedKnowledgeSources,
   chatReviewClosure,
   checkOnce,
   withCheckedSources,
@@ -239,8 +240,10 @@ export async function requireGoogleSources(tx: AuthorizationTransaction, actor: 
 export class KnowledgeSourceRemoved extends AccessDenied {}
 
 export async function requireKnowledgeSources(tx: AuthorizationTransaction, actor: HumanActor, sources: unknown) {
-  for (const source of sourceDependenciesSchema.parse(sources))
-    if (source.kind === 'knowledge-document')
+  const dependencies = sourceDependenciesSchema.parse(sources);
+  const approved = await approvedKnowledgeSources(tx, actor, dependencies);
+  for (const source of dependencies)
+    if (source.kind === 'knowledge-document' && !approved.has(source))
       try {
         await requireProtectedSource(tx, actor, source);
       } catch (error) {
@@ -289,8 +292,11 @@ export async function requireRetainedToolSources(
   projectChatId?: string,
 ) {
   let opaque = false;
-  for (const source of sourceDependenciesSchema.parse(sources))
-    if (source.kind === 'personal-memory') opaque ||= source.membershipId !== actor.membershipId;
+  const dependencies = sourceDependenciesSchema.parse(sources);
+  const approved = await approvedKnowledgeSources(tx, actor, dependencies);
+  for (const source of dependencies)
+    if (approved.has(source)) continue;
+    else if (source.kind === 'personal-memory') opaque ||= source.membershipId !== actor.membershipId;
     else if (source.kind === 'unknown' || source.kind === 'unavailable' || source.kind === 'shared-slack-turn')
       opaque = true;
     else if (await ownProjectChat(tx, actor, source, projectChatId)) continue;

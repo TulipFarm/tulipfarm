@@ -341,6 +341,7 @@ async function sourceClosure(
   const installed = prefetch?.installed ?? new Map<string, boolean>();
   const has = (name: string) => tableInstalled(tx, installed, name);
   const definitions = new Map<string, Promise<DefinitionReferences[]>>();
+  const documents = new Map<string, Promise<SourceDependency[]>>();
   function append(value: unknown, draftChatId?: string) {
     const children = parent ? (edges.get(parent) ?? new Set<string>()) : undefined;
     if (parent && children) edges.set(parent, children);
@@ -393,7 +394,19 @@ async function sourceClosure(
         break;
       case 'knowledge-document':
         if (!tx.knowledgeSourceDependencies) throw new AccessDenied();
-        append(await tx.knowledgeSourceDependencies(source));
+        if (!documents.has(key)) {
+          const dependencies = tx.knowledgeSourceDependencies;
+          await pipelined(tx.client, () =>
+            pending.slice(index).flatMap(next => {
+              const nextKey = JSON.stringify(next);
+              if (next.kind !== 'knowledge-document' || documents.has(nextKey)) return [];
+              const read = dependencies(next);
+              documents.set(nextKey, read);
+              return [read];
+            }),
+          );
+        }
+        append(await documents.get(key));
         break;
       case 'attachment':
         if (

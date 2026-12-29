@@ -130,10 +130,11 @@ owns provider ACL tables. Core retains proof freshness, expiry/binding checks,
 final evidence rechecks, and fail-closed handling. Supplying a repository,
 content, index, or provider permission report never grants authority.
 
-`createSearchEngine` accepts an optional `approve`, which lets the host clear a
-whole page of results at once. It returns only the documents it has fully
-proven. Every other document still gets the complete check, so an incomplete
-`approve` costs time and never grants access.
+`createSearchEngine` and `createRetrievalEngine` accept an optional `approve`,
+which lets the host clear a whole page of results at once. It returns only the
+documents it has fully proven. Every other document still gets the complete
+check, so an incomplete `approve` costs time and never grants access. Retrieval
+calls it again after reading passages, so access lost in between is noticed.
 
 Google, Slack, GitHub, and Atlassian transports, default source selection,
 recap push publication, file/original access, credits, Bud cleanup,

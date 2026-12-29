@@ -1,5 +1,6 @@
 import { AccessDenied, SourceAuthorizationUnavailable, humanActorSchema } from '../authorization/contracts.ts';
 import { createKnowledgeAuthorizer, knowledgeEgressPolicy } from '../authorization/authorizer.ts';
+import { approvedSearchDocuments } from '../authorization/approval.ts';
 import type { Clock } from '@tulipfarm/memory-core/ports/runtime';
 import { createRetrievalEngine } from '@tulipfarm/memory-core/retrieval';
 import { createPostgresRetrievalRepository } from '@tulipfarm/memory-postgres';
@@ -41,6 +42,7 @@ export function createKnowledgeRetrieval({
         schema: tx.schema,
         tablePrefix: 'tf_knowledge_',
       }),
+    approve: approvedSearchDocuments,
     task: (tx, human, runId) => createKnowledgeAuthorizer(tx, human).decide('task', runId),
     errors: { AccessDenied, SourceAuthorizationUnavailable, StorageUnavailableError },
     egressPolicy: knowledgeEgressPolicy,

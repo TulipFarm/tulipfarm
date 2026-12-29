@@ -30,6 +30,14 @@ export async function withCheckedSources<T>(
   }
 }
 
+export function wasChecked(tx: AuthorizationTransaction, key: readonly unknown[]) {
+  return !!checkedSources.get(tx.client)?.has(JSON.stringify(key));
+}
+
+export function markChecked(tx: AuthorizationTransaction, key: readonly unknown[]) {
+  checkedSources.get(tx.client)?.set(JSON.stringify(key), Promise.resolve());
+}
+
 export async function checkOnce<T>(
   tx: AuthorizationTransaction,
   key: readonly unknown[],
