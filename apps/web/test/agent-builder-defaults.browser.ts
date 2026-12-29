@@ -119,3 +119,86 @@ test('empty submit shows inline field errors without a duplicate footer banner',
   assert.equal(fixture.setups.size, 0);
   assert.deepEqual(errors, []);
 });
+
+async function createWithSetup(t, read) {
+  const { page, fixture, form, errors } = await environment(t);
+  await page.route('**/agents/*/setup', async route => {
+    const request = route.request();
+    const { status, json } = fixture.respond(request.method(), request.url(), request.postDataJSON());
+    await route.fulfill({ status, json: { ...json, status: 'preparing', activationId: null } });
+  });
+  let reads = 0;
+  await page.route('**/setup-commands/*', route => {
+    const request = route.request();
+    const { status, json } = fixture.respond(request.method(), request.url(), null);
+    return route.fulfill(read(++reads, json) ?? { status, json });
+  });
+  await page.clock.install();
+  await form.getByLabel('Agent name', { exact: true }).fill('Slow setup');
+  await form.getByRole('textbox', { name: 'Instructions', exact: true }).fill('Say hello.');
+  await form.getByRole('button', { name: 'Create agent', exact: true }).click();
+  return { page, fixture, form, errors };
+}
+
+async function advance(page, seconds, done = () => false) {
+  for (let second = 0; second < seconds && !(await done()); second++) {
+    await page.clock.runFor(1000);
+    await page.waitForTimeout(100);
+  }
+}
+
+const preparing = receipt => ({ status: 200, json: { ...receipt, status: 'preparing', activationId: null } });
+
+test('the builder opens the new agent by itself after setup checks fail', { timeout: 60000 }, async t => {
+  const { page, fixture, errors } = await createWithSetup(t, reads =>
+    reads <= 3 ? { status: 500, json: { error: 'internal' } } : null,
+  );
+  await advance(page, 15, () => /\/agents\/[a-f0-9-]{36}/.test(page.url()));
+  await page.waitForURL(/\/agents\/[a-f0-9-]{36}/, { timeout: 2000 });
+  assert.equal(fixture.publications.size, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a failed setup shows its reason by itself after setup checks fail', { timeout: 60000 }, async t => {
+  let seen = 0;
+  const { page, form } = await createWithSetup(t, (reads, receipt) => {
+    seen = reads;
+    return reads <= 3
+      ? { status: 500, json: { error: 'internal' } }
+      : { status: 200, json: { ...receipt, status: 'failed', activationId: null, error: 'definition-failed' } };
+  });
+  const reason = form.getByRole('alert');
+  await advance(page, 15, () => reason.count());
+  await reason.waitFor({ timeout: 2000 });
+  assert.equal(await form.getByText('Saving your setup.').count(), 0);
+  const checks = seen;
+  await advance(page, 35);
+  assert.equal(await form.getByText('Setup is taking longer than usual.').count(), 0);
+  assert.equal(seen, checks, 'a finished setup is not checked again');
+});
+
+test('a slow setup says the agent may already exist and links to it', { timeout: 60000 }, async t => {
+  let finished = false;
+  const { page, fixture, form } = await createWithSetup(t, (_, receipt) => (finished ? null : preparing(receipt)));
+  await form.getByText('Saving your setup.').waitFor();
+  assert.equal(await form.getByRole('link', { name: 'Open agent', exact: true }).count(), 0);
+  await advance(page, 32);
+  await form.getByText('Setup is taking longer than usual.').waitFor();
+  const agentId = [...fixture.setups.keys()][0];
+  assert.match(
+    await form.getByRole('link', { name: 'Open agent', exact: true }).getAttribute('href'),
+    new RegExp(`/agents/${agentId}$`),
+  );
+  assert.equal(await form.getByRole('button', { name: /^Creat/ }).isDisabled(), true);
+  finished = true;
+  await form.getByRole('button', { name: 'Check setup status', exact: true }).click();
+  await page.waitForURL(/\/agents\/[a-f0-9-]{36}/);
+  assert.equal(fixture.publications.size, 1);
+});
+
+test('the builder says so when it stops checking a setup', { timeout: 120000 }, async t => {
+  const { page, form } = await createWithSetup(t, () => ({ status: 500, json: { error: 'internal' } }));
+  await form.getByText('Saving your setup.').waitFor();
+  await page.clock.runFor(11 * 60_000);
+  await form.getByText('Automatic status checks stopped.').waitFor();
+});

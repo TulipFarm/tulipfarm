@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import type { AgentSetupReceipt, SaveAgentSetupDraft, PublishAgentSetup } from '@tulipfarm/agents/setup-contracts';
 import { tableAccessProblem } from '@tulipfarm/agents/setup-contracts';
 import { Button } from '@tulipfarm/sprout/button';
@@ -8,7 +8,6 @@ import { CheckboxField, Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter } from '@tulipfarm/sprout/form';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { Textarea } from '@tulipfarm/sprout/textarea';
-import { useFeatureRead } from '@/lib/query';
 import { useTableWrite } from '@/features/tables/use-table-write';
 import { UnsavedChanges, WriteFeedback } from '@/features/tables/feedback';
 import { useAutoReview } from '@/features/settings/use-auto-review';
@@ -28,6 +27,7 @@ import { InstructionImprovement } from './instruction-improvement';
 import { AgentRead } from './feedback';
 import { agentDraftErrors } from './draft';
 import { useAgentChanges } from './queries';
+import { useSetupStatus } from './use-setup-status';
 import { setupErrorText, setupRetryable } from './setup-errors';
 import type { agentApi, AgentContext } from './api';
 
@@ -116,17 +116,7 @@ export function AgentBuilder({
     },
   );
   const needsPoll = !!commandId && (!latest || latest.status === 'preparing');
-  const status = useFeatureRead({
-    key: ['agents', 'setup-command', id, commandId],
-    enabled: needsPoll && !concealed,
-    load: (signal: AbortSignal) => {
-      if (!commandId) throw new Error('No setup command selected');
-      return api.setupCommand(commandId, signal);
-    },
-    pollWhile: (receipt: AgentSetupReceipt) => receipt.status === 'preparing',
-    interval: 1000,
-    maxChecks: 60,
-  });
+  const status = useSetupStatus({ api, agentId: id, commandId, enabled: needsPoll && !concealed });
   const receipt = needsPoll && status.state.kind === 'ready' ? status.state.data : latest;
   useEffect(() => {
     if (receipt?.status === 'saved' || receipt?.status === 'active') {
@@ -147,7 +137,7 @@ export function AgentBuilder({
         });
     }
   }, [receipt, onSettled, navigate, slug, id]);
-  const sending = write.state.kind === 'sending' || (!!commandId && (!receipt || receipt.status === 'preparing'));
+  const sending = write.state.kind === 'sending' || status.waiting;
   const uncertain =
     write.state.kind === 'uncertain' ||
     (needsPoll && (status.state.kind === 'error' || status.state.kind === 'unavailable'));
@@ -374,17 +364,38 @@ export function AgentBuilder({
                     </span>
                   </div>
                 )}
+                {status.slow && (
+                  <div className="grid justify-items-start gap-2 text-sm">
+                    <p>
+                      Setup is taking longer than usual. Your agent may already exist, so open it before you create
+                      another.
+                    </p>
+                    <Button
+                      variant="outline"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/$workspaceSlug/agents/$agentId"
+                          params={{ workspaceSlug: slug, agentId: id }}
+                          ignoreBlocker
+                        />
+                      }
+                    >
+                      Open agent
+                    </Button>
+                  </div>
+                )}
                 {!sending && needsPoll && (
                   <AgentRead state={status.state} refresh={status.refresh}>
                     {() => null}
                   </AgentRead>
                 )}
-                {!sending && receipt && receipt.status !== 'failed' && !receipt.error && (
+                {!sending && terminal && receipt.status !== 'failed' && !receipt.error && (
                   <p role="status" className="text-sm">
                     {resultText[receipt.status]}
                   </p>
                 )}
-                {status.delayed && (
+                {status.stopped && (
                   <p role="status" className="text-sm">
                     Automatic status checks stopped. The save may still be running.
                   </p>
