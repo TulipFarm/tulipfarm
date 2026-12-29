@@ -514,11 +514,11 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
         )
       : undefined;
     const documents =
-      coreResources && documentDispatch
+      coreResources && guarded && documentDispatch
         ? createPlanDocumentComposition({
-            runtime: coreResources.runtime,
+            runtime: guarded,
             profiles: coreResources.memberProfiles,
-            files: chatObjects ? createFiles(coreResources.runtime, chatObjects) : undefined,
+            files: chatObjects ? createFiles(guarded, chatObjects) : undefined,
             objects: chatObjects ?? undefined,
             start: documentDispatch.start,
           })

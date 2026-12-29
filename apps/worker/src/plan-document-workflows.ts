@@ -19,6 +19,7 @@ type Main = {
     at: PlanDocumentTarget,
     error: PlanDocumentError,
     html?: PlanDocumentRenderResult['html'],
+    pdfKey?: string,
   ): Promise<void>;
   publishPlanDocument(
     workspaceId: string,
@@ -73,7 +74,7 @@ export async function planDocument(
     await main.publishPlanDocument(workspaceId, planId, at, { ...result, stampTone: prepared.job.stamp.tone });
   } catch (error) {
     log.warn('Plan document could not be filed', { workspaceId, planId, ...at });
-    await record.failPlanDocument(workspaceId, planId, at, 'files', result.html);
+    await record.failPlanDocument(workspaceId, planId, at, 'files', result.html, result.pdf?.key);
     if (error instanceof ActivityFailure) return;
     throw error;
   }
