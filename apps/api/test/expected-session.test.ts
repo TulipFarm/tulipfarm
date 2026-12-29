@@ -60,6 +60,7 @@ const expectedSessionIndependentOperations = [
   'receiveSlackActionV1',
   'receiveGitHubKnowledgeEventV1',
   'receiveGitHubEventV1',
+  'receiveReferralReviewV1',
   'receiveWorkflowWebhookV1',
   'receiveWorkflowTriggerWebhookV1',
   'listAppDataV1',
@@ -248,6 +249,7 @@ for (const isolated of [false, true]) {
       'receiveGitHubEventV1',
       ...(!isolated
         ? [
+            'receiveReferralReviewV1',
             'receiveWorkflowWebhookV1',
             'receiveWorkflowTriggerWebhookV1',
             'completeGoogleWorkspaceOAuthV1',

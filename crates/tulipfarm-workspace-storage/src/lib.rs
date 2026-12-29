@@ -13,7 +13,9 @@ pub mod soul;
 
 pub use audit::{AuditSweepResult, run_audit_purge, sweep_audit_history};
 pub use error::WorkspaceStorageError;
-pub use hooks::{NoopProvisionHooks, ProvisionHooks, ReferralProgram, WorkspaceCreatedEvent};
+pub use hooks::{
+    NoopProvisionHooks, ProvisionHooks, ReferralProgram, ReferralReview, WorkspaceCreatedEvent,
+};
 pub use invitation_expiry::{
     InvitationExpiryConfig, InvitationExpirySweepResult, ResolvedCapabilityCredential,
     expire_invitations_sweep, resolve_migration_credential,

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -7,8 +8,8 @@ use async_trait::async_trait;
 use deadpool_postgres::Pool;
 use tokio_postgres::{Client, NoTls, Transaction};
 use tulipfarm_workspace_storage::{
-    ProvisionHooks, ReferralProgram, WorkspaceStorageError, qualified, sweep_referrals,
-    workspace_names_from_uuid,
+    ProvisionHooks, ReferralProgram, ReferralReview, WorkspaceStorageError, qualified,
+    sweep_referrals, workspace_names_from_uuid,
 };
 use uuid::Uuid;
 
@@ -18,6 +19,8 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 struct Hooks {
     off: bool,
     fail_after_credit: AtomicBool,
+    fail_review: AtomicBool,
+    reviews: Mutex<Vec<ReferralReview>>,
 }
 
 #[async_trait]
@@ -28,7 +31,22 @@ impl ProvisionHooks for Hooks {
             link_reward: 700,
             teammate_reward: 500,
             reward_limit: 10,
+            active_days: 3,
         })
+    }
+
+    async fn request_referral_review(
+        &self,
+        review: ReferralReview,
+    ) -> Result<(), WorkspaceStorageError> {
+        if self.fail_review.load(Ordering::SeqCst) {
+            return Err(WorkspaceStorageError::Lifecycle("offline".to_owned()));
+        }
+        self.reviews
+            .lock()
+            .map_err(|_| WorkspaceStorageError::Lifecycle("poisoned".to_owned()))?
+            .push(review);
+        Ok(())
     }
 
     async fn add_credits(
@@ -209,7 +227,31 @@ impl Db {
         Ok(membership)
     }
 
-    async fn reply(&self, workspace: Uuid, user: Uuid, answered: bool) -> TestResult {
+    async fn active(&self, workspace: Uuid, user: Uuid) -> TestResult {
+        for days_ago in 0..3 {
+            self.reply(workspace, user, true, days_ago).await?;
+        }
+        Ok(())
+    }
+
+    async fn decide(&self, decision: &str) -> TestResult<u64> {
+        Ok(self
+            .client
+            .execute(
+                "UPDATE app.referrals SET reward_status = $1, reviewed_at = now(), reviewed_by = 'U1' \
+                 WHERE reward_status = 'review'",
+                &[&decision],
+            )
+            .await?)
+    }
+
+    async fn reply(
+        &self,
+        workspace: Uuid,
+        user: Uuid,
+        answered: bool,
+        days_ago: i32,
+    ) -> TestResult {
         let schema = workspace_names_from_uuid(workspace).schema;
         self.client
             .batch_execute(&format!(
@@ -218,8 +260,8 @@ impl Db {
                  BEGIN
                    SELECT id INTO STRICT m FROM {schema}.tf_memberships WHERE user_id = '{user}';
                    INSERT INTO {schema}.tf_conversations (id, owner_user_id, owner_membership_id) VALUES (c, '{user}', m);
-                   INSERT INTO {schema}.tf_conversation_messages (id, conversation_id, sequence, author_kind, membership_id)
-                     VALUES (q, c, 1, 'human', m), (a, c, 2, 'assistant', NULL);
+                   INSERT INTO {schema}.tf_conversation_messages (id, conversation_id, sequence, author_kind, membership_id, created_at)
+                     VALUES (q, c, 1, 'human', m, now() - make_interval(days => {days_ago})), (a, c, 2, 'assistant', NULL, now());
                    INSERT INTO {schema}.tf_conversation_turns (id, conversation_id, source_message_id, accepted_sequence, status, response_message_id)
                      VALUES (gen_random_uuid(), c, q, 1, 'completed', a);
                    IF {answered} THEN
@@ -308,7 +350,7 @@ impl Db {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn link_credits_wait_for_the_workspace_and_the_first_answered_reply() -> TestResult {
+async fn link_credits_wait_for_three_active_days_and_an_approval() -> TestResult {
     let Some(db) = Db::create().await? else {
         return Ok(());
     };
@@ -317,32 +359,84 @@ async fn link_credits_wait_for_the_workspace_and_the_first_answered_reply() -> T
     let source = db.workspace(referrer).await?;
     let code = db.link(referrer, source).await?;
     let friend = db.user("friend@example.test", Some(&code)).await?;
-    assert_eq!(db.sweep(&hooks).await?, 0);
+    db.client
+        .execute(
+            "INSERT INTO app.sessions (user_id, token, expires_at, updated_at, ip_address) \
+             SELECT u, u::text, now() + interval '1 day', now(), '203.0.113.9' FROM unnest($1::uuid[]) u",
+            &[&vec![referrer, friend]],
+        )
+        .await?;
     let own = db.workspace(friend).await?;
-    assert_eq!(
-        db.sweep(&Hooks {
-            off: true,
-            ..Hooks::default()
-        })
-        .await?,
-        0
-    );
-    assert_eq!(db.credits(own).await?, 0);
+    let second = db.workspace(friend).await?;
+    db.reply(own, friend, true, 0).await?;
+    db.reply(second, friend, true, 0).await?;
+    db.reply(second, friend, true, 1).await?;
+    db.reply(own, friend, false, 2).await?;
     assert_eq!(db.sweep(&hooks).await?, 0);
-    assert_eq!(
-        (db.credits(own).await?, db.credits(source).await?),
-        (1000, 0)
-    );
-    db.reply(own, friend, false).await?;
-    db.sweep(&hooks).await?;
-    assert_eq!(db.credits(source).await?, 0);
-    db.reply(own, friend, true).await?;
+    assert_eq!(db.count("reward_status = 'pending'").await?, 1);
+
+    db.reply(own, friend, true, 2).await?;
+    db.sweep(&Hooks {
+        off: true,
+        ..Hooks::default()
+    })
+    .await?;
+    assert_eq!(db.count("reward_status = 'pending'").await?, 1);
+    hooks.fail_review.store(true, Ordering::SeqCst);
+    assert_eq!(db.sweep(&hooks).await?, 1);
+    hooks.fail_review.store(false, Ordering::SeqCst);
+    for _ in 0..3 {
+        assert_eq!(db.sweep(&hooks).await?, 0);
+    }
+    {
+        let reviews = hooks.reviews.lock().map_err(|_| "poisoned")?;
+        assert_eq!(reviews.len(), 1);
+        let review = &reviews[0];
+        assert_eq!(review.person_email.as_deref(), Some("friend@example.test"));
+        assert_eq!(
+            review.referrer_email.as_deref(),
+            Some("referrer@example.test")
+        );
+        assert_eq!(
+            (
+                review.referrer_referrals,
+                review.teammate,
+                review.shares_address,
+                review.person_credits,
+                review.referrer_credits
+            ),
+            (1, false, true, 1000, 700)
+        );
+    }
+    assert_eq!((db.credits(own).await?, db.credits(source).await?), (0, 0));
+
+    assert_eq!(db.decide("approved").await?, 1);
     db.sweep(&hooks).await?;
     db.sweep(&hooks).await?;
     assert_eq!(
         (db.credits(own).await?, db.credits(source).await?),
         (1000, 700)
     );
+    db.drop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_referral_never_pays() -> TestResult {
+    let Some(db) = Db::create().await? else {
+        return Ok(());
+    };
+    let hooks = Hooks::default();
+    let referrer = db.user("referrer@example.test", None).await?;
+    let source = db.workspace(referrer).await?;
+    let code = db.link(referrer, source).await?;
+    let friend = db.user("friend@example.test", Some(&code)).await?;
+    let own = db.workspace(friend).await?;
+    db.active(own, friend).await?;
+    db.sweep(&hooks).await?;
+    assert_eq!(db.decide("declined").await?, 1);
+    assert_eq!(db.decide("approved").await?, 0);
+    db.sweep(&hooks).await?;
+    assert_eq!((db.credits(own).await?, db.credits(source).await?), (0, 0));
     db.drop().await
 }
 
@@ -361,9 +455,11 @@ async fn concurrent_workers_pay_once_and_never_pass_the_limit() -> TestResult {
             .user(&format!("friend{index}@example.test"), Some(&code))
             .await?;
         let own = db.workspace(friend).await?;
-        db.reply(own, friend, true).await?;
+        db.active(own, friend).await?;
         owned.push(own);
     }
+    db.sweep(&hooks).await?;
+    assert_eq!(db.decide("approved").await?, 13);
     for _ in 0..3 {
         let (a, b, c, d) = tokio::join!(
             sweep_referrals(&db.pool, &hooks, None, 100),
@@ -395,7 +491,9 @@ async fn a_stop_between_crediting_and_marking_neither_loses_nor_repeats() -> Tes
     let code = db.link(referrer, source).await?;
     let friend = db.user("friend@example.test", Some(&code)).await?;
     let own = db.workspace(friend).await?;
-    db.reply(own, friend, true).await?;
+    db.active(own, friend).await?;
+    db.sweep(&hooks).await?;
+    db.decide("approved").await?;
     hooks.fail_after_credit.store(true, Ordering::SeqCst);
     assert_eq!(db.sweep(&hooks).await?, 2);
     assert_eq!((db.credits(own).await?, db.credits(source).await?), (0, 0));
@@ -426,7 +524,7 @@ async fn a_person_earns_once_even_after_their_account_is_recreated() -> TestResu
         .await?;
     let again = db.user("friend@example.test", Some(&code)).await?;
     let own = db.workspace(again).await?;
-    db.reply(own, again, true).await?;
+    db.active(own, again).await?;
     db.user("unknown@example.test", Some("not-a-real-code"))
         .await?;
     db.sweep(&hooks).await?;
@@ -455,7 +553,7 @@ async fn a_rolled_back_invitation_never_pays_or_blocks_a_later_referral() -> Tes
 
     let kept = db.user("kept@example.test", None).await?;
     let own = db.workspace(kept).await?;
-    db.reply(own, kept, true).await?;
+    db.active(own, kept).await?;
     db.invite(source, referrer, kept).await?;
     db.sweep(&hooks).await?;
     assert_eq!(db.credits(source).await?, 0);
@@ -472,6 +570,8 @@ async fn a_rolled_back_invitation_never_pays_or_blocks_a_later_referral() -> Tes
     let invitation = db.invite(source, referrer, kept).await?;
     let membership = db.join(source, kept).await?;
     db.consume(source, invitation, membership).await?;
+    db.sweep(&hooks).await?;
+    assert_eq!(db.decide("approved").await?, 1);
     db.sweep(&hooks).await?;
     db.sweep(&hooks).await?;
     assert_eq!(
@@ -492,7 +592,9 @@ async fn unverified_and_blocked_accounts_are_not_paid() -> TestResult {
     let code = db.link(referrer, source).await?;
     let friend = db.user("friend@example.test", Some(&code)).await?;
     let own = db.workspace(friend).await?;
-    db.reply(own, friend, true).await?;
+    db.active(own, friend).await?;
+    db.sweep(&hooks).await?;
+    db.decide("approved").await?;
     for (block, clear, user) in [
         ("email_verified = false", "email_verified = true", friend),
         ("blocked_at = now()", "blocked_at = NULL", friend),

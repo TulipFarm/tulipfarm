@@ -24,8 +24,8 @@ export function ReferralWelcome() {
   if (credits === null) return null;
   return (
     <p role="status" className="text-sm font-medium">
-      You were referred to TulipFarm. New accounts get {credits.toLocaleString()} extra credits in their first
-      workspace.
+      You were referred to TulipFarm. New accounts can get {credits.toLocaleString()} extra credits. They arrive after
+      you have chatted on a few different days and we have reviewed the referral.
     </p>
   );
 }

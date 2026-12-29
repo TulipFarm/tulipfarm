@@ -202,6 +202,15 @@ export async function grantApplicationAccess(
   ) {
     await client.query('GRANT UPDATE (kind) ON app.app_hostnames TO tulipfarm');
   }
+  if (
+    (
+      await client.query(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = 'app' AND table_name = 'referrals' AND column_name = 'reviewed_by'",
+      )
+    ).rowCount
+  ) {
+    await client.query('GRANT UPDATE (reward_status, reviewed_at, reviewed_by) ON app.referrals TO tulipfarm');
+  }
 }
 
 export async function connect(url: string) {
