@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import type { TableApi, TableDataRow, TableDefinition } from './api';
+import { rowLabel, untitledRow } from './definition-view';
 import { TableRead } from './feedback';
 import { RecordMutationFeedback, useRecordMutation } from './record-mutation';
 import { workspaceMemberFields } from '@tulipfarm/tables/workspace-members';
@@ -33,6 +34,7 @@ import {
   optionTone,
   queryDefinition,
   timelineFields,
+  timelineStart,
   type TableView,
 } from './table-view';
 
@@ -57,8 +59,11 @@ function parts(columns: Fields, skip?: string) {
 
 const filled = (record: TableDataRow) => (field: Fields[number]) => record.values[field.id] != null;
 const plain = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? String(value) : undefined);
-const titleText = (record: TableDataRow, title: Fields[number] | undefined) =>
-  (title && plain(record.values[title.id])) || `Row ${record.id.slice(0, 8)}`;
+function titleText(record: TableDataRow, title: Fields[number] | undefined, definition: Values['definition']) {
+  const text = title ? rowLabel({ ...definition, fields: [title] }, record.values).trim() : '';
+  if (text && text !== untitledRow) return text;
+  return title?.kind === 'text' ? untitledRow : rowLabel(definition, record.values);
+}
 
 function Value({ record, fieldId, values }: { record: TableDataRow; fieldId: string; values: Values }) {
   return (
@@ -108,7 +113,10 @@ export function ListView({
   open?: ((record: TableDataRow) => void) | undefined;
 }) {
   const { title, badges, meta } = parts(columns);
-  const items: ListRecord[] = records.map(record => ({ ...record, title: titleText(record, title) }));
+  const items: ListRecord[] = records.map(record => ({
+    ...record,
+    title: titleText(record, title, values.definition),
+  }));
   return (
     <RecordList
       items={items}
@@ -282,7 +290,7 @@ export function BoardView({
       return {
         id: record.id,
         columnId: next === undefined ? lane.key : laneKeyOf(next?.kind === 'single-select' ? next.optionId : null),
-        title: titleText(record, title),
+        title: titleText(record, title, values.definition),
         record,
       };
     }),
@@ -538,6 +546,8 @@ export function TimelineView({
   startId,
   endId,
   change,
+  undated,
+  showUndated,
 }: {
   label: string;
   table: TableDefinition;
@@ -549,9 +559,11 @@ export function TimelineView({
   startId: string | undefined;
   endId: string | undefined;
   change: (next: { start?: string; end?: string | undefined }) => void;
+  undated: string | null;
+  showUndated: () => void;
 }) {
   const dates = timelineFields(queryDefinition(table.definition)) as Fields;
-  const start = dates.find(field => field.id === startId) ?? dates[0];
+  const start = timelineStart(queryDefinition(table.definition), startId) as Fields[number] | undefined;
   const end = dates.find(field => field.id === endId && field !== start);
   if (!start)
     return (
@@ -567,11 +579,10 @@ export function TimelineView({
   const byId = new Map(records.map(record => [record.id, record]));
   const rows = records.map(record => ({
     id: record.id,
-    name: titleText(record, title),
+    name: titleText(record, title, values.definition),
     start: dateOf(record, start),
     end: dateOf(record, end),
   }));
-  const undated = rows.filter(row => row.start === null).length;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -593,7 +604,11 @@ export function TimelineView({
         rowKey="id"
         renderLabel={row => {
           const record = byId.get(String(row.id));
-          return record && title ? <Value record={record} fieldId={title.id} values={values} /> : row.name;
+          return record && title && row.name !== untitledRow ? (
+            <Value record={record} fieldId={title.id} values={values} />
+          ) : (
+            row.name
+          );
         }}
         renderActions={row => {
           const record = byId.get(String(row.id));
@@ -606,7 +621,28 @@ export function TimelineView({
             if (record) open(record);
           })
         }
-        undated={undated > 0 ? { count: undated, field: start.label } : undefined}
+        undated={
+          undated && undated !== '0'
+            ? {
+                count: undated,
+                field: start.label,
+                action: (
+                  <Button variant="outline" size="sm" onClick={showUndated}>
+                    Show rows
+                  </Button>
+                ),
+              }
+            : undefined
+        }
+        empty={
+          <StatePanel
+            kind="empty"
+            heading="h3"
+            icon={CalendarIcon}
+            title="No rows to place"
+            description={`No rows here have a value in ${start.label}.`}
+          />
+        }
       />
     </div>
   );

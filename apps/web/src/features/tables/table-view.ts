@@ -403,16 +403,17 @@ export const boardField = (definition: Definition, id: string | undefined) => {
 };
 export const timelineFields = (definition: Definition) =>
   definition.fields.filter(field => field.kind === 'date' || field.kind === 'timestamp');
+export const timelineStart = (definition: Definition, id: string | undefined) => {
+  const fields = timelineFields(definition);
+  return fields.find(field => field.id === id) ?? fields[0];
+};
 
-export function columnWhere(definition: Definition, where: string, fieldId: string, optionId: string | null): string {
-  const rule = printRsql(definition, {
-    kind: 'rule',
-    fieldId,
-    op: optionId ? 'eq' : 'empty',
-    values: optionId ? [optionId] : [],
-  });
-  return where ? `(${where}) and ${rule}` : rule;
+function withRule(definition: Definition, where: string, rule: QueryRule): string {
+  const printed = printRsql(definition, rule);
+  return where ? `(${where}) and ${printed}` : printed;
 }
+export const columnWhere = (definition: Definition, where: string, fieldId: string, optionId: string | null) =>
+  withRule(definition, where, optionRule(fieldId, optionId));
 const optionRule = (fieldId: string, optionId: string | null): QueryRule => ({
   kind: 'rule',
   fieldId,
@@ -438,6 +439,30 @@ export function toggleOptionWhere(definition: Definition, where: string, fieldId
   const others = chips.rules.filter(item => !(item.fieldId === fieldId && (item.op === 'eq' || item.op === 'empty')));
   return rulesWhere(definition, [...others, rule]);
 }
+export const timelineRequest = (
+  definition: Definition,
+  view: TableView,
+  startId: string,
+  after?: string,
+): TableQueryRequest =>
+  viewRequest(
+    {
+      ...view,
+      where: withRule(definition, view.where, { kind: 'rule', fieldId: startId, op: 'not-empty', values: [] }),
+      sort: [{ fieldId: startId, direction: 'asc' }],
+      groupBy: [],
+      metrics: [],
+    },
+    after,
+  );
+export const undatedCountRequest = (definition: Definition, view: TableView, startId: string): TableQueryRequest =>
+  viewRequest({
+    ...view,
+    where: columnWhere(definition, view.where, startId, null),
+    groupBy: [],
+    metrics: [{ fn: 'count' }],
+  });
+
 export const boardCountRequest = (view: TableView, fieldId: string): TableQueryRequest => ({
   rsql: view.where,
   options: {
