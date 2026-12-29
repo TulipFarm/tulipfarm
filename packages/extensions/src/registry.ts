@@ -26,7 +26,6 @@ import type {
   McpHost,
   ProductAnalytics,
   ReferralProgram,
-  ReferralReviewer,
   ResourceMeter,
   ServerExtension,
   SocialPlatformApps,
@@ -87,7 +86,6 @@ type State = {
   flagProvider?: Registered<FlagProvider>;
   socialPlatformApps?: Registered<SocialPlatformApps>;
   referralProgram?: Registered<ReferralProgram>;
-  referralReviewer?: Registered<ReferralReviewer>;
   mcpHost?: Registered<McpHost>;
   browserHost?: Registered<BrowserHost>;
   appBuilder?: Registered<AppBuilder>;
@@ -164,7 +162,6 @@ export async function registerExtension(extension: ServerExtension, context: Ext
       | 'socialPlatformApps'
       | 'executionBackend'
       | 'referralProgram'
-      | 'referralReviewer'
       | 'mcpHost'
       | 'browserHost'
       | 'appBuilder'
@@ -263,12 +260,6 @@ export async function registerExtension(extension: ServerExtension, context: Ext
         );
       staged.referralProgram = wrap(program);
     }),
-    referralReviewer: guard(reviewer => {
-      single('referralReviewer', 'referral reviewer');
-      if (!hasFunctions(reviewer, ['read']))
-        throw new ExtensionRegistrationError(`Extension "${extension.name}" referral reviewer needs a read function`);
-      staged.referralReviewer = wrap(reviewer);
-    }),
     mcpHost: guard(host => {
       single('mcpHost', 'MCP host');
       if (!hasFunctions(host, ['provision', 'connect', 'remove', 'list']))
@@ -343,7 +334,6 @@ export async function registerExtension(extension: ServerExtension, context: Ext
   if (staged.socialPlatformApps) current.socialPlatformApps = staged.socialPlatformApps;
   if (staged.executionBackend) current.executionBackend = staged.executionBackend;
   if (staged.referralProgram) current.referralProgram = staged.referralProgram;
-  if (staged.referralReviewer) current.referralReviewer = staged.referralReviewer;
   if (staged.mcpHost) current.mcpHost = staged.mcpHost;
   if (staged.browserHost) current.browserHost = staged.browserHost;
   if (staged.appBuilder) current.appBuilder = staged.appBuilder;
@@ -393,10 +383,6 @@ export function socialPlatformApps(): SocialPlatformApps | undefined {
 
 export function referralProgram(): ReferralProgram | undefined {
   return state().referralProgram?.value;
-}
-
-export function referralReviewer(): ReferralReviewer | undefined {
-  return state().referralReviewer?.value;
 }
 
 export function mcpHost(): McpHost | undefined {

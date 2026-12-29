@@ -31,7 +31,6 @@ export const sessionIndependentOperations: ReadonlySet<string> = new Set([
   'receiveSlackActionV1',
   'receiveGitHubKnowledgeEventV1',
   'receiveGitHubEventV1',
-  'receiveReferralReviewV1',
   'receiveWorkflowWebhookV1',
   'receiveWorkflowTriggerWebhookV1',
   'listAppDataV1',

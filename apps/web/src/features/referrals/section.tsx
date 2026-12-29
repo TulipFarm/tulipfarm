@@ -44,7 +44,7 @@ export function ReferralSection({ workspaceId, workspaceSlug }: { workspaceId: s
               <div className="min-w-0">
                 <h2 id="referral-title" className="text-sm font-medium">
                   {complete
-                    ? `Refer a friend and they get ${credits(referral.newUserCredits)}`
+                    ? 'You have earned every referral reward'
                     : referral.newUserCredits === referral.linkReward
                       ? `Refer a friend and you both get ${credits(referral.linkReward)}`
                       : `Refer a friend: they get ${credits(referral.newUserCredits)}, you get ${referral.linkReward.toLocaleString()}`}
@@ -66,10 +66,17 @@ export function ReferralSection({ workspaceId, workspaceSlug }: { workspaceId: s
                     <li>This workspace gets {credits(referral.linkReward)} for each friend.</li>
                     <li>A new teammate you invite by email earns this workspace {credits(referral.teammateReward)}.</li>
                     <li>
-                      Credits arrive after the new person has chatted with their assistant on a few different days and
-                      we have reviewed the referral.
+                      Credits arrive on their own after the new person has chatted with their assistant on a few
+                      different days in their first month.
                     </li>
-                    <li>You can earn {referral.rewardLimit} rewards across all workspaces.</li>
+                    <li>
+                      You can earn {referral.rewardLimit} rewards across all workspaces. If many friends join at once,
+                      some rewards arrive later. After your last reward, new friends do not get extra credits.
+                    </li>
+                    <li>
+                      Temporary email addresses, suspended accounts, and accounts that share your network do not earn
+                      credits. Teammates with the same company email address can share a network.
+                    </li>
                     <li>Your link never gives access to this workspace.</li>
                   </ul>
                 </PopoverContent>

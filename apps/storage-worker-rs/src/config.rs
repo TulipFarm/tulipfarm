@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use temporalio_client::{ConnectionOptions, TlsOptions, Url};
 use tulipfarm_keyring::{Keyring, parse_keyring};
-use tulipfarm_workspace_storage::WorkspaceMaintenanceConfig;
+use tulipfarm_workspace_storage::{DisposableEmails, WorkspaceMaintenanceConfig};
 
 pub const SECRET_FILE_VARS: &[&str] = &[
     "DATABASE_URL",
@@ -60,6 +60,7 @@ pub struct StorageWorkerConfig {
     pub table_cleanup_batch_rows: usize,
     pub table_execution_batch_rows: usize,
     pub table_execution_cutover_rows: usize,
+    pub disposable_emails: DisposableEmails,
 }
 
 fn parse_env_file_into(path: &Path, env: &mut HashMap<String, String>) -> Result<()> {
@@ -128,6 +129,10 @@ impl StorageWorkerConfig {
     }
 
     pub fn from_env_map(env: HashMap<String, String>) -> Result<Self> {
+        let disposable_emails = DisposableEmails::new(
+            env.get("BLOCK_DISPOSABLE_EMAILS").map(String::as_str),
+            env.get("DISPOSABLE_EMAIL_DOMAINS").map(String::as_str),
+        );
         let maintenance = WorkspaceMaintenanceConfig::from_env(&env)
             .context("invalid workspace maintenance configuration")?;
         let migration_registry_database_url = env
@@ -196,6 +201,7 @@ impl StorageWorkerConfig {
             table_cleanup_batch_rows,
             table_execution_batch_rows,
             table_execution_cutover_rows,
+            disposable_emails,
         })
     }
 

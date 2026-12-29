@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod audit;
+pub mod email_domains;
 pub mod error;
 pub mod hooks;
 pub mod invitation_expiry;
@@ -12,10 +13,9 @@ pub mod referrals;
 pub mod soul;
 
 pub use audit::{AuditSweepResult, run_audit_purge, sweep_audit_history};
+pub use email_domains::DisposableEmails;
 pub use error::WorkspaceStorageError;
-pub use hooks::{
-    NoopProvisionHooks, ProvisionHooks, ReferralProgram, ReferralReview, WorkspaceCreatedEvent,
-};
+pub use hooks::{NoopProvisionHooks, ProvisionHooks, ReferralProgram, WorkspaceCreatedEvent};
 pub use invitation_expiry::{
     InvitationExpiryConfig, InvitationExpirySweepResult, ResolvedCapabilityCredential,
     expire_invitations_sweep, resolve_migration_credential,

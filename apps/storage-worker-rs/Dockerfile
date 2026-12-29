@@ -11,6 +11,7 @@ COPY apps/database-rs/ apps/database-rs/
 COPY apps/gateway-rs/ apps/gateway-rs/
 COPY apps/storage-worker-rs/ apps/storage-worker-rs/
 COPY packages/workspace-storage/common/ packages/workspace-storage/common/
+COPY packages/workspaces/data/ packages/workspaces/data/
 RUN cargo build --release --locked -p tulipfarm-storage-worker --bin tulipfarm-storage-worker
 
 FROM node:26-slim AS release-identity

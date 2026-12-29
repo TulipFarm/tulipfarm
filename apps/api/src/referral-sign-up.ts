@@ -4,7 +4,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { referralProgram } from '@tulipfarm/extensions';
 import { referralCodeSchema } from '@tulipfarm/workspaces/contracts';
-import { referralLinkExists } from '@tulipfarm/workspaces/referrals';
+import { referralLinkPays } from '@tulipfarm/workspaces/referrals';
 
 const cookie = 'tulipfarm.referral';
 
@@ -34,7 +34,7 @@ export function referralAuthPlugin(pool: Pick<Pool, 'query'>, secure: boolean) {
         async ctx => {
           const program = referralProgram();
           const code = referralCodeSchema.safeParse(ctx.body.code).data;
-          if (!program || !code || !(await referralLinkExists(pool, code))) return ctx.json({ credits: null });
+          if (!program || !code || !(await referralLinkPays(pool, code))) return ctx.json({ credits: null });
           ctx.setCookie(cookie, code, {
             httpOnly: true,
             sameSite: 'lax',

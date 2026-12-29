@@ -22,22 +22,10 @@ pub struct ReferralProgram {
     pub link_reward: i32,
     pub teammate_reward: i32,
     pub reward_limit: i64,
+    pub weekly_limit: i64,
+    pub shared_address_limit: i64,
     pub active_days: usize,
-}
-
-#[derive(Clone, Debug)]
-pub struct ReferralReview {
-    pub referral_id: Uuid,
-    pub person_name: Option<String>,
-    pub person_email: Option<String>,
-    pub referrer_name: Option<String>,
-    pub referrer_email: Option<String>,
-    pub referrer_referrals: i64,
-    pub workspace_name: String,
-    pub teammate: bool,
-    pub shares_address: bool,
-    pub person_credits: i32,
-    pub referrer_credits: i32,
+    pub expires_after_days: i32,
 }
 
 #[async_trait]
@@ -54,15 +42,6 @@ pub trait ProvisionHooks: Send + Sync {
 
     fn referral_program(&self) -> Option<ReferralProgram> {
         None
-    }
-
-    async fn request_referral_review(
-        &self,
-        _review: ReferralReview,
-    ) -> Result<(), WorkspaceStorageError> {
-        Err(WorkspaceStorageError::Lifecycle(
-            "Reviewing referrals is not supported".to_owned(),
-        ))
     }
 
     async fn add_credits(
