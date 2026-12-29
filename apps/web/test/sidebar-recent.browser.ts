@@ -153,6 +153,7 @@ test(
           pinned: pinned.has(item.id),
           projectId: item.projectId,
           agentId: item.agentId,
+          ...(item.working === undefined ? {} : { working: item.working }),
           activityAt: now,
           createdAt: now,
         });
@@ -209,6 +210,23 @@ test(
       await targetLink.click();
       await page.waitForURL(`${origin}/${slug}/agents/${agentId}/chats/${targetChat.id}`);
       assert.equal(await targetLink.getAttribute('aria-current'), 'page');
+
+      const ringed = nav.locator('.agent-working-ring');
+      assert.equal(await ringed.count(), 0, 'no ring while nothing is working');
+      targetChat.working = true;
+      await page.reload();
+      await targetLink.locator('.agent-working-ring').waitFor();
+      assert.equal(await ringed.count(), 1, 'only the working chat has a ring');
+      await nav.getByRole('tab', { name: /^All agents/ }).click();
+      await nav
+        .getByRole('link', { name: /Order assistant/ })
+        .locator('.agent-working-ring')
+        .waitFor();
+      targetChat.working = false;
+      await ringed.waitFor({ state: 'detached', timeout: 15_000 });
+      await nav.getByRole('link', { name: /Order assistant/ }).waitFor();
+      await nav.getByRole('tab', { name: /^Recent/ }).click();
+      await targetLink.waitFor();
 
       status.conversations = 503;
       await page.reload();

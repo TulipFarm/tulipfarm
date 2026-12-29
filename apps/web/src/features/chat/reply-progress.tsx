@@ -21,7 +21,7 @@ export function ReplyProgress({
       <span
         data-slot="reply-progress-avatar"
         data-agent-id={agentId ?? undefined}
-        className="reply-progress-avatar"
+        className="reply-progress-avatar agent-working-ring"
         aria-hidden="true"
       >
         {agentId ? <MonsterAvatar agentId={agentId} size={24} /> : <Bud size={24} />}

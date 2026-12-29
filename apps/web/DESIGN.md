@@ -744,7 +744,9 @@ action), and a **More** menu grouping **Data** (Files, Data tables, Knowledge,
 Integrations) and **Automate** (Agents, Workflows, Apps) with **Chats** below,
 followed by the workspace Agents panel. The panel opens on **All agents**: each
 agent with its last chat, pinned agents first and hidden ones in a collapsed
-**Hidden** section. **Recent chats** lists chats with the agent's name. Pins and
+**Hidden** section. **Recent chats** lists chats with the agent's name. A turning
+green ring (`agent-working-ring`) circles an avatar while that agent is working,
+here and beside **Thinking** in a chat; it stays still with reduced motion. Pins and
 hidden agents belong to each member's account. Keep authorization
 notices on neutral surfaces with warning-colored status text. Explain the impact
 and keep the repair action beside it on desktop, wrapping on phones.

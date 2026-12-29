@@ -551,7 +551,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .reply-progress-avatar {
+  .reply-progress-avatar > * {
     animation: reply-progress-think 1.6s ease-in-out infinite;
   }
 }

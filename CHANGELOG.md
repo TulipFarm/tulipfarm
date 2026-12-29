@@ -45,6 +45,8 @@ One version identifies all apps and images of a release.
 
 ### Changed
 
+- A turning green ring circles an agent's picture while it is working, in the
+  sidebar and beside **Thinking** in a chat.
 - The live view of a code session shows a Copilot CLI command's output while the
   command is still running, about a tenth of a second after it is printed, and
   keeps its colors. Finished commands from every coding agent keep their last
