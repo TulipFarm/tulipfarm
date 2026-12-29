@@ -24,7 +24,7 @@
         "description": "Sonatype Guide API token"
       }
     ],
-    "checked": "2026-12-21"
+    "checked": "2026-12-28"
   },
   "registryName": "com.sonatype/dependency-management-mcp-server",
   "icons": {
