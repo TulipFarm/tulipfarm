@@ -12,7 +12,12 @@ import { useCanvas } from './canvas-state';
 import { conversationKeys } from './queries';
 import type { PlanApi, PlanDetail } from './plans';
 
-const recreateLabel = 'Save a new PDF';
+const pdfFailures = {
+  quota: 'Your Files storage is full. Free up space in Files, then try again.',
+  'too-large': 'It’s larger than 10 MB. Shorten the plan, then try again.',
+  render: 'It couldn’t be created. Try again.',
+  files: 'It couldn’t be saved to Files. Try again.',
+};
 
 const framePolicy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
@@ -58,31 +63,28 @@ export function PlanDocument({
       render.status === 'rendering' ||
       (render.status === 'ready' && render.revision < view.contentRevision));
   const failed = render?.status === 'failed';
-  const detached = !!render?.fileDetached;
-  const tooLarge = render?.error === 'too-large';
-  const quota = render?.error === 'quota';
-  const fileId = detached ? null : (render?.fileId ?? null);
+  const fileId = render?.fileDetached ? null : (render?.fileId ?? null);
 
   const { change } = useFeatureChanges();
-  const [busy, setBusy] = useState<'retry' | 'recreate' | null>(null);
+  const [busy, setBusy] = useState<'retry' | 'pdf' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const act = async (action: 'retry' | 'recreate') => {
+  const act = async (action: 'retry' | 'pdf') => {
     setBusy(action);
     setError(null);
     try {
-      await (action === 'retry' ? api.retryDocument(view.id) : api.recreateDocument(view.id));
+      await (action === 'retry' ? api.retryDocument(view.id) : api.saveDocumentPdf(view.id));
     } catch (failure) {
       setError(
         failure instanceof Error ? failure.message : 'Couldn’t reach the plan. Check your connection and try again.',
       );
     } finally {
-      setBusy(null);
-      await change({ keys: [conversationKeys.plan(chatId, view.id)] });
+      await change({ keys: [conversationKeys.plan(chatId, view.id)] }).finally(() => setBusy(null));
     }
   };
 
   const { requestComposer } = useCanvas();
-  const canShare = view.canControl && !!fileId;
+  const saving = busy === 'pdf' || render?.pdfStatus === 'saving';
+  const canSave = view.canControl && (saving || !fileId || !render?.fileCurrent);
 
   const notes = (
     <>
@@ -91,20 +93,13 @@ export function PlanDocument({
           Updating the document…
         </p>
       )}
-      {failed && !detached && (
+      {failed && (
         <Alert>
           <AlertTitle>This document is out of date</AlertTitle>
           <AlertDescription>
-            {tooLarge
-              ? `The PDF for revision ${render.revision} is larger than 10 MB, so it wasn’t saved to Files.`
-              : quota
-                ? view.canControl
-                  ? `Your Files storage is full, so revision ${render.revision} wasn’t saved. Free up space in Files, then try again.`
-                  : `Revision ${render.revision} wasn’t saved to Files.`
-                : `Revision ${render.revision} couldn’t be created.`}
-            {shown ? ` This shows revision ${shown}.` : ''}
+            {`Revision ${render.revision} couldn’t be created.${shown ? ` This shows revision ${shown}.` : ''}`}
           </AlertDescription>
-          {view.canControl && !tooLarge && (
+          {view.canControl && (
             <div className="mt-2">
               <Button
                 size="sm"
@@ -119,27 +114,10 @@ export function PlanDocument({
           )}
         </Alert>
       )}
-      {detached && (
+      {view.canControl && render?.pdfStatus === 'failed' && render.pdfError && (
         <Alert>
-          <AlertTitle>The PDF was removed from Files</AlertTitle>
-          <AlertDescription>
-            {view.canControl
-              ? `TulipFarm won’t save this plan’s PDF again unless you choose ${recreateLabel}.`
-              : 'The person who started this plan can save a new one.'}
-          </AlertDescription>
-          {view.canControl && (
-            <div className="mt-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!!busy}
-                aria-busy={busy === 'recreate'}
-                onClick={() => void act('recreate')}
-              >
-                {busy === 'recreate' ? 'Saving…' : recreateLabel}
-              </Button>
-            </div>
-          )}
+          <AlertTitle>The PDF wasn’t saved</AlertTitle>
+          <AlertDescription>{pdfFailures[render.pdfError]}</AlertDescription>
         </Alert>
       )}
       {error && (
@@ -202,7 +180,18 @@ export function PlanDocument({
               Open PDF
             </Button>
           )}
-          {canShare && (
+          {canSave && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!!busy || saving}
+              aria-busy={saving}
+              onClick={() => void act('pdf')}
+            >
+              {saving ? 'Saving…' : fileId ? 'Update PDF' : 'Save PDF'}
+            </Button>
+          )}
+          {view.canControl && (
             <Button
               size="sm"
               variant="outline"
@@ -254,7 +243,7 @@ function DocumentFrame({
       <StatePanel
         kind="unavailable"
         heading="h3"
-        title={state.status === 403 ? 'This document hasn’t been shared with you' : 'Document unavailable'}
+        title={state.status === 403 ? 'You can’t open this document' : 'Document unavailable'}
         description={
           state.status === 403
             ? 'You can still follow the plan in Outline.'

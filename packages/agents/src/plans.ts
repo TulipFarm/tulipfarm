@@ -64,6 +64,7 @@ export const planCompatibility = Object.freeze({ minimum: 19, maximum: commonCom
 export const planApprovalVersion = 33;
 export const planDocumentsVersion = 34;
 export const planTaskSpecsVersion = 149;
+export const planPdfRequestsVersion = 204;
 export type PlanTransaction = AgentTransaction & { commonVersion: number };
 
 const planRowSchema = z.object({
@@ -543,6 +544,28 @@ export async function currentRevision(tx: PlanTransaction, planId: string, membe
   );
   return content.digest;
 }
+async function evidenceReadable(
+  tx: PlanTransaction,
+  actor: HumanActor,
+  plan: PlanRow,
+  evidence: z.infer<typeof planReportSchema>['checks'][number]['evidence'],
+) {
+  try {
+    await requirePlanEvidence(tx, actor, plan, evidence, false);
+    return true;
+  } catch (error) {
+    if (evidenceUnreadable(error)) return false;
+    throw error;
+  }
+}
+export async function requireDocumentSources(tx: PlanTransaction, actor: HumanActor, planId: string) {
+  const plan = planRowSchema.parse(
+    (await tx.client.query(`SELECT ${planColumns(tx)} FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$1`, [planId]))
+      .rows[0],
+  );
+  for (const check of plan.planning?.prerequisites ?? [])
+    if (!(await evidenceReadable(tx, actor, plan, check.evidence))) throw new AccessDenied();
+}
 export async function documentRenderState(tx: PlanTransaction, planId: string): Promise<PlanDocumentRender | null> {
   if (tx.commonVersion < planDocumentsVersion) return null;
   const row = z
@@ -555,17 +578,30 @@ export async function documentRenderState(tx: PlanTransaction, planId: string): 
       error: z.string().nullable(),
       pageRevision: z.number().int().positive().nullable(),
       fileVersion: z.number().int().positive().nullable(),
+      fileCurrent: z.boolean(),
+      saving: z.boolean(),
+      pdfError: z.string().nullable(),
     })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT p.content_revision AS "currentRevision", p.document_file_id AS "fileId", p.document_file_detached AS "fileDetached",
+          `SELECT p.content_revision AS "currentRevision", p.document_file_id AS "fileId",
+            (p.document_file_detached OR (p.document_file_id IS NOT NULL AND f.id IS NULL)) AS "fileDetached",
             latest.revision, latest.status, latest.error,
             (SELECT max(h.revision) FROM ${relation(tx, 'tf_agent_plan_documents')} h WHERE h.plan_id=p.id AND h.html_object_key IS NOT NULL AND h.revision<=p.content_revision) AS "pageRevision",
             (SELECT v.pdf_file_version FROM ${relation(tx, 'tf_agent_plan_documents')} v WHERE v.plan_id=p.id AND v.pdf_file_id=p.document_file_id
-              ORDER BY v.revision DESC, v.generation DESC LIMIT 1) AS "fileVersion"
+              ORDER BY v.revision DESC, v.generation DESC LIMIT 1) AS "fileVersion",
+            EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_documents')} c WHERE c.plan_id=p.id AND c.pdf_file_id=p.document_file_id
+              AND c.revision=p.content_revision
+              AND c.generation=(SELECT count(*) FROM ${relation(tx, 'tf_agent_plan_approvals')} a WHERE a.plan_id=p.id)) AS "fileCurrent",
+            ${
+              tx.commonVersion >= planPdfRequestsVersion
+                ? 'p.document_pdf_request IS NOT NULL AS saving, p.document_pdf_error AS "pdfError"'
+                : 'false AS saving, NULL::text AS "pdfError"'
+            }
           FROM ${relation(tx, 'tf_agent_plans')} p
+          LEFT JOIN ${relation(tx, 'tf_files')} f ON f.id=p.document_file_id AND f.ready AND f.trashed_at IS NULL AND f.deleting_at IS NULL
           LEFT JOIN LATERAL (SELECT d.revision, d.status, d.error FROM ${relation(tx, 'tf_agent_plan_documents')} d
             WHERE d.plan_id=p.id ORDER BY d.revision DESC, d.generation DESC LIMIT 1) latest ON true
           WHERE p.id=$1`,
@@ -583,6 +619,9 @@ export async function documentRenderState(tx: PlanTransaction, planId: string): 
     fileId: row.fileDetached ? null : row.fileId,
     fileVersion: row.fileDetached || !row.fileId ? null : row.fileVersion,
     fileDetached: row.fileDetached,
+    fileCurrent: row.fileCurrent,
+    pdfStatus: row.saving ? 'saving' : row.pdfError ? 'failed' : 'idle',
+    pdfError: row.pdfError,
   });
 }
 export function createAgentPlans(
@@ -862,13 +901,9 @@ export function createAgentPlans(
       transaction(workspaceId, user, async (tx, actor) => {
         const plan = await loadPlan(tx, actor, planId, false);
         const readable = async (evidence: z.infer<typeof planReportSchema>['checks'][number]['evidence']) => {
-          try {
-            await requirePlanEvidence(tx, actor, plan, evidence, false);
-            return true;
-          } catch (error) {
-            if (hideUnreadable && evidenceUnreadable(error)) return false;
-            throw error;
-          }
+          if (hideUnreadable) return evidenceReadable(tx, actor, plan, evidence);
+          await requirePlanEvidence(tx, actor, plan, evidence, false);
+          return true;
         };
         const hiddenChecks = new Set<string>();
         for (const check of plan.planning?.prerequisites ?? [])

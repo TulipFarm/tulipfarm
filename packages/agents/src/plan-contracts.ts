@@ -1231,6 +1231,9 @@ export const planDocumentRenderSchema = z.object({
   fileId: uuidSchema.nullable(),
   fileVersion: z.number().int().positive().nullable(),
   fileDetached: z.boolean(),
+  fileCurrent: z.boolean().default(true),
+  pdfStatus: z.enum(['idle', 'saving', 'failed']).default('idle'),
+  pdfError: planDocumentErrorSchema.nullable().default(null),
 });
 export type PlanDocumentRender = z.infer<typeof planDocumentRenderSchema>;
 

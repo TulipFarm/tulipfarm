@@ -16,7 +16,7 @@ export async function renderDocument(renderer: Renderer, job: PlanDocumentRender
   const diagrams = planDocumentDiagrams(job.model);
   const diagramSvgs = await renderer.diagrams(diagrams);
   const html = renderPlanDocumentHtml(job.model, { diagramSvgs, stamp: job.stamp, timeZone: job.timeZone });
-  const pdf = await renderer.pdf(html);
+  const pdf = job.pdf === false ? undefined : await renderer.pdf(html);
   return { html, pdf, undrawn: diagrams.filter(diagram => !diagramSvgs[diagram.key]).map(diagram => diagram.key) };
 }
 
@@ -33,6 +33,7 @@ export function createRenderActivities(renderer: Renderer, objects: ObjectWriter
       try {
         const drawn = await renderDocument(renderer, job);
         const html = await store(job.workspaceId, Buffer.from(drawn.html, 'utf8'), 'text/html; charset=utf-8');
+        if (!drawn.pdf) return { html, undrawn: drawn.undrawn };
         const pdf =
           drawn.pdf.byteLength > planDocumentPdfLimit
             ? null

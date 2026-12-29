@@ -230,6 +230,7 @@ async function admitCoordinator(
       ).rows[0],
     );
   if (!binding) throw new AccessDenied();
+  const planLookup = input.tool === 'plans.read' || input.tool === 'plans.pdf';
   if (binding.newer && (binding.linked || input.tool?.startsWith('plans.'))) throw new TurnSuperseded();
   if (input.requiresClaim && binding.lifecycle === 'draft')
     throw new ToolExecutionError('Conflict', 'plan-approval-required');
@@ -237,12 +238,7 @@ async function admitCoordinator(
     if (input.requiresClaim) throw new ToolExecutionError('Conflict', 'plan-ended');
     return null;
   }
-  if (
-    binding.linked &&
-    binding.lifecycle !== 'active' &&
-    binding.lifecycle !== 'completed' &&
-    input.tool !== 'plans.read'
-  )
+  if (binding.linked && binding.lifecycle !== 'active' && binding.lifecycle !== 'completed' && !planLookup)
     throw new AccessDenied();
   const row = z
     .object({
@@ -275,9 +271,9 @@ async function admitCoordinator(
   if (input.requiresClaim && binding.coordinatedPlan && (!row?.open || row.planId !== binding.coordinatedPlan))
     throw new ToolExecutionError('Conflict', 'plan-claim-required');
   if (!row) return null;
-  if (row.status === 'cancelled' && input.tool !== 'plans.read') throw new AccessDenied();
+  if (row.status === 'cancelled' && !planLookup) throw new AccessDenied();
   if (!row.open && row.lifecycle === 'completed') return null;
-  if (row.lifecycle !== 'active' && input.tool !== 'plans.read') throw new AccessDenied();
+  if (row.lifecycle !== 'active' && !planLookup) throw new AccessDenied();
   if (!row.open) return null;
   if (row.turnGeneration > fence.generation) throw new AccessDenied();
   const turn = await tx.client.query(

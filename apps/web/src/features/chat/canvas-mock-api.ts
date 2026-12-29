@@ -110,6 +110,7 @@ function planDocumentFixture(plan: z.infer<typeof planViewSchema>) {
         pageRevision: 1,
         fileId,
         fileVersion: 1,
+        fileCurrent: false,
         fileDetached: false,
       },
     };
@@ -141,8 +142,8 @@ function planDocumentFixture(plan: z.infer<typeof planViewSchema>) {
       status: 'ready',
       error: null,
       pageRevision: 1,
-      fileId,
-      fileVersion: 1,
+      fileId: null,
+      fileVersion: null,
       fileDetached: false,
     },
   };

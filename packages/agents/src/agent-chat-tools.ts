@@ -18,6 +18,7 @@ const chatOriginRequiredTools = new Set<string>([
   'drafts.decide',
   'plans.create',
   'plans.read',
+  'plans.pdf',
   'plans.update',
   'plans.claim',
   'plans.report',

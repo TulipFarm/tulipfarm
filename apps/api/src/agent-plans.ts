@@ -166,10 +166,10 @@ export function registerAgentPlans(
           .send(Buffer.from(body));
       },
     );
-    const started = z.object({ status: z.literal('pending') });
+    const started = z.object({ status: z.enum(['pending', 'ready']) });
     for (const [action, operationId, summary] of [
       ['retry', 'retryAgentPlanDocumentV1', 'Render the document of a plan you started again after it failed'],
-      ['recreate', 'recreateAgentPlanDocumentV1', 'Save a new PDF of a plan you started after its PDF was deleted'],
+      ['pdf', 'saveAgentPlanDocumentPdfV1', 'Save the current document of a plan you started to Files as a PDF'],
     ] as const)
       routes.post(
         `/workspaces/:workspaceId/agent-plans/:planId/document/${action}`,
@@ -184,10 +184,12 @@ export function registerAgentPlans(
         },
         async (request, reply) => {
           const p = plan.parse(request.params);
-          const mode =
-            action === 'retry'
-              ? await documents.retry(p.workspaceId, user(request), p.planId)
-              : await documents.recreate(p.workspaceId, user(request), p.planId);
+          if (action === 'pdf') {
+            const saved = await documents.save(p.workspaceId, user(request), p.planId);
+            if (saved.status === 'saving' && saved.requested) await renderer.start(p.workspaceId, p.planId, 'auto');
+            return reply.code(202).send({ status: saved.status === 'ready' ? 'ready' : 'pending' });
+          }
+          const mode = await documents.retry(p.workspaceId, user(request), p.planId);
           if (!mode) throw new AgentPlanError('document-unavailable');
           await renderer.start(p.workspaceId, p.planId, mode);
           return reply.code(202).send({ status: 'pending' });

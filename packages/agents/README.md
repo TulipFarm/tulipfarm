@@ -280,6 +280,11 @@ plan that is active or paused pauses it with reason `awaiting-approval`; only ap
 mode a plan needs no approval: `start` runs the draft, a content change keeps the plan running, and no approval row is written. With the flag off,
 `start` behaves as before and `document` returns `document-unavailable`.
 
+A plan with a `document` gets an HTML page for each content revision and approval. Anyone who can read the chat and the
+sources behind its checks can read the page. A PDF is saved to Files only when the starter asks, through the
+Document tab or `plans.pdf`; later changes leave the saved PDF as it is until they ask again
+(`0204_plan_pdf_requests.sql`). A failed PDF never marks the page as failed.
+
 Current limits: delegated child tasks share their parent's credit flow but their
 tool calls are not counted against the plan. Claimed coordinator model work uses
 the existing chat billing identity and flow, with separate plan-attempt attribution;

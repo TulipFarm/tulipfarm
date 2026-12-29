@@ -14,13 +14,14 @@ export type PlanDocumentRenderJob = {
   model: PlanDocumentModel;
   stamp: PlanStamp;
   timeZone: string;
+  pdf?: boolean;
 };
 
 export type PlanDocumentStoredObject = { key: string; size: number; sha256: string };
 
 export type PlanDocumentRenderResult = {
   html: PlanDocumentStoredObject;
-  pdf: PlanDocumentStoredObject | null;
+  pdf?: PlanDocumentStoredObject | null;
   undrawn: string[];
 };
 

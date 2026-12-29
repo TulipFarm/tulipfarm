@@ -88,6 +88,7 @@ export const changingTools = new Set<ToolName>([
   'integrations.disconnect',
   'integrations.mcp.connect',
   'plans.create',
+  'plans.pdf',
   'plans.update',
   'plans.claim',
   'plans.report',

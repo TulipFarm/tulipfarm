@@ -598,6 +598,7 @@ export async function resultSources(
     case 'secrets.list':
     case 'plans.create':
     case 'plans.read':
+    case 'plans.pdf':
     case 'plans.update':
     case 'plans.claim':
     case 'plans.report':

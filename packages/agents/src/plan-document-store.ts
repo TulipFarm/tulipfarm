@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { AccessDenied, type HumanActor, lockAndResolveHuman, lockAuthorization, uuidSchema } from '@tulipfarm/access';
-import { authorizeChat } from '@tulipfarm/conversations/chat-access';
 import {
-  ensureSystemFolder,
-  FileError,
-  requireReadableFile,
-  syncFileGrantsForOrigin,
-  type createFiles,
-} from '@tulipfarm/files';
+  AccessDenied,
+  deferRemoteSourceChecks,
+  type HumanActor,
+  lockAndResolveHuman,
+  lockAuthorization,
+  uuidSchema,
+} from '@tulipfarm/access';
+import { authorizeChat } from '@tulipfarm/conversations/chat-access';
+import { ensureSystemFolder, FileError, syncFileGrantsForOrigin, type createFiles } from '@tulipfarm/files';
 import {
   changeList,
   planDocumentModel,
@@ -21,16 +22,27 @@ import {
 } from '@tulipfarm/plan-documents';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { relation, type AgentStorage } from './store.ts';
-import { currentRevision, notifyPlanChange, planDocumentsVersion, type PlanTransaction } from './plans.ts';
-import { AgentPlanError, type planDocumentErrorSchema } from './plan-contracts.ts';
+import {
+  currentRevision,
+  notifyPlanChange,
+  planDocumentsVersion,
+  planPdfRequestsVersion,
+  requireDocumentSources,
+  type PlanTransaction,
+} from './plans.ts';
+import { AgentPlanError, planDocumentErrorSchema } from './plan-contracts.ts';
 
 export const planDocumentCompatibility = Object.freeze({
   minimum: planDocumentsVersion,
   maximum: commonCompatibility.maximum,
 });
 export type PlanDocumentError = z.infer<typeof planDocumentErrorSchema>;
-export type PlanDocumentMode = 'auto' | 'retry' | 'recreate';
-export type PlanDocumentTarget = { revision: number; generation: number };
+export type PlanDocumentMode = 'auto' | 'retry';
+export type PlanDocumentTarget = { revision: number; generation: number; pdf?: string | null };
+export type SavedPlanPdf =
+  | { status: 'ready'; fileId: string; version: number; current: boolean }
+  | { status: 'saving' }
+  | { status: 'failed'; error: PlanDocumentError };
 export type PreparedPlanDocument = PlanDocumentTarget & { job: PlanDocumentRenderJob };
 export type PlanDocumentNames = (userIds: readonly string[]) => Promise<ReadonlyMap<string, string>>;
 export type PlanDocumentObjects = {
@@ -40,9 +52,9 @@ export type PlanDocumentObjects = {
 type Files = ReturnType<typeof createFiles>;
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const newFileId = (planId: string, target: PlanDocumentTarget, dispatchedAt: string) => {
+const newFileId = (planId: string, target: PlanDocumentTarget, request: string) => {
   const hex = createHash('sha256')
-    .update(`plan-document-file:${planId}:${target.revision}:${target.generation}:${dispatchedAt}`)
+    .update(`plan-document-file:${planId}:${target.revision}:${target.generation}:${request}`)
     .digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${((parseInt(hex[16]!, 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
@@ -137,11 +149,20 @@ const planSchema = z.object({
   fileDetached: z.boolean(),
   namedFrom: z.string().nullable(),
   projectId: uuidSchema.nullable(),
+  request: uuidSchema.nullable(),
+  requestDispatched: z.boolean(),
+  pdfError: planDocumentErrorSchema.nullable(),
 });
+type Plan = z.infer<typeof planSchema>;
 const planQuery = (tx: PlanTransaction, lock: boolean) =>
   `SELECT p.title, p.conversation_id AS "chatId", p.starter_user_id AS "starterUserId", p.starter_membership_id AS "starterMembershipId",
     p.content_revision AS revision, p.document_file_id AS "fileId", p.document_file_detached AS "fileDetached",
-    p.document_file_named_from AS "namedFrom", c.project_id AS "projectId"
+    p.document_file_named_from AS "namedFrom", c.project_id AS "projectId",
+    ${
+      tx.commonVersion >= planPdfRequestsVersion
+        ? 'p.document_pdf_request AS request, p.document_pdf_dispatched_at IS NOT NULL AS "requestDispatched", p.document_pdf_error AS "pdfError"'
+        : 'NULL::uuid AS request, false AS "requestDispatched", NULL::text AS "pdfError"'
+    }
   FROM ${relation(tx, 'tf_agent_plans')} p JOIN ${relation(tx, 'tf_conversations')} c ON c.id=p.conversation_id
   WHERE p.id=$1 ${lock ? 'FOR UPDATE OF p' : ''}`;
 async function loadPlan(tx: PlanTransaction, planId: string, lock: boolean) {
@@ -174,12 +195,12 @@ async function target(tx: PlanTransaction, planId: string, revision: number): Pr
 }
 async function documentRow(tx: PlanTransaction, planId: string, at: PlanDocumentTarget) {
   return z
-    .object({ status: z.enum(['pending', 'rendering', 'ready', 'failed']), error: z.string().nullable() })
+    .object({ status: z.enum(['pending', 'rendering', 'ready', 'failed']), htmlKey: uuidSchema.nullable() })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT status, error FROM ${relation(tx, 'tf_agent_plan_documents')} WHERE plan_id=$1 AND revision=$2 AND generation=$3`,
+          `SELECT status, html_object_key AS "htmlKey" FROM ${relation(tx, 'tf_agent_plan_documents')} WHERE plan_id=$1 AND revision=$2 AND generation=$3`,
           [planId, at.revision, at.generation],
         )
       ).rows[0],
@@ -216,52 +237,15 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
     await authorizeChat(tx, actor, chat, 'read');
     return plan;
   }
-  const isStarter = (plan: z.infer<typeof planSchema>, actor: HumanActor) =>
+  const isStarter = (plan: Plan, actor: HumanActor) =>
     plan.starterUserId === actor.userId && plan.starterMembershipId === actor.membershipId;
-  async function record(
-    tx: PlanTransaction,
-    workspaceId: string,
-    planId: string,
-    at: PlanDocumentTarget,
-    outcome: {
-      status: 'ready' | 'failed';
-      error?: PlanDocumentError | undefined;
-      html?: PlanDocumentRenderResult['html'] | undefined;
-      stampTone?: string | undefined;
-      pdf?: { fileId: string; version: number } | undefined;
-    },
-  ) {
-    await tx.client.query(
-      `UPDATE ${relation(tx, 'tf_agent_plan_documents')} SET status=$4, error=$5,
-        html_object_key=COALESCE($6, html_object_key), html_size=COALESCE($7, html_size), html_digest=COALESCE($8, html_digest),
-        stamp_tone=COALESCE($9, stamp_tone), pdf_file_id=$10, pdf_file_version=$11,
-        rendered_at=CASE WHEN $6::uuid IS NULL THEN rendered_at ELSE clock_timestamp() END, updated_at=clock_timestamp()
-      WHERE plan_id=$1 AND revision=$2 AND generation=$3`,
-      [
-        planId,
-        at.revision,
-        at.generation,
-        outcome.status,
-        outcome.error ?? null,
-        outcome.html?.key ?? null,
-        outcome.html?.size ?? null,
-        outcome.html?.sha256 ?? null,
-        outcome.stampTone ?? null,
-        outcome.pdf?.fileId ?? null,
-        outcome.pdf?.version ?? null,
-      ],
-    );
-    const chat = z
-      .object({ chatId: uuidSchema })
-      .parse(
-        (
-          await tx.client.query(
-            `SELECT conversation_id AS "chatId" FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$1`,
-            [planId],
-          )
-        ).rows[0],
-      );
-    await notifyPlanChange(tx, workspaceId, { id: planId, chatId: chat.chatId });
+  async function notify(tx: PlanTransaction, workspaceId: string, planId: string, plan: Plan) {
+    await notifyPlanChange(tx, workspaceId, { id: planId, chatId: plan.chatId });
+  }
+  async function lockedPlan(tx: PlanTransaction, planId: string) {
+    const plan = await loadPlan(tx, planId, true);
+    if (!plan) throw new AccessDenied();
+    return plan;
   }
   async function fileGone(tx: PlanTransaction, fileId: string) {
     const file = (
@@ -272,29 +256,73 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
     ).rowCount;
     return !file;
   }
-  async function requeue(tx: PlanTransaction, workspaceId: string, planId: string, at: PlanDocumentTarget) {
-    await currentRevision(tx, planId);
+  async function unlinkGone(tx: PlanTransaction, planId: string, plan: Plan) {
+    if (!plan.fileDetached && !(plan.fileId && (await fileGone(tx, plan.fileId)))) return plan;
     await tx.client.query(
-      `INSERT INTO ${relation(tx, 'tf_agent_plan_documents')} (plan_id,revision,generation,dispatched_at) VALUES ($1,$2,$3,clock_timestamp())
-      ON CONFLICT (plan_id,revision,generation) DO UPDATE SET status='pending', error=NULL, dispatched_at=clock_timestamp(), updated_at=clock_timestamp()`,
-      [planId, at.revision, at.generation],
+      `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_file_id=NULL, document_file_detached=false, document_file_named_from=NULL WHERE id=$1`,
+      [planId],
     );
-    const chat = z
-      .object({ chatId: uuidSchema })
+    return { ...plan, fileId: null, fileDetached: false, namedFrom: null };
+  }
+  async function savedVersion(tx: PlanTransaction, planId: string, fileId: string, at?: PlanDocumentTarget) {
+    return z
+      .object({ version: z.number().int().positive() })
+      .optional()
       .parse(
         (
           await tx.client.query(
-            `SELECT conversation_id AS "chatId" FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$1`,
-            [planId],
+            `SELECT pdf_file_version AS version FROM ${relation(tx, 'tf_agent_plan_documents')}
+            WHERE plan_id=$1 AND pdf_file_id=$2 ${at ? 'AND revision=$3 AND generation=$4' : ''}
+            ORDER BY revision DESC, generation DESC LIMIT 1`,
+            [planId, fileId, ...(at ? [at.revision, at.generation] : [])],
           )
         ).rows[0],
-      );
-    await notifyPlanChange(tx, workspaceId, { id: planId, chatId: chat.chatId });
+      )?.version;
   }
-  async function detach(tx: PlanTransaction, planId: string) {
+  async function shareWithProject(tx: PlanTransaction, planId: string, plan: Plan, fileId: string) {
+    const members = plan.projectId
+      ? z.array(z.object({ id: uuidSchema })).parse(
+          (
+            await tx.client.query(
+              `SELECT pm.membership_id AS id FROM ${relation(tx, 'tf_project_members')} pm
+              JOIN ${relation(tx, 'tf_memberships')} m ON m.id=pm.membership_id AND m.removed_at IS NULL
+              WHERE pm.project_id=$1 AND pm.removed_at IS NULL AND pm.membership_id<>$2`,
+              [plan.projectId, plan.starterMembershipId],
+            )
+          ).rows,
+        )
+      : [];
+    await syncFileGrantsForOrigin(
+      tx,
+      fileId,
+      `plan-project:${planId}`,
+      members.map(member => ({ subject: { kind: 'individual' as const, id: member.id }, role: 'viewer' as const })),
+    );
+  }
+  async function savePage(
+    tx: PlanTransaction,
+    planId: string,
+    at: PlanDocumentTarget,
+    html: PlanDocumentRenderResult['html'],
+    stampTone?: string,
+  ): Promise<string | null> {
+    const row = await documentRow(tx, planId, at);
+    if (row?.status === 'ready' && row.htmlKey) return row.htmlKey === html.key ? null : html.key;
     await tx.client.query(
-      `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_file_detached=true WHERE id=$1 AND document_file_id IS NOT NULL`,
-      [planId],
+      `UPDATE ${relation(tx, 'tf_agent_plan_documents')} SET status='ready', error=NULL, html_object_key=$4, html_size=$5, html_digest=$6,
+        stamp_tone=COALESCE($7, stamp_tone), rendered_at=clock_timestamp(), updated_at=clock_timestamp()
+      WHERE plan_id=$1 AND revision=$2 AND generation=$3`,
+      [planId, at.revision, at.generation, html.key, html.size, html.sha256, stampTone ?? null],
+    );
+    return row?.htmlKey && row.htmlKey !== html.key ? row.htmlKey : null;
+  }
+  const requested = (plan: Plan, at: PlanDocumentTarget): at is PlanDocumentTarget & { pdf: string } =>
+    !!at.pdf && plan.request === at.pdf;
+  async function settleRequest(tx: PlanTransaction, planId: string, request: string, error: PlanDocumentError | null) {
+    await tx.client.query(
+      `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_pdf_request=NULL, document_pdf_dispatched_at=NULL, document_pdf_error=$3
+      WHERE id=$1 AND document_pdf_request=$2`,
+      [planId, request, error],
     );
   }
 
@@ -304,92 +332,113 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
     at: PlanDocumentTarget,
     error: PlanDocumentError,
     html?: PlanDocumentRenderResult['html'],
+    objects?: Pick<PlanDocumentObjects, 'remove'>,
   ) {
-    await transaction(workspaceId, tx => record(tx, workspaceId, planId, at, { status: 'failed', error, html }));
+    const unused = await transaction(workspaceId, async tx => {
+      const plan = await lockedPlan(tx, planId);
+      let unused: string | null = null;
+      if (html) unused = await savePage(tx, planId, at, html);
+      else
+        await tx.client.query(
+          `UPDATE ${relation(tx, 'tf_agent_plan_documents')} SET status='failed', error='render', updated_at=clock_timestamp()
+          WHERE plan_id=$1 AND revision=$2 AND generation=$3 AND status<>'ready'`,
+          [planId, at.revision, at.generation],
+        );
+      if (requested(plan, at)) await settleRequest(tx, planId, at.pdf, error);
+      await notify(tx, workspaceId, planId, plan);
+      return unused;
+    });
+    if (unused) await objects?.remove(unused).catch(() => undefined);
   }
-  async function publishFiled(
+  async function publishPage(
     workspaceId: string,
     planId: string,
     at: PlanDocumentTarget,
     result: PlanDocumentRenderResult & { stampTone: string },
-    files: Files,
     objects: PlanDocumentObjects,
   ) {
-    const { html, stampTone } = result;
-    if (!result.pdf) {
-      await fail(workspaceId, planId, at, 'too-large', html);
-      return;
-    }
-    const pdf = result.pdf;
-    const placed = await transaction(workspaceId, async tx => {
+    const { unused, wanted } = await transaction(workspaceId, async tx => {
       await lockAuthorization(tx, 'write');
-      const plan = await loadPlan(tx, planId, true);
-      if (!plan) throw new AccessDenied();
+      const plan = await lockedPlan(tx, planId);
+      const unused = await savePage(tx, planId, at, result.html, result.stampTone);
+      if (plan.fileId && !plan.fileDetached && !(await fileGone(tx, plan.fileId)))
+        await shareWithProject(tx, planId, plan, plan.fileId);
+      await notify(tx, workspaceId, planId, plan);
+      return { unused, wanted: requested(plan, at) };
+    });
+    if (unused) await objects.remove(unused).catch(() => undefined);
+    return wanted;
+  }
+  async function place(workspaceId: string, planId: string, at: PlanDocumentTarget & { pdf: string }, sha: string) {
+    return transaction(workspaceId, async tx => {
+      await lockAuthorization(tx, 'write');
+      const locked = await lockedPlan(tx, planId);
+      if (!requested(locked, at)) return null;
       const starter = (
         await tx.client.query(
           `SELECT 1 FROM ${relation(tx, 'tf_memberships')} WHERE id=$1 AND user_id=$2 AND removed_at IS NULL`,
-          [plan.starterMembershipId, plan.starterUserId],
+          [locked.starterMembershipId, locked.starterUserId],
         )
       ).rowCount;
       if (!starter) return { kind: 'unfiled' as const };
-      if (plan.fileId && !plan.fileDetached && (await fileGone(tx, plan.fileId))) await detach(tx, planId);
-      const current = await loadPlan(tx, planId, false);
-      if (!current) throw new AccessDenied();
-      if (current.fileDetached) return { kind: 'detached' as const };
-      if (current.fileId) {
-        const reused = z
-          .object({ version: z.number().int().positive() })
+      const plan = await unlinkGone(tx, planId, locked);
+      if (plan.fileId) {
+        const latest = z
+          .object({ version: z.number().int().positive(), sha256: z.string() })
           .optional()
           .parse(
             (
               await tx.client.query(
-                `SELECT pdf_file_version AS version FROM ${relation(tx, 'tf_agent_plan_documents')}
-                WHERE plan_id=$1 AND pdf_file_id=$2 AND html_digest=$3 ORDER BY revision DESC, generation DESC LIMIT 1`,
-                [planId, current.fileId, html.sha256],
+                `SELECT version, sha256 FROM ${relation(tx, 'tf_file_versions')} WHERE file_id=$1 ORDER BY version DESC LIMIT 1`,
+                [plan.fileId],
               )
             ).rows[0],
           );
-        return { kind: 'version' as const, plan: current, reused: reused?.version ?? null };
+        return {
+          kind: 'version' as const,
+          plan,
+          fileId: plan.fileId,
+          filed: latest?.sha256 === sha ? latest.version : null,
+        };
       }
-      const dispatched = z.object({ at: z.string() }).parse(
-        (
-          await tx.client.query(
-            `SELECT to_json(dispatched_at)#>>'{}' AS at FROM ${relation(tx, 'tf_agent_plan_documents')}
-              WHERE plan_id=$1 AND revision=$2 AND generation=$3 AND dispatched_at IS NOT NULL`,
-            [planId, at.revision, at.generation],
-          )
-        ).rows[0],
-      );
       const actor: HumanActor = { kind: 'human', userId: plan.starterUserId, membershipId: plan.starterMembershipId };
       return {
         kind: 'create' as const,
-        plan: current,
-        fileId: newFileId(planId, at, dispatched.at),
+        plan,
+        fileId: newFileId(planId, at, at.pdf),
         folderId: await ensureSystemFolder(tx, actor, 'plans'),
       };
     });
-    if (placed.kind === 'unfiled') {
-      await fail(workspaceId, planId, at, 'files', html);
-      return;
-    }
-    if (placed.kind === 'detached') {
-      await transaction(workspaceId, tx => record(tx, workspaceId, planId, at, { status: 'ready', html, stampTone }));
-      return;
-    }
-    if (pdf.size > planDocumentPdfLimit) {
-      await fail(workspaceId, planId, at, 'too-large', html);
-      return;
-    }
-    const plan = placed.plan;
-    let filed: { fileId: string; version: number };
+  }
+  async function publishPdf(
+    workspaceId: string,
+    planId: string,
+    at: PlanDocumentTarget & { pdf: string },
+    pdf: PlanDocumentRenderResult['pdf'],
+    files: Files,
+    objects: PlanDocumentObjects,
+  ) {
+    const failed = (error: PlanDocumentError) =>
+      transaction(workspaceId, async tx => {
+        const plan = await lockedPlan(tx, planId);
+        if (!requested(plan, at)) return;
+        await settleRequest(tx, planId, at.pdf, error);
+        await notify(tx, workspaceId, planId, plan);
+      });
+    if (pdf === undefined) return failed('render');
+    if (!pdf || pdf.size > planDocumentPdfLimit) return failed('too-large');
+    const placed = await place(workspaceId, planId, at, pdf.sha256);
+    if (!placed) return;
+    if (placed.kind === 'unfiled') return failed('files');
+    const { plan, fileId } = placed;
+    const name = planDocumentFileName(plan.title);
+    let version: number;
     try {
-      if (placed.kind === 'version' && placed.reused !== null) filed = { fileId: plan.fileId!, version: placed.reused };
+      if (placed.kind === 'version' && placed.filed !== null) version = placed.filed;
       else {
         const content = await objects.read(pdf.key, pdf.size);
         if (sha256(content) !== pdf.sha256) throw new Error('plan-document-integrity');
         if (placed.kind === 'create') {
-          const fileId = placed.fileId;
-          const name = planDocumentFileName(plan.title);
           await files.createDerived(
             workspaceId,
             plan.starterUserId,
@@ -404,50 +453,40 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
               [planId, fileId, name],
             ),
           );
-          filed = { fileId, version: 1 };
-        } else {
-          const entry = await files.addVersion(
-            workspaceId,
-            { kind: 'file-owner' },
-            plan.fileId!,
-            { mediaType: 'application/pdf', content },
-            'plan-document',
-          );
-          filed = { fileId: plan.fileId!, version: entry.version };
-        }
+          version = 1;
+        } else
+          version = (
+            await files.addVersion(
+              workspaceId,
+              { kind: 'file-owner' },
+              fileId,
+              { mediaType: 'application/pdf', content },
+              'plan-document',
+            )
+          ).version;
       }
     } catch (error) {
-      if (error instanceof FileError && (error.code === 'quota' || error.code === 'size')) {
-        await fail(workspaceId, planId, at, error.code === 'quota' ? 'quota' : 'too-large', html);
-        return;
-      }
-      const gone = await transaction(workspaceId, async tx => {
-        const current = await loadPlan(tx, planId, true);
-        const fileId = current?.fileId ?? (placed.kind === 'create' ? null : plan.fileId);
-        if (fileId && (await fileGone(tx, fileId))) {
-          await detach(tx, planId);
-          return true;
-        }
-        return placed.kind === 'create' && error instanceof FileError && error.code === 'conflict';
-      });
+      if (error instanceof FileError && (error.code === 'quota' || error.code === 'size'))
+        return failed(error.code === 'quota' ? 'quota' : 'too-large');
+      const gone =
+        (placed.kind === 'create' && error instanceof FileError && error.code === 'conflict') ||
+        (placed.kind === 'version' && (await transaction(workspaceId, tx => fileGone(tx, fileId))));
       if (!gone) throw error;
-      await transaction(workspaceId, tx => record(tx, workspaceId, planId, at, { status: 'ready', html, stampTone }));
-      return;
+      return failed('files');
     }
-    const name = planDocumentFileName(plan.title);
     if (placed.kind === 'version' && plan.namedFrom && name !== plan.namedFrom) {
-      const renamed = await transaction(workspaceId, async tx =>
-        (
-          await tx.client.query(`SELECT 1 FROM ${relation(tx, 'tf_files')} WHERE id=$1 AND name=$2`, [
-            filed.fileId,
-            plan.namedFrom,
-          ])
-        ).rowCount
-          ? true
-          : false,
+      const unrenamed = await transaction(workspaceId, async tx =>
+        Boolean(
+          (
+            await tx.client.query(`SELECT 1 FROM ${relation(tx, 'tf_files')} WHERE id=$1 AND name=$2`, [
+              fileId,
+              plan.namedFrom,
+            ])
+          ).rowCount,
+        ),
       );
-      if (renamed) {
-        await files.rename(workspaceId, plan.starterUserId, filed.fileId, name).then(
+      if (unrenamed)
+        await files.rename(workspaceId, plan.starterUserId, fileId, name).then(
           () =>
             transaction(workspaceId, tx =>
               tx.client.query(`UPDATE ${relation(tx, 'tf_agent_plans')} SET document_file_named_from=$2 WHERE id=$1`, [
@@ -457,33 +496,23 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
             ),
           () => undefined,
         );
-      }
     }
     await transaction(workspaceId, async tx => {
       await lockAuthorization(tx, 'write');
-      const current = await loadPlan(tx, planId, true);
-      if (!current) throw new AccessDenied();
-      if (!(await fileGone(tx, filed.fileId))) {
-        const members = current.projectId
-          ? z.array(z.object({ id: uuidSchema })).parse(
-              (
-                await tx.client.query(
-                  `SELECT pm.membership_id AS id FROM ${relation(tx, 'tf_project_members')} pm
-                  JOIN ${relation(tx, 'tf_memberships')} m ON m.id=pm.membership_id AND m.removed_at IS NULL
-                  WHERE pm.project_id=$1 AND pm.removed_at IS NULL AND pm.membership_id<>$2`,
-                  [current.projectId, current.starterMembershipId],
-                )
-              ).rows,
-            )
-          : [];
-        await syncFileGrantsForOrigin(
-          tx,
-          filed.fileId,
-          `plan-project:${planId}`,
-          members.map(member => ({ subject: { kind: 'individual' as const, id: member.id }, role: 'viewer' as const })),
+      const current = await lockedPlan(tx, planId);
+      if (!requested(current, at)) return;
+      if (current.fileId !== fileId || (await fileGone(tx, fileId))) {
+        await settleRequest(tx, planId, at.pdf, 'files');
+      } else {
+        await shareWithProject(tx, planId, current, fileId);
+        await tx.client.query(
+          `UPDATE ${relation(tx, 'tf_agent_plan_documents')} SET pdf_file_id=$4, pdf_file_version=$5, updated_at=clock_timestamp()
+          WHERE plan_id=$1 AND revision=$2 AND generation=$3`,
+          [planId, at.revision, at.generation, fileId, version],
         );
+        await settleRequest(tx, planId, at.pdf, null);
       }
-      await record(tx, workspaceId, planId, at, { status: 'ready', html, stampTone, pdf: filed });
+      await notify(tx, workspaceId, planId, current);
     });
   }
 
@@ -493,34 +522,51 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         const plan = await loadPlan(tx, planId, true);
         if (!plan) return false;
         const at = await target(tx, planId, plan.revision);
-        if (await documentRow(tx, planId, at)) return false;
+        const saving =
+          plan.request && !plan.requestDispatched
+            ? (
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_pdf_dispatched_at=clock_timestamp() WHERE id=$1`,
+                  [planId],
+                )
+              ).rowCount
+            : 0;
+        if (await documentRow(tx, planId, at)) return Boolean(saving);
         await currentRevision(tx, planId);
         const inserted = await tx.client.query(
           `INSERT INTO ${relation(tx, 'tf_agent_plan_documents')} (plan_id,revision,generation,dispatched_at) VALUES ($1,$2,$3,clock_timestamp())
           ON CONFLICT DO NOTHING`,
           [planId, at.revision, at.generation],
         );
-        return Boolean(inserted.rowCount);
+        return Boolean(inserted.rowCount || saving);
       });
     },
     async stalled(workspaceId: string): Promise<string[]> {
-      return transaction(workspaceId, async tx =>
-        z
-          .array(z.object({ planId: uuidSchema }))
-          .parse(
-            (
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_plan_documents')} d SET dispatched_at=clock_timestamp()
-              FROM (SELECT plan_id, revision, generation FROM ${relation(tx, 'tf_agent_plan_documents')}
-                WHERE status IN ('pending','rendering') AND (dispatched_at IS NULL OR dispatched_at < clock_timestamp() - interval '10 minutes')
-                ORDER BY dispatched_at NULLS FIRST LIMIT 50 FOR UPDATE SKIP LOCKED) due
-              WHERE d.plan_id=due.plan_id AND d.revision=due.revision AND d.generation=due.generation
-              RETURNING d.plan_id AS "planId"`,
-              )
-            ).rows,
-          )
-          .map(row => row.planId),
-      );
+      return transaction(workspaceId, async tx => {
+        const due = async (sql: string) =>
+          z
+            .array(z.object({ planId: uuidSchema }))
+            .parse((await tx.client.query(sql)).rows)
+            .map(row => row.planId);
+        const pages = await due(
+          `UPDATE ${relation(tx, 'tf_agent_plan_documents')} d SET dispatched_at=clock_timestamp()
+          FROM (SELECT plan_id, revision, generation FROM ${relation(tx, 'tf_agent_plan_documents')}
+            WHERE status IN ('pending','rendering') AND (dispatched_at IS NULL OR dispatched_at < clock_timestamp() - interval '10 minutes')
+            ORDER BY dispatched_at NULLS FIRST LIMIT 50 FOR UPDATE SKIP LOCKED) due
+          WHERE d.plan_id=due.plan_id AND d.revision=due.revision AND d.generation=due.generation
+          RETURNING d.plan_id AS "planId"`,
+        );
+        if (tx.commonVersion < planPdfRequestsVersion) return pages;
+        const pdfs = await due(
+          `UPDATE ${relation(tx, 'tf_agent_plans')} p SET document_pdf_dispatched_at=clock_timestamp()
+          FROM (SELECT id FROM ${relation(tx, 'tf_agent_plans')}
+            WHERE document_pdf_request IS NOT NULL
+              AND (document_pdf_dispatched_at IS NULL OR document_pdf_dispatched_at < clock_timestamp() - interval '10 minutes')
+            ORDER BY document_pdf_dispatched_at NULLS FIRST LIMIT 50 FOR UPDATE SKIP LOCKED) due
+          WHERE p.id=due.id RETURNING p.id AS "planId"`,
+        );
+        return [...new Set([...pages, ...pdfs])];
+      });
     },
     async prepare(
       workspaceId: string,
@@ -535,16 +581,22 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         const { count, latest } = await approvals(tx, planId);
         const at = { revision: plan.revision, generation: count };
         const row = await documentRow(tx, planId, at);
-        if (row && mode === 'auto' && (row.status === 'ready' || row.status === 'failed')) return null;
-        if (row && mode === 'retry' && row.status === 'ready') return null;
+        const wanted = plan.request;
+        if (!wanted && (row?.status === 'ready' || (row?.status === 'failed' && mode !== 'retry'))) return null;
+        if (wanted)
+          await tx.client.query(
+            `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_pdf_dispatched_at=clock_timestamp() WHERE id=$1`,
+            [planId],
+          );
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_agent_plan_documents')} SET status='failed', error='render', updated_at=clock_timestamp()
           WHERE plan_id=$1 AND status IN ('pending','rendering') AND (revision,generation)<>($2,$3)`,
           [planId, at.revision, at.generation],
         );
         await tx.client.query(
-          `INSERT INTO ${relation(tx, 'tf_agent_plan_documents')} (plan_id,revision,generation,status,dispatched_at) VALUES ($1,$2,$3,'rendering',clock_timestamp())
-          ON CONFLICT (plan_id,revision,generation) DO UPDATE SET status='rendering', error=NULL, dispatched_at=clock_timestamp(), updated_at=clock_timestamp()`,
+          `INSERT INTO ${relation(tx, 'tf_agent_plan_documents')} AS d (plan_id,revision,generation,status,dispatched_at) VALUES ($1,$2,$3,'rendering',clock_timestamp())
+          ON CONFLICT (plan_id,revision,generation) DO UPDATE SET status='rendering', error=NULL, dispatched_at=clock_timestamp(), updated_at=clock_timestamp()
+          WHERE d.status<>'ready'`,
           [planId, at.revision, at.generation],
         );
         const revisions = z
@@ -600,7 +652,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         ...(approval ? { approvedRevision: approval.revision } : {}),
         timeZone,
       });
-      return { ...at, job: { workspaceId, model, stamp, timeZone } };
+      return { ...at, pdf: plan.request, job: { workspaceId, model, stamp, timeZone, pdf: !!plan.request } };
     },
     fail,
     async publish(
@@ -612,40 +664,34 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
       objects: PlanDocumentObjects,
     ) {
       try {
-        await publishFiled(workspaceId, planId, at, result, files, objects);
+        if ((await publishPage(workspaceId, planId, at, result, objects)) && at.pdf)
+          await publishPdf(workspaceId, planId, { ...at, pdf: at.pdf }, result.pdf, files, objects);
       } finally {
         if (result.pdf) await objects.remove(result.pdf.key).catch(() => undefined);
       }
     },
     async page(workspaceId: string, user: string, planId: string, revision: number) {
-      return humanTransaction(workspaceId, user, async (tx, actor) => {
-        const plan = await readablePlan(tx, actor, planId);
-        const page = z
-          .object({
-            key: uuidSchema,
-            size: z.number().int().positive(),
-            sha256: z.string(),
-            fileId: uuidSchema.nullable(),
-          })
-          .optional()
-          .parse(
-            (
-              await tx.client.query(
-                `SELECT html_object_key AS key, html_size AS size, html_digest AS sha256, pdf_file_id AS "fileId"
-                FROM ${relation(tx, 'tf_agent_plan_documents')} WHERE plan_id=$1 AND revision=$2 AND html_object_key IS NOT NULL
-                ORDER BY generation DESC LIMIT 1`,
-                [planId, z.number().int().positive().parse(revision)],
-              )
-            ).rows[0],
-          );
-        if (!page) throw new AgentPlanError('document-unavailable');
-        if (!isStarter(plan, actor)) {
-          const fileId = plan.fileDetached ? null : (plan.fileId ?? page.fileId);
-          if (!fileId) throw new AccessDenied();
-          await requireReadableFile(tx, actor, fileId);
-        }
-        return { key: page.key, size: page.size, sha256: page.sha256 };
-      });
+      return deferRemoteSourceChecks(() =>
+        humanTransaction(workspaceId, user, async (tx, actor) => {
+          await readablePlan(tx, actor, planId);
+          await requireDocumentSources(tx, actor, planId);
+          const page = z
+            .object({ key: uuidSchema, size: z.number().int().positive(), sha256: z.string() })
+            .optional()
+            .parse(
+              (
+                await tx.client.query(
+                  `SELECT html_object_key AS key, html_size AS size, html_digest AS sha256
+                  FROM ${relation(tx, 'tf_agent_plan_documents')} WHERE plan_id=$1 AND revision=$2 AND html_object_key IS NOT NULL
+                  ORDER BY generation DESC LIMIT 1`,
+                  [planId, z.number().int().positive().parse(revision)],
+                )
+              ).rows[0],
+            );
+          if (!page) throw new AgentPlanError('document-unavailable');
+          return page;
+        }),
+      );
     },
     async retry(workspaceId: string, user: string, planId: string): Promise<PlanDocumentMode | null> {
       return humanTransaction(workspaceId, user, async (tx, actor) => {
@@ -653,23 +699,59 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         if (!isStarter(plan, actor)) throw new AgentPlanError('not-starter');
         const at = await target(tx, planId, plan.revision);
         const row = await documentRow(tx, planId, at);
-        if (row && (row.status !== 'failed' || row.error === 'too-large')) return null;
-        await requeue(tx, workspaceId, planId, at);
+        if (row && row.status !== 'failed') return null;
+        await currentRevision(tx, planId);
+        await tx.client.query(
+          `INSERT INTO ${relation(tx, 'tf_agent_plan_documents')} (plan_id,revision,generation,dispatched_at) VALUES ($1,$2,$3,clock_timestamp())
+          ON CONFLICT (plan_id,revision,generation) DO UPDATE SET status='pending', error=NULL, dispatched_at=clock_timestamp(), updated_at=clock_timestamp()`,
+          [planId, at.revision, at.generation],
+        );
+        await notify(tx, workspaceId, planId, plan);
         return 'retry' as const;
       });
     },
-    async recreate(workspaceId: string, user: string, planId: string): Promise<PlanDocumentMode> {
+    async save(
+      workspaceId: string,
+      user: string,
+      planId: string,
+    ): Promise<Extract<SavedPlanPdf, { status: 'ready' }> | { status: 'saving'; requested: boolean }> {
+      return deferRemoteSourceChecks(() =>
+        humanTransaction(workspaceId, user, async (tx, actor) => {
+          const locked = await readablePlan(tx, actor, planId, true);
+          if (!isStarter(locked, actor)) throw new AgentPlanError('not-starter');
+          if (tx.commonVersion < planPdfRequestsVersion) throw new AgentPlanError('document-unavailable');
+          await requireDocumentSources(tx, actor, planId);
+          if (locked.request) return { status: 'saving' as const, requested: false };
+          const plan = await unlinkGone(tx, planId, locked);
+          if (plan.fileId) {
+            const version = await savedVersion(tx, planId, plan.fileId, await target(tx, planId, plan.revision));
+            if (version) return { status: 'ready' as const, fileId: plan.fileId, version, current: true };
+          }
+          await tx.client.query(
+            `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_pdf_request=gen_random_uuid(), document_pdf_dispatched_at=NULL, document_pdf_error=NULL WHERE id=$1`,
+            [planId],
+          );
+          await notify(tx, workspaceId, planId, plan);
+          return { status: 'saving' as const, requested: true };
+        }),
+      );
+    },
+    async saved(workspaceId: string, user: string, planId: string): Promise<SavedPlanPdf> {
       return humanTransaction(workspaceId, user, async (tx, actor) => {
-        const plan = await readablePlan(tx, actor, planId, true);
-        if (!isStarter(plan, actor)) throw new AgentPlanError('not-starter');
-        if (plan.fileId && !plan.fileDetached && !(await fileGone(tx, plan.fileId)))
-          throw new AgentPlanError('document-unavailable');
-        await tx.client.query(
-          `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_file_id=NULL, document_file_detached=false, document_file_named_from=NULL WHERE id=$1`,
-          [planId],
-        );
-        await requeue(tx, workspaceId, planId, await target(tx, planId, plan.revision));
-        return 'recreate' as const;
+        const plan = await readablePlan(tx, actor, planId);
+        if (plan.request) return { status: 'saving' };
+        if (plan.pdfError) return { status: 'failed', error: plan.pdfError };
+        if (!plan.fileId || plan.fileDetached || (await fileGone(tx, plan.fileId)))
+          return { status: 'failed', error: 'files' };
+        const version = await savedVersion(tx, planId, plan.fileId);
+        if (!version) return { status: 'failed', error: 'files' };
+        const at = await target(tx, planId, plan.revision);
+        return {
+          status: 'ready',
+          fileId: plan.fileId,
+          version,
+          current: Boolean(await savedVersion(tx, planId, plan.fileId, at)),
+        };
       });
     },
   };

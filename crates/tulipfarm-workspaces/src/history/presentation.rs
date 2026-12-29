@@ -52,6 +52,7 @@ pub(super) fn presentation(tool: &str) -> (Option<&'static str>, Option<&'static
         "agents.task.read" => "Checking delegated task progress",
         "plans.create" => "Planning the work",
         "plans.read" => "Checking plan progress",
+        "plans.pdf" => "Saving the plan as a PDF",
         "plans.update" => "Updating the plan",
         "plans.start" => "Starting the plan",
         "plans.claim" => "Starting a plan task",

@@ -136,14 +136,17 @@ If `plans.update` returns `document-unavailable`, continue without the document.
 
 ### Share the plan
 
-When the person asks to share the plan, share only its PDF. It is in their
-`plans` folder in Files; find it with `files.list`. Never share the chat, the
-plan's results, or the `plans` folder.
+TulipFarm saves a plan's PDF only when someone asks. When the person wants the
+PDF, call `plans.pdf`. When they ask to share the plan, share only its PDF. Never
+share the chat, the plan's results, or the `plans` folder.
 
 1. Find each person or team with `members.find`, by name or email. If a name
    matches more than one, ask which one they mean. Never guess.
 2. Use viewer unless they ask for editor.
-3. Call `files.share` with the PDF's file ID, the people and teams, and the role.
+3. Call `plans.pdf` with the plan ID. It saves the current plan to the `plans`
+   folder in their Files and returns the file ID. If it returns `saving`, call it
+   again. If it returns an error, tell the person and stop.
+4. Call `files.share` with that file ID, the people and teams, and the role.
    In Auto permission mode it shares at once. Otherwise it returns a card, and
    nothing is shared until the person approves it there.
 
