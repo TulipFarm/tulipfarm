@@ -102,6 +102,8 @@ pub struct LauncherConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo_root: Option<String>,
     pub configured_providers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_with: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,6 +201,7 @@ pub trait Output: Send + Sync {
 
 pub struct CliRuntime {
     pub env: BTreeMap<String, String>,
+    pub exe: PathBuf,
     pub home_dir: PathBuf,
     pub platform: Platform,
     pub cwd: PathBuf,
