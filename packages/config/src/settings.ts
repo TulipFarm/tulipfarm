@@ -1596,20 +1596,21 @@ export const settings: readonly Setting[] = [
   {
     name: 'BLOCK_DISPOSABLE_EMAILS',
     group: 'Sign-in',
-    services: ['api'],
+    services: ['api', 'storage-worker'],
     requirement: 'optional',
     secret: false,
     default: 'true',
-    description: 'Reject new sign-ups from known disposable email domains. Set to `false` or `0` to disable.',
+    description:
+      'Reject new sign-ups from known disposable email domains, and never pay referral credits for them. Set to `false` or `0` to disable.',
   },
   {
     name: 'DISPOSABLE_EMAIL_DOMAINS',
     group: 'Sign-in',
-    services: ['api'],
+    services: ['api', 'storage-worker'],
     requirement: 'optional',
     secret: false,
     description:
-      'Comma-separated additional disposable email domains to block on new sign-ups alongside the bundled blocklist.',
+      'Comma-separated additional disposable email domains to block on new sign-ups and referral credits alongside the bundled blocklist.',
   },
   {
     name: 'MAX_WORKSPACES_PER_USER',

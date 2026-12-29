@@ -12,7 +12,6 @@ import { registerCredits } from './credits.ts';
 import { registerWorkspaceAudit } from './workspace-audit.ts';
 import { registerWorkspaceExports } from './workspace-export.ts';
 import { registerCoach } from './coach.ts';
-import { registerReferralReviews } from './referral-reviews.ts';
 import { registerReferrals } from './referrals.ts';
 import { dispatchRecommendationMember } from './recommendation-dispatch.ts';
 import { registerRecommendations } from './recommendations.ts';
@@ -157,7 +156,6 @@ export function registerStorageComposition(
   registerWorkspaceAudit(app, { runtime, auth: dependencies.auth });
   registerWorkspaceExports(app, { service: services.workspaceExports, auth: dependencies.auth });
   registerReferrals(app, { runtime, auth: dependencies.auth, identity: dependencies.pool });
-  registerReferralReviews(app, dependencies.pool);
   registerCoach(app, {
     runtime,
     auth: dependencies.auth,

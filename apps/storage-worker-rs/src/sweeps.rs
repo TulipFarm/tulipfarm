@@ -6,7 +6,7 @@ use tokio::sync::watch;
 use tulipfarm_keyring::Keyring;
 use tulipfarm_tables::run_table_cleanup_batch;
 use tulipfarm_workspace_storage::{
-    WorkspaceMaintenance, expire_invitations_sweep, resolve_migration_credential,
+    DisposableEmails, WorkspaceMaintenance, expire_invitations_sweep, resolve_migration_credential,
 };
 use uuid::Uuid;
 
@@ -21,6 +21,7 @@ pub struct BackgroundSweeps {
     registry: Pool,
     migration_keyring: Keyring,
     cleanup_batch_rows: usize,
+    disposable: DisposableEmails,
     invitation_after: Option<Uuid>,
     table_after: Option<Uuid>,
     referral_after: Option<Uuid>,
@@ -32,12 +33,14 @@ impl BackgroundSweeps {
         registry: Pool,
         migration_keyring: Keyring,
         cleanup_batch_rows: usize,
+        disposable: DisposableEmails,
     ) -> Self {
         Self {
             maintenance,
             registry,
             migration_keyring,
             cleanup_batch_rows,
+            disposable,
             invitation_after: None,
             table_after: None,
             referral_after: None,
@@ -59,7 +62,7 @@ impl BackgroundSweeps {
     async fn sweep_referrals(&mut self) -> Result<(), String> {
         let result = self
             .maintenance
-            .sweep_referrals(self.referral_after, REFERRAL_BATCH)
+            .sweep_referrals(&self.disposable, self.referral_after, REFERRAL_BATCH)
             .await
             .map_err(|e| e.to_string())?;
         self.referral_after = result.next_after;

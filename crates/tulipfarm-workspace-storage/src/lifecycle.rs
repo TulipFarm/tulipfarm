@@ -16,6 +16,7 @@ use tulipfarm_object_storage::{ObjectStorageClient, SoulStorage, SoulStorageMode
 use uuid::Uuid;
 
 use crate::audit::run_audit_purge;
+use crate::email_domains::DisposableEmails;
 use crate::error::WorkspaceStorageError;
 use crate::hooks::{NoopProvisionHooks, ProvisionHooks, WorkspaceCreatedEvent};
 use crate::migrations::{Migration, assert_published_target, embedded_common_migrations};
@@ -462,10 +463,11 @@ impl WorkspaceMaintenance {
 
     pub async fn sweep_referrals(
         &self,
+        disposable: &DisposableEmails,
         after: Option<Uuid>,
         batch: i64,
     ) -> Result<ReferralSweepResult, WorkspaceStorageError> {
-        sweep_referrals(&self.pool, self.hooks.as_ref(), after, batch).await
+        sweep_referrals(&self.pool, self.hooks.as_ref(), disposable, after, batch).await
     }
 
     pub fn close(&self) {

@@ -6,8 +6,19 @@ import { referralSchema, type Referral } from './contracts.ts';
 
 type Identity = Pick<Pool, 'query'>;
 
-export async function referralLinkExists(identity: Identity, code: string) {
-  return Boolean((await identity.query('SELECT 1 FROM app.referral_links WHERE code = $1', [code])).rowCount);
+export async function referralLinkPays(identity: Identity, code: string) {
+  const program = referralProgram();
+  if (!program) return false;
+  return Boolean(
+    (
+      await identity.query(
+        `SELECT 1 FROM app.referral_links l WHERE l.code = $1 AND (
+          SELECT count(*) FROM app.referrals r WHERE r.referrer_user_id = l.user_id AND r.reward_status = 'paid'
+        ) < $2`,
+        [code, program.rewardLimit],
+      )
+    ).rowCount,
+  );
 }
 
 async function rewardsEarned(identity: Identity, userId: string) {

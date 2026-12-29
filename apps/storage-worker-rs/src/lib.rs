@@ -56,6 +56,7 @@ pub async fn run_with_hooks(hooks: Arc<dyn ProvisionHooks>) -> Result<()> {
         registry.clone(),
         config.migration_keyring.clone(),
         config.table_cleanup_batch_rows,
+        config.disposable_emails.clone(),
     );
     let audit_handle = tokio::spawn(maintenance.clone().run_audit_purge(shutdown_rx.clone()));
     let sweep_handle = tokio::spawn(sweeps.run_loop(shutdown_rx));
