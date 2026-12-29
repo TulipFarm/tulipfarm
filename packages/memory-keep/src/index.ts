@@ -658,9 +658,17 @@ export function createKeepClient(options: KeepClientOptions) {
       ),
 
     ingestKnowledge: (
-      input: { readonly scope: KeepScope } & KeepKnowledgeDocument,
+      input: { readonly scope: KeepScope; readonly priority?: 'interactive' | 'bulk' } & KeepKnowledgeDocument,
     ): Promise<KeepMemoryResult<KeepKnowledgeIngest>> =>
-      run(() => sdk.knowledge.ingest({ scope: input.scope, ...knowledgeDocument(input) }), ingestSchema).then(result =>
+      run(
+        () =>
+          sdk.knowledge.ingest({
+            scope: input.scope,
+            ...knowledgeDocument(input),
+            ...(input.priority === undefined ? {} : { priority: input.priority }),
+          }),
+        ingestSchema,
+      ).then(result =>
         result.status === 'ok'
           ? {
               status: 'ok' as const,
