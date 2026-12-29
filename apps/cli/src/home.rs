@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::env_file::{MANAGED_SECRET_KEYS, format_env_file, generate_secrets, parse_env_file};
+use crate::release::ReleaseFiles;
 use crate::types::{CliMode, LauncherConfig};
 
 pub const DEFAULT_LOCAL_PORT: u16 = 3080;
@@ -16,10 +17,6 @@ pub fn unknown_profiles(names: &[String]) -> Vec<String> {
         .cloned()
         .collect()
 }
-
-const TEMPLATE_COMPOSE_YAML: &str = include_str!("../../../self-host/compose.yaml");
-const TEMPLATE_CADDYFILE: &str = include_str!("../../../self-host/Caddyfile");
-const TEMPLATE_SEARXNG_SETTINGS: &str = include_str!("../../../self-host/searxng/settings.yml");
 
 pub fn resolve_tulipfarm_home(env: &BTreeMap<String, String>, home_dir: &Path) -> PathBuf {
     if let Some(raw) = env.get("TULIPFARM_HOME") {
@@ -206,6 +203,7 @@ pub fn materialize_home(
     tulipfarm_home: &Path,
     config: &LauncherConfig,
     env_entries: &BTreeMap<String, Option<String>>,
+    release: Option<&ReleaseFiles>,
 ) -> io::Result<()> {
     fs::create_dir_all(tulipfarm_home)?;
     set_mode(tulipfarm_home, 0o700)?;
@@ -214,9 +212,9 @@ pub fn materialize_home(
     fs::create_dir_all(&searxng_dir)?;
     set_mode(&searxng_dir, 0o700)?;
 
-    fs::write(tulipfarm_home.join("compose.yaml"), TEMPLATE_COMPOSE_YAML)?;
-    fs::write(tulipfarm_home.join("Caddyfile"), TEMPLATE_CADDYFILE)?;
-    fs::write(searxng_dir.join("settings.yml"), TEMPLATE_SEARXNG_SETTINGS)?;
+    if let Some(release) = release {
+        release.install(tulipfarm_home)?;
+    }
 
     let override_path = tulipfarm_home.join("compose.override.yaml");
     fs::write(&override_path, build_compose_override_yaml(config))?;

@@ -18,6 +18,13 @@ use tulipfarm_cli::types::{
 
 struct SilentPrompter;
 
+fn no_release(url: &str) -> Option<HttpResponse> {
+    url.contains("/self-host-releases/").then(|| HttpResponse {
+        status: 404,
+        body: String::new(),
+    })
+}
+
 #[test]
 fn readiness_allows_slow_initial_startup() {
     assert_eq!(tulipfarm_cli::default_runtime().health_timeout_ms, 300_000);
@@ -49,7 +56,7 @@ async fn first_pull_retries_until_healthy_then_reuses_cache() -> Result<(), std:
                 }
             },
         }),
-        http: Arc::new(FnHttp { f: |_| None }),
+        http: Arc::new(FnHttp { f: no_release }),
         ports: Arc::new(FnPortProber { f: |p| p }),
         output: Arc::new(RecordingOutput::new()),
         health_timeout_ms: 10,
@@ -60,10 +67,12 @@ async fn first_pull_retries_until_healthy_then_reuses_cache() -> Result<(), std:
     assert_eq!(run_cli(&args, &runtime).await, 1);
     assert_eq!(run_cli(&args, &runtime).await, 1);
     runtime.http = Arc::new(FnHttp {
-        f: |_| {
-            Some(HttpResponse {
-                status: 200,
-                body: "ok".into(),
+        f: |url| {
+            no_release(url).or_else(|| {
+                Some(HttpResponse {
+                    status: 200,
+                    body: "ok".into(),
+                })
             })
         },
     });
@@ -389,7 +398,7 @@ async fn web_promote_and_reset_manage_home_with_0600_secrets_and_preserve_volume
                         body: "ok".to_string(),
                     });
                 }
-                None
+                no_release(url)
             },
         }),
         prompt: Arc::new(SilentPrompter),
@@ -564,7 +573,7 @@ async fn web_auto_selects_free_ports_when_3080_or_8233_in_use() {
                         body: "ok".to_string(),
                     });
                 }
-                None
+                no_release(url)
             },
         }),
         prompt: Arc::new(SilentPrompter),
@@ -658,6 +667,7 @@ struct Stack {
     calls: Arc<Mutex<Vec<String>>>,
     failing: Arc<Mutex<Option<&'static str>>>,
     healthy: Arc<AtomicBool>,
+    release: Arc<Mutex<Option<HttpResponse>>>,
     runtime: CliRuntime,
 }
 
@@ -667,6 +677,7 @@ impl Stack {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let failing = Arc::new(Mutex::new(None::<&'static str>));
         let healthy = Arc::new(AtomicBool::new(true));
+        let release = Arc::new(Mutex::new(no_release("/self-host-releases/")));
         let runtime = CliRuntime {
             home_dir: home.path().into(),
             env: BTreeMap::new(),
@@ -695,8 +706,12 @@ impl Stack {
             }),
             http: Arc::new(FnHttp {
                 f: {
-                    let (calls, healthy) = (calls.clone(), healthy.clone());
+                    let (calls, healthy, release) =
+                        (calls.clone(), healthy.clone(), release.clone());
                     move |url| {
+                        if no_release(url).is_some() {
+                            return release.lock().ok().and_then(|r| r.clone());
+                        }
                         if url.ends_with("/v1/health")
                             && let Ok(mut log) = calls.lock()
                         {
@@ -721,8 +736,19 @@ impl Stack {
             calls,
             failing,
             healthy,
+            release,
             runtime,
         })
+    }
+
+    fn publish(&self, response: Option<HttpResponse>) {
+        if let Ok(mut release) = self.release.lock() {
+            *release = response;
+        }
+    }
+
+    fn compose(&self) -> String {
+        fs::read_to_string(self.dir.join("compose.yaml")).unwrap_or_default()
     }
 
     fn fail_when(&self, part: Option<&'static str>) {
@@ -1097,6 +1123,66 @@ async fn upgrade_stops_when_images_cannot_be_pulled() -> Result<(), std::io::Err
     }
     assert_eq!(stack.env(), env);
     assert_eq!(fs::read_to_string(stack.dir.join("config.json"))?, config);
+    Ok(())
+}
+
+fn release_with(compose: &str) -> Option<HttpResponse> {
+    Some(HttpResponse {
+        status: 200,
+        body: serde_json::json!({"version": "2026.1.2.1", "files": {"compose.yaml": compose}})
+            .to_string(),
+    })
+}
+
+#[tokio::test]
+async fn published_files_change_only_on_install_and_after_an_upgrade_pull()
+-> Result<(), std::io::Error> {
+    let mut stack = Stack::new()?;
+    stack.publish(release_with("first"));
+    let start = ["web", "--yes", "--no-open"];
+    assert_eq!(stack.run(&start).await.0, 0);
+    assert_eq!(stack.compose(), "first");
+
+    stack.publish(release_with("second"));
+    assert_eq!(stack.run(&start).await.0, 0);
+    assert_eq!(stack.compose(), "first");
+
+    stack.fail_when(Some(".env --profile temporal pull"));
+    assert_eq!(stack.run(&["upgrade"]).await.0, 7);
+    assert_eq!(stack.compose(), "first");
+    assert!(!stack.dir.join("compose.next.yaml").exists());
+
+    stack.fail_when(None);
+    let (code, output, _) = stack.run(&["upgrade"]).await;
+    assert_eq!(code, 0, "{output}");
+    assert!(output.contains("2026.1.2.1"));
+    assert_eq!(stack.compose(), "second");
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_changes_nothing_when_the_release_cannot_be_read() -> Result<(), std::io::Error> {
+    let mut stack = Stack::new()?;
+    stack.publish(release_with("first"));
+    assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+
+    let escaping = r#"{"version":"1","files":{"compose.yaml":"x","../escape":"x"}}"#;
+    for response in [
+        None,
+        Some((503, "")),
+        Some((200, "not json")),
+        Some((200, escaping)),
+    ] {
+        stack.publish(response.map(|(status, body)| HttpResponse {
+            status,
+            body: body.into(),
+        }));
+        let (code, output, calls) = stack.run(&["upgrade"]).await;
+        assert_eq!(code, 1, "{output}");
+        assert_eq!(position(&calls, " pull"), None);
+        assert_eq!(position(&calls, " up "), None);
+        assert_eq!(stack.compose(), "first");
+    }
     Ok(())
 }
 

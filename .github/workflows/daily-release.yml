@@ -1,0 +1,59 @@
+# Releases the open source app every day at 21:00 UTC (02:30 IST):
+# 1. Picks the newest main commit whose CI and Migrations runs passed. Skips the day if it is already released.
+# 2. Tags it release/YYYY.M.D.N (UTC date, N counts from 1 per day).
+# 3. Builds the images and publishes the matching self-host files (images.yml).
+# The next run retries a failed release under a new number. TulipFarm Cloud and the CLI are released separately.
+name: Daily release
+
+on:
+  schedule:
+    - cron: '0 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Pick and tag a commit
+    if: github.repository == 'TulipFarm/tulipfarm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      commit: ${{ steps.pick.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Pick the newest passing commit
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/pick-release.sh
+      - name: Tag the release
+        if: steps.pick.outputs.version != ''
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+          COMMIT: ${{ steps.pick.outputs.commit }}
+        run: git push origin "$COMMIT:refs/tags/release/$VERSION"
+
+  release:
+    name: Release
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/images.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      commit: ${{ needs.plan.outputs.commit }}
+      push: true

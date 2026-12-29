@@ -1,12 +1,8 @@
-# Builds and publishes the public container images to GHCR.
-#
-# Disabled until the first release (public images on GHCR). Release versions are
-# CalVer YYYY.M.D.N, the format packages/build-info validates.
-# The workflow only runs by manual dispatch, and the job is skipped unless the
-# repository variable PUBLISH_IMAGES is set to 'true'. To enable it at release:
-#   1. Set the repository variable PUBLISH_IMAGES=true.
-#   2. Add a `push: tags: ['release/*']` trigger that takes the version from the
-#      tag release/YYYY.M.D.N.
+# Builds the public container images, publishes them to GHCR, then publishes the matching self-host files that
+# `tulipfarm web` and `tulipfarm upgrade` download (the self-host-releases branch). Release versions are CalVer
+# YYYY.M.D.N, the format packages/build-info validates.
+# daily-release.yml calls it every day. For an extra release, run daily-release.yml by hand or push a
+# release/YYYY.M.D.N tag. Jobs are skipped unless the repository variable PUBLISH_IMAGES is 'true'.
 # It uses only the built-in GITHUB_TOKEN; no repository secrets are needed.
 name: Container images
 
@@ -14,6 +10,17 @@ on:
   push:
     tags:
       - 'release/*'
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      push:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -160,18 +167,18 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Resolve release settings
         id: release
         env:
-          EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PUSH: ${{ inputs.push }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "push" ]]; then
+          if [[ -z "$INPUT_VERSION" ]]; then
             echo "version=${REF_NAME#release/}" >> "$GITHUB_OUTPUT"
             echo "push=true" >> "$GITHUB_OUTPUT"
           else
@@ -195,7 +202,7 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
           PUSH: ${{ steps.release.outputs.push }}
           REPOSITORY: ${{ github.repository }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           set -euo pipefail
           name="ghcr.io/$(printf %s "$REPOSITORY" | tr "[:upper:]" "[:lower:]")/$IMAGE"
@@ -215,7 +222,7 @@ jobs:
   manifest:
     name: Merge manifest (${{ matrix.image }})
     needs: image
-    if: vars.PUBLISH_IMAGES == 'true' && (github.event_name == 'push' || inputs.push)
+    if: vars.PUBLISH_IMAGES == 'true' && (inputs.version == '' || inputs.push)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -233,17 +240,52 @@ jobs:
       - name: Create multi-arch manifest
         env:
           IMAGE: ${{ matrix.image }}
-          EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          version="$INPUT_VERSION"
-          if [[ "$EVENT_NAME" == "push" ]]; then version="${REF_NAME#release/}"; fi
+          version="${INPUT_VERSION:-${REF_NAME#release/}}"
           name="ghcr.io/$(printf %s "$REPOSITORY" | tr "[:upper:]" "[:lower:]")/$IMAGE"
           docker buildx imagetools create \
             --tag "$name:$version" \
             --tag "$name:latest" \
             "$name:$version-amd64" \
             "$name:$version-arm64"
+
+  self-host-files:
+    name: Publish self-host files
+    needs: manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version || github.ref_name }}
+      COMMIT: ${{ inputs.commit || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Install pnpm
+        run: npm install --global pnpm@11.5.3
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter @tulipfarm/build-info
+      - name: Publish to the self-host-releases branch
+        run: |
+          set -euo pipefail
+          files="$RUNNER_TEMP/self-host-releases"
+          if git fetch --depth 1 origin self-host-releases; then
+            git worktree add --detach "$files" FETCH_HEAD
+          else
+            git worktree add --orphan -b self-host-releases "$files"
+          fi
+          node tooling/self-host-release.ts "${VERSION#release/}" "$COMMIT" "$files"
+          cd "$files"
+          git add .
+          git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' \
+            commit -m "release ${VERSION#release/}"
+          git push origin HEAD:refs/heads/self-host-releases

@@ -21,13 +21,22 @@ pub fn build_compose_args(
     config: &LauncherConfig,
     subcommand: &[&str],
 ) -> Vec<String> {
+    build_compose_file_args(tulipfarm_home, "compose.yaml", config, subcommand)
+}
+
+pub fn build_compose_file_args(
+    tulipfarm_home: &Path,
+    compose_file: &str,
+    config: &LauncherConfig,
+    subcommand: &[&str],
+) -> Vec<String> {
     let mut args = vec![
         "compose".to_string(),
         "-p".to_string(),
         "tulipfarm-self-host".to_string(),
         "-f".to_string(),
         tulipfarm_home
-            .join("compose.yaml")
+            .join(compose_file)
             .to_string_lossy()
             .into_owned(),
         "-f".to_string(),

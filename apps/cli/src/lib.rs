@@ -4,6 +4,7 @@ pub mod docker;
 pub mod env_file;
 pub mod home;
 mod ollama;
+mod release;
 pub mod types;
 
 use std::collections::BTreeMap;
