@@ -1,0 +1,78 @@
+Package: tulipfarm
+Version: 0.1.4
+Architecture: amd64
+Maintainer: TulipFarm <hello@tulipfarm.ai>
+Filename: pool/main/t/tulipfarm/tulipfarm_0.1.4_amd64.deb
+Size: 1744366
+MD5sum: d16204b8241bb25c597333884fe7745e
+SHA1: 747b601a166c015614544721fb0bc0ba9a4d9b72
+SHA256: 92d1bddcfd7a0c0d362b351c7c7571feb22d4f18229246c4c9924e518f6c7186
+Section: utils
+Priority: optional
+Description: One-command local and self-hosted launcher for TulipFarm
+
+Package: tulipfarm
+Version: 0.1.5
+Architecture: amd64
+Maintainer: TulipFarm <hello@tulipfarm.ai>
+Filename: pool/main/t/tulipfarm/tulipfarm_0.1.5_amd64.deb
+Size: 1744836
+MD5sum: 1e38a9636eb752424a1c8d26a2d98544
+SHA1: 63f3d9ec9b5b606b60a5cfacf315c7216b66e83d
+SHA256: e4cfcc9b1275e2a327b4ba0f8e673e1d0885fcf7dbafd23ddafc463343379378
+Section: utils
+Priority: optional
+Description: One-command local and self-hosted launcher for TulipFarm
+
+Package: tulipfarm
+Version: 0.1.6
+Architecture: amd64
+Maintainer: TulipFarm <hello@tulipfarm.ai>
+Filename: pool/main/t/tulipfarm/tulipfarm_0.1.6_amd64.deb
+Size: 1759174
+MD5sum: 5cf10789dba528bc6dafcbcd881dc2af
+SHA1: fe30584f2c4ba239d7efe5e08201d71ddcfd8211
+SHA256: e9235fe9f3914920f786bfb0b96aef2a21d0079dfd050575f29ed401baf0b014
+Section: utils
+Priority: optional
+Description: One-command local and self-hosted launcher for TulipFarm
+
+Package: tulipfarm
+Version: 0.1.7
+Architecture: amd64
+Maintainer: TulipFarm <hello@tulipfarm.ai>
+Filename: pool/main/t/tulipfarm/tulipfarm_0.1.7_amd64.deb
+Size: 1766700
+MD5sum: 036294a537c02deced0eb92fbcde6225
+SHA1: 60945ddb55b14e1ba7eb79267578d6e22d244784
+SHA256: 325c6b097feec3118547ec23385d217fb7222d959300ca8d262afe8e70f2488f
+Section: utils
+Priority: optional
+Description: One-command local and self-hosted launcher for TulipFarm
+
+Package: tulipfarm
+Version: 0.1.8
+Architecture: amd64
+Maintainer: TulipFarm <hello@tulipfarm.ai>
+Filename: pool/main/t/tulipfarm/tulipfarm_0.1.8_amd64.deb
+Size: 1781262
+MD5sum: edf154716b20c7f0d63b060d90e1bb57
+SHA1: f1a93fe394eac543197407da45ec5b92104d6d40
+SHA256: 0ec8535f3528ac130961c8b4af44d87519e42088702ec615283b91386614c355
+Section: utils
+Priority: optional
+Description: One-command local and self-hosted launcher for TulipFarm
+
+Package: tulipfarm
+Version: 0.1.9
+Architecture: amd64
+Maintainer: TulipFarm <hello@tulipfarm.ai>
+Filename: pool/main/t/tulipfarm/tulipfarm_0.1.9_amd64.deb
+Size: 1782952
+MD5sum: 07f3f85683d79b0d29c30db70da0b908
+SHA1: ec7ea2698abfa7f5eade4a1943e01c1aebbdff8a
+SHA256: 400d517ce98b85ed6230317cbc2c99a3fdf2674a14a80d25239065a1a4abcec2
+Section: utils
+Priority: optional
+Description: One-command local and self-hosted launcher for TulipFarm
+
