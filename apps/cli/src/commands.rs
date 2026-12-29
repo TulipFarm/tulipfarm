@@ -13,6 +13,7 @@ use crate::home::{
     read_existing_env, read_launcher_config, resolve_tulipfarm_home, unknown_profiles,
 };
 use crate::release::{has_release_files, resolve_release_files};
+use crate::self_update::{InstallMethod, update_and_hand_over};
 use crate::types::{
     CliMode, CliRuntime, CommandFlags, DetectedLocalServer, DiscoveryReport, ExecStdio,
     LauncherConfig,
@@ -453,6 +454,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
         build_from_source: Some(build_from_source),
         repo_root,
         configured_providers,
+        installed_with: Some(InstallMethod::detect(runtime).await.name().to_string()),
     };
     connect_public_web(&mut env_entries, &config, existing_config.as_ref());
 
@@ -815,13 +817,18 @@ pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> 
 
 pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
     let tulipfarm_home = resolve_tulipfarm_home(&runtime.env, &runtime.home_dir);
-    let Some(config) = read_startable_config(runtime, &tulipfarm_home) else {
+    let Some(mut config) = read_startable_config(runtime, &tulipfarm_home) else {
         runtime.output.err(&format!(
             "No TulipFarm installation found in {}.",
             tulipfarm_home.display()
         ));
         return 1;
     };
+    let method = InstallMethod::detect(runtime).await;
+    if let Some(code) = update_and_hand_over(runtime, &method).await {
+        return code;
+    }
+    config.installed_with = Some(method.name().to_string());
     let existing_env = read_existing_env(&tulipfarm_home);
     let build_from_source = config.build_from_source.unwrap_or(false);
     let checkout = config.repo_root.as_deref().filter(|_| build_from_source);

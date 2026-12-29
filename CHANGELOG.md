@@ -10,6 +10,10 @@ One version identifies all apps and images of a release.
 
 ### Added
 
+- `tulipfarm upgrade` in CLI 0.1.8 also updates the CLI, using the method it was
+  installed with: the install script, apt or npm. If that fails, it prints the
+  command to run and still upgrades the app. Older CLIs need one manual update
+  first.
 - The `tulipfarm` CLI 0.1.7 sends TulipFarm one event after a new install and
   after each successful `tulipfarm upgrade`: install or upgrade, date and time,
   and operating system. Set `TULIPFARM_TELEMETRY=0` or `DO_NOT_TRACK=1` to turn

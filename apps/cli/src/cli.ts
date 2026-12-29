@@ -22,7 +22,7 @@ const DEFAULT_RELEASE_BASE = 'https://github.com/TulipFarm/tulipfarm/releases/do
 export function packageVersion(): string {
   const pkgPath = join(PACKAGE_ROOT, 'package.json');
   const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
-  return parsed.version ?? '0.1.7';
+  return parsed.version ?? '0.1.8';
 }
 
 export function rustTargetTriple(platform: NodeJS.Platform, arch: string): string | null {
@@ -159,7 +159,10 @@ export async function resolveBinary(options?: {
 
 export async function runWrapper(argv: readonly string[]): Promise<number> {
   const binPath = await resolveBinary();
-  const result = spawnSync(binPath, [...argv], { stdio: 'inherit' });
+  const result = spawnSync(binPath, [...argv], {
+    stdio: 'inherit',
+    env: { ...process.env, TULIPFARM_LAUNCHER_PATH: PACKAGE_ROOT },
+  });
   if (result.error) {
     console.error(`Failed to execute ${binPath}: ${result.error.message}`);
     return 1;

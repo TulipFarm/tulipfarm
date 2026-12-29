@@ -5,6 +5,7 @@ pub mod env_file;
 pub mod home;
 mod ollama;
 mod release;
+mod self_update;
 pub mod types;
 mod usage;
 
@@ -41,7 +42,7 @@ Commands:
   auth            Re-run credential discovery and update AI providers
   ollama-setup <model>  Create a separate local model for chat (uses more memory)
   promote         Promote local single-user setup to small-team HTTPS mode
-  upgrade         Pull latest images, restart, and upgrade workspace databases
+  upgrade         Update this CLI, pull latest images, restart, and upgrade workspace databases
   doctor          Check Docker, permissions, and health
   reset           Stop and delete all local data and volumes (requires --confirm)
 
@@ -236,8 +237,13 @@ pub fn default_runtime() -> CliRuntime {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let is_tty = io::stdin().is_terminal() && io::stdout().is_terminal();
 
+    let exe = std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .unwrap_or_default();
+
     CliRuntime {
         env,
+        exe,
         home_dir,
         platform: Platform::current(),
         cwd,

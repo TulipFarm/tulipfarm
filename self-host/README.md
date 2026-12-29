@@ -381,10 +381,12 @@ To stay on one release, add `TULIPFARM_IMAGE_TAG=2026.1.31.1` to
 latest release again. Going back to an older release is not supported once a newer
 one has migrated your database.
 
-The launcher updates separately, and `tulipfarm --version` reports only the
-launcher. Launchers older than 0.1.6 pull the latest images but keep the files
-they were built with, so rerun the install command at the top of
-this page first.
+From launcher 0.1.8, `upgrade` first updates the launcher the way it was
+installed: the install script, apt (with `sudo`) or npm. The method is recorded as
+`installedWith` in `~/.tulipfarm/config.json`. If the launcher can't be updated,
+`upgrade` prints the command to run and still upgrades the application. Launchers
+older than 0.1.8 don't update themselves, so rerun the install command at the top
+of this page once. `tulipfarm --version` reports only the launcher.
 
 Docker keeps the images of earlier releases. After an upgrade,
 `docker image prune -a` removes every image on the machine that no container uses.

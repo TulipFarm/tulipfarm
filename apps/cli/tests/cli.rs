@@ -376,6 +376,7 @@ async fn web_promote_and_reset_manage_home_with_0600_secrets_and_preserve_volume
     );
 
     let runtime = CliRuntime {
+        exe: PathBuf::new(),
         env,
         home_dir: fake_home.path().to_path_buf(),
         platform: Platform::Linux,
@@ -547,6 +548,7 @@ async fn web_auto_selects_free_ports_when_3080_or_8233_in_use() {
     let output = Arc::new(RecordingOutput::new());
 
     let runtime = CliRuntime {
+        exe: PathBuf::new(),
         env: BTreeMap::new(),
         home_dir: fake_home.path().to_path_buf(),
         platform: Platform::Linux,
@@ -636,6 +638,7 @@ async fn help_version_invalid_port_and_unknown_command() {
     };
     let output = Arc::new(RecordingOutput::new());
     let runtime = CliRuntime {
+        exe: PathBuf::new(),
         env: BTreeMap::new(),
         home_dir: fake_home.path().to_path_buf(),
         platform: Platform::Linux,
@@ -1334,5 +1337,182 @@ async fn web_startup_timeout_keeps_the_stack_and_points_to_logs() -> Result<(), 
         assert_eq!(position(&calls, forbidden), None, "{forbidden}");
     }
     assert!(stack.env().contains_key("POSTGRES_PASSWORD"));
+    Ok(())
+}
+
+const RELEASED: &str = "99.0.0";
+
+struct Launcher {
+    _dir: TempDir,
+    exe: PathBuf,
+    env: BTreeMap<String, String>,
+    npm_root: PathBuf,
+    owned_by_dpkg: bool,
+}
+
+impl Launcher {
+    fn new(kind: &str) -> Result<Self, std::io::Error> {
+        let dir = TempDir::new()?;
+        let root = dir.path().canonicalize()?;
+        let npm_root = root.join("lib/node_modules");
+        fs::create_dir_all(&npm_root)?;
+        let mut env = BTreeMap::new();
+        let package = match kind {
+            "npm" => Some(npm_root.join("@tulipfarm/cli")),
+            "npx" => Some(root.join("_npx/abc/node_modules/@tulipfarm/cli")),
+            "other" => Some(root.join("project/node_modules/@tulipfarm/cli")),
+            "source" => Some(root.join("checkout/apps/cli")),
+            _ => None,
+        };
+        if let Some(package) = package {
+            fs::create_dir_all(&package)?;
+            env.insert(
+                "TULIPFARM_LAUNCHER_PATH".into(),
+                package.display().to_string(),
+            );
+        }
+        Ok(Self {
+            exe: root.join("bin/tulipfarm"),
+            env,
+            npm_root,
+            owned_by_dpkg: kind == "apt",
+            _dir: dir,
+        })
+    }
+
+    async fn upgrade(
+        &self,
+        latest: Option<&'static str>,
+        installed: &'static str,
+    ) -> Result<(i32, String, Vec<String>, String), std::io::Error> {
+        let mut stack = Stack::new()?;
+        assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+        stack.runtime.exe = self.exe.clone();
+        stack.runtime.env = self.env.clone();
+        stack.runtime.platform = Platform::Linux;
+        let log = stack.calls.clone();
+        let (npm_root, owned) = (self.npm_root.display().to_string(), self.owned_by_dpkg);
+        stack.runtime.exec = Arc::new(FnExecutor {
+            f: move |command, args, _| {
+                let line = format!("{command} {}", args.join(" "));
+                let (code, stdout) = match line.as_str() {
+                    "npm root -g" => (0, npm_root.clone()),
+                    "id -u" => (0, "1000".into()),
+                    _ if command == "dpkg" => (i32::from(!owned), String::new()),
+                    _ if line.ends_with("--version") => (0, installed.to_string()),
+                    _ if line.contains("TULIPFARM_CLI_UPDATED=1") => (9, String::new()),
+                    _ => (0, "27.0.0".into()),
+                };
+                if let Ok(mut log) = log.lock() {
+                    log.push(line);
+                }
+                ExecResult {
+                    code,
+                    stdout,
+                    stderr: String::new(),
+                }
+            },
+        });
+        stack.runtime.http = Arc::new(FnHttp {
+            f: move |url| {
+                let body = if url.contains("registry.npmjs.org") {
+                    serde_json::json!({ "version": latest? }).to_string()
+                } else if url.ends_with("SHA256SUMS.txt") {
+                    let version = latest?;
+                    format!("aa  tulipfarm-x.tar.gz\nbb  tulipfarm_{version}_amd64.deb\n")
+                } else if no_release(url).is_some() {
+                    return no_release(url);
+                } else {
+                    "ok".into()
+                };
+                Some(HttpResponse { status: 200, body })
+            },
+        });
+        let (code, output, calls) = stack.run(&["upgrade"]).await;
+        let config = fs::read_to_string(stack.dir.join("config.json"))?;
+        Ok((code, output, calls, config))
+    }
+}
+
+#[tokio::test]
+async fn upgrade_updates_the_cli_the_way_it_was_installed_then_hands_over()
+-> Result<(), std::io::Error> {
+    let updaters = [
+        ("script", "install.sh | sh"),
+        ("apt", "sudo -n apt-get install -y --only-upgrade tulipfarm"),
+        ("npm", "npm install -g @tulipfarm/cli@99.0.0"),
+        ("npx", "npx -y @tulipfarm/cli@99.0.0 --version"),
+    ];
+    for (kind, _) in updaters {
+        let launcher = Launcher::new(kind)?;
+        let (code, output, calls, _) = launcher.upgrade(Some(RELEASED), RELEASED).await?;
+        assert_eq!(code, 9, "{kind}: {output}");
+        let handover = position(&calls, "TULIPFARM_CLI_UPDATED=1");
+        assert_eq!(handover, Some(calls.len() - 1), "{kind}: {calls:?}");
+        assert_eq!(position(&calls, " up -d"), None, "{kind}: {calls:?}");
+        for (other, command) in updaters {
+            let used = position(&calls, command);
+            assert_eq!(used.is_some(), other == kind, "{kind}: {calls:?}");
+            assert!(used < handover, "{kind}: {calls:?}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_still_upgrades_the_app_when_the_cli_does_not_change() -> Result<(), std::io::Error>
+{
+    for (kind, name, advice) in [
+        (
+            "script",
+            "install-script",
+            "install.sh | TULIPFARM_BIN_DIR=",
+        ),
+        ("apt", "apt", "sudo apt-get install"),
+        ("npm", "npm", "npm install -g @tulipfarm/cli@latest"),
+        ("npx", "npx", "npx @tulipfarm/cli@latest upgrade"),
+        ("other", "other", "package manager"),
+    ] {
+        let (code, output, calls, config) = Launcher::new(kind)?
+            .upgrade(Some(RELEASED), tulipfarm_cli::VERSION)
+            .await?;
+        assert_eq!(code, 0, "{kind}: {output}");
+        assert!(output.contains(advice), "{kind}: {output}");
+        assert!(output.contains("upgraded successfully"), "{kind}");
+        assert_eq!(position(&calls, "TULIPFARM_CLI_UPDATED=1"), None);
+        let config: serde_json::Value = serde_json::from_str(&config)?;
+        assert_eq!(config["installedWith"], name);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_leaves_the_cli_alone_unless_a_newer_one_is_published() -> Result<(), std::io::Error>
+{
+    let updated = |calls: &[String]| {
+        ["| sh", "apt-get", "npm install", "npx", "UPDATED"]
+            .iter()
+            .any(|part| position(calls, part).is_some())
+    };
+    for kind in ["script", "apt", "npm", "npx"] {
+        let current = tulipfarm_cli::VERSION;
+        for latest in [Some(current), Some("0.0.9"), Some("99.0.0-x"), None] {
+            let launcher = Launcher::new(kind)?;
+            let (code, output, calls, _) = launcher.upgrade(latest, RELEASED).await?;
+            assert_eq!(code, 0, "{kind} {latest:?}: {output}");
+            assert!(!updated(&calls), "{kind} {latest:?}: {calls:?}");
+        }
+        let mut launcher = Launcher::new(kind)?;
+        launcher
+            .env
+            .insert("TULIPFARM_CLI_UPDATED".into(), "1".into());
+        let (code, _, calls, _) = launcher.upgrade(Some(RELEASED), RELEASED).await?;
+        assert_eq!(code, 0);
+        assert!(!updated(&calls), "{kind}: {calls:?}");
+    }
+    let launcher = Launcher::new("source")?;
+    let (code, _, calls, _) = launcher.upgrade(Some(RELEASED), RELEASED).await?;
+    assert_eq!(code, 0);
+    assert!(!updated(&calls), "{calls:?}");
     Ok(())
 }
