@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AccessDenied,
   deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
   type HumanActor,
   lockAndResolveHuman,
   lockAuthorization,
@@ -31,6 +32,7 @@ import {
   type PlanTransaction,
 } from './plans.ts';
 import { AgentPlanError, planDocumentErrorSchema } from './plan-contracts.ts';
+import { subjectsWithoutPlanSources } from './plan-share.ts';
 
 export const planDocumentCompatibility = Object.freeze({
   minimum: planDocumentsVersion,
@@ -52,10 +54,8 @@ export type PlanDocumentObjects = {
 type Files = ReturnType<typeof createFiles>;
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const newFileId = (planId: string, target: PlanDocumentTarget, request: string) => {
-  const hex = createHash('sha256')
-    .update(`plan-document-file:${planId}:${target.revision}:${target.generation}:${request}`)
-    .digest('hex');
+const newFileId = (planId: string, request: string) => {
+  const hex = createHash('sha256').update(`plan-document-file:${planId}:${request}`).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${((parseInt(hex[16]!, 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
 export function planDocumentFileName(title: string) {
@@ -210,6 +210,8 @@ async function documentRow(tx: PlanTransaction, planId: string, at: PlanDocument
 export function createPlanDocumentStore(runtime: AgentStorage) {
   const transaction = <T>(workspaceId: string, operation: (tx: PlanTransaction) => Promise<T>) =>
     runtime.transaction(uuidSchema.parse(workspaceId), planDocumentCompatibility, operation);
+  const sharingTransaction = <T>(workspaceId: string, operation: (tx: PlanTransaction) => Promise<T>) =>
+    deferRemoteSourceChecks(() => transaction(workspaceId, operation));
   const humanTransaction = <T>(
     workspaceId: string,
     user: string,
@@ -264,6 +266,15 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
     );
     return { ...plan, fileId: null, fileDetached: false, namedFrom: null };
   }
+  async function linkFiled(tx: PlanTransaction, planId: string, plan: Plan, fileId: string) {
+    if (plan.fileId || (await fileGone(tx, fileId))) return plan;
+    const namedFrom = planDocumentFileName(plan.title);
+    await tx.client.query(
+      `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_file_id=$2, document_file_named_from=$3, document_file_detached=false WHERE id=$1`,
+      [planId, fileId, namedFrom],
+    );
+    return { ...plan, fileId, fileDetached: false, namedFrom };
+  }
   async function savedVersion(tx: PlanTransaction, planId: string, fileId: string, at?: PlanDocumentTarget) {
     return z
       .object({ version: z.number().int().positive() })
@@ -292,11 +303,14 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
           ).rows,
         )
       : [];
+    const subjects = members.map(({ id }) => ({ kind: 'individual' as const, id }));
+    const excluded = new Set((await subjectsWithoutPlanSources(tx, planId, subjects)).map(({ id }) => id));
+    flushDeferredRemoteSourceChecks();
     await syncFileGrantsForOrigin(
       tx,
       fileId,
       `plan-project:${planId}`,
-      members.map(member => ({ subject: { kind: 'individual' as const, id: member.id }, role: 'viewer' as const })),
+      subjects.filter(({ id }) => !excluded.has(id)).map(subject => ({ subject, role: 'viewer' as const })),
     );
   }
   async function savePage(
@@ -333,6 +347,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
     error: PlanDocumentError,
     html?: PlanDocumentRenderResult['html'],
     objects?: Pick<PlanDocumentObjects, 'remove'>,
+    pdfKey?: string,
   ) {
     const unused = await transaction(workspaceId, async tx => {
       const plan = await lockedPlan(tx, planId);
@@ -348,7 +363,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
       await notify(tx, workspaceId, planId, plan);
       return unused;
     });
-    if (unused) await objects?.remove(unused).catch(() => undefined);
+    for (const key of [unused, pdfKey]) if (key) await objects?.remove(key).catch(() => undefined);
   }
   async function publishPage(
     workspaceId: string,
@@ -357,7 +372,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
     result: PlanDocumentRenderResult & { stampTone: string },
     objects: PlanDocumentObjects,
   ) {
-    const { unused, wanted } = await transaction(workspaceId, async tx => {
+    const { unused, wanted } = await sharingTransaction(workspaceId, async tx => {
       await lockAuthorization(tx, 'write');
       const plan = await lockedPlan(tx, planId);
       const unused = await savePage(tx, planId, at, result.html, result.stampTone);
@@ -381,7 +396,9 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         )
       ).rowCount;
       if (!starter) return { kind: 'unfiled' as const };
-      const plan = await unlinkGone(tx, planId, locked);
+      const unlinked = await unlinkGone(tx, planId, locked);
+      const requestFileId = newFileId(planId, at.pdf);
+      const plan = unlinked.fileId ? unlinked : await linkFiled(tx, planId, unlinked, requestFileId);
       if (plan.fileId) {
         const latest = z
           .object({ version: z.number().int().positive(), sha256: z.string() })
@@ -405,7 +422,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
       return {
         kind: 'create' as const,
         plan,
-        fileId: newFileId(planId, at, at.pdf),
+        fileId: requestFileId,
         folderId: await ensureSystemFolder(tx, actor, 'plans'),
       };
     });
@@ -446,13 +463,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
             { name, parentId: placed.folderId, mediaType: 'application/pdf' },
             content,
           );
-          await transaction(workspaceId, tx =>
-            tx.client.query(
-              `UPDATE ${relation(tx, 'tf_agent_plans')} SET document_file_id=$2, document_file_named_from=$3, document_file_detached=false
-              WHERE id=$1 AND document_file_id IS NULL`,
-              [planId, fileId, name],
-            ),
-          );
+          await transaction(workspaceId, async tx => linkFiled(tx, planId, await lockedPlan(tx, planId), fileId));
           version = 1;
         } else
           version = (
@@ -497,7 +508,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
           () => undefined,
         );
     }
-    await transaction(workspaceId, async tx => {
+    await sharingTransaction(workspaceId, async tx => {
       await lockAuthorization(tx, 'write');
       const current = await lockedPlan(tx, planId);
       if (!requested(current, at)) return;
@@ -663,12 +674,9 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
       files: Files,
       objects: PlanDocumentObjects,
     ) {
-      try {
-        if ((await publishPage(workspaceId, planId, at, result, objects)) && at.pdf)
-          await publishPdf(workspaceId, planId, { ...at, pdf: at.pdf }, result.pdf, files, objects);
-      } finally {
-        if (result.pdf) await objects.remove(result.pdf.key).catch(() => undefined);
-      }
+      if ((await publishPage(workspaceId, planId, at, result, objects)) && at.pdf)
+        await publishPdf(workspaceId, planId, { ...at, pdf: at.pdf }, result.pdf, files, objects);
+      if (result.pdf) await objects.remove(result.pdf.key).catch(() => undefined);
     },
     async page(workspaceId: string, user: string, planId: string, revision: number) {
       return deferRemoteSourceChecks(() =>

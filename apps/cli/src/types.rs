@@ -174,6 +174,12 @@ pub trait Executor: Send + Sync {
 
 pub trait HttpClient: Send + Sync {
     fn get<'a>(&'a self, url: &'a str, timeout_ms: u64) -> BoxFuture<'a, Option<HttpResponse>>;
+    fn post<'a>(
+        &'a self,
+        url: &'a str,
+        json: String,
+        timeout_ms: u64,
+    ) -> BoxFuture<'a, Option<HttpResponse>>;
 }
 
 pub trait Prompter: Send + Sync {

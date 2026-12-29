@@ -10,6 +10,10 @@ One version identifies all apps and images of a release.
 
 ### Added
 
+- The `tulipfarm` CLI 0.1.7 sends TulipFarm one event after a new install and
+  after each successful `tulipfarm upgrade`: install or upgrade, date and time,
+  and operating system. Set `TULIPFARM_TELEMETRY=0` or `DO_NOT_TRACK=1` to turn
+  it off. The running app still sends nothing.
 - Workspace admins can choose the model that writes Coach's Inbox suggestions
   in Settings → Models. The default stays the deployment's `recommendation`
   model, and Coach returns to it when the chosen model is unavailable. The API

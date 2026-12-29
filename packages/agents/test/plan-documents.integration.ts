@@ -671,6 +671,125 @@ test('project members read the page without a PDF, and only the starter saves on
   await assert.rejects(documents.page(w.id, member.userId, plan.id, 1), AccessDenied);
 });
 
+test('a saved PDF reaches only project members who can read what the plan used', { timeout: 120000 }, async t => {
+  const { db, w, table, files, prepare, publish, start, revise, save } = await planFiles(t);
+  const person = async () => {
+    const [userId, membershipId] = [randomUUID(), randomUUID()];
+    await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
+      membershipId,
+      userId,
+    ]);
+    return { userId, membershipId };
+  };
+  const [reader, other] = [await person(), await person()];
+  const projectId = randomUUID();
+  await db.platform.query(
+    `INSERT INTO ${table('tf_projects')} (id,name,creator_membership_id) VALUES ($1,'Launch',$2)`,
+    [projectId, w.membershipId],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_project_members')} (project_id,membership_id,role) VALUES ($1,$2,'manager'),($1,$3,'member'),($1,$4,'member')`,
+    [projectId, w.membershipId, reader.membershipId, other.membershipId],
+  );
+  const sourceId = randomUUID();
+  await files.upload(
+    w.id,
+    w.userId,
+    sourceId,
+    { name: 'Salaries.txt', parentId: null, mediaType: 'text/plain' },
+    Buffer.from('private'),
+  );
+  const allow = (membershipId: string) =>
+    db.platform.query(
+      `INSERT INTO ${table('tf_file_grants')} (item_id,subject_kind,subject_id,role) VALUES ($1,'individual',$2,'viewer')`,
+      [sourceId, membershipId],
+    );
+  await allow(reader.membershipId);
+  const plan = await start('Private source', projectId, false);
+  const callId = randomUUID();
+  await db.platform.query(
+    `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'files.read','completed')`,
+    [callId, plan.chatId, plan.turnId],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_conversation_execution_steps')} (call_id,turn_id,call,sources,output) VALUES ($1,$2,$3,$4,'{}')`,
+    [
+      callId,
+      plan.turnId,
+      { tool: 'files.read' },
+      JSON.stringify([{ kind: 'library-file', fileId: sourceId, membershipId: w.membershipId, read: null }]),
+    ],
+  );
+  await save(plan.id);
+  const { fileId } = (
+    await db.platform.query(`SELECT document_file_id AS "fileId" FROM ${table('tf_agent_plans')} WHERE id=$1`, [
+      plan.id,
+    ])
+  ).rows[0];
+  assert.ok(await files.download(w.id, reader.userId, fileId));
+  await assert.rejects(files.download(w.id, other.userId, fileId), AccessDenied);
+
+  await db.platform.query(`DELETE FROM ${table('tf_file_grants')} WHERE item_id=$1`, [sourceId]);
+  await allow(other.membershipId);
+  await revise(plan.id);
+  await publish(plan.id, await prepare(plan.id));
+  assert.ok(await files.download(w.id, other.userId, fileId), 'a page update shares with people who can now read it');
+  await assert.rejects(
+    files.download(w.id, reader.userId, fileId),
+    AccessDenied,
+    'and ends access for those who cannot',
+  );
+});
+
+test('a first save that stops part way finishes when it is tried again', { timeout: 120000 }, async t => {
+  const { db, w, table, files, documents, prepare, drawn, objects, publish, start, revise } = await planFiles(t);
+  const pdfs = async () =>
+    (await db.platform.query(`SELECT id FROM ${table('tf_files')} WHERE kind='file' ORDER BY created_at`)).rows.map(
+      row => row.id,
+    );
+  const interrupted = (planId: string, at: PreparedPlanDocument, result: ReturnType<typeof drawn>, filed: boolean) =>
+    assert.rejects(
+      documents.publish(
+        w.id,
+        planId,
+        at,
+        result,
+        {
+          ...files,
+          createDerived: async (...input: Parameters<typeof files.createDerived>) => {
+            if (filed) await files.createDerived(...input);
+            throw new Error('crash');
+          },
+        },
+        objects,
+      ),
+      /crash/,
+    );
+
+  for (const filed of [false, true]) {
+    const before = await pdfs();
+    const plan = await start(`Stopped ${filed}`, null, false);
+    await documents.save(w.id, w.userId, plan.id);
+    const at = await prepare(plan.id);
+    const result = drawn(true);
+    await interrupted(plan.id, at, result, filed);
+    await publish(plan.id, at, result);
+    const saved = await documents.saved(w.id, w.userId, plan.id);
+    assert.deepEqual([saved.status, 'version' in saved && saved.version], ['ready', 1]);
+    assert.equal((await pdfs()).length, before.length + 1);
+  }
+
+  const plan = await start('Changed after stopping', null, false);
+  await documents.save(w.id, w.userId, plan.id);
+  const before = await pdfs();
+  await interrupted(plan.id, await prepare(plan.id), drawn(true), true);
+  await revise(plan.id);
+  await publish(plan.id, await prepare(plan.id));
+  const saved = await documents.saved(w.id, w.userId, plan.id);
+  assert.deepEqual([saved.status, 'current' in saved && saved.current], ['ready', true]);
+  assert.equal((await pdfs()).length, before.length + 1, 'the PDF already in Files is used');
+});
+
 test('a page whose checks use sources a reader cannot open is refused', { timeout: 120000 }, async t => {
   const { db, w, table, documents, start } = await planFiles(t);
   const plan = await start('Checked plan', null, false);

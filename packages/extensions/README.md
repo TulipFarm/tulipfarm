@@ -446,8 +446,8 @@ replay rules); it never stores the email. App feature flags still come from
 
 ## Analytics and error-reporting vendors
 
-TulipFarm contains no analytics or error-reporting vendor code, and self-hosted
-installs send no telemetry. Traces, metrics, and logs use OpenTelemetry. A private
+TulipFarm contains no analytics or error-reporting vendor code, and the
+self-hosted app sends TulipFarm no telemetry. Traces, metrics, and logs use OpenTelemetry. A private
 extension adds a vendor by implementing the slots:
 
 | Side        | Slot                 | Implements                                             | Typical vendor call                                                                    |
