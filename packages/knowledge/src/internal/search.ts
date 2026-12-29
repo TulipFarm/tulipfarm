@@ -10,6 +10,7 @@ import {
 } from '../storage-ports.ts';
 import { selectedKnowledgeReaders } from '../authorization/authorizer.ts';
 import { knowledgeAvailability } from '../authorization/availability.ts';
+import { approvedSearchDocuments } from '../authorization/approval.ts';
 import { createKnowledgeEligibilityFilter, lapsedEligibility } from '../authorization/eligibility.ts';
 import { createKnowledgeStore, type KnowledgeOptions } from './store.ts';
 import type { KnowledgeAccessRenewal } from './access-renewal.ts';
@@ -71,6 +72,7 @@ export function createKnowledgeSearch({
     runtime: knowledgeTenantRuntime(runtime),
     store,
     authorization: knowledgeAuthorization(),
+    approve: approvedSearchDocuments,
     sessions: transactionRepository(tx =>
       createPostgresSearchSessions(
         tx.client,
