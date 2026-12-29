@@ -26,6 +26,7 @@ import { ProjectDraftCard } from './project-draft-card';
 import { FileDraftCard } from './file-draft-card';
 import { FileShareDraftCard } from './file-share-draft-card';
 import { KnowledgeDraftCard, KnowledgeReceiptCard } from './knowledge-draft-card';
+import { DecisionReceiptCard } from './decision-receipt-card';
 import { MemoryDraftCard } from './memory-draft-card';
 import { TaskCommentDraftCard } from './task-comment-draft-card';
 import { formatRun, handStartedDraft, workflowChange, workflowSaveLabel } from './workflow-draft-details';
@@ -211,6 +212,7 @@ export function AuthoringDraftCard({
   if (proposal.kind === 'row') return <RowDraftCard shared={shared} proposal={proposal} />;
   if (proposal.kind === 'files') return <FileDraftCard shared={shared} proposal={proposal} />;
   if (proposal.kind === 'file-share') return <FileShareDraftCard shared={shared} proposal={proposal} />;
+  if (proposal.kind === 'decision-receipt') return <DecisionReceiptCard draft={draft} receipt={proposal} />;
   if (proposal.kind === 'knowledge-receipt') return <KnowledgeReceiptCard draft={draft} />;
   if (proposal.kind === 'knowledge') return <KnowledgeDraftCard shared={shared} proposal={proposal} />;
   if (proposal.kind === 'task-comment') return <TaskCommentDraftCard shared={shared} proposal={proposal} />;
