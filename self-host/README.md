@@ -388,6 +388,10 @@ installed: the install script, apt (with `sudo`) or npm. The method is recorded 
 older than 0.1.8 don't update themselves, so rerun the install command at the top
 of this page once. `tulipfarm --version` reports only the launcher.
 
+Your data is in Docker volumes, not in `~/.tulipfarm`. If that folder is lost,
+`tulipfarm web` from launcher 0.1.9 creates new settings and reconnects to the
+data. Model keys and other values you added to `.env` need to be set again.
+
 Docker keeps the images of earlier releases. After an upgrade,
 `docker image prune -a` removes every image on the machine that no container uses.
 

@@ -234,6 +234,10 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- `tulipfarm web` in CLI 0.1.9 keeps the data of an earlier install when
+  `~/.tulipfarm` was deleted or its `.env` was lost. It used to stop with
+  `service "setup" didn't complete successfully`. Run `web` again to repair an
+  install that stopped this way.
 - A coding run no longer fails when the saved copy of its repository is gone from
   the execution backend. It starts from the normal template, and the copy is made
   again.

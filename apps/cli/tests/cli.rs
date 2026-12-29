@@ -1516,3 +1516,140 @@ async fn upgrade_leaves_the_cli_alone_unless_a_newer_one_is_published() -> Resul
     assert!(!updated(&calls), "{calls:?}");
     Ok(())
 }
+
+struct LeftoverData {
+    home: TempDir,
+    calls: Arc<Mutex<Vec<String>>>,
+    output: Arc<RecordingOutput>,
+    runtime: CliRuntime,
+}
+
+impl LeftoverData {
+    fn new(volumes: &'static str, failing: &'static str) -> Result<Self, std::io::Error> {
+        let home = TempDir::new()?;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let log = calls.clone();
+        let output = Arc::new(RecordingOutput::new());
+        let runtime = CliRuntime {
+            home_dir: home.path().into(),
+            env: BTreeMap::new(),
+            cwd: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            is_tty: false,
+            exec: Arc::new(FnExecutor {
+                f: move |command, args, _| {
+                    let call = format!("{command} {}", args.join(" "));
+                    let result = ExecResult {
+                        code: i32::from(!failing.is_empty() && call.contains(failing)),
+                        stdout: if call.contains("volume ls") {
+                            volumes.into()
+                        } else {
+                            "27.0.0".into()
+                        },
+                        stderr: String::new(),
+                    };
+                    if let Ok(mut log) = log.lock() {
+                        log.push(call);
+                    }
+                    result
+                },
+            }),
+            http: Arc::new(FnHttp {
+                f: |url| {
+                    no_release(url).or_else(|| {
+                        Some(HttpResponse {
+                            status: 200,
+                            body: "ok".into(),
+                        })
+                    })
+                },
+            }),
+            ports: Arc::new(FnPortProber { f: |p| p }),
+            output: output.clone(),
+            health_timeout_ms: 10,
+            health_poll_interval_ms: 1,
+            ..tulipfarm_cli::default_runtime()
+        };
+        Ok(Self {
+            home,
+            calls,
+            output,
+            runtime,
+        })
+    }
+
+    async fn web(&self) -> (i32, Vec<String>) {
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.clear();
+        }
+        let code = run_cli(&s(&["web", "--no-open", "--yes"]), &self.runtime).await;
+        let calls = self.calls.lock().map(|c| c.clone()).unwrap_or_default();
+        (code, calls)
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.home.path().join(".tulipfarm").join(name)
+    }
+}
+
+const DATA_VOLUME: &str = "tulipfarm-self-host_postgres-data\n";
+const START_DATABASE: &str = "up -d --wait postgres";
+const SET_PASSWORD: &str = "exec -T postgres";
+const START_ALL: &str = "up -d --pull";
+
+#[tokio::test]
+async fn web_keeps_data_whose_password_was_lost() -> Result<(), std::io::Error> {
+    let stack = LeftoverData::new(DATA_VOLUME, "")?;
+    let (code, calls) = stack.web().await;
+    assert_eq!(code, 0);
+    let steps = [START_DATABASE, SET_PASSWORD, START_ALL].map(|step| position(&calls, step));
+    assert!(steps[0].is_some() && steps.is_sorted(), "{calls:#?}");
+    assert!(!calls.iter().any(|call| call.contains("down")));
+
+    let password = parse_env_file(&fs::read_to_string(stack.file(".env"))?)
+        .remove("POSTGRES_PASSWORD")
+        .unwrap_or_default();
+    assert!(!password.is_empty());
+    assert!(!calls.iter().any(|call| call.contains(&password)));
+
+    let (code, calls) = stack.web().await;
+    assert_eq!(code, 0);
+    assert_eq!(position(&calls, SET_PASSWORD), None);
+
+    fs::remove_file(stack.file(".env"))?;
+    let (code, calls) = stack.web().await;
+    assert_eq!(code, 0);
+    assert!(position(&calls, SET_PASSWORD).is_some());
+
+    fs::write(stack.file(".initial-pull-pending"), "")?;
+    let (code, calls) = stack.web().await;
+    assert_eq!(code, 0);
+    assert!(position(&calls, SET_PASSWORD).is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn web_leaves_the_database_alone_without_leftover_data() -> Result<(), std::io::Error> {
+    for volumes in ["", "other_tulipfarm-self-host_postgres-data-old\n"] {
+        let (code, calls) = LeftoverData::new(volumes, "")?.web().await;
+        assert_eq!(code, 0);
+        assert_eq!(position(&calls, START_DATABASE), None);
+        assert_eq!(position(&calls, SET_PASSWORD), None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn web_stops_before_changing_anything_when_leftover_data_cannot_be_opened()
+-> Result<(), std::io::Error> {
+    for failing in [START_DATABASE, SET_PASSWORD] {
+        let stack = LeftoverData::new(DATA_VOLUME, failing)?;
+        let (code, calls) = stack.web().await;
+        assert_eq!(code, 1);
+        assert_eq!(position(&calls, START_ALL), None);
+        assert!(!calls.iter().any(|call| call.contains("down")));
+        let output = stack.output.snapshot().join("\n");
+        assert!(output.contains("Your data was not changed"), "{output}");
+        assert!(stack.file(".initial-pull-pending").exists());
+    }
+    Ok(())
+}
