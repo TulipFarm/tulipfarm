@@ -4,8 +4,8 @@ use std::path::Path;
 
 use crate::discovery::{discover_host_credentials, read_github_copilot_token};
 use crate::docker::{
-    build_compose_args, build_compose_file_args, check_docker, is_service_running, open_browser,
-    wait_for_health,
+    adopt_database_volume, build_compose_args, build_compose_file_args, check_docker,
+    has_database_volume, is_service_running, open_browser, wait_for_health,
 };
 use crate::env_file::build_local_model_catalog;
 use crate::home::{
@@ -511,6 +511,20 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
             tulipfarm_home.display()
         ));
         return 1;
+    }
+
+    let password_may_differ =
+        first_run || pending.exists() || !existing_env.contains_key("POSTGRES_PASSWORD");
+    if password_may_differ && has_database_volume(runtime.exec.as_ref()).await {
+        runtime
+            .output
+            .out("Found data from an earlier TulipFarm install. Reconnecting to it...");
+        if !adopt_database_volume(&tulipfarm_home, &config, runtime.exec.as_ref()).await {
+            runtime.output.err(
+                "Could not open the data from an earlier TulipFarm install. Your data was not changed. Run `tulipfarm logs postgres` for details.",
+            );
+            return 1;
+        }
     }
 
     let up_subcommand: &[&str] = if build_from_source {

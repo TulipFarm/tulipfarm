@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use crate::types::{ExecStdio, Executor, HttpClient, LauncherConfig, Platform};
 
+const COMPOSE_PROJECT: &str = "tulipfarm-self-host";
+
 pub fn find_available_port(preferred_port: u16, host: &str, max_offset: u16) -> u16 {
     for offset in 0..=max_offset {
         let Some(candidate) = preferred_port.checked_add(offset) else {
@@ -33,7 +35,7 @@ pub fn build_compose_file_args(
     let mut args = vec![
         "compose".to_string(),
         "-p".to_string(),
-        "tulipfarm-self-host".to_string(),
+        COMPOSE_PROJECT.to_string(),
         "-f".to_string(),
         tulipfarm_home
             .join(compose_file)
@@ -70,6 +72,32 @@ pub async fn is_service_running(
     );
     let result = exec.exec("docker", &args, ExecStdio::Pipe).await;
     result.code == 0 && !result.stdout.trim().is_empty()
+}
+
+const SET_POSTGRES_PASSWORD: &str = r#"echo "ALTER ROLE postgres PASSWORD :'password'" | psql -q -U postgres -v ON_ERROR_STOP=1 -v password="$POSTGRES_PASSWORD""#;
+
+pub async fn has_database_volume(exec: &dyn Executor) -> bool {
+    let name = format!("{COMPOSE_PROJECT}_postgres-data");
+    let args = ["volume", "ls", "-q", "--filter", &format!("name={name}")].map(String::from);
+    let result = exec.exec("docker", &args, ExecStdio::Pipe).await;
+    result.code == 0 && result.stdout.lines().any(|line| line.trim() == name)
+}
+
+pub async fn adopt_database_volume(
+    tulipfarm_home: &Path,
+    config: &LauncherConfig,
+    exec: &dyn Executor,
+) -> bool {
+    for subcommand in [
+        &["up", "-d", "--wait", "postgres"][..],
+        &["exec", "-T", "postgres", "sh", "-c", SET_POSTGRES_PASSWORD][..],
+    ] {
+        let args = build_compose_args(tulipfarm_home, config, subcommand);
+        if exec.exec("docker", &args, ExecStdio::Inherit).await.code != 0 {
+            return false;
+        }
+    }
+    true
 }
 
 pub struct DockerCheck {
