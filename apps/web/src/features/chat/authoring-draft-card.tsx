@@ -94,7 +94,7 @@ export function AuthoringDraftCard({
       <StatePanel
         kind="unavailable"
         title="Draft unavailable"
-        description="This chat has no draft here that you can open. Your access to something it uses may have changed. Ask chat for a fresh draft."
+        description="You can no longer open this draft. If it was already applied, that change is still in place and only its details are gone. If not, ask chat for a fresh draft."
       />
     );
   if (read.state.kind === 'loading')
