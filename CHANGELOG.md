@@ -117,9 +117,10 @@ One version identifies all apps and images of a release.
   `pnpm self-host:setup` set `KEEP_ENDPOINT` and `KEEP_TOKEN` for the API and
   worker; self-host setup also creates the Keep database and login and writes
   `keep.env`.
-- The development and self-hosted Compose stacks run Keep 0.4.0. Knowledge
+- The development and self-hosted Compose stacks run Keep 0.5.0. Knowledge
   search sends up to 20,000 readable documents in one call instead of 1,000,
-  and splits the list for an earlier Keep.
+  and splits the list for an earlier Keep. Knowledge imports no longer slow
+  down as the number of waiting background jobs grows.
 - Large Knowledge imports reach Keep in batches of up to 100 small documents.
   Long documents, small changes and an earlier Keep still use one call per
   document.
