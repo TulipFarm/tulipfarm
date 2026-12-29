@@ -21,6 +21,12 @@ describe('disposable-email', () => {
     }
   });
 
+  it('blocks shared alias domains that give one person unlimited addresses', () => {
+    for (const domain of ['simplelogin.com', 'aleeas.com', '8alias.com', 'dralias.com', 'slmail.me', 'passmail.net']) {
+      assert.equal(isDisposableEmail(`user@${domain}`), true, `expected ${domain} to be blocked`);
+    }
+  });
+
   it('allows legitimate email providers, privacy relays, and educational/government domains', () => {
     for (const address of [
       'user@gmail.com',

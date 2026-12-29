@@ -4,7 +4,25 @@ import { fileURLToPath } from 'node:url';
 const denylistUrl = 'https://raw.githubusercontent.com/ilyasaftr/disposable-email-domains/main/lists/deny.txt';
 const allowlistUrl = 'https://raw.githubusercontent.com/ilyasaftr/disposable-email-domains/main/lists/allow.txt';
 
-const additionalBlockedDomains = ['fraspel.com', 'smailr.com', 'yetianyi.cv'];
+const additionalBlockedDomains = [
+  '8alias.com',
+  '8shield.net',
+  'aleeas.com',
+  'dralias.com',
+  'fraspel.com',
+  'passfwd.com',
+  'passinbox.com',
+  'passmail.com',
+  'passmail.net',
+  'silomails.com',
+  'simplelogin.co',
+  'simplelogin.com',
+  'simplelogin.fr',
+  'slmail.me',
+  'slmails.com',
+  'smailr.com',
+  'yetianyi.cv',
+];
 
 const protectedDomains = [
   '126.com',
@@ -42,8 +60,6 @@ const protectedDomains = [
   'qq.com',
   'rediffmail.com',
   'relay.firefox.com',
-  'simplelogin.co',
-  'simplelogin.com',
   'test.com',
   'tulipfarm.ai',
   'tuta.com',
@@ -102,13 +118,10 @@ async function main() {
   const allowlist = new Set<string>(protectedDomains);
   for (const domain of parseLines(allowText)) allowlist.add(domain);
 
-  const merged = new Set<string>(parseLines(denyText));
-  for (const domain of additionalBlockedDomains) {
-    const normalized = normalizeDomain(domain);
-    if (normalized) merged.add(normalized);
-  }
+  const blocked = new Set<string>(parseLines(denyText).filter(domain => !isProtected(domain, allowlist)));
+  for (const domain of additionalBlockedDomains) blocked.add(domain);
 
-  const domains = [...merged].filter(domain => !isProtected(domain, allowlist)).sort();
+  const domains = [...blocked].sort();
   writeFileSync(outputPath, `${domains.join('\n')}\n`, 'utf8');
   console.log(`Wrote ${domains.length} disposable email domains to ${outputPath}`);
 }
