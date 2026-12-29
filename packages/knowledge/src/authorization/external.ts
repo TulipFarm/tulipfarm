@@ -10,7 +10,7 @@ type Authority = {
   requireExternalProof: (tx: AuthorizationTransaction, actor: HumanActor, documentId: string) => Promise<void>;
 };
 
-const families = {
+export const externalFamilies = {
   google: 'google',
   slack: 'slack',
   github: 'github',
@@ -24,7 +24,7 @@ async function installed(tx: AuthorizationTransaction, name: string) {
 export function sqlExternalAuthority(): Authority {
   return {
     async requireExternalSource(tx, actor, source) {
-      const family = families[source.provider as keyof typeof families];
+      const family = externalFamilies[source.provider as keyof typeof externalFamilies];
       const name = family && `tf_knowledge_${family}_readers`;
       if (!name || !(await installed(tx, name))) throw new AccessDenied();
       if (
@@ -50,7 +50,7 @@ export function sqlExternalAuthority(): Authority {
             )
           ).rows[0],
         );
-      const family = row && families[row.provider as keyof typeof families];
+      const family = row && externalFamilies[row.provider as keyof typeof externalFamilies];
       const name = family && `tf_knowledge_${family}_eligible`;
       if (!name || !(await installed(tx, name))) throw new KnowledgeError('permission-expired');
       if (

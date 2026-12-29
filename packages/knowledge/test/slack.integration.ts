@@ -8,6 +8,7 @@ import { AccessDenied } from '@tulipfarm/access';
 import { workspaceTableMigrations } from '../../workspaces/dist/table-migrations.js';
 import { createSlackKnowledge, createGoogleKnowledge, createLocalKnowledge, SlackCorpusError } from '../dist/index.js';
 import { keepBackedSearch } from './fake-keep.ts';
+import { compareSearchAccess } from './search-access.ts';
 import { createFiles } from '@tulipfarm/files';
 import { stopBetweenItems } from './stop-between-items.ts';
 
@@ -276,6 +277,22 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             error => error.code === '42501',
           );
         },
+      );
+
+      await t.test('one search access query matches the check of each document', () =>
+        compareSearchAccess(
+          db,
+          ws,
+          [ws, reader, admin].map(({ userId, membershipId }) => ({ userId, membershipId })),
+          {
+            family: 'slack',
+            revokeLogin: granted =>
+              db.platform.query(
+                `UPDATE ${table('tf_slack_identities')} SET state='revoked',credential=NULL WHERE membership_id=ANY($1)`,
+                [granted.map(actor => actor.membershipId)],
+              ),
+          },
+        ),
       );
 
       await t.test(

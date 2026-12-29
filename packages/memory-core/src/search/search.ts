@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { uuidSchema, type Principal as HumanActor } from '../documents/records.ts';
 import { requireAccess } from '../ports/authorizer.ts';
 import type { TenantRuntime } from '../ports/tenant-runtime.ts';
-import type { KnowledgeAuthorization, AccessErrors } from '../ports/knowledge-authorization.ts';
+import type { KnowledgeAuthorization, KnowledgeDependency, AccessErrors } from '../ports/knowledge-authorization.ts';
 import type { SearchSessions } from '../ports/search-sessions.ts';
 import type { Clock } from '../ports/runtime.ts';
 import {
@@ -73,6 +73,11 @@ export type SearchEngineOptions<Context, Source extends { kind: string }> = {
   runtime: TenantRuntime<Context>;
   store: ReturnType<typeof createDocumentStore<Context, Source>>;
   authorization: Pick<KnowledgeAuthorization<Context, Source>, 'authority' | 'admit'>;
+  approve?(
+    context: Context,
+    actor: HumanActor,
+    dependencies: readonly KnowledgeDependency[],
+  ): Promise<ReadonlySet<string>>;
   sessions(context: Context): SearchSessions;
   selectReaders(context: Context, actor: HumanActor): Promise<void>;
   availability(context: Context, actor: HumanActor, filters: KnowledgeSearchFilters): Promise<boolean>;
@@ -95,6 +100,7 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
   runtime,
   store,
   authorization,
+  approve,
   sessions,
   selectReaders,
   availability,
@@ -287,20 +293,28 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
           readable.set(fileId, false);
         }
       }
-      const authorized = new Set<string>();
-      for (const row of rows) {
-        if (authorized.has(row.document_id)) continue;
+      const dependencies = [
+        ...new Map(
+          rows.map(row => [
+            row.document_id,
+            {
+              kind: 'knowledge-document' as const,
+              workspaceId,
+              documentId: row.document_id,
+              sourceId: row.source_id,
+              revisionId: row.revision_id,
+              publicationId: row.publication_id,
+              accessEpoch: row.access_epoch,
+            },
+          ]),
+        ).values(),
+      ];
+      const authorized = new Set(approve && dependencies.length ? await approve(tx, actor, dependencies) : []);
+      for (const dependency of dependencies) {
+        if (authorized.has(dependency.documentId)) continue;
         try {
-          await store.eligible(tx, actor, {
-            kind: 'knowledge-document',
-            workspaceId,
-            documentId: row.document_id,
-            sourceId: row.source_id,
-            revisionId: row.revision_id,
-            publicationId: row.publication_id,
-            accessEpoch: row.access_epoch,
-          });
-          authorized.add(row.document_id);
+          await store.eligible(tx, actor, dependency);
+          authorized.add(dependency.documentId);
         } catch (error) {
           if (
             !(error instanceof KnowledgeError) &&

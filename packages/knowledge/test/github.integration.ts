@@ -14,6 +14,7 @@ import {
   knowledgeLimits,
 } from '../dist/index.js';
 import { keepBackedSearch } from './fake-keep.ts';
+import { compareSearchAccess } from './search-access.ts';
 import { createFiles } from '@tulipfarm/files';
 import { parseKnowledgeDocument, KnowledgeParseError } from '../dist/parser.js';
 
@@ -355,6 +356,22 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             error => error.code === '42501',
           );
         },
+      );
+
+      await t.test('one search access query matches the check of each document', () =>
+        compareSearchAccess(
+          db,
+          ws,
+          [ws, reader, admin, outsider].map(({ userId, membershipId }) => ({ userId, membershipId })),
+          {
+            family: 'github',
+            revokeLogin: granted =>
+              db.platform.query(
+                `UPDATE ${table('tf_github_accounts')} SET state='disconnected',credential=NULL WHERE owner_membership_id=ANY($1)`,
+                [granted.map(actor => actor.membershipId)],
+              ),
+          },
+        ),
       );
 
       await t.test(
