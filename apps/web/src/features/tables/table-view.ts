@@ -376,13 +376,9 @@ const countNodes = (node: QueryNode): number =>
   node.kind === 'rule' ? 1 : node.nodes.reduce((total, child) => total + countNodes(child), 0);
 export type FilterChips = { kind: 'chips'; rules: QueryRule[] } | { kind: 'advanced'; conditions: number };
 export function filterChips(definition: Definition, where: string): FilterChips {
-  let node: QueryNode | null;
-  try {
-    node = parseRsql(definition, where);
-  } catch (error) {
-    if (error instanceof TableQueryError) return { kind: 'advanced', conditions: 1 };
-    throw error;
-  }
+  const parsed = parsedWhere(definition, where);
+  if (!parsed) return { kind: 'advanced', conditions: 1 };
+  const { node } = parsed;
   const nodes = topNodes(node);
   return nodes.every(item => item.kind === 'rule')
     ? { kind: 'chips', rules: nodes as QueryRule[] }
@@ -438,6 +434,25 @@ export function toggleOptionWhere(definition: Definition, where: string, fieldId
     );
   const others = chips.rules.filter(item => !(item.fieldId === fieldId && (item.op === 'eq' || item.op === 'empty')));
   return rulesWhere(definition, [...others, rule]);
+}
+function parsedWhere(definition: Definition, where: string) {
+  try {
+    return { node: parseRsql(definition, where) };
+  } catch (error) {
+    if (error instanceof TableQueryError) return null;
+    throw error;
+  }
+}
+export function withoutEmptyRule(definition: Definition, where: string, fieldId: string): string {
+  const parsed = parsedWhere(definition, where);
+  if (!parsed) return where;
+  const nodes = topNodes(parsed.node);
+  const kept = nodes.filter(node => node.kind !== 'rule' || !sameRule(node, optionRule(fieldId, null)));
+  if (kept.length === nodes.length) return where;
+  return printRsql(
+    definition,
+    kept.length ? validateWhere(definition, kept.length === 1 ? kept[0]! : { kind: 'all', nodes: kept }) : null,
+  );
 }
 export const timelineRequest = (
   definition: Definition,

@@ -55,6 +55,7 @@ const matches = (row, node) => {
   if (node.op === 'empty') return value === undefined;
   if (node.op === 'not-empty') return value !== undefined;
   if (node.op === 'gte') return value !== undefined && value >= node.values[0];
+  if (node.op === 'lte') return value !== undefined && value <= node.values[0];
   throw new Error(`Unexpected filter ${node.op}`);
 };
 function answer(request) {
@@ -94,13 +95,15 @@ after(async () => {
   await app?.close();
 });
 
-async function openTimeline(t, search = '') {
+async function openTimeline(t, search = '', { failCount = () => false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(15_000);
   await page.route('**/v1/**', async route => {
     const path = new URL(route.request().url()).pathname;
     let json;
+    if (path.endsWith('/query') && route.request().postDataJSON().request.options?.mode === 'summary' && failCount())
+      return route.fulfill({ status: 503, json: { error: 'Unavailable' } });
     if (path === '/v1/auth/get-session')
       json = {
         session: { id: 'session-ada', userId: 'ada' },
@@ -172,7 +175,7 @@ test('timeline tooltip names a row by its title', async t => {
 
 test('timeline opens the rows without a start in one click and comes back whole', async t => {
   const { page, timeline } = await openTimeline(t);
-  await timeline.getByRole('button', { name: 'Show rows', exact: true }).click();
+  await timeline.getByRole('button', { name: 'Show rows without Start', exact: true }).click();
   const table = page.locator('table[data-slot=table]');
   await table.getByText('Lost', { exact: true }).waitFor();
   assert.equal(await table.locator('tbody tr').count(), 3);
@@ -180,4 +183,32 @@ test('timeline opens the rows without a start in one click and comes back whole'
   await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
   await timeline.getByText('Delivery 1', { exact: true }).waitFor();
   assert.deepEqual(await titles(timeline), expected(dated.slice(0, 50)));
+});
+
+test('timeline comes back whole when the filter has alternatives', async t => {
+  const where = printRsql(definition, {
+    kind: 'any',
+    nodes: [
+      { kind: 'rule', fieldId: startId, op: 'empty', values: [] },
+      { kind: 'rule', fieldId: startId, op: 'lte', values: ['2026-01-05'] },
+    ],
+  });
+  const { page, timeline } = await openTimeline(t, `&where=${encodeURIComponent(where)}`);
+  assert.deepEqual(await titles(timeline), expected(dated.slice(0, 5)));
+  await timeline.getByRole('button', { name: 'Show rows without Start', exact: true }).click();
+  await page.locator('table[data-slot=table]').getByText('Lost', { exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
+  await timeline.getByText('Delivery 1', { exact: true }).waitFor();
+  assert.deepEqual(await titles(timeline), expected(dated.slice(0, 5)));
+});
+
+test('timeline says when it could not count rows without a start and recovers', async t => {
+  let failing = true;
+  const { page, timeline } = await openTimeline(t, '', { failCount: () => failing });
+  const alert = page.getByRole('alert').filter({ hasText: 'Couldn’t count rows without Start' });
+  await alert.waitFor();
+  failing = false;
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await timeline.getByText('3 rows without Start', { exact: true }).waitFor();
+  await alert.waitFor({ state: 'detached' });
 });

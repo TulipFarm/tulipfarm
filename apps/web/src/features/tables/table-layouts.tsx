@@ -8,7 +8,7 @@ import { TimelineChart } from '@tulipfarm/sprout/timeline';
 import { RecordList, type RecordListValue } from '@tulipfarm/sprout/record-list';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
-import { RefreshingIndicator } from '@/components/read-feedback';
+import { ReadError, RefreshingIndicator } from '@/components/read-feedback';
 import type { TableApi, TableDataRow, TableDefinition } from './api';
 import { rowLabel, untitledRow } from './definition-view';
 import { TableRead } from './feedback';
@@ -547,6 +547,7 @@ export function TimelineView({
   endId,
   change,
   undated,
+  retryUndated,
   showUndated,
 }: {
   label: string;
@@ -560,10 +561,12 @@ export function TimelineView({
   endId: string | undefined;
   change: (next: { start?: string; end?: string | undefined }) => void;
   undated: string | null;
+  retryUndated: (() => void) | undefined;
   showUndated: () => void;
 }) {
-  const dates = timelineFields(queryDefinition(table.definition)) as Fields;
-  const start = timelineStart(queryDefinition(table.definition), startId) as Fields[number] | undefined;
+  const definition = queryDefinition(table.definition);
+  const dates = timelineFields(definition) as Fields;
+  const start = timelineStart(definition, startId) as Fields[number] | undefined;
   const end = dates.find(field => field.id === endId && field !== start);
   if (!start)
     return (
@@ -595,6 +598,13 @@ export function TimelineView({
           change={id => change({ end: id === noEnd ? undefined : id })}
         />
       </div>
+      {retryUndated && (
+        <ReadError message={`Couldn’t count rows without ${start.label}.`}>
+          <Button variant="outline" onClick={retryUndated}>
+            Try again
+          </Button>
+        </ReadError>
+      )}
       <TimelineChart
         title={label}
         rows={rows}
@@ -627,7 +637,12 @@ export function TimelineView({
                 count: undated,
                 field: start.label,
                 action: (
-                  <Button variant="outline" size="sm" onClick={showUndated}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Show rows without ${start.label}`}
+                    onClick={showUndated}
+                  >
                     Show rows
                   </Button>
                 ),

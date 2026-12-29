@@ -65,11 +65,10 @@ import {
   viewRequest,
   viewSearch,
   columnWhere,
-  optionFiltered,
   timelineRequest,
   timelineStart,
-  toggleOptionWhere,
   undatedCountRequest,
+  withoutEmptyRule,
   type Layout,
   type TableRowsSearch,
   type TableView,
@@ -294,11 +293,8 @@ export function Records({
   const changeLayout = (next: Layout) => {
     setLayout(next);
     storeLayout(tableId, next);
-    const hidesAll = next === 'timeline' && timeline && optionFiltered(fields, view.where, timeline.id, null);
-    changeSearch({
-      ...(hidesAll ? viewSearch({ ...view, where: toggleOptionWhere(fields, view.where, timeline.id, null) }) : {}),
-      view: next,
-    });
+    const where = next === 'timeline' && timeline ? withoutEmptyRule(fields, view.where, timeline.id) : view.where;
+    changeSearch({ ...(where === view.where ? {} : viewSearch({ ...view, where })), view: next });
   };
   const shown = layout === 'table' ? view : { ...view, groupBy: [], metrics: [] };
   const groupProblem = layout === 'table' ? groupLink(search) : null;
@@ -888,6 +884,11 @@ export function Records({
         endId={search.end}
         change={changeSearch}
         undated={undated}
+        retryUndated={
+          undatedRead.state.kind === 'error' || (undatedRead.state.kind === 'ready' && undatedRead.state.error)
+            ? () => void undatedRead.refresh()
+            : undefined
+        }
         showUndated={() => {
           if (!start) return;
           pages.first();
