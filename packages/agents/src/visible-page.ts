@@ -11,6 +11,7 @@ const abortedTransaction = '25P02';
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
 
 type Client = AuthorizationTransaction['client'];
+export type OnUnchecked = () => void;
 
 async function readable<R>(client: Client | undefined, checks: () => Promise<R>[], size: number) {
   const results = client && size > 1 ? await pipelined(client, checks) : await Promise.allSettled(checks());
@@ -21,7 +22,12 @@ function failure(failures: unknown[]) {
   return failures.find(error => errorCode(error) !== abortedTransaction) ?? failures[0];
 }
 
-export async function readableItems<T, R>(client: Client, items: readonly T[], check: (item: T) => Promise<R>) {
+export async function readableItems<T, R>(
+  client: Client,
+  items: readonly T[],
+  check: (item: T) => Promise<R>,
+  onUnchecked: OnUnchecked,
+) {
   const kept: { item: T; result: R }[] = [];
   for (let start = 0; start < items.length; start += authorizationBatch) {
     const batch = items.slice(start, start + authorizationBatch);
@@ -32,6 +38,7 @@ export async function readableItems<T, R>(client: Client, items: readonly T[], c
     if (failures.length) throw failure(failures);
     for (const [index, result] of results.entries())
       if (result.status === 'fulfilled') kept.push({ item: batch[index]!, result: result.value });
+      else if (result.reason instanceof SourceAuthorizationUnavailable) onUnchecked();
   }
   return kept;
 }
@@ -41,8 +48,9 @@ export function visiblePage<T extends { id: string }>(
   load: (after: string | undefined, limit: number) => Promise<T[]>,
   authorize: (item: T) => Promise<void>,
   client?: Client,
+  onUnchecked?: OnUnchecked,
 ) {
-  const read = () => loadVisiblePage(query, load, authorize, client);
+  const read = () => loadVisiblePage(query, load, authorize, client, onUnchecked);
   return client ? withCheckedSources({ client }, read) : read();
 }
 
@@ -51,6 +59,7 @@ async function loadVisiblePage<T extends { id: string }>(
   load: (after: string | undefined, limit: number) => Promise<T[]>,
   authorize: (item: T) => Promise<void>,
   client?: Client,
+  onUnchecked?: OnUnchecked,
 ) {
   const visible: T[] = [];
   let after = query.after;
@@ -66,11 +75,16 @@ async function loadVisiblePage<T extends { id: string }>(
       const results = await readable(client, () => batch.map(row => authorize(row)), batch.length);
       const failures = results.flatMap(result =>
         result.status === 'rejected' &&
-        (!(result.reason instanceof AccessDenied) || result.reason instanceof SourceAuthorizationUnavailable)
+        (!(result.reason instanceof AccessDenied) ||
+          (!onUnchecked && result.reason instanceof SourceAuthorizationUnavailable))
           ? [result.reason as unknown]
           : [],
       );
       if (failures.length) throw failure(failures);
+      if (
+        results.some(result => result.status === 'rejected' && result.reason instanceof SourceAuthorizationUnavailable)
+      )
+        onUnchecked?.();
       visible.push(...batch.filter((_, index) => results[index]?.status === 'fulfilled'));
       if (visible.length > query.limit) {
         const items = visible.slice(0, query.limit);

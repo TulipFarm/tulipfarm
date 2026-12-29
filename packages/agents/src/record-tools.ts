@@ -44,7 +44,7 @@ import { matchesTableName } from './chat-table-lookup.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { agentRowClassificationResultSchema, createRecordBatchSchema, updateRecordBatchSchema } from './contracts.ts';
 import { classifyTableRows, MAX_CLASSIFY_ROWS_BATCH } from './decisions.ts';
-import { visiblePage } from './visible-page.ts';
+import { visiblePage, type OnUnchecked } from './visible-page.ts';
 import { readEffectiveCapabilities } from './data-scope.ts';
 
 type Transaction = AgentTransaction & { workspaceId: string; commonVersion: number };
@@ -479,6 +479,7 @@ export function createAgentRecordTools(
       workspaceId: string,
       actor: HumanActor,
       input: { after?: string | undefined; limit?: number | undefined } = {},
+      onUnchecked?: OnUnchecked,
     ) {
       const query = z.object({ after: z.uuid().optional(), limit: z.int().min(1).max(100).default(25) }).parse(input);
       return runtime.transaction(workspaceId, commonCompatibility, async tx => {
@@ -508,6 +509,7 @@ export function createAgentRecordTools(
               await requireTablePermission(tx, actor, table.id, 'table.row.read');
           },
           tx.client,
+          onUnchecked,
         );
         return { tables: page.items, nextCursor: page.nextCursor };
       });

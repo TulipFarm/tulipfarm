@@ -30,7 +30,7 @@ import {
 import { archivedAgent, requireAgentPermission, withHuman } from './saved-policy.ts';
 export { requireAgentPermission } from './saved-policy.ts';
 import { createAgentStore, currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
-import { visiblePage } from './visible-page.ts';
+import { visiblePage, type OnUnchecked } from './visible-page.ts';
 import { definitionRecommendationAudience, recordDefinitionRecommendationChanges } from './recommendations.ts';
 import { listSkills } from './skills.ts';
 import { createWorkflows } from '@tulipfarm/workflows';
@@ -69,6 +69,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
       summaries?: boolean | undefined;
       about?: boolean | undefined;
     } = {},
+    onUnchecked?: OnUnchecked,
   ) {
     const input = z
       .object({
@@ -109,6 +110,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         },
         item => requireAgentPermission(transaction, actor, item.id, 'read', { archived: input.archived }),
         transaction.client,
+        onUnchecked,
       );
       return {
         agents: page.items,

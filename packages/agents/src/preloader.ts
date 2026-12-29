@@ -79,6 +79,12 @@ export function matchInventory(inventory: WorkspaceInventory, request: string) {
       ...(workflows.length && { workflows }),
       ...(skills.length && { skills: skills.map(({ id, name, revision }) => ({ id, name, revision })) }),
     },
+    ...(inventory.unchecked?.length && {
+      unchecked: {
+        kinds: inventory.unchecked,
+        instruction: `Access to some ${inventory.unchecked.join(' and ')} could not be checked just now, so they are missing from this context and its counts. If the user asks about one you cannot find, say you could not check it right now and to try again shortly. Do not say it does not exist or that access was denied.`,
+      },
+    }),
     ...(inventory.capabilities ? { capabilities: inventory.capabilities } : {}),
     ...(inventory.availableModels &&
     (modelTalk.test(request) || mentionsAvailableModel(inventory.availableModels, request, requestWords))
