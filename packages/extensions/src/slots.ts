@@ -218,6 +218,29 @@ export type ReferralProgram = {
   readonly promptAfterReplies: number;
 };
 
+export type ReferralReviewOutcome = {
+  readonly recorded: boolean;
+  readonly status: string | null;
+};
+
+export type ReferralReviewRequest =
+  | { readonly kind: 'unsigned' }
+  | { readonly kind: 'ignored' }
+  | {
+      readonly kind: 'decision';
+      readonly referralId: string;
+      readonly decision: 'approved' | 'declined';
+      readonly reviewer: string;
+      finish(outcome: ReferralReviewOutcome): Promise<void>;
+    };
+
+export type ReferralReviewer = {
+  read(request: {
+    readonly body: Uint8Array;
+    readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+  }): ReferralReviewRequest | Promise<ReferralReviewRequest>;
+};
+
 export type McpHostPackage = {
   readonly registry: 'npm' | 'pypi';
   readonly name: string;
@@ -436,6 +459,7 @@ export type ExtensionRegistrar = {
   flagProvider(provider: FlagProvider): void;
   socialPlatformApps(resolver: SocialPlatformApps): void;
   referralProgram(program: ReferralProgram): void;
+  referralReviewer(reviewer: ReferralReviewer): void;
   mcpHost(host: McpHost): void;
   browserHost(host: BrowserHost): void;
   appBuilder(builder: AppBuilder): void;

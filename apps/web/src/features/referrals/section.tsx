@@ -63,17 +63,13 @@ export function ReferralSection({ workspaceId, workspaceSlug }: { workspaceId: s
                 <PopoverContent align="end" aria-label="How referrals work">
                   <ul className="flex list-disc flex-col gap-2 pl-4 text-sm">
                     <li>A friend new to TulipFarm gets {credits(referral.newUserCredits)} in their first workspace.</li>
+                    <li>This workspace gets {credits(referral.linkReward)} for each friend.</li>
+                    <li>A new teammate you invite by email earns this workspace {credits(referral.teammateReward)}.</li>
                     <li>
-                      This workspace gets {credits(referral.linkReward)} after their first reply from their assistant.
+                      Credits arrive after the new person has chatted with their assistant on a few different days and
+                      we have reviewed the referral.
                     </li>
-                    <li>
-                      A new teammate you invite by email earns this workspace {credits(referral.teammateReward)} the
-                      same way.
-                    </li>
-                    <li>
-                      You can earn {referral.rewardLimit} rewards across all workspaces. Credits can take a minute to
-                      arrive.
-                    </li>
+                    <li>You can earn {referral.rewardLimit} rewards across all workspaces.</li>
                     <li>Your link never gives access to this workspace.</li>
                   </ul>
                 </PopoverContent>
