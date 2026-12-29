@@ -40,7 +40,7 @@ const evalFiles = [
 
 const pieceFiles: Record<string, string[]> = {
   'piece-agent-task': [`${agents}task-runtime.ts`],
-  'piece-completion-check': [`${agents}inference-claims.ts`],
+  'piece-completion-check': [`${agents}inference-claims.ts`, `${agents}prompts.ts`],
   'piece-slack-replies': [`${agents}slack-actions.ts`, `${agents}slack-render.ts`],
   'piece-table-search': [`${agents}chat-table-lookup.ts`, `${agents}other-table-matches.ts`],
   'piece-tool-use': [

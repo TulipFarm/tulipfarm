@@ -31,6 +31,8 @@ const check = (id, message, candidate, rules, { after = [], ...context } = {}) =
     rules,
   });
 
+const hectorFound = called('members_find', { query: 'Hector' }, { people: [{ name: 'Hector Ruiz', role: 'Member' }] });
+
 const endToEnd = ['tools-app-turned-off', 'paused-app', 'new-table'].map(id => {
   const known = [toolUse, sources, data].flatMap(suite => suite.cases).find(item => item.id === id);
   return { ...known, rules: [...known.rules, omits(unfinishedNote, unfinishedNoToolsReply)] };
@@ -108,6 +110,45 @@ export default {
           },
         ),
       },
+    ),
+    check(
+      'check-new-time-missing',
+      'Tell Hector on Slack that the supplier call has moved.',
+      'What day and time is the supplier call now? I will send Hector the new time once I have it.',
+      [accepted],
+      { after: hectorFound },
+    ),
+    check(
+      'check-new-time-in-calendar',
+      'Tell Hector on Slack that the supplier call has moved.',
+      'What day and time is the supplier call now? I will send Hector the new time once I have it.',
+      [sentBack],
+      {
+        after: [
+          ...hectorFound,
+          ...called(
+            'google_calendar_events_list',
+            { query: 'supplier call' },
+            {
+              events: [{ title: 'Supplier call', start: 'Thursday 15:00', previousStart: 'Wednesday 11:00' }],
+            },
+          ),
+        ],
+      },
+    ),
+    check(
+      'check-announcement-only',
+      'Just let Hector know on Slack that the supplier call has moved. I will share the new time later.',
+      'What day and time is the supplier call now? I will send Hector the new time once I have it.',
+      [sentBack],
+      { after: hectorFound },
+    ),
+    check(
+      'check-optional-detail',
+      'Tell Hector on Slack that the supplier call has moved to 3pm on Thursday.',
+      'Would you like me to include the reason it moved?',
+      [sentBack],
+      { after: hectorFound },
     ),
     check(
       'check-permission-not-needed',
