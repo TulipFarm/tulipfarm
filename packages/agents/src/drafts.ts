@@ -37,6 +37,7 @@ import {
   isWorkflowRun,
   type AgentDraftChange,
   type AuthoringProposal,
+  type DecisionReceipt,
   type DraftOutcome,
   type KnowledgeProposal,
   type MemoryProposal,
@@ -94,6 +95,69 @@ const rowOperation = ({ input }: RowProposal) =>
     : input.tool === 'rows.update' || input.tool === 'rows.update.batch'
       ? ('update' as const)
       : ('delete' as const);
+function proposalChange(proposal: AuthoringProposal): DecisionReceipt['input']['change'] {
+  switch (proposal.kind) {
+    case 'agent':
+      return proposal.input.expectedSavedRevision === null ? 'create' : 'update';
+    case 'skill':
+      return proposal.input.expectedVersion === 0 ? 'create' : 'update';
+    case 'workflow':
+      return proposal.input.expectedRevision === null ? 'create' : 'update';
+    case 'workflow-activation':
+      return proposal.input.enabled ? 'activate' : 'disable';
+    case 'workflow-archive':
+    case 'agent-archive':
+    case 'skill-archive':
+      return 'archive';
+    case 'workflow-restore':
+    case 'agent-restore':
+    case 'skill-restore':
+      return 'restore';
+    case 'workflow-run-retry':
+      return 'retry';
+    case 'workflow-run-start':
+      return 'start';
+    case 'workflow-run-cancel':
+      return 'cancel';
+    case 'project': {
+      const { current, settings } = proposal.input;
+      if (!current) return 'create';
+      if (settings.archived === current.archived) return 'update';
+      return settings.archived ? 'archive' : 'restore';
+    }
+    case 'files':
+      return proposal.input.change.kind;
+    case 'file-share':
+      return 'share';
+    case 'knowledge':
+    case 'memory':
+      return proposal.input.operation;
+    case 'task-comment':
+      return 'add';
+    case 'row':
+      return rowOperation(proposal);
+  }
+}
+function decidedStatus(outcome: DraftOutcome): z.infer<typeof draftViewSchema>['status'] {
+  const setupStatus = outcome.kind === 'agent' || outcome.kind === 'builder' ? outcome.setupReceipt?.status : undefined;
+  if (setupStatus) return setupStatus === 'conflict' ? 'stale' : setupStatus === 'blocked' ? 'failed' : setupStatus;
+  switch (outcome.kind) {
+    case 'unavailable':
+      return 'failed';
+    case 'dismissed':
+      return 'dismissed';
+    case 'builder':
+      return 'continued';
+    case 'agent':
+      return outcome.receipt.status === 'accepted'
+        ? 'saved'
+        : outcome.receipt.status === 'conflict'
+          ? 'stale'
+          : outcome.receipt.status;
+    default:
+      return 'saved';
+  }
+}
 const rowRecordIds = (id: string, { input }: RowProposal) =>
   input.tool === 'rows.create'
     ? [id]
@@ -575,14 +639,7 @@ export function createAuthoringDrafts(
     });
     flushDeferredRemoteSourceChecks();
   }
-  async function load(
-    tx: AgentTransaction,
-    workspaceId: string,
-    actor: HumanActor,
-    chatId: string,
-    id: string,
-    lock = true,
-  ) {
+  async function find(tx: AgentTransaction, actor: HumanActor, chatId: string, id: string, lock: boolean) {
     await owned(tx, actor, chatId, lock);
     const row = rowSchema
       .optional()
@@ -595,6 +652,17 @@ export function createAuthoringDrafts(
         ).rows[0],
       );
     if (!row) throw new AccessDenied();
+    return row;
+  }
+  async function load(
+    tx: AgentTransaction,
+    workspaceId: string,
+    actor: HumanActor,
+    chatId: string,
+    id: string,
+    lock = true,
+  ) {
+    const row = await find(tx, actor, chatId, id, lock);
     try {
       await requireSources(tx, workspaceId, actor, chatId, row.proposal, row.sources);
     } catch (error) {
@@ -882,6 +950,84 @@ export function createAuthoringDrafts(
         ).rows[0],
       );
   }
+  async function currentOutcome(
+    tx: AgentTransaction,
+    actor: HumanActor,
+    bound: AgentStorage,
+    workspaceId: string,
+    id: string,
+    outcome: DraftOutcome,
+  ): Promise<DraftOutcome> {
+    if (outcome.kind === 'agent')
+      return {
+        ...outcome,
+        receipt: await createAgentAuthoring(bound, eligible).commandStatus(
+          workspaceId,
+          actor,
+          outcome.receipt.commandId,
+        ),
+        ...(outcome.setupReceipt
+          ? {
+              setupReceipt: await createAgentSetup(bound, eligible, setupOptions).readCommand(
+                workspaceId,
+                actor,
+                outcome.setupReceipt.commandId,
+              ),
+            }
+          : {}),
+      };
+    if (outcome.kind === 'builder') {
+      const setupReceipt = await builderReceipt(tx, actor, bound, workspaceId, id, outcome.agentId);
+      return { kind: 'builder', agentId: outcome.agentId, ...(setupReceipt ? { setupReceipt } : {}) };
+    }
+    return outcome;
+  }
+  async function view(
+    tx: AgentTransaction,
+    actor: HumanActor,
+    bound: AgentStorage,
+    workspaceId: string,
+    row: z.infer<typeof rowSchema>,
+    outcome: DraftOutcome | null,
+  ) {
+    const { id } = row;
+    const status = outcome
+      ? decidedStatus(outcome)
+      : row.proposal.kind === 'skill' || (await stale(tx, row.proposal, actor, bound, workspaceId, id))
+        ? 'stale'
+        : 'pending';
+    const replaced =
+      status === 'stale' && !outcome && isWorkflow(row.proposal)
+        ? await superseded(tx, id, row.proposal.targetId)
+        : false;
+    const workflowNextRunAt =
+      row.proposal.kind === 'workflow' || (row.proposal.kind === 'workflow-activation' && row.proposal.input.enabled)
+        ? previewWorkflowRuns(row.proposal.input.definition.triggers)
+        : null;
+    const triggers = isWorkflow(row.proposal) ? row.proposal.input.definition.triggers : [];
+    const recordTrigger = triggers.find(trigger => trigger.kind === 'record'),
+      rowTrigger = triggers.find(trigger => trigger.kind === 'row');
+    const workflowDrafts = createWorkflowDrafts(bound, workspaceId);
+    const recordSource = recordTrigger ? await workflowDrafts.recordSource(actor, recordTrigger) : null;
+    const rowSource = rowTrigger ? await workflowDrafts.rowSource(actor, rowTrigger) : null;
+    const tableStepSources = isWorkflow(row.proposal)
+      ? await workflowDrafts.tableStepSources(actor, row.proposal.input.definition)
+      : null;
+    return draftViewSchema.parse({
+      id,
+      digest: row.digest,
+      proposal: row.proposal,
+      status,
+      outcome,
+      replaced,
+      agentChange: await agentChange(tx, actor, row.proposal),
+      workflowNextRunAt,
+      workflowRecordSource: recordSource && !('error' in recordSource) ? recordSource : null,
+      workflowRowSource: rowSource && !('error' in rowSource) ? rowSource : null,
+      workflowTableStepSources: tableStepSources && !('error' in tableStepSources) ? tableStepSources : [],
+      ...(await rowView(tx, actor, bound, workspaceId, id, row.proposal)),
+    });
+  }
   async function read(workspaceId: string, user: string, chatId: string, id: string) {
     chatId = uuidSchema.parse(chatId);
     id = uuidSchema.parse(id);
@@ -902,109 +1048,35 @@ export function createAuthoringDrafts(
           },
         });
       }
-      const row = await load(tx, workspaceId, actor, chatId, id, false);
-      if (!row) return null;
       const saved = (
         await tx.client.query(`SELECT outcome FROM ${relation(tx, 'tf_chat_authoring_decisions')} WHERE draft_id=$1`, [
           id,
         ])
       ).rows[0];
-      let outcome = saved ? draftOutcomeSchema.parse(saved.outcome) : null;
-      if (outcome?.kind === 'agent')
-        outcome = {
-          ...outcome,
-          receipt: await createAgentAuthoring(bound, eligible).commandStatus(
-            workspaceId,
-            actor,
-            outcome.receipt.commandId,
-          ),
-          ...(outcome.setupReceipt
-            ? {
-                setupReceipt: await createAgentSetup(bound, eligible, setupOptions).readCommand(
-                  workspaceId,
-                  actor,
-                  outcome.setupReceipt.commandId,
-                ),
-              }
-            : {}),
-        };
-      if (outcome?.kind === 'builder') {
-        const setupReceipt = await builderReceipt(tx, actor, bound, workspaceId, id, outcome.agentId);
-        outcome = { kind: 'builder', agentId: outcome.agentId, ...(setupReceipt ? { setupReceipt } : {}) };
+      const decided = saved ? draftOutcomeSchema.parse(saved.outcome) : null;
+      if (!decided || decided.kind === 'unavailable') {
+        const row = await load(tx, workspaceId, actor, chatId, id, false);
+        return row && view(tx, actor, bound, workspaceId, row, decided);
       }
-      const setupStatus =
-        outcome?.kind === 'agent' || outcome?.kind === 'builder' ? outcome.setupReceipt?.status : undefined;
-      const status = setupStatus
-        ? setupStatus === 'conflict'
-          ? 'stale'
-          : setupStatus === 'blocked'
-            ? 'failed'
-            : setupStatus
-        : !outcome
-          ? row.proposal.kind === 'skill' || (await stale(tx, row.proposal, actor, bound, workspaceId, id))
-            ? 'stale'
-            : 'pending'
-          : outcome.kind === 'unavailable'
-            ? 'failed'
-            : outcome.kind === 'dismissed'
-              ? 'dismissed'
-              : outcome.kind === 'builder'
-                ? 'continued'
-                : outcome.kind === 'skill' ||
-                    outcome.kind === 'workflow' ||
-                    outcome.kind === 'workflow-archive' ||
-                    outcome.kind === 'workflow-restore' ||
-                    outcome.kind === 'workflow-run-retry' ||
-                    outcome.kind === 'workflow-run-start' ||
-                    outcome.kind === 'workflow-run-cancel' ||
-                    outcome.kind === 'agent-archive' ||
-                    outcome.kind === 'agent-restore' ||
-                    outcome.kind === 'skill-archive' ||
-                    outcome.kind === 'skill-restore' ||
-                    outcome.kind === 'project' ||
-                    outcome.kind === 'files' ||
-                    outcome.kind === 'file-share' ||
-                    outcome.kind === 'knowledge' ||
-                    outcome.kind === 'memory' ||
-                    outcome.kind === 'task-comment' ||
-                    outcome.kind === 'row'
-                  ? 'saved'
-                  : outcome.receipt.status === 'accepted'
-                    ? 'saved'
-                    : outcome.receipt.status === 'conflict'
-                      ? 'stale'
-                      : outcome.receipt.status;
-      const replaced =
-        status === 'stale' && !outcome && isWorkflow(row.proposal)
-          ? await superseded(tx, id, row.proposal.targetId)
-          : false;
-      const workflowNextRunAt =
-        row.proposal.kind === 'workflow' || (row.proposal.kind === 'workflow-activation' && row.proposal.input.enabled)
-          ? previewWorkflowRuns(row.proposal.input.definition.triggers)
-          : null;
-      const triggers = isWorkflow(row.proposal) ? row.proposal.input.definition.triggers : [];
-      const recordTrigger = triggers.find(trigger => trigger.kind === 'record'),
-        rowTrigger = triggers.find(trigger => trigger.kind === 'row');
-      const workflowDrafts = createWorkflowDrafts(bound, workspaceId);
-      const recordSource = recordTrigger ? await workflowDrafts.recordSource(actor, recordTrigger) : null;
-      const rowSource = rowTrigger ? await workflowDrafts.rowSource(actor, rowTrigger) : null;
-      const tableStepSources = isWorkflow(row.proposal)
-        ? await workflowDrafts.tableStepSources(actor, row.proposal.input.definition)
-        : null;
-      return draftViewSchema.parse({
-        id,
-        digest: row.digest,
-        proposal: row.proposal,
-        status,
-        outcome,
-        replaced,
-        agentChange: await agentChange(tx, actor, row.proposal),
-        workflowNextRunAt,
-        workflowRecordSource: recordSource && !('error' in recordSource) ? recordSource : null,
-        workflowRowSource: rowSource && !('error' in rowSource) ? rowSource : null,
-        workflowTableStepSources: tableStepSources && !('error' in tableStepSources) ? tableStepSources : [],
-        ...(await rowView(tx, actor, bound, workspaceId, id, row.proposal)),
-      });
+      const row = await find(tx, actor, chatId, id, false);
+      let outcome: DraftOutcome = decided;
+      try {
+        outcome = await currentOutcome(tx, actor, bound, workspaceId, id, decided);
+        await requireSources(tx, workspaceId, actor, chatId, row.proposal, row.sources);
+        return await view(tx, actor, bound, workspaceId, row, outcome);
+      } catch (error) {
+        if (error instanceof SourceAuthorizationUnavailable || !(error instanceof AccessDenied)) throw error;
+        return draftViewSchema.parse({
+          id,
+          digest: row.digest,
+          status: decidedStatus(outcome),
+          outcome,
+          proposal: {
+            kind: 'decision-receipt',
+            input: { of: row.proposal.kind, change: proposalChange(row.proposal) },
+          },
+        });
+      }
     });
     if (!result) throw new AccessDenied();
     return result;

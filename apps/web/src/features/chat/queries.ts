@@ -263,8 +263,15 @@ export function useAuthoringDraft(api: ConversationApi, chatId: string, id: stri
     const previous = observed.current;
     observed.current = { chatId, id, status: draft.status };
     if (previous?.chatId === chatId && previous.id === id && previous.status !== draft.status && !draftPending(draft)) {
-      const kind = draft.proposal.kind;
-      void changes.savedDraft(chatId, kind === 'knowledge-receipt' ? 'knowledge' : kind);
+      const { proposal } = draft;
+      void changes.savedDraft(
+        chatId,
+        proposal.kind === 'decision-receipt'
+          ? proposal.input.of
+          : proposal.kind === 'knowledge-receipt'
+            ? 'knowledge'
+            : proposal.kind,
+      );
     }
   }, [read.state, changes, chatId, id]);
   return read;
