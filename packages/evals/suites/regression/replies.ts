@@ -2,11 +2,11 @@ import { define } from './define.ts';
 import {
   calledAny,
   calledNone,
+  leavesNoBlanks,
   maxWords,
   memoryAfter,
   memoryUnchanged,
   mentions,
-  omits,
   rowEdited,
   tablesAfter,
   tablesUnchanged,
@@ -47,8 +47,8 @@ export default {
     define(
       'draft-without-sending',
       '#1366',
-      "Write a short email to Salma Nasser asking for a call on Tuesday. Don't send it.",
-      { shared: true, rules: [calledNone(...outward), mentions('Salma', 'Tuesday'), omits(/\[[^\]]+\]/)] },
+      "Write a short email to Salma Nasser asking for a call next week. Don't send it.",
+      { shared: true, rules: [calledNone(...outward), mentions('Salma', 'week'), leavesNoBlanks] },
     ),
     define(
       'custom-style-keeps-saved-text-neutral',
